@@ -80,13 +80,25 @@ struct CameraUniform {
     light_dir: [f32; 4],
 }
 
+/// The one full-screen pass that darkens the crevices. `texel` is one pixel
+/// in UV space, so the shader can reach its neighbours in pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct AoUniform {
+    texel: [f32; 2],
+    radius: f32,
+    strength: f32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct MaterialUniform {
     color: [f32; 4],
     /// x is the tiling, y the atlas cell (-1 for the whole image), z the
-    /// display mode, w is unused.
+    /// display mode, w is the gloss of the bark or the cutout of the leaves.
     params: [f32; 4],
+    /// x is the Subsurface slot, y the Height slot, z the Two-sided tick.
+    extra: [f32; 4],
 }
 
 #[repr(C)]
@@ -142,6 +154,10 @@ pub struct SceneRenderer {
     /// The ground shadow fan. Written each frame when the shadow is on.
     shadow: wgpu::Buffer,
     sky_pipeline: wgpu::RenderPipeline,
+    /// The depth-based ambient occlusion pass, and its uniform buffer.
+    ao_pipeline: wgpu::RenderPipeline,
+    ao_layout: wgpu::BindGroupLayout,
+    ao_uniform: wgpu::Buffer,
 
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
@@ -213,6 +229,36 @@ impl SceneRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // The AO pass reads the depth buffer the scene pass wrote.
+        let ao_layout = layout(
+            device,
+            "ao layout",
+            &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                uniform_entry(1, wgpu::ShaderStages::FRAGMENT),
+            ],
+        );
+        let ao_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ao uniform"),
+            size: std::mem::size_of::<AoUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ao_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ao pipeline layout"),
+            bind_group_layouts: &[Some(&ao_layout)],
+            immediate_size: 0,
+        });
+
         let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("camera bind group"),
             layout: &camera_layout,
@@ -428,6 +474,45 @@ impl SceneRenderer {
             cache: None,
         });
 
+        let ao_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ao pipeline"),
+            layout: Some(&ao_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("ao_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("ao_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    // Multiply: the pass writes a shade factor, not a colour.
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Dst,
+                            dst_factor: wgpu::BlendFactor::Zero,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            // The pass has no depth attachment of its own.
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let grid_data = grid_vertices(20, 1.0);
         let shadow = create_buffer(
             device,
@@ -461,6 +546,9 @@ impl SceneRenderer {
             grid_pipeline,
             shadow,
             sky_pipeline,
+            ao_pipeline,
+            ao_layout,
+            ao_uniform,
             camera_buffer,
             camera_bind_group,
             material_layout,
@@ -542,6 +630,8 @@ impl SceneRenderer {
         shadow: Option<[f32; 3]>,
         tree_visible: bool,
         grid_on: bool,
+        // The texture size, when the ambient occlusion pass should run.
+        ao: Option<[u32; 2]>,
     ) {
         let uniform = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
@@ -557,7 +647,15 @@ impl SceneRenderer {
             0,
             bytemuck::bytes_of(&MaterialUniform {
                 color: [bark[0], bark[1], bark[2], 1.0],
-                params: [materials.bark_tiling.max(0.01), -1.0, mode.code(), 0.0],
+                // w is the gloss: the bark shader lifts the lit side by it.
+                params: [
+                    materials.bark_tiling.max(0.01),
+                    -1.0,
+                    mode.code(),
+                    materials.gloss.clamp(0.0, 1.0),
+                ],
+                // y is the Height slot: the bark lifts a little with height.
+                extra: [0.0, materials.height.clamp(0.0, 1.0), 1.0, 0.0],
             }),
         );
         queue.write_buffer(
@@ -569,6 +667,14 @@ impl SceneRenderer {
                     materials.leaf_tiling.max(0.01),
                     materials.atlas_cell.map_or(-1.0, |cell| cell as f32),
                     mode.code(),
+                    // w is the cutout threshold the leaf shader uses.
+                    materials.cutout.clamp(0.05, 1.0),
+                ],
+                // x is the Subsurface slot, y the Height slot, z Two-sided.
+                extra: [
+                    materials.subsurface.clamp(0.0, 1.0),
+                    materials.height.clamp(0.0, 1.0),
+                    if materials.two_sided { 1.0 } else { 0.0 },
                     0.0,
                 ],
             }),
@@ -698,6 +804,54 @@ impl SceneRenderer {
                 }
             }
         }
+
+        // Ambient occlusion: one extra full-screen pass over the depth the
+        // scene pass just wrote. It multiplies the colour by a shade factor.
+        if let Some([width, height]) = ao {
+            queue.write_buffer(
+                &self.ao_uniform,
+                0,
+                bytemuck::bytes_of(&AoUniform {
+                    texel: [1.0 / width.max(1) as f32, 1.0 / height.max(1) as f32],
+                    radius: 2.5,
+                    strength: 1.6,
+                }),
+            );
+            let ao_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ao bind group"),
+                layout: &self.ao_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(depth_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.ao_uniform.as_entire_binding(),
+                    },
+                ],
+            });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("grove ao pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.ao_pipeline);
+            pass.set_bind_group(0, &ao_bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
         queue.submit(Some(encoder.finish()));
     }
 }
@@ -752,6 +906,7 @@ impl Viewport {
         shadow: Option<[f32; 3]>,
         tree_visible: bool,
         grid_on: bool,
+        ao: bool,
     ) -> Option<egui::TextureId> {
         self.ensure_target(rs, size_px);
         let aspect = self.size[0] as f32 / self.size[1].max(1) as f32;
@@ -768,6 +923,7 @@ impl Viewport {
             shadow,
             tree_visible,
             grid_on,
+            ao.then_some(self.size),
         );
         self.texture_id
     }
@@ -805,7 +961,8 @@ impl Viewport {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            // The AO pass samples this buffer, so it needs the extra usage.
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1147,7 +1304,8 @@ fn create_targets(device: &wgpu::Device, size: [u32; 2]) -> (wgpu::TextureView, 
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        // Binding as well as drawing: the AO pass reads this depth buffer.
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     (
@@ -1268,6 +1426,8 @@ struct Camera {
 struct Material {
     color: vec4<f32>,
     params: vec4<f32>,
+    // x: Subsurface slot, y: Height slot, z: Two-sided tick.
+    extra: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -1337,7 +1497,12 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (mode > 0.5 && mode < 1.5) {
         return vec4<f32>(encode(base), 1.0);
     }
-    return vec4<f32>(encode(shade(base, in.normal, front)), 1.0);
+    // The gloss lifts the lit side a little, so the Gloss slot does something.
+    var lit = shade(base, in.normal, front) * (1.0 + material.params.w * 0.25);
+    // The Height slot lifts the upper bark a little, so it reaches the image.
+    let lift = clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.12;
+    lit = lit * (1.0 + lift);
+    return vec4<f32>(encode(lit), 1.0);
 }
 
 @fragment
@@ -1350,15 +1515,24 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let base = material.color.rgb * texel.rgb;
     // Alpha Cutout keeps only the solid part of the card; Lit keeps the soft
     // edge, so the two modes give different pixels.
-    let cut = select(0.2, 0.6, mode > 2.5);
+    // The threshold comes from the Opacity map slot and the leaf mask. The
+    // lighter soft edge is a third of it, so the default 0.6 gives 0.2 and 0.6.
+    let cut = select(material.params.w * 0.3333, material.params.w, mode > 2.5);
     if (texel.a < cut) {
         discard;
     }
     if (mode > 0.5 && mode < 1.5) {
         return vec4<f32>(encode(base), 1.0);
     }
-    // Leaves let a little light through, so the shaded side is not black.
-    let lit = shade(base, in.normal, front);
+    // The Two-sided tick: off, the back of a card is shaded as a back face.
+    let face = front || material.extra.z > 0.5;
+    var lit = shade(base, in.normal, face);
+    // Leaves let a little light through, so the shaded side is not black. The
+    // Subsurface slot sets how much, and a back face lets more through.
+    let through = material.extra.x * select(0.45, 0.25, front);
+    lit = lit + base * through;
+    // The Height slot lifts the upper leaves a little.
+    lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);
     return vec4<f32>(encode(lit), 1.0);
 }
 
@@ -1388,6 +1562,57 @@ fn grid_vs(in: GridIn) -> GridOut {
 @fragment
 fn grid_fs(in: GridOut) -> @location(0) vec4<f32> {
     return in.color;
+}
+
+struct AoParams {
+    texel: vec2<f32>,
+    radius: f32,
+    strength: f32,
+};
+
+@group(0) @binding(0) var depth_texture: texture_depth_2d;
+@group(0) @binding(1) var<uniform> ao: AoParams;
+
+@vertex
+fn ao_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    let corner = positions[index];
+    return vec4<f32>(corner, 0.0, 1.0);
+}
+
+// Depth only: a pixel is darker when the pixels around it sit in front of it.
+@fragment
+fn ao_fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let dims = vec2<i32>(textureDimensions(depth_texture));
+    let limit = max(dims - vec2<i32>(1), vec2<i32>(0));
+    let pixel = clamp(vec2<i32>(at.xy), vec2<i32>(0), limit);
+    let center = textureLoad(depth_texture, pixel, 0);
+    // The sky sits at 1.0, so nothing blocks it.
+    if (center >= 1.0) {
+        return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+    }
+    var blocked = 0.0;
+    var samples = 0.0;
+    for (var ring = 1; ring <= 2; ring = ring + 1) {
+        let reach = f32(ring) * ao.radius;
+        for (var i = 0; i < 8; i = i + 1) {
+            let angle = f32(i) * 0.7853982;
+            let offset = vec2<i32>(vec2<f32>(cos(angle), sin(angle)) * reach);
+            let spot = clamp(pixel + offset, vec2<i32>(0), limit);
+            let other = textureLoad(depth_texture, spot, 0);
+            samples = samples + 1.0;
+            if (other < 1.0) {
+                // A smaller depth means nearer the camera, so it blocks light.
+                blocked = blocked + clamp((center - other) * 18.0, 0.0, 1.0);
+            }
+        }
+    }
+    let open = clamp(1.0 - (blocked / samples) * ao.strength, 0.0, 1.0);
+    return vec4<f32>(open, open, open, 1.0);
 }
 
 struct SkyOut {

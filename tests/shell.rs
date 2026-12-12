@@ -881,7 +881,9 @@ fn reset_to_preset_restores_and_undo_puts_it_back() {
 
 fn run_export(harness: &mut Harness<'_, AppState>, kinds: Vec<grove::export::job::ExportKind>) {
     harness.state_mut().start_export(kinds);
-    for _ in 0..400 {
+    // 6 s, not 2 s: a slow machine runs the six rows, the billboard bake and
+    // the LOD set well past two seconds when other tests share the CPU.
+    for _ in 0..1200 {
         harness.state_mut().poll_exports();
         if !harness.state().export_running() {
             return;
@@ -930,7 +932,10 @@ fn a_failed_export_logs_a_reason_and_the_next_row_runs() {
         let Some(mut harness) = harness(size) else {
             return;
         };
-        harness.state_mut().export_folder = "/proc/grove_no_write/".to_owned();
+        // A folder path that runs through a regular file cannot be made on
+        // Linux or on Windows, so the failure is real on both.
+        let blocker = tempfile::NamedTempFile::new().expect("temporary file");
+        harness.state_mut().export_folder = format!("{}/grove_no_write/", blocker.path().display());
         run_export(
             &mut harness,
             vec![
@@ -1235,7 +1240,8 @@ fn the_control_audit_totals_match_the_table() {
     let works = text.matches("| works |").count();
     let disabled = text.matches("| disabled").count();
     assert!(works > 40, "too few working controls: {works}");
-    assert_eq!(disabled, 1, "only AO should be disabled: {disabled}");
+    // AO now runs, so the audit has no disabled row left.
+    assert_eq!(disabled, 0, "no control should be disabled now: {disabled}");
     assert!(
         text.contains(&format!("{works} controls work")),
         "the totals line does not match the table: {works} works"

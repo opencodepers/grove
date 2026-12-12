@@ -28,6 +28,14 @@ pub struct RenderOptions {
     /// Overrides the scene materials, so a test can prove a colour reaches the
     /// renderer.
     pub materials: Option<crate::tree::model::Materials>,
+    /// The right column's page to show, by name. `None` keeps Materials.
+    pub page: Option<String>,
+    /// The sub-tab of the Materials page to show, by name.
+    pub material_tab: Option<String>,
+    /// Whether the File menu is open in the image.
+    pub file_menu: bool,
+    /// How far the right column's page starts scrolled.
+    pub scroll: f32,
 }
 
 impl Default for RenderOptions {
@@ -42,6 +50,10 @@ impl Default for RenderOptions {
             file_path: "examples/oak_scene.json".to_owned(),
             mode: DisplayMode::Lit,
             materials: None,
+            page: None,
+            material_tab: None,
+            file_menu: false,
+            scroll: 0.0,
         }
     }
 }
@@ -83,6 +95,20 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     if let Some(materials) = &options.materials {
         *state.materials_mut() = materials.clone();
     }
+    if let Some(page) = &options.page {
+        match crate::tree::studio::StudioPage::from_label(page) {
+            Some(page) => state.studio.page = page,
+            None => return Err(format!("No studio page named {page}.")),
+        }
+    }
+    if let Some(tab) = &options.material_tab {
+        match crate::tree::studio::MaterialTab::from_label(tab) {
+            Some(tab) => state.studio.tab = tab,
+            None => return Err(format!("No material tab named {tab}.")),
+        }
+    }
+    state.file_menu_open = options.file_menu;
+    state.studio_scroll = options.scroll;
     state.select_node(Some(1));
     state.toggle_node_settings();
     // The branch panel is taller than its place, so the images show it
@@ -98,10 +124,24 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         )),
         ..Default::default()
     };
+    // Two passes: the first pass lays the whole interface out, so a menu that
+    // hangs off a control has its place before the pass that is drawn.
+    let first_input = raw_input.clone();
+    let first = ctx.run_pass(first_input, |ctx| {
+        ctx.root_ui(|ui| ui::build(ui, &mut state))
+    });
     let output = ctx.run_pass(raw_input, |ctx| ctx.root_ui(|ui| ui::build(ui, &mut state)));
     let pixels_per_point = output.pixels_per_point;
     let paint_jobs = ctx.tessellate(output.shapes, pixels_per_point);
-    let mut textures_delta = output.textures_delta;
+    // Both passes made textures, so both sets of changes go to the renderer.
+    let mut textures_delta = first.textures_delta;
+    let mut second = output.textures_delta;
+    for (id, deltas) in second.set.drain() {
+        textures_delta.set.entry(id).or_default().extend(deltas);
+    }
+    for id in second.free.drain() {
+        textures_delta.free.insert(id);
+    }
 
     let target = render_state
         .device

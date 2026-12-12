@@ -4,7 +4,8 @@
 //! Run with:
 //! `cargo run --release --bin render_ui -- light docs/images/ui/light.png`
 //! `cargo run --release --bin render_ui -- dark docs/images/ui/dark.png`
-//! Options: `--preset pine`, `--lod 2`, `--theme dark`, `--size 1280x720`.
+//! Options: `--preset pine`, `--lod 2`, `--theme dark`, `--size 1280x720`,
+//! `--page "Material Sets"`, `--tab cutouts`, `--menu file`.
 
 use grove::theme::ThemeMode;
 use grove::ui_render::{self, RenderOptions};
@@ -46,9 +47,12 @@ fn main() -> Result<(), String> {
 fn print_help() {
     println!(
         "render_ui [light|dark] [output.png] [--preset NAME] [--lod N] [--theme light|dark]\n\
-         \x20         [--size WxH] [--texture PATH] [--file PATH]\n\
+         \x20         [--size WxH] [--texture PATH] [--file PATH] [--page NAME]\n\
+         \x20         [--tab NAME] [--menu file]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
-         a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, dead."
+         a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, dead.\n\
+         Pages: Materials, Material Sets, Meshes, Masks, Displacements, Rules.\n\
+         Tabs: Settings, Cutouts, Meshes, UV Areas."
     );
 }
 
@@ -102,6 +106,35 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             "--file" => {
                 index += 1;
                 options.file_path = args.get(index).ok_or("--file needs a path")?.to_owned();
+            }
+            "--page" => {
+                index += 1;
+                options.page = Some(
+                    args.get(index)
+                        .ok_or("--page needs a page name")?
+                        .to_owned(),
+                );
+            }
+            "--tab" => {
+                index += 1;
+                options.material_tab =
+                    Some(args.get(index).ok_or("--tab needs a tab name")?.to_owned());
+            }
+            "--scroll" => {
+                index += 1;
+                let value = args.get(index).ok_or("--scroll needs a number")?;
+                options.scroll = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("{value} is not a scroll offset"))?;
+            }
+            "--menu" => {
+                index += 1;
+                let value = args.get(index).ok_or("--menu needs file")?;
+                if value.eq_ignore_ascii_case("file") {
+                    options.file_menu = true;
+                } else {
+                    return Err(format!("{value} is not a menu. Use file."));
+                }
             }
             other if other.starts_with("--") => {
                 return Err(format!("Unknown option {other}. Try --help."));

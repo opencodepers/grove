@@ -364,6 +364,8 @@ pub struct ShowAids {
     pub axes: bool,
     pub bounds: bool,
     pub stats: bool,
+    /// The depth-based ambient occlusion pass. Off keeps the still look.
+    pub ao: bool,
 }
 
 impl Default for ShowAids {
@@ -373,6 +375,7 @@ impl Default for ShowAids {
             axes: true,
             bounds: false,
             stats: true,
+            ao: false,
         }
     }
 }
@@ -384,6 +387,9 @@ pub struct AppState {
     /// Where the node settings panel starts scrolled. The render tool sets it
     /// so the images can show the lower part of a tall panel.
     pub settings_scroll: f32,
+    /// Where the studio pages start scrolled. The render tool sets it, so the
+    /// images can show the map grid and the lower groups.
+    pub studio_scroll: f32,
     /// Where the exports go. The Output panel shows and edits this.
     pub export_folder: String,
     /// The export run in flight, if any.
@@ -453,6 +459,12 @@ pub struct AppState {
     pub(crate) tool: Tool,
     pub(crate) tree_visible: bool,
     pub(crate) season: Season,
+    /// The right column's pages: material sets, leaf meshes, masks,
+    /// displacements and rules. All of it is saved in the scene.
+    pub(crate) studio: crate::tree::studio::Studio,
+    /// Whether the File menu is open. The menu stays open until a click lands
+    /// outside it, so the render tool can draw it.
+    pub(crate) file_menu_open: bool,
     pub(crate) season_density: f32,
     pub(crate) season_factor: f32,
     pub(crate) scene_object: SceneObject,
@@ -571,11 +583,17 @@ impl AppState {
         let graph = generator::node_graph(&params, growth);
         let stats = generator::mesh_stats(&params, growth, 0);
         let logged_status = status.message.clone();
+        // The active material set holds the materials the tree starts with, so
+        // the Material Sets row and the tree agree.
+        let mut studio = crate::tree::studio::Studio::default();
+        studio.set_leaf_kind(params.leaf_kind);
+        studio.store_active(&materials);
 
         Ok(Self {
             render_state,
             wind_wizard: false,
             settings_scroll: 0.0,
+            studio_scroll: 0.0,
             export_folder: "examples/export/".to_owned(),
             export_run: None,
             viewport,
@@ -629,6 +647,8 @@ impl AppState {
             tool: Tool::Select,
             tree_visible: true,
             season: Season::Summer,
+            studio,
+            file_menu_open: false,
             season_density: 1.0,
             season_factor: 1.0,
             scene_object: SceneObject::Tree,
@@ -780,6 +800,7 @@ impl AppState {
 
     fn apply_preset(&mut self, preset: &Preset) {
         preset.apply(&mut self.params, &mut self.materials);
+        self.adopt_leaf_colour();
         // The graph follows the preset, so its tiles carry the preset values.
         self.graph_doc = GraphDoc::from_params(&self.params);
         self.graph_edit = GraphEdit::default();
@@ -958,6 +979,9 @@ impl AppState {
         );
         scene.graph = Some(self.graph_doc.clone());
         scene.season = self.season;
+        scene.ao = self.show.ao;
+        self.studio.store_active(&self.materials);
+        scene.studio = self.studio.clone();
         scene::save_scene(path, &scene)
     }
 
@@ -971,6 +995,9 @@ impl AppState {
         self.lod_count = scene.lod_count;
         self.growth = scene.growth;
         self.season = scene.season;
+        self.show.ao = scene.ao;
+        self.studio = scene.studio;
+        self.sync_materials_from_studio();
         // A scene carries its own graph. An older scene gets the graph that
         // matches its parameters.
         self.graph_doc = scene
@@ -988,6 +1015,37 @@ impl AppState {
         self.camera.frame(self.params.trunk_height);
         self.reload_textures();
         Ok(())
+    }
+
+    /// Push the studio values into the materials the renderer reads. The
+    /// Opacity and Subsurface slots and the leaf mask feed the leaf shader;
+    /// the Gloss and Height slots feed the bark shader. The leaf colour is not
+    /// touched here, so a scene keeps the colour it was saved with.
+    pub fn sync_materials_from_studio(&mut self) {
+        self.materials.cutout = self.studio.leaf_cutout();
+        self.materials.gloss = self.studio.bark_gloss();
+        self.materials.subsurface = self.studio.subsurface();
+        self.materials.height = self.studio.height_strength();
+        self.materials.two_sided = self.studio.two_sided;
+    }
+
+    /// Put the Variations gradient into the leaf colour. Amount 0 keeps the
+    /// colour the tree has; amount 1 takes the end of the gradient.
+    pub fn apply_variations(&mut self) {
+        let amount = self.studio.variations_amount.clamp(0.0, 1.0);
+        let from = self.studio.variation_from;
+        let to = self.studio.variation_to;
+        self.materials.leaf_color = [
+            from[0] + (to[0] - from[0]) * amount,
+            from[1] + (to[1] - from[1]) * amount,
+            from[2] + (to[2] - from[2]) * amount,
+        ];
+    }
+
+    /// Start the Variations gradient at the tree's leaf colour, so its amount
+    /// blends from the colour a preset or a scene gave the tree.
+    pub fn adopt_leaf_colour(&mut self) {
+        self.studio.variation_from = self.materials.leaf_color;
     }
 
     pub(crate) fn reload_textures(&mut self) {
@@ -1068,6 +1126,7 @@ impl AppState {
         match presets::load_preset_file(&path) {
             Ok(preset) => {
                 preset.apply(&mut self.params, &mut self.materials);
+                self.adopt_leaf_colour();
                 self.growth = 1.0;
                 self.selected_preset = None;
                 self.built_params = None;
@@ -1217,6 +1276,7 @@ impl AppState {
         };
         self.begin_edit();
         preset.apply(&mut self.params, &mut self.materials);
+        self.adopt_leaf_colour();
         self.graph_doc = GraphDoc::from_params(&self.params);
         self.params_changed();
         self.rebuild_if_changed();
@@ -1317,6 +1377,7 @@ impl AppState {
 
     /// Pick the leaf mesh kind and rebuild.
     pub fn set_leaf_kind(&mut self, kind: crate::model::LeafKind) {
+        self.studio.set_leaf_kind(kind);
         if self.params.leaf_kind == kind {
             return;
         }
@@ -1497,8 +1558,11 @@ impl AppState {
         self.season = season;
         let (tint, fraction) = season.look();
         self.materials.leaf_color = tint;
+        self.studio.variation_from = tint;
+        self.apply_variations();
         self.season_factor = fraction;
         self.params.leaf_density = (self.season_density * fraction).clamp(0.0, 1.0);
+        self.sync_materials_from_studio();
         self.built_params = None;
         self.rebuild_if_changed();
         self.log(LogLevel::Info, format!("Season: {}.", season.label()));
@@ -1996,6 +2060,37 @@ fn fresh_entropy() -> u64 {
         .map(|d| d.as_nanos())
         .unwrap_or(1);
     (nanos as u64) ^ (nanos >> 64) as u64
+}
+
+/// Open a file or a folder in the system viewer. The File menu uses this, so
+/// a menu item is real only when its target is in the build.
+pub fn open_local(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("{} is not in this build.", path.display()));
+    }
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("explorer");
+        // Explorer needs the path with backslashes on some builds.
+        command.arg(path);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(path);
+        command
+    };
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path);
+        command
+    };
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Cannot open {}: {error}", path.display()))
 }
 
 /// The name of a tile kind, for the log.

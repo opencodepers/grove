@@ -183,6 +183,7 @@ pub fn render_with_backends(
         None,
         true,
         true,
+        None,
     );
 
     let image = read_texture(&device, &queue, &color, size)?;
@@ -196,16 +197,23 @@ fn request_adapter(
     instance: &wgpu::Instance,
     backends: wgpu::Backends,
 ) -> Result<wgpu::Adapter, String> {
+    // A measurement run needs the real card. `GROVE_GPU=hardware` skips the
+    // software adapter, which would otherwise win every time it exists.
+    let prefer_hardware = std::env::var("GROVE_GPU")
+        .map(|value| value.eq_ignore_ascii_case("hardware"))
+        .unwrap_or(false);
     // Prefer a CPU fallback adapter such as Mesa lavapipe when one exists, so a
     // machine without a GPU can still draw through the real pipeline.
-    let software = wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        force_fallback_adapter: true,
-        compatible_surface: None,
-        apply_limit_buckets: false,
-    };
-    if let Ok(adapter) = pollster::block_on(instance.request_adapter(&software)) {
-        return Ok(adapter);
+    if !prefer_hardware {
+        let software = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: true,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        };
+        if let Ok(adapter) = pollster::block_on(instance.request_adapter(&software)) {
+            return Ok(adapter);
+        }
     }
     let any = wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,

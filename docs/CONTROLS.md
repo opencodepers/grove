@@ -1,0 +1,94 @@
+# Control audit
+
+Every control in the Grove window, one row each. The table is the source of
+truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
+checks the totals line below.
+
+Totals: 78 controls work, 0 is disabled.
+
+| Area | Control | State | What it does |
+| --- | --- | --- | --- |
+| Window | Left splitter | works | Widens or narrows the Generation column. |
+| Window | Right splitter | works | Widens or narrows the Materials column. |
+| Window | Timeline splitter | works | Makes the Timeline taller or shorter. |
+| Window | Show Generation | works | Hides or shows the Generation panel. |
+| Window | Show Properties | works | Hides or shows the Properties panel. |
+| Window | Show Materials | works | Hides or shows the Materials panel. |
+| Window | Show Output | works | Hides or shows the Output panel. |
+| Window | Show Timeline | works | Hides or shows the Timeline panel. |
+| Window | Light theme | works | Switches the whole window to the light theme. |
+| Window | Dark theme | works | Switches the whole window to the dark theme. |
+| Window | Close scene | works | Closes the scene tab, after a confirm. |
+| Toolbar | Generator | works | Select tool: click, drag and link on the node canvas. |
+| Toolbar | Node | works | Adds a node where you click the canvas. |
+| Toolbar | Freehand | works | Draws a freehand branch stroke in the viewport. |
+| Toolbar | Add | works | Adds a branch level to the tree. |
+| Toolbar | Visibility | works | Hides or shows the whole tree. |
+| Toolbar | Season | works | Opens the four seasons. |
+| Toolbar | LOD | works | Shows the last LOD in the viewport. |
+| Toolbar | Scene Objects | works | Picks the tree or the camera. |
+| Toolbar | Wind | works | Turns the wind off and on. |
+| Toolbar | Light | works | Turns the key light off and on. |
+| Toolbar | Render | works | Switches between the shaded view and the wireframe. |
+| Toolbar | Show | works | Opens the viewport aid switches. |
+| Toolbar | Gizmo | works | Shows and hides the axis gizmo. |
+| Toolbar | Zoom | works | Fits the tree or resets the view to 1:1. |
+| Toolbar | AO | works | Turns the depth-based ambient occlusion pass off and on. |
+| Toolbar | Collision | works | Shows or hides the collision proxy. |
+| Toolbar | Shade | works | Switches between Lit and Unlit. |
+| Show | Grid | works | Shows and hides the ground grid. |
+| Show | Axes | works | Shows and hides the axis gizmo. |
+| Show | Bounds | works | Draws the bounding box of the tree. |
+| Show | Stats line | works | Shows and hides the polygon box. |
+| Show | Ambient occlusion | works | The AO switch, in the Show menu as well as on the toolbar. |
+| Mode | Light / Unlit / Wireframe / Normals / Alpha Cutout | works | The five viewport display modes. |
+| Generation | + Add | works | Menu: branch level, fronds and leaf mesh. |
+| Generation | Actions | works | Menu: delete, cut, tidy graph, undo and redo. |
+| Generation | Randomize | works | Reseeds the tree. |
+| Generation | Gear | works | Opens the settings of the selected tile. |
+| Generation | Canvas select | works | Click selects a tile or a link. |
+| Generation | Canvas drag | works | Moves a tile; the tree follows. |
+| Generation | Port drag | works | Links two tiles; a cycle is refused. |
+| Generation | Delete key | works | Cuts the selected link or removes the selected tile. |
+| Properties | Global properties… | works | Opens the scene window: presets, sizes, curve, materials and files. |
+| Properties | Export… | works | Runs the LOD set export. |
+| Properties | New… | works | Starts a new scene from the current preset. |
+| Properties | Open… | works | Opens a scene file. |
+| Properties | Randomize | works | Reseeds the tree. |
+| Properties | Height | works | Sets the trunk height in metres. |
+| Properties | Radius | works | Sets the base radius in metres. |
+| Properties | Seed | works | Sets the seed the generator uses. |
+| Properties | Dice | works | Picks a new seed. |
+| Properties | Curve points | works | Drags a bend, taper or straight curve point. |
+| Properties | Reset curve | works | Puts the bend curve back to straight. |
+| Properties | Reset taper | works | Puts the taper curve back to a cone. |
+| Properties | Reset straight | works | Removes the bend. |
+| Properties | Segments | works | Sets the segments per branch level. |
+| Timeline | Start | works | Moves the playhead to the first frame. |
+| Timeline | Previous frame | works | Steps one frame back. |
+| Timeline | Play / Pause | works | Runs or holds the wind clock. |
+| Timeline | Next frame | works | Steps one frame on. |
+| Timeline | End | works | Moves the playhead to the last frame. |
+| Timeline | Loop | works | Wraps the playhead at the end. |
+| Timeline | Track | works | Drag to scrub the wind clip. |
+| Timeline | Playback FPS | works | Sets the clock speed. |
+| Timeline | Wind strength | works | Changes the wind at once. |
+| Timeline | Growth speed | works | Runs the growth preview while playing. |
+| Timeline | Wizard… | works | Opens the wind wizard with a live preview. |
+| Materials | Atlas cell | works | Cuts one cell of the 4x4 leaf atlas. |
+| Materials | Whole | works | Uses the whole leaf image. |
+| Materials | Colour | works | Sets the bark, frond or leaf colour. |
+| Materials | Tiling | works | Sets the texture tiling for that row. |
+| Materials | Map slot | works | Lists the images in `assets/`. |
+| Materials | Material row | works | Picks, adds, deletes and saves a material. |
+| Output | Folder | works | Types the export folder. |
+| Output | OBJ, glTF, LOD set, Billboard, Wind samples, Collision | works | Runs that row on a worker thread. |
+| Output | Export all | works | Runs every row in order. |
+| Output | Clear | works | Empties the log. |
+| Output | Copy | works | Copies the log to the clipboard. |
+
+## Why a control can be disabled
+
+A control is drawn disabled only when the feature is not in the build, and it
+says why on hover. After the ambient occlusion pass was added, no control is
+disabled.

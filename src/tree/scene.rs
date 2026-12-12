@@ -27,6 +27,13 @@ pub struct SceneFile {
     /// The season. Older scenes load as Summer.
     #[serde(default)]
     pub season: Season,
+    /// The ambient occlusion switch. Older scenes load with it off.
+    #[serde(default)]
+    pub ao: bool,
+    /// The studio pages: material sets, leaf meshes, masks, displacements and
+    /// rules. An older scene loads with the defaults.
+    #[serde(default)]
+    pub studio: crate::tree::studio::Studio,
 }
 
 fn default_lod_count() -> u32 {
@@ -54,6 +61,8 @@ impl SceneFile {
             growth: growth.clamp(0.0, 1.0),
             graph: None,
             season: Season::default(),
+            ao: false,
+            studio: crate::tree::studio::Studio::default(),
         }
     }
 
@@ -79,6 +88,8 @@ impl SceneFile {
             growth: scene.growth.clamp(0.0, 1.0),
             graph: scene.graph,
             season: scene.season,
+            ao: scene.ao,
+            studio: scene.studio,
         })
     }
 }

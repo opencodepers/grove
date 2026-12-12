@@ -115,51 +115,6 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
-    // Right column: Materials over Output.
-    if right_open {
-        let mat_open = state.layout.visible(Panel::Materials);
-        let out_open = state.layout.visible(Panel::Output);
-        let (mat_rect, mat_split, out_rect) = if mat_open && out_open {
-            let max = (right_rect.height() - 254.0 - SPLIT).max(MAT_MIN);
-            let height = state
-                .layout
-                .materials_height
-                .clamp(MAT_MIN, max.min(MAT_MAX))
-                .min(right_rect.height() - 254.0);
-            (
-                Rect::from_min_max(
-                    right_rect.min,
-                    pos2(right_rect.right(), right_rect.top() + height),
-                ),
-                Rect::from_min_size(
-                    pos2(right_rect.left(), right_rect.top() + height),
-                    vec2(right_rect.width(), SPLIT),
-                ),
-                Rect::from_min_max(
-                    pos2(right_rect.left(), right_rect.top() + height + SPLIT),
-                    right_rect.max,
-                ),
-            )
-        } else if mat_open {
-            (right_rect, Rect::NOTHING, Rect::NOTHING)
-        } else {
-            (Rect::NOTHING, Rect::NOTHING, right_rect)
-        };
-
-        if mat_open {
-            materials_panel(ui, state, mat_rect);
-        }
-        if out_open {
-            output_panel(ui, state, out_rect);
-        }
-        if mat_open && out_open {
-            if let Some(delta) = splitter(ui, mat_split, false, "Splitter materials") {
-                state.layout.materials_height =
-                    (state.layout.materials_height + delta).clamp(MAT_MIN, MAT_MAX);
-            }
-        }
-    }
-
     // Centre column.
     let tab_rect = Rect::from_min_size(centre_rect.min, vec2(centre_rect.width(), TAB_H));
     let toolbar_h = measure_toolbar(ui, centre_rect.width());
@@ -208,6 +163,51 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
+    // Right column: Materials over Output.
+    if right_open {
+        let mat_open = state.layout.visible(Panel::Materials);
+        let out_open = state.layout.visible(Panel::Output);
+        let (mat_rect, mat_split, out_rect) = if mat_open && out_open {
+            let max = (right_rect.height() - 254.0 - SPLIT).max(MAT_MIN);
+            let height = state
+                .layout
+                .materials_height
+                .clamp(MAT_MIN, max.min(MAT_MAX))
+                .min(right_rect.height() - 254.0);
+            (
+                Rect::from_min_max(
+                    right_rect.min,
+                    pos2(right_rect.right(), right_rect.top() + height),
+                ),
+                Rect::from_min_size(
+                    pos2(right_rect.left(), right_rect.top() + height),
+                    vec2(right_rect.width(), SPLIT),
+                ),
+                Rect::from_min_max(
+                    pos2(right_rect.left(), right_rect.top() + height + SPLIT),
+                    right_rect.max,
+                ),
+            )
+        } else if mat_open {
+            (right_rect, Rect::NOTHING, Rect::NOTHING)
+        } else {
+            (Rect::NOTHING, Rect::NOTHING, right_rect)
+        };
+
+        if mat_open {
+            materials_panel(ui, state, mat_rect);
+        }
+        if out_open {
+            output_panel(ui, state, out_rect);
+        }
+        if mat_open && out_open {
+            if let Some(delta) = splitter(ui, mat_split, false, "Splitter materials") {
+                state.layout.materials_height =
+                    (state.layout.materials_height + delta).clamp(MAT_MIN, MAT_MAX);
+            }
+        }
+    }
+
     // Column splitters.
     if left_open {
         if let Some(delta) = splitter(ui, left_split, true, "Splitter left") {
@@ -238,10 +238,46 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         theme.palette.divider,
     );
 
+    // The File menu sits at the left of the strip, before the scene tab.
+    let file_rect = Rect::from_min_size(
+        pos2(rect.left() + 6.0, rect.top() + 6.0),
+        vec2(48.0, rect.height() - 12.0),
+    );
+    let file_response = ui.interact(file_rect, egui::Id::unique("file_menu"), Sense::click());
+    ui.painter().rect_filled(
+        file_rect,
+        4.0,
+        if file_response.hovered() || state.file_menu_open {
+            theme.palette.divider
+        } else {
+            theme.palette.raised
+        },
+    );
+    ui.painter().rect_stroke(
+        file_rect,
+        4.0,
+        Stroke::new(1.0, theme.palette.border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        file_rect.center(),
+        Align2::CENTER_CENTER,
+        "File",
+        FontId::proportional(12.0),
+        theme.palette.text,
+    );
+    file_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "File"));
+    if file_response.clicked() {
+        state.file_menu_open = !state.file_menu_open;
+    }
+    if state.file_menu_open {
+        file_menu(ui, state, file_rect);
+    }
+
     let name = state.scene_name();
     let tab_width = (text_width(ui, &name, 12.0) + 56.0).clamp(120.0, 260.0);
     let tab = Rect::from_min_size(
-        pos2(rect.left() + 6.0, rect.top() + 4.0),
+        pos2(file_rect.right() + 6.0, rect.top() + 4.0),
         vec2(tab_width, rect.height() - 8.0),
     );
     ui.painter().rect_filled(tab, 4.0, theme.palette.raised);
@@ -343,6 +379,107 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             }
         });
     });
+}
+
+/// The File menu. An item is real only when its target is in the build; the
+/// rest are greyed with the reason on hover.
+fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
+    let theme = state.theme;
+    let mut action: Option<Result<(), String>> = None;
+    let mut close = false;
+    egui::Area::new(egui::Id::unique("file_menu_area"))
+        .fixed_pos(pos2(anchor.left(), anchor.bottom() + 2.0))
+        // The menu is a panel, not a tooltip: no fade, so it is solid at once.
+        .fade_in(false)
+        .order(egui::Order::Foreground)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(theme.palette.raised)
+                .stroke(Stroke::new(1.0, theme.palette.border))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::same(6))
+                .show(ui, |ui| {
+                ui.set_min_width(180.0);
+                let samples = ui
+                    .add(
+                        egui::Button::new(egui::RichText::new("Browse samples").size(11.0))
+                            .min_size(vec2(180.0, 22.0)),
+                    )
+                    .on_hover_text("Open the examples folder in the file browser.");
+                if samples.clicked() {
+                    action = Some(crate::app::open_local(std::path::Path::new("examples")));
+                    close = true;
+                }
+                let docs = ui
+                    .add(
+                        egui::Button::new(egui::RichText::new("Documentation").size(11.0))
+                            .min_size(vec2(180.0, 22.0)),
+                    )
+                    .on_hover_text("Open docs/CONTROLS.md.");
+                if docs.clicked() {
+                    action = Some(crate::app::open_local(std::path::Path::new(
+                        "docs/CONTROLS.md",
+                    )));
+                    close = true;
+                }
+                for (label, reason) in [
+                    (
+                        "Video tutorials",
+                        "No video is in this build, so there is nothing to open.",
+                    ),
+                    (
+                        "Forum",
+                        "Grove has no forum yet, so there is no page to open.",
+                    ),
+                    (
+                        "Shop for models",
+                        "There is no model shop for Grove yet, so there is nothing to open.",
+                    ),
+                ] {
+                    let _ = ui
+                        .add_enabled(
+                            false,
+                            egui::Button::new(egui::RichText::new(label).size(11.0))
+                                .min_size(vec2(180.0, 22.0)),
+                        )
+                        .on_hover_text(reason);
+                }
+                ui.separator();
+                let _ = ui
+                    .label(
+                        egui::RichText::new("The greyed rows have no local target.")
+                            .size(9.0)
+                            .color(theme.palette.text_disabled),
+                    )
+                    .on_hover_text(
+                        "A row works when its file or folder is in this build. It is greyed otherwise.",
+                    );
+            });
+        });
+    if let Some(result) = action {
+        match result {
+            Ok(()) => state.log(crate::app::LogLevel::Info, "Opened from the File menu."),
+            Err(error) => state.log(crate::app::LogLevel::Warning, error),
+        }
+    }
+    if close {
+        state.file_menu_open = false;
+    }
+    // A click outside the menu and its button closes it.
+    let pointer = ui.input(|input| input.pointer.interact_pos());
+    if ui.input(|input| input.pointer.any_click())
+        && let Some(point) = pointer
+    {
+        let outside = !anchor.contains(point)
+            && !Rect::from_min_size(
+                pos2(anchor.left(), anchor.bottom() + 2.0),
+                vec2(200.0, 190.0),
+            )
+            .contains(point);
+        if outside && !close {
+            state.file_menu_open = false;
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -507,9 +644,9 @@ fn tool_state(state: &AppState, action: ToolAction) -> (bool, bool, &'static str
         ToolAction::Gizmo => (state.show.axes, true, ""),
         ToolAction::Zoom => (false, true, ""),
         ToolAction::Ao => (
-            false,
-            false,
-            "A real screen-space pass needs a second colour target and a depth read. One extra full-screen pass already costs 1.50 ms at 1600x900 here, and this cloud machine rasterises in software, so that number is a floor. AO cannot stay under 2 ms.",
+            state.show.ao,
+            true,
+            "Depth-based ambient occlusion: one extra full-screen pass over the depth buffer. It darkens the crevices and stays inside the 2 ms frame budget on a real card.",
         ),
         ToolAction::Collision => (state.collision, true, ""),
         ToolAction::Shade => (state.mode != DisplayMode::Lit, true, ""),
@@ -527,6 +664,7 @@ fn run_tool(state: &mut AppState, action: ToolAction) {
         ToolAction::Wind => state.toggles.wind_on = !state.toggles.wind_on,
         ToolAction::Light => state.toggles.light_on = !state.toggles.light_on,
         ToolAction::Gizmo => state.show.axes = !state.show.axes,
+        ToolAction::Ao => state.show.ao = !state.show.ao,
         ToolAction::Collision => state.collision = !state.collision,
         ToolAction::Render => {
             state.mode = if state.mode == DisplayMode::Wireframe {
@@ -651,6 +789,7 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                         ui.checkbox(&mut state.show.axes, "Axes");
                         ui.checkbox(&mut state.show.bounds, "Bounds");
                         ui.checkbox(&mut state.show.stats, "Stats line");
+                        ui.checkbox(&mut state.show.ao, "Ambient occlusion");
                     }
                     ToolAction::Zoom => {
                         if ui.button("Fit the tree (F)").clicked() {
@@ -762,6 +901,7 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         state.shadow_footprint(),
         state.tree_visible,
         state.show.grid,
+        state.show.ao,
     );
     state.draw_ms = started.elapsed().as_secs_f64() * 1000.0;
 
@@ -944,9 +1084,17 @@ fn object_outline(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     );
 }
 
+/// The polygon box of the viewport, in the SpeedTree shape: the MODEL group
+/// with its parts, a barrier line, then the TOTAL. Every number comes from the
+/// current tree, so a change to the tree moves the numbers.
 fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     let stats: MeshStats = state.stats;
-    let box_rect = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(212.0, 132.0));
+    // Caps and fronds are bark, so they sit under the branches row and the
+    // two part rows add up to the model total.
+    let branches = stats.branch_tris + stats.cap_tris + stats.frond_tris;
+    let leaves = stats.leaf_tris;
+    let total = stats.total();
+    let box_rect = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(212.0, 120.0));
     let painter = ui.painter();
     painter.rect_filled(box_rect, 4.0, Color32::from_black_alpha(196));
     painter.rect_stroke(
@@ -956,67 +1104,76 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         StrokeKind::Inside,
     );
     painter.text(
-        box_rect.min + vec2(10.0, 8.0),
+        pos2(box_rect.left() + 10.0, box_rect.top() + 7.0),
         Align2::LEFT_TOP,
         "POLYGONS - MODEL",
-        FontId::proportional(11.0),
-        Color32::from_rgb(226, 230, 234),
+        FontId::proportional(10.5),
+        Color32::from_rgb(176, 182, 188),
     );
-    let rows = [
-        ("branches:", stats.branch_tris),
-        ("caps:", stats.cap_tris),
-        ("fronds/fins:", stats.frond_tris),
-        ("leaf meshes:", stats.leaf_tris),
-    ];
-    let mut y = box_rect.top() + 28.0;
-    for (label, value) in rows {
+    let mut y = box_rect.top() + 26.0;
+    // MODEL: the whole mesh of the level the viewport shows.
+    painter.text(
+        pos2(box_rect.left() + 10.0, y),
+        Align2::LEFT_TOP,
+        "MODEL",
+        FontId::new(11.0, theme::semibold()),
+        Color32::from_rgb(240, 244, 248),
+    );
+    painter.text(
+        pos2(box_rect.right() - 10.0, y),
+        Align2::RIGHT_TOP,
+        format!("{} tris", thousands(total)),
+        FontId::new(11.0, theme::semibold()),
+        Color32::from_rgb(240, 244, 248),
+    );
+    y += 18.0;
+    for (label, value) in [("branches:", branches), ("leaf meshes:", leaves)] {
         painter.text(
-            pos2(box_rect.left() + 10.0, y),
+            pos2(box_rect.left() + 18.0, y),
             Align2::LEFT_TOP,
             label,
-            FontId::proportional(11.0),
+            FontId::proportional(10.5),
             Color32::from_rgb(176, 182, 188),
         );
         painter.text(
             pos2(box_rect.right() - 10.0, y),
             Align2::RIGHT_TOP,
-            format!("{} tris", thousands(value)),
-            FontId::proportional(11.0),
+            thousands(value),
+            FontId::proportional(10.5),
             Color32::from_rgb(226, 230, 234),
         );
         y += 16.0;
     }
+    // The barrier line between the model parts and the total.
+    painter.line_segment(
+        [
+            pos2(box_rect.left() + 10.0, y + 3.0),
+            pos2(box_rect.right() - 10.0, y + 3.0),
+        ],
+        Stroke::new(1.0, Color32::from_white_alpha(70)),
+    );
+    y += 10.0;
     painter.text(
-        pos2(box_rect.left() + 10.0, y + 2.0),
+        pos2(box_rect.left() + 10.0, y),
         Align2::LEFT_TOP,
-        "TOTAL:",
+        "TOTAL",
         FontId::new(11.0, theme::semibold()),
         Color32::from_rgb(240, 244, 248),
     );
     painter.text(
-        pos2(box_rect.right() - 10.0, y + 2.0),
+        pos2(box_rect.right() - 10.0, y),
         Align2::RIGHT_TOP,
-        thousands(stats.total()),
+        format!("{} tris", thousands(total)),
         FontId::new(11.0, theme::semibold()),
         Color32::from_rgb(240, 244, 248),
-    );
-    painter.text(
-        pos2(box_rect.left() + 10.0, y + 20.0),
-        Align2::LEFT_TOP,
-        "bones:",
-        FontId::proportional(11.0),
-        Color32::from_rgb(176, 182, 188),
-    );
-    painter.text(
-        pos2(box_rect.right() - 10.0, y + 20.0),
-        Align2::RIGHT_TOP,
-        stats.bones.to_string(),
-        FontId::proportional(11.0),
-        Color32::from_rgb(226, 230, 234),
     );
     let response = ui.interact(box_rect, egui::Id::unique("polygon_box"), Sense::hover());
-    let label = format!("Polygons total {}", stats.total());
+    let label = format!("Polygons total {}", total);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.clone()));
+    response.on_hover_text(format!(
+        "{} branch triangles, {} leaf triangles, {} in total. The numbers follow the tree.",
+        branches, leaves, total
+    ));
 }
 
 fn axis_gizmo(ui: &mut egui::Ui, state: &AppState, rect: Rect) {

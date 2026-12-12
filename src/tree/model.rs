@@ -27,6 +27,15 @@ impl LeafKind {
             LeafKind::Mesh => "Mesh",
         }
     }
+
+    /// What the mesh looks like, in plain words. The Meshes page shows this.
+    pub fn hint(self) -> &'static str {
+        match self {
+            LeafKind::Cards => "one flat card per leaf",
+            LeafKind::Crossed => "two planes at right angles",
+            LeafKind::Mesh => "a folded card with three segments",
+        }
+    }
 }
 
 /// Add a point on the curve at height `t`. The first point stays at height 0
@@ -449,6 +458,41 @@ pub struct Materials {
     /// image, which is what a single leaf sprite wants.
     #[serde(default)]
     pub atlas_cell: Option<u32>,
+    /// The leaf cutout threshold. The Opacity map slot and the leaf mask feed
+    /// it, and the leaf shader reads it.
+    #[serde(default = "default_cutout")]
+    pub cutout: f32,
+    /// The bark gloss. The Gloss map slot feeds it, and the bark shader reads
+    /// it as a small lift on the lit side.
+    #[serde(default = "default_gloss")]
+    pub gloss: f32,
+    /// The Subsurface map slot. The leaf shader adds this much back light, so
+    /// the shaded side of a leaf is not black.
+    #[serde(default = "default_subsurface")]
+    pub subsurface: f32,
+    /// The Height map slot. The bark shader reads it as a light vertical lift.
+    #[serde(default = "one")]
+    pub height: f32,
+    /// The Two-sided tick of the Main group. Off darkens the back face of a
+    /// leaf card, so the tick reaches the renderer.
+    #[serde(default = "default_two_sided")]
+    pub two_sided: bool,
+}
+
+fn default_cutout() -> f32 {
+    0.6
+}
+
+fn default_gloss() -> f32 {
+    0.3
+}
+
+fn default_subsurface() -> f32 {
+    0.4
+}
+
+fn default_two_sided() -> bool {
+    true
 }
 
 fn one() -> f32 {
@@ -465,6 +509,11 @@ impl Default for Materials {
             bark_tiling: 1.0,
             leaf_tiling: 1.0,
             atlas_cell: None,
+            cutout: 0.6,
+            gloss: 0.3,
+            subsurface: default_subsurface(),
+            height: 1.0,
+            two_sided: true,
         }
     }
 }

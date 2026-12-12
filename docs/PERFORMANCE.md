@@ -1,0 +1,99 @@
+# Performance
+
+Every number here comes from a tool in `tools/`, on the bundled oak scene
+(15,810 triangles, LOD0). Two machines are measured: the cloud build machine,
+which has no graphics card, and a Windows PC with an Intel Iris Xe. The two
+tables sit side by side so the hardware gain is visible.
+
+## Machines
+
+| Machine | Graphics | Driver | Operating system |
+| --- | --- | --- | --- |
+| Freebuff cloud build | None. Mesa lavapipe, a software rasteriser. | Mesa lavapipe (Vulkan software) | Linux, x86-64 |
+| This PC | Intel(R) Iris(R) Xe Graphics (integrated) | Intel 32.0.101.7092, Vulkan backend | Windows, x86-64. Rust 1.99.1. |
+
+The cloud machine draws the scene with `render_gpu` through the software
+adapter, so its frame times are a floor, not a target.
+
+## Frame time, 1600x900
+
+Software table first, from the cloud build. It is kept as it was measured; it
+is not a comparison made on this PC. The Intel column is measured now, on the
+real card.
+
+| Measure | Software (cloud, lavapipe) | Intel Iris Xe (Vulkan) | FPS on the Intel |
+| --- | --- | --- | --- |
+| Build time, full tree (CPU) | 1.7 ms | 1.5 ms | — |
+| Frame time, Lit | 12.85 ms | 1.48 ms | 677 |
+| Frame time, Unlit | — | 1.30 ms | 768 |
+| Frame time, Wireframe | 19.62 ms | 1.84 ms | 543 |
+| Frame time, Normals | — | 1.16 ms | 862 |
+| Frame time, Alpha Cutout | — | 0.86 ms | 1159 |
+| Frame time, Lit with AO | — | 1.76 ms | 569 |
+| The AO pass alone | 1.50 ms | 0.25–0.54 ms | — |
+| OBJ and MTL | 2.10 MB | 2.10 MB | — |
+| glTF binary | 1.13 MB | 1.13 MB | — |
+| LOD set, 3 levels | 2.38 MB | 2.38 MB | — |
+| Billboard sheet | 0.10 MB | 0.10 MB | — |
+| Wind samples | 0.01 MB | 0.01 MB | — |
+
+## Frame time at three sizes, Intel Iris Xe
+
+The oak scene, Lit, no wind, grid on, AO off unless the row says otherwise.
+Each row is the mean of 20 frames, and every frame is waited to the end with
+`device.poll`, so the number is GPU time and not the time to submit.
+
+| Size | Mode | AO off | FPS | AO on | FPS |
+| --- | --- | --- | --- | --- | --- |
+| 1600x900 | Lit | 1.48 ms | 677 | 1.76 ms | 569 |
+| 1600x900 | Unlit | 1.30 ms | 768 | 1.80 ms | 555 |
+| 1600x900 | Wireframe | 1.84 ms | 543 | 2.31 ms | 433 |
+| 1600x900 | Normals | 1.16 ms | 862 | 1.09 ms | 917 |
+| 1600x900 | Alpha Cutout | 0.86 ms | 1159 | 1.16 ms | 863 |
+| 1280x720 | Lit | 1.07 ms | 934 | 1.36 ms | 738 |
+| 1280x720 | Unlit | 1.00 ms | 996 | 1.42 ms | 702 |
+| 1280x720 | Wireframe | 1.68 ms | 597 | 2.05 ms | 487 |
+| 1280x720 | Normals | 0.96 ms | 1038 | 1.37 ms | 731 |
+| 1280x720 | Alpha Cutout | 1.02 ms | 983 | 1.35 ms | 743 |
+| 1920x1080 | Lit | 1.62 ms | 617 | 2.31 ms | 434 |
+| 1920x1080 | Unlit | 1.50 ms | 666 | 2.22 ms | 451 |
+| 1920x1080 | Wireframe | 1.92 ms | 520 | 2.78 ms | 360 |
+| 1920x1080 | Normals | 1.35 ms | 739 | 2.07 ms | 484 |
+| 1920x1080 | Alpha Cutout | 1.42 ms | 706 | 2.16 ms | 463 |
+
+The integrated card shares its memory bandwidth with the CPU, so a run moves by
+about 0.2 ms. Three repeat runs of Lit at 1600x900 gave 1.75, 1.73 and 1.94 ms
+with AO on.
+
+## Ambient occlusion
+
+The pass is one full-screen draw after the scene. It reads the depth buffer,
+compares every pixel with 16 neighbours on two rings, and multiplies the colour
+by a shade factor. Crevices darken; flat bark and sky stay as they are. It needs
+no second colour target.
+
+| Size | AO pass cost |
+| --- | --- |
+| 1280x720 | 0.33 ms |
+| 1600x900 | 0.25–0.54 ms |
+| 1920x1080 | 0.58–0.82 ms |
+
+The 2 ms budget was set for the whole frame. On this card the Lit frame with AO
+is 1.76 ms at 1600x900 and 1.36 ms at 1280x720, so AO fits. At 1920x1080 the Lit
+frame with AO is 2.31 ms, so the pass is just over the budget at that size. The
+switch is in the Show menu and on the toolbar, off by default, and a scene file
+saves its state.
+
+## How to reproduce
+
+```
+cargo build --release
+GROVE_GPU=hardware ./target/release/measure 1600 900
+GROVE_GPU=hardware ./target/release/measure 1280 720
+GROVE_GPU=hardware ./target/release/measure 1920 1080
+```
+
+`measure` prints the adapter it used, the build time, the triangle count, every
+export size, and the frame time of each display mode with AO off and on.
+`GROVE_GPU=hardware` keeps the software adapter out of the way; without it the
+tool prefers a CPU fallback so it also works on a machine with no card.

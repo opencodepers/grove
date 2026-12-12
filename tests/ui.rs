@@ -10,8 +10,17 @@ use grove::tree::model::Materials;
 use grove::ui;
 use grove::ui_render::{self, RenderOptions};
 
+// One device at a time. Several headless wgpu devices in parallel threads crash
+// the D3D12 and Vulkan drivers on Windows, so these tests take turns.
+static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn gpu_guard() -> std::sync::MutexGuard<'static, ()> {
+    GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[test]
 fn ui_build_runs_headless() {
+    let _gpu = gpu_guard();
     let Ok(render_state) = gpu::headless_render_state() else {
         return;
     };
@@ -34,6 +43,7 @@ fn ui_build_runs_headless() {
 
 #[test]
 fn renderer_produces_a_non_blank_image() {
+    let _gpu = gpu_guard();
     let options = RenderOptions {
         width: 640,
         height: 480,
@@ -54,6 +64,7 @@ fn renderer_produces_a_non_blank_image() {
 
 #[test]
 fn light_and_dark_images_differ() {
+    let _gpu = gpu_guard();
     let light = match ui_render::render(&RenderOptions {
         theme: ThemeMode::Light,
         width: 640,
@@ -79,6 +90,7 @@ fn light_and_dark_images_differ() {
 
 #[test]
 fn scene_save_and_load_round_trip_gives_the_same_tree() {
+    let _gpu = gpu_guard();
     let Ok(render_state) = gpu::headless_render_state() else {
         return;
     };
@@ -129,6 +141,7 @@ fn render_with(mode: DisplayMode, materials: Option<Materials>) -> Option<image:
 
 #[test]
 fn a_colour_change_reaches_the_renderer() {
+    let _gpu = gpu_guard();
     let mut red = Materials::default();
     red.bark_color = [0.95, 0.10, 0.05];
     let mut blue = Materials::default();
@@ -146,6 +159,7 @@ fn a_colour_change_reaches_the_renderer() {
 
 #[test]
 fn a_colour_and_tiling_change_survive_a_save() {
+    let _gpu = gpu_guard();
     let Ok(render_state) = gpu::headless_render_state() else {
         return;
     };
@@ -170,6 +184,7 @@ fn a_colour_and_tiling_change_survive_a_save() {
 
 #[test]
 fn the_obj_export_carries_the_material_colour() {
+    let _gpu = gpu_guard();
     let mut materials = Materials::default();
     materials.bark_color = [0.9, 0.2, 0.1];
     materials.leaf_color = [0.1, 0.3, 0.9];
@@ -182,6 +197,7 @@ fn the_obj_export_carries_the_material_colour() {
 
 #[test]
 fn the_gltf_export_carries_the_material_colour() {
+    let _gpu = gpu_guard();
     let Ok(render_state) = gpu::headless_render_state() else {
         return;
     };
@@ -201,6 +217,7 @@ fn the_gltf_export_carries_the_material_colour() {
 
 #[test]
 fn each_display_mode_draws_and_differs_from_lit() {
+    let _gpu = gpu_guard();
     let Some(lit) = render_with(DisplayMode::Lit, None) else {
         return;
     };
@@ -220,6 +237,7 @@ fn each_display_mode_draws_and_differs_from_lit() {
 
 #[test]
 fn the_stats_line_reports_the_mesh_triangle_count() {
+    let _gpu = gpu_guard();
     let Ok(render_state) = gpu::headless_render_state() else {
         return;
     };
