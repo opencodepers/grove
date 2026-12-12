@@ -69,6 +69,8 @@ quantized.
 | `GroveSpeed` | `ScalarParameter` **GroveSpeed**, default 1, slider 0.05 to 3 | Float |
 | `GroveGustAmount` | `ScalarParameter` **GroveGustAmount**, default 0.3, slider 0 to 1 | Float |
 | `GroveGustScale` | `ScalarParameter` **GroveGustScale**, default 1, slider 0.1 to 3 | Float |
+| `GroveTrunkStrength` | `ScalarParameter` **GroveTrunkStrength**, default 1, slider 0 to 2 | Float |
+| `GroveFlutterStrength` | `ScalarParameter` **GroveFlutterStrength**, default 1, slider 0 to 2 | Float |
 | `GroveIsLeaf` | `ScalarParameter` **GroveIsLeaf**, 0 for bark and 1 for leaves | Float |
 
 4. Connect the Custom node output to **World Position Offset**.
@@ -89,12 +91,31 @@ set it to 1.
 | GroveStrength | 0 to 1 | 0.5 | Wind → Strength |
 | GroveSpeed | 0.05 to 3 | 1 | Wind → Speed |
 | GroveDirection | unit vector on the ground | 45 degrees | Wind → Direction, in degrees |
-| GroveGustAmount | 0 to 1 | 0.3 | Wind → Gusts |
-| GroveGustScale | 0.1 to 3 | 1 | Wind → Gust Scale |
+| GroveGustAmount | 0 to 1 | 0.3 | Wind → Gust strength |
+| GroveGustScale | 0.1 to 3 | 1 | Wind → Gust frequency |
+| GroveTrunkStrength | 0 to 2 | 1 | Wind → Trunk sway |
+| GroveFlutterStrength | 0 to 2 | 1 | Wind → Leaf flutter |
 
 The travel constants are fixed at the app's values at the top of
 `GroveWind.ush`. If you change one, change it in the app and in the Unity file
 too, then run `cargo test --test wind_channels`.
+
+## To match the preview
+
+1. Copy the seven numbers from the app's Wind panel into the seven
+   `Grove...` parameters: strength, speed, direction (degrees, then build the
+   unit vector), gust amount, gust scale, trunk strength and flutter strength.
+2. **Time.** The app's clock starts at 0 when the app starts; the `Time` node
+   starts at the level load. To compare one frame, replace the `Time` node with
+   a `ScalarParameter` named **GroveTime** and set it to the value under the
+   app's playhead. To compare the motion, leave the `Time` node in place: the
+   maths is the same, only the start of the clock differs.
+3. **Pause.** The Wind panel's Pause button holds the clock. A material cannot
+   pause on its own: feed **GroveTime** from a Blueprint or a Material Parameter
+   Collection and stop adding the delta, or set `GroveStrength` to 0.
+4. **Direction.** The app stores degrees on the ground plane, 0 along +X. Feed
+   `GroveDirection` the unit vector `(cos d, 0, sin d)`; the second node in the
+   list above is a ready `VectorParameter`.
 
 ## Checks
 
@@ -106,6 +127,12 @@ too, then run `cargo test --test wind_channels`.
 
 ## Limits
 
+- World Position Offset moves the vertex on the GPU only. The CPU copy stays at
+  the rest pose, so collision, physics and any CPU bounds check see the still
+  tree. The app moves the real mesh, so its bounds follow the wind. No material
+  can close this gap.
+- The app's look is not the Unreal look. A match here means the motion, not the
+  shading.
 - Nothing here was opened in the Unreal editor. There is no Unreal on the
   machine that writes this code, so the Custom node is untested against the
   Unreal shader compiler.

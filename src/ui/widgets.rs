@@ -195,7 +195,6 @@ pub(super) enum Icon {
     Bars,
     Doc,
     Video,
-    Star,
     Shuffle,
     Grid,
     List,
@@ -401,19 +400,6 @@ pub(super) fn icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color
                     Stroke::NONE,
                 ));
             }
-        }
-        Icon::Star => {
-            let mut points = Vec::new();
-            for i in 0..10 {
-                let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
-                let r = if i % 2 == 0 { 0.36 } else { 0.16 };
-                points.push(p(0.5 + r * a.cos(), 0.5 + r * a.sin()));
-            }
-            painter.add(egui::Shape::convex_polygon(
-                points,
-                Color32::TRANSPARENT,
-                thin,
-            ));
         }
         Icon::Shuffle => {
             painter.line_segment([p(0.12, 0.3), p(0.4, 0.3)], thin);

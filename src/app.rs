@@ -457,6 +457,11 @@ pub struct AppState {
     /// How far the Properties panel starts scrolled. The render tool sets it;
     /// the window leaves it at 0 and the wheel scrolls as usual.
     pub(crate) properties_scroll: f32,
+    /// The cost of the last wind pose, in milliseconds. Measured in `animate`,
+    /// so the Wind panel prints a real number.
+    pub(crate) wind_pose_ms: f64,
+    /// The baked phase terms of the wind pose, built once for each tree.
+    pub(crate) pose_cache: crate::wind::PoseCache,
     /// The number of worker threads this machine reports.
     pub(crate) threads: usize,
     /// The wind settings window and the scene settings window.
@@ -648,6 +653,8 @@ impl AppState {
             graph,
             stats,
             draw_ms: 0.0,
+            wind_pose_ms: 0.0,
+            pose_cache: crate::wind::PoseCache::default(),
             threads: std::thread::available_parallelism()
                 .map(|count| count.get())
                 .unwrap_or(1),
@@ -692,6 +699,8 @@ impl AppState {
             self.still_tree = self.lods.first().cloned().unwrap_or_default();
             self.tree = self.still_tree.clone();
             self.tree_posed = false;
+            // The baked wind terms belong to the old tree.
+            self.pose_cache = crate::wind::PoseCache::default();
             self.generation_ms = started.elapsed().as_secs_f64() * 1000.0;
             self.built_params = Some(self.params.clone());
             self.built_lod_count = Some(self.lod_count);
@@ -760,11 +769,26 @@ impl AppState {
 
     /// Pose the tree for this frame and show it. The pose is a pure function of
     /// the still tree, the wind settings and the app time.
+    ///
+    /// The posed mesh keeps its buffers. A frame writes positions only, so the
+    /// cost is one read of the baked weights and one write per vertex.
     fn animate(&mut self, ui: &egui::Ui) {
-        let wind_on = self.toggles.wind_on && self.wind.strength > 0.0 && self.wind.speed > 0.0;
+        let wind_on = self.toggles.wind_on && self.wind.is_moving() && self.wind.speed > 0.0;
         if wind_on {
             let time = self.timeline.time;
-            self.tree = self.shown_tree().wind_at(&self.wind, time);
+            let wind = self.wind.clone();
+            let level = self.lod_for_projected_height();
+            let lod_preview = self.toggles.lod_preview;
+            let started = std::time::Instant::now();
+            {
+                let source = if lod_preview {
+                    &self.lods[level.min(self.lods.len().saturating_sub(1))]
+                } else {
+                    &self.still_tree
+                };
+                source.wind_into(&mut self.tree, &mut self.pose_cache, &wind, time);
+            }
+            self.wind_pose_ms = started.elapsed().as_secs_f64() * 1000.0;
             self.tree_posed = true;
             self.viewport
                 .update_vertices(&self.render_state, &self.tree);
@@ -804,7 +828,7 @@ impl AppState {
         }
         // Only ask for another frame when something on screen will change.
         // A still tree at strength 0 must settle, or the tests never finish.
-        if (self.toggles.wind_on && self.wind.strength > 0.0) || self.growth < 1.0 {
+        if (self.toggles.wind_on && self.wind.is_moving()) || self.growth < 1.0 {
             ui.ctx().request_repaint();
         }
     }
@@ -818,6 +842,10 @@ impl AppState {
         self.undo.clear();
         self.redo.clear();
         self.selected_preset = Some(preset.id.to_owned());
+        // Every preset carries the zones a tree needs: the trunk, a zone per
+        // branch level and the leaves. A zone keeps the preset's numbers.
+        self.params.seed_zones();
+        self.selected_zone = 0;
         self.growth = 1.0;
         self.built_params = None;
         self.built_growth = None;
@@ -1632,6 +1660,32 @@ impl AppState {
     pub fn open_wind_wizard(&mut self) {
         self.wind_wizard = true;
         self.toggles.wind_on = true;
+    }
+
+    /// Open the Wind panel: every wind control in one place.
+    pub fn open_wind_panel(&mut self) {
+        self.wind_window = true;
+        self.toggles.wind_on = true;
+    }
+
+    /// Whether the Wind panel is open.
+    pub fn wind_panel_open(&self) -> bool {
+        self.wind_window
+    }
+
+    /// Start or hold the wind clock. The pose stays where it is.
+    pub fn set_wind_playing(&mut self, playing: bool) {
+        self.timeline.playing = playing;
+    }
+
+    /// Whether the wind clock is running.
+    pub fn wind_playing(&self) -> bool {
+        self.timeline.playing
+    }
+
+    /// The cost of the last wind pose, in milliseconds.
+    pub fn wind_pose_ms(&self) -> f64 {
+        self.wind_pose_ms
     }
 
     /// Rewrite the engine sample file from the current wind settings.

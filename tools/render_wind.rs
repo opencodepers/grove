@@ -46,6 +46,8 @@ fn main() -> Result<(), String> {
         direction_degrees: 35.0,
         gust_amount: 0.45,
         gust_scale: 0.9,
+        trunk: 1.0,
+        flutter: 1.0,
     };
     let temp = std::env::temp_dir();
 

@@ -1424,32 +1424,102 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
 
     if state.wind_window {
         let mut open = true;
-        egui::Window::new("Wind settings")
+        egui::Window::new("Wind")
             .collapsible(false)
             .resizable(false)
-            .default_width(320.0)
+            .default_width(330.0)
+            .default_pos(egui::pos2(370.0, 150.0))
+            // A solid panel, so the tree behind it never shows through.
+            .frame(
+                egui::Frame::new()
+                    .fill(theme.palette.panel_bg)
+                    .stroke(Stroke::new(1.0, theme.palette.border))
+                    .inner_margin(egui::Margin::same(8))
+                    .corner_radius(4.0),
+            )
             .open(&mut open)
             .show(&ctx, |ui| {
+                // Pause holds the clock; the pose stays where it is. Wind on
+                // off puts the tree back straight.
+                ui.horizontal(|ui| {
+                    let label = if state.timeline.playing {
+                        "Pause wind"
+                    } else {
+                        "Play wind"
+                    };
+                    if ui.button(label).clicked() {
+                        state.timeline.playing = !state.timeline.playing;
+                    }
+                    ui.checkbox(&mut state.toggles.wind_on, "Wind on");
+                    ui.label(
+                        egui::RichText::new(if state.timeline.playing {
+                            "playing"
+                        } else {
+                            "paused"
+                        })
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                    );
+                });
+                ui.separator();
+
                 theme::slider_f32(ui, &mut state.wind.strength, 0.0..=1.0, "Strength", "", 2);
-                theme::slider_f32(ui, &mut state.wind.speed, 0.05..=3.0, "Speed", "", 2);
                 theme::slider_f32(
                     ui,
                     &mut state.wind.direction_degrees,
                     0.0..=360.0,
                     "Direction",
                     "°",
-                    1,
+                    0,
                 );
-                theme::slider_f32(ui, &mut state.wind.gust_amount, 0.0..=1.0, "Gust amount", "", 2);
-                theme::slider_f32(ui, &mut state.wind.gust_scale, 0.1..=3.0, "Gust scale", "", 2);
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(
-                        "The same five values the Timeline and the export use. The tree moves at once.",
+                theme::slider_f32(ui, &mut state.wind.speed, 0.05..=3.0, "Speed", "", 2);
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.gust_scale,
+                    0.1..=3.0,
+                    "Gust frequency",
+                    "",
+                    2,
+                );
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.gust_amount,
+                    0.0..=1.0,
+                    "Gust strength",
+                    "",
+                    2,
+                );
+                theme::slider_f32(ui, &mut state.wind.trunk, 0.0..=2.0, "Trunk sway", "", 2);
+                theme::slider_f32(ui, &mut state.wind.flutter, 0.0..=2.0, "Leaf flutter", "", 2);
+
+                ui.add_space(6.0);
+                // A real measurement from the last frame, not a guess.
+                let cost = if state.toggles.wind_on {
+                    format!(
+                        "Pose cost {:.2} ms, {} vertices",
+                        state.wind_pose_ms,
+                        thousands(state.tree.vertex_count())
                     )
-                    .size(11.0)
-                    .color(theme.palette.text_secondary),
+                } else {
+                    "Wind off: no pose work".to_owned()
+                };
+                ui.label(
+                    egui::RichText::new(cost)
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                )
+                .on_hover_text(
+                    "Every vertex reads its baked sway, phase, pivot and trunk weight. The pose needs no allocation after the first frame.",
                 );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Wind wizard…").clicked() {
+                        state.open_wind_wizard();
+                    }
+                    if ui.button("Close").clicked() {
+                        state.wind_window = false;
+                    }
+                });
             });
         if !open {
             state.wind_window = false;

@@ -49,7 +49,7 @@ fn print_help() {
         "render_ui [light|dark] [output.png] [--preset NAME] [--lod N] [--theme light|dark]\n\
          \x20         [--size WxH] [--texture PATH] [--file PATH] [--page NAME]\n\
          \x20         [--tab NAME] [--menu file] [--ao] [--back-own] [--rules]\n\
-         \x20         [--spacing M]\n\
+         \x20         [--spacing M] [--wind] [--wind-time SECONDS] [--gust]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, dead.\n\
          Pages: Materials, Material Sets, Meshes, Masks, Displacements, Rules.\n\
@@ -136,6 +136,18 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
                 } else {
                     return Err(format!("{value} is not a menu. Use file."));
                 }
+            }
+            "--wind" => options.wind_panel = true,
+            "--wind-time" => {
+                index += 1;
+                let value = args.get(index).ok_or("--wind-time needs seconds")?;
+                options.wind_time = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("{value} is not a time"))?;
+            }
+            "--gust" => {
+                options.wind_time = options.wind_time.max(1.1);
+                options.gust = true;
             }
             "--ao" => options.ao = true,
             "--back-own" => options.back_own = true,

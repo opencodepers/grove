@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "samples": [
     {
       "name": "trunk base, default, t = 0",
@@ -22,6 +22,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.0,
       "offset": [
         -0.000050114475,
@@ -50,6 +52,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.7,
       "offset": [
         0.00007309679,
@@ -78,11 +82,13 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.0,
       "offset": [
-        0.00003635977,
+        0.00005817563,
         0.0,
-        -0.00009989764
+        -0.00015983621
       ]
     },
     {
@@ -106,11 +112,73 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.7,
       "offset": [
-        -0.00042429747,
+        -0.000678876,
         0.0,
-        -0.0002451909
+        -0.00039230543
+      ]
+    },
+    {
+      "name": "trunk base, stiff leaves, loose trunk, t = 0",
+      "position": [
+        0.65677273,
+        -0.030631524,
+        -0.3791995
+      ],
+      "pivot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sway": 0.0,
+      "phase": 1.3024441,
+      "trunk": 0.011249614,
+      "leaf": false,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.0,
+      "offset": [
+        0.000102295744,
+        0.0,
+        0.00005906046
+      ]
+    },
+    {
+      "name": "trunk base, stiff leaves, loose trunk, t = 0.7",
+      "position": [
+        0.65677273,
+        -0.030631524,
+        -0.3791995
+      ],
+      "pivot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sway": 0.0,
+      "phase": 1.3024441,
+      "trunk": 0.011249614,
+      "leaf": false,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.7,
+      "offset": [
+        0.000177029,
+        0.0,
+        -0.00008139116
       ]
     },
     {
@@ -134,6 +202,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.0,
       "offset": [
         0.31822473,
@@ -162,6 +232,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.7,
       "offset": [
         0.15246345,
@@ -190,11 +262,13 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.0,
       "offset": [
-        -0.6200204,
+        -0.6181155,
         -0.051310852,
-        -0.0044147167
+        -0.009648552
       ]
     },
     {
@@ -218,11 +292,73 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.7,
       "offset": [
-        0.102747045,
+        0.08051726,
         -0.015198281,
-        0.10038394
+        0.0875379
+      ]
+    },
+    {
+      "name": "trunk top, stiff leaves, loose trunk, t = 0",
+      "position": [
+        1.4660633,
+        8.331434,
+        -0.12592283
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 0.95,
+      "phase": 1.9740858,
+      "trunk": 0.982316,
+      "leaf": false,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.0,
+      "offset": [
+        0.053577185,
+        -0.022032076,
+        -0.25868914
+      ]
+    },
+    {
+      "name": "trunk top, stiff leaves, loose trunk, t = 0.7",
+      "position": [
+        1.4660633,
+        8.331434,
+        -0.12592283
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 0.95,
+      "phase": 1.9740858,
+      "trunk": 0.982316,
+      "leaf": false,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.7,
+      "offset": [
+        0.031689882,
+        -0.015072664,
+        -0.1958729
       ]
     },
     {
@@ -246,6 +382,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.0,
       "offset": [
         0.015773319,
@@ -274,6 +412,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.7,
       "offset": [
         -0.21525845,
@@ -302,11 +442,13 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.0,
       "offset": [
-        -0.08062276,
+        -0.078875095,
         -0.009619683,
-        -0.1069582
+        -0.11175989
       ]
     },
     {
@@ -330,11 +472,73 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.7,
       "offset": [
-        0.5265495,
+        0.5061552,
         -0.045176335,
-        -0.017151665
+        -0.028937027
+      ]
+    },
+    {
+      "name": "branch tip, stiff leaves, loose trunk, t = 0",
+      "position": [
+        2.1306934,
+        7.6329966,
+        -0.3854013
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 0.95,
+      "phase": 2.9543195,
+      "trunk": 0.9012081,
+      "leaf": false,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.0,
+      "offset": [
+        0.058383733,
+        -0.004312342,
+        -0.024444297
+      ]
+    },
+    {
+      "name": "branch tip, stiff leaves, loose trunk, t = 0.7",
+      "position": [
+        2.1306934,
+        7.6329966,
+        -0.3854013
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 0.95,
+      "phase": 2.9543195,
+      "trunk": 0.9012081,
+      "leaf": false,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.7,
+      "offset": [
+        0.024975868,
+        -0.0067718867,
+        0.091030926
       ]
     },
     {
@@ -358,6 +562,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.0,
       "offset": [
         0.0154498685,
@@ -386,6 +592,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.7,
       "offset": [
         -0.26343828,
@@ -414,11 +622,13 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.0,
       "offset": [
-        -0.11205815,
-        0.040995345,
-        -0.17507309
+        -0.073121205,
+        0.013346765,
+        -0.14731975
       ]
     },
     {
@@ -442,11 +652,73 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.7,
       "offset": [
-        0.4989054,
-        0.0030501299,
-        -0.060679868
+        0.5040735,
+        -0.017723545,
+        -0.048901558
+      ]
+    },
+    {
+      "name": "leaf at the crown, stiff leaves, loose trunk, t = 0",
+      "position": [
+        1.3990825,
+        8.483715,
+        -0.27028337
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 1.0,
+      "phase": 3.0033426,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.0,
+      "offset": [
+        0.061866682,
+        -0.0022613753,
+        -0.009658501
+      ]
+    },
+    {
+      "name": "leaf at the crown, stiff leaves, loose trunk, t = 0.7",
+      "position": [
+        1.3990825,
+        8.483715,
+        -0.27028337
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 1.0,
+      "phase": 3.0033426,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.7,
+      "offset": [
+        0.025986789,
+        -0.0055643735,
+        0.11033893
       ]
     },
     {
@@ -470,6 +742,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.0,
       "offset": [
         -0.09793577,
@@ -498,6 +772,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.7,
       "offset": [
         -0.33791104,
@@ -526,11 +802,13 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.0,
       "offset": [
-        0.09428128,
-        0.038057197,
-        -0.20612039
+        0.1359436,
+        0.008268294,
+        -0.17542516
       ]
     },
     {
@@ -554,11 +832,73 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.7,
       "offset": [
-        0.41446048,
-        -0.025763635,
-        -0.037431307
+        0.4154043,
+        -0.042171124,
+        -0.029941969
+      ]
+    },
+    {
+      "name": "leaf on the loosest card, stiff leaves, loose trunk, t = 0",
+      "position": [
+        1.954194,
+        7.867927,
+        -0.36151433
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 1.0,
+      "phase": 3.29001,
+      "trunk": 0.92849004,
+      "leaf": true,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.0,
+      "offset": [
+        0.054463606,
+        -0.004894664,
+        0.080617584
+      ]
+    },
+    {
+      "name": "leaf on the loosest card, stiff leaves, loose trunk, t = 0.7",
+      "position": [
+        1.954194,
+        7.867927,
+        -0.36151433
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 1.0,
+      "phase": 3.29001,
+      "trunk": 0.92849004,
+      "leaf": true,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.7,
+      "offset": [
+        0.011853388,
+        -0.019599982,
+        0.18859647
       ]
     },
     {
@@ -582,6 +922,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.0,
       "offset": [
         -0.094879836,
@@ -610,6 +952,8 @@
       "direction_degrees": 45.0,
       "gust_amount": 0.35,
       "gust_scale": 1.0,
+      "trunk_strength": 1.0,
+      "flutter_strength": 1.0,
       "time": 0.7,
       "offset": [
         0.13955113,
@@ -638,11 +982,13 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.0,
       "offset": [
-        0.08733705,
-        -0.01857051,
-        -0.14946233
+        0.07436632,
+        -0.007428204,
+        -0.1681221
       ]
     },
     {
@@ -666,11 +1012,73 @@
       "direction_degrees": 200.0,
       "gust_amount": 0.8,
       "gust_scale": 1.6,
+      "trunk_strength": 1.6,
+      "flutter_strength": 0.4,
       "time": 0.7,
       "offset": [
-        -0.6484026,
-        -0.092578396,
-        -0.3491454
+        -0.7195039,
+        -0.056355536,
+        -0.4055632
+      ]
+    },
+    {
+      "name": "billboard top corner, stiff leaves, loose trunk, t = 0",
+      "position": [
+        3.2928772,
+        8.483715,
+        0.55530417
+      ],
+      "pivot": [
+        0.16637552,
+        -0.12750442,
+        0.55530417
+      ],
+      "sway": 1.0,
+      "phase": 0.0,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.0,
+      "offset": [
+        0.09244822,
+        0.0,
+        0.05337499
+      ]
+    },
+    {
+      "name": "billboard top corner, stiff leaves, loose trunk, t = 0.7",
+      "position": [
+        3.2928772,
+        8.483715,
+        0.55530417
+      ],
+      "pivot": [
+        0.16637552,
+        -0.12750442,
+        0.55530417
+      ],
+      "sway": 1.0,
+      "phase": 0.0,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.5,
+      "speed": 0.6,
+      "direction_degrees": 300.0,
+      "gust_amount": 0.1,
+      "gust_scale": 0.4,
+      "trunk_strength": 2.0,
+      "flutter_strength": 0.0,
+      "time": 0.7,
+      "offset": [
+        0.15998726,
+        -0.00530592,
+        -0.07355602
       ]
     }
   ]

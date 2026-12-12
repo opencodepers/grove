@@ -65,6 +65,38 @@ The integrated card shares its memory bandwidth with the CPU, so a run moves by
 about 0.2 ms. Three repeat runs of Lit at 1600x900 gave 1.75, 1.73 and 1.94 ms
 with AO on.
 
+## Wind pose
+
+The wind moves the CPU mesh, so its cost is part of the preview frame. Every
+vertex carries baked weights (sway, phase, pivot and trunk weight) and the
+first pose of a tree also bakes the phase terms once. After that a frame reads
+a few numbers per vertex and writes one position: no sine, no cosine, no square
+root per vertex, and no allocation. The cache is 44 bytes per vertex, about
+0.78 MB for the oak and 0.32 MB for the pine.
+
+Measured with `cargo run --release --bin bench_wind`, median of 400 frames, on
+this PC:
+
+| Tree | Triangles | Vertices | Build | Pose before (clone each frame) | Pose after (reused mesh and baked terms) |
+| --- | --- | --- | --- | --- | --- |
+| Oak, LOD0 | 15,810 | 17,637 | 1.9 to 2.5 ms | 3.65 ms | 0.34 ms |
+| Pine, LOD0 | 5,396 | 7,209 | 0.9 ms | 1.45 ms | 0.13 ms |
+
+The floor is the copy of the still positions and the new bounds: 0.055 ms for
+the oak and 0.018 ms for the pine. Each term on its own, as the difference
+between the full pose and the pose with that term off:
+
+| Term | Oak | Pine |
+| --- | --- | --- |
+| Trunk sway | 0.06 ms | 0.03 ms |
+| Leaf flutter | 0.04 ms | 0.01 ms |
+| Gusts | 0.02 ms | under the noise |
+| Branch sway and the arc | the rest of the 0.34 ms | the rest of the 0.13 ms |
+
+So the wind costs less than 0.4 ms per frame on the oak and less than 0.15 ms on
+the pine, below the 1 ms budget. The clone of the whole mesh, which the preview
+did before, cost 3.65 ms; removing it is the larger part of the gain.
+
 ## Ambient occlusion
 
 The pass is one full-screen draw after the scene. It reads the depth buffer,

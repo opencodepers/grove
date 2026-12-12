@@ -23,7 +23,7 @@ Milestone 11 bakes the wind into the exported meshes as three extra UV sets, and
 - **Viewport (wgpu).** Orbit with the left mouse button, pan with the right button (or the middle button), zoom with the scroll wheel. Shaded and wireframe display. A ground grid helps you judge scale and the root position.
 - **Generator, not a modeler.** Trunk height, base radius, taper, curve, lean and stem count. Branch count, branch start height, split angle, spread, children per split, length ratio, levels, crown taper, droop and gnarl. Leaf density, card length and card width. Mesh quality for the tubes.
 - **Seed control.** A seed makes every result repeatable. The **Randomize seed** button changes only the seed.
-- **Wind.** Strength, speed, direction, gust amount and gust scale. The trunk bends a little, branches bend more, and leaves move most and flutter out of phase. Motion is a pure function of time, so a frame is always the same. The exported meshes carry the wind as three UV sets, so the tree also moves inside Unity and Unreal. See [Wind](docs/WIND.md).
+- **Wind.** Strength, speed, direction, gust strength and gust frequency, plus their own strength dials for the trunk sway and the leaf flutter. The trunk bends a little, branches bend more, and leaves move most and flutter out of phase. Motion is a pure function of time, so a frame is always the same. Pause holds the pose. The exported meshes carry the wind as three UV sets, so the tree also moves inside Unity and Unreal. See [Wind](docs/WIND.md).
 - **Growth.** A slider from 0 to 1. At 0 the tree is a sapling with a short thin stem, a few short limbs and a small crown; at 1 it is the full tree. Limbs appear from the bottom up and the crown fills as the value rises. Growth is a pure function of the value and the seed, and growth 1 is exactly the tree from before this milestone. See [Growth](#growth).
 - **Spectrum skin.** A light and a dark theme from the Adobe Spectrum tokens, with Source Sans 3 bundled in the app. The layout, panels, sections, controls and labels do not move. The export button and the theme switch sit in a fixed strip at the bottom of the right panel, so they stay on screen at 1280x720 while the section above them scrolls. See [Interface](#interface).
 - **Offscreen UI images.** The same `ui::build` function runs in the window and in `render_ui`, which draws the interface with `egui_wgpu` and writes a PNG. See [Interface](#interface).
@@ -200,7 +200,7 @@ the session.
 | Timeline | curve | The gust shape over the loop, from the same wind function as the viewport. |
 | Properties | `Wind wizard…` | Direction, strength and gust, with a live preview and Copy to engine samples. |
 | Generation | canvas | Click selects, drag moves, port drag links, Delete cuts or removes, Ctrl+Z undoes, empty space pans, the wheel zooms. |
-| Properties | Wind… | Opens the wind settings window. |
+| Timeline | `Wind panel…` | Opens the Wind panel: strength, direction, speed, gusts, trunk sway, leaf flutter and pause. |
 | Properties | Global properties… | Opens the scene settings: presets, growth, LOD count, billboard, materials, textures, file path, save, open, export, frame tree. |
 | Properties | Randomize | Reseeds the tree. |
 | Properties | Export… | Runs the LOD export. |
@@ -219,7 +219,7 @@ the session.
 | Timeline | Current, End, Playback FPS | Set the clock and the frame rate. |
 | Timeline | Wind strength | Changes the wind at once. |
 | Timeline | Growth speed | Runs the growth preview while playing. |
-| Timeline | Wizard… | Disabled: there is no growth wizard. |
+| Timeline | `Wind panel…` | Opens the Wind panel with every wind control. |
 | Materials | Material row | Picks, adds, deletes and saves a material. |
 | Materials | Settings | Shows the real fields: colour, variations, atlas, max resolution. |
 | Materials | Map grid | Shows the real generated maps; empty slots carry a reason. |
@@ -232,7 +232,6 @@ the session.
 | --- | --- |
 | Lighting | Grove has one key light and one fill; the toolbar Light toggle turns it off and on. |
 | Window properties | Grove has one window. |
-| Wind wizard… | The wind has no wizard; the Timeline sliders set it. |
 | Video tutorials… | There are no videos. |
 | Forum… | There is no forum. |
 | Shop for models… | Grove generates trees; it does not sell them. |
@@ -240,7 +239,6 @@ the session.
 | Two-sided, Season | The shader draws leaves two-sided already and has no season tint. |
 | Atlas name, Scale, Max resolution, Make New Set… | Grove bakes no atlas. |
 | Map slots with no map | That map is not generated. |
-| Wizard… (Timeline) | There is no growth wizard. |
 
 The font is Source Sans 3 Regular and Semibold, bundled in `assets/fonts/` with
 the SIL Open Font License in `assets/fonts/OFL.txt`. Grove never downloads a

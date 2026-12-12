@@ -1699,18 +1699,14 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                 2,
             );
             ui.add_space(8.0);
-            let width = 96.0;
-            let (hit, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
-            toggle(
-                ui,
-                &theme,
-                hit,
-                Icon::Star,
-                "Wizard…",
-                false,
-                false,
-                "The wind wizard needs the editable node graph from the next phase.",
-            );
+            if theme::button(ui, "Wind panel…", 96.0)
+                .on_hover_text(
+                    "Strength, direction, speed, gusts, trunk sway, leaf flutter and pause.",
+                )
+                .clicked()
+            {
+                state.open_wind_panel();
+            }
         });
     });
 }

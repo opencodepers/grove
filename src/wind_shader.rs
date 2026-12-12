@@ -19,6 +19,10 @@ pub struct ShaderWind {
     pub direction_degrees: f32,
     pub gust_amount: f32,
     pub gust_scale: f32,
+    /// `GroveTrunkStrength`: how far the trunk leans, 0 to 2.
+    pub trunk_strength: f32,
+    /// `GroveFlutterStrength`: how much the leaf cards flutter, 0 to 2.
+    pub flutter_strength: f32,
 }
 
 /// The baked channels of one vertex, in the documented layout.
@@ -70,11 +74,12 @@ pub fn offset(vertex: &ShaderVertex, wind: &ShaderWind, time: f32) -> [f32; 3] {
 
     // Trunk lean: the whole tree moves, with no branch phase.
     let trunk = vertex.trunk.clamp(0.0, 1.0);
-    if trunk > 0.0 {
+    let trunk_strength = wind.trunk_strength.clamp(0.0, 2.0);
+    if trunk > 0.0 && trunk_strength > 0.0 {
         let gust = gust_at(wind, time, 0.0);
         let wave = (time * wind.speed * 1.15).sin();
         let lateral = (time * wind.speed * 0.83).cos();
-        let lean = 0.03 * trunk * strength * gust;
+        let lean = 0.03 * trunk * strength * gust * trunk_strength;
         offset += direction * (wave * lean) + side * (lateral * lean * 0.35);
     }
 
@@ -95,11 +100,14 @@ pub fn offset(vertex: &ShaderVertex, wind: &ShaderWind, time: f32) -> [f32; 3] {
         }
 
         if vertex.leaf {
-            let grain = leaf_grain(position, phase);
-            let flutter = (time * wind.speed * 4.2 + phase * 2.3 + grain * 3.0).sin();
-            let amount = flutter * 0.07 * gust * sway;
-            offset += (direction + side * 0.4) * amount;
-            offset.y += amount * 0.6;
+            let flutter_strength = wind.flutter_strength.clamp(0.0, 2.0);
+            if flutter_strength > 0.0 {
+                let grain = leaf_grain(position, phase);
+                let flutter = (time * wind.speed * 4.2 + phase * 2.3 + grain * 3.0).sin();
+                let amount = flutter * 0.07 * gust * sway * flutter_strength;
+                offset += (direction + side * 0.4) * amount;
+                offset.y += amount * 0.6;
+            }
         }
     }
 

@@ -166,6 +166,8 @@ fn scene_json_round_trip() {
         direction_degrees: 210.0,
         gust_amount: 0.5,
         gust_scale: 1.2,
+        trunk: 1.0,
+        flutter: 1.0,
     };
     let scene = SceneFile::new(p, materials, wind, 3, 1.0);
     save_scene(&path, &scene).expect("save scene");
@@ -1362,7 +1364,16 @@ fn the_example_scenes_open_and_match_their_presets() {
     ] {
         let scene = load_scene(Path::new(file)).expect("the example scene loads");
         let preset = grove::presets::find_builtin(id).expect("a built-in preset");
-        assert_eq!(scene.params, preset.params, "{file} does not match {id}");
+        // The example carries zones and their curves; the numbers under them
+        // are still the preset's. Flatten the curves and they must match the
+        // zones of a freshly seeded preset.
+        let mut expected = preset.params.clone();
+        expected.seed_zones();
+        let mut flat = scene.params.clone();
+        for zone in &mut flat.zones {
+            zone.curves = Default::default();
+        }
+        assert_eq!(flat, expected, "{file} does not match {id}");
         assert_eq!(scene.version, grove::model::SCENE_VERSION);
         assert_eq!(scene.growth, 1.0);
         assert_eq!(scene.lod_count, 3);
@@ -1591,4 +1602,45 @@ fn a_level_bend_curve_bends_the_branch_and_clears_to_straight() {
     assert_eq!(bark_positions(&params), straight);
     params.level_bend_curves = Vec::new();
     assert_eq!(bark_positions(&params), straight);
+}
+
+/// The two example scenes must carry their zones, a curve and wind values, and
+/// the curve must reach the mesh.
+#[test]
+fn example_scenes_carry_zones_curves_and_wind() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for file in ["examples/oak_scene.json", "examples/pine_scene.json"] {
+        let scene = load_scene(&root.join(file)).expect(file);
+        assert!(
+            scene.params.zones.len() >= 3,
+            "{file} has no zones: {}",
+            scene.params.zones.len()
+        );
+        assert!(
+            scene
+                .params
+                .zones
+                .iter()
+                .any(|zone| zone.curves.radius != grove::tree::zones::flat_curve(0.5)),
+            "{file} has no radius curve"
+        );
+        assert!(
+            scene.wind.strength > 0.0 && scene.wind.trunk > 0.0 && scene.wind.flutter > 0.0,
+            "{file} has no wind values"
+        );
+
+        // Flat curves give the plain tree. The example's curves must give a
+        // different mesh, or the scene carries a curve that does nothing.
+        let mut flat = scene.params.clone();
+        for zone in &mut flat.zones {
+            zone.curves = Default::default();
+        }
+        let shaped = generate(&scene.params);
+        let plain = generate(&flat);
+        assert!(shaped.triangle_count() > 0, "{file} builds no mesh");
+        assert_ne!(
+            shaped.bark.positions, plain.bark.positions,
+            "{file}: the zone curves do not shape the tree"
+        );
+    }
 }

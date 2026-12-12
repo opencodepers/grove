@@ -719,6 +719,35 @@ fn the_wizard_strength_and_direction_reach_the_mesh() {
 }
 
 #[test]
+fn the_wind_panel_opens_and_its_buttons_work() {
+    for size in SIZES {
+        let Some(mut harness) = harness(size) else {
+            return;
+        };
+        harness.root().get_by_label("Wind panel…").click();
+        harness.run();
+        assert!(
+            harness.state().wind_panel_open(),
+            "the Wind panel did not open"
+        );
+        assert!(
+            harness.state().wind_on(),
+            "opening the panel must turn the wind on"
+        );
+
+        // The panel's pause and its switch are the timeline clock and the
+        // toolbar switch.
+        harness.state_mut().set_wind_playing(true);
+        assert!(harness.state().wind_playing());
+        harness.state_mut().set_wind_playing(false);
+        assert!(!harness.state().wind_playing());
+        harness.state_mut().wind_mut().strength = 0.6;
+        harness.state_mut().set_wind_on(false);
+        assert!(!harness.state().wind_on(), "the wind switch did nothing");
+    }
+}
+
+#[test]
 fn the_engine_samples_match_after_the_copy() {
     for size in SIZES {
         let Some(mut harness) = harness(size) else {

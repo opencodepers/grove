@@ -68,8 +68,10 @@ mesh with two sub-meshes.
 | Wind Strength | 0 to 1 | 0.5 | Wind → Strength |
 | Wind Speed | 0.05 to 3 | 1 | Wind → Speed |
 | Wind Direction | 0 to 360 | 45 | Wind → Direction, in degrees |
-| Gust Amount | 0 to 1 | 0.3 | Wind → Gusts |
-| Gust Scale | 0.1 to 3 | 1 | Wind → Gust Scale |
+| Gust Amount | 0 to 1 | 0.3 | Wind → Gust strength |
+| Gust Scale | 0.1 to 3 | 1 | Wind → Gust frequency |
+| Trunk Sway | 0 to 2 | 1 | Wind → Trunk sway |
+| Leaf Flutter | 0 to 2 | 1 | Wind → Leaf flutter |
 
 The time comes from `_Time.y`, so the tree moves on its own once the game
 starts. To make two trees move out of step, give them different `phase` values
@@ -79,6 +81,27 @@ The travel constants are fixed at the app's values at the top of
 `GroveWind.hlsl`: 0.55 m tip travel, 0.07 m leaf flutter, 0.03 m trunk lean,
 0.12 arc dip. If you change one, change it in the app and in the Unreal file
 too, then run `cargo test --test wind_channels`.
+
+`GroveWindOffset` takes the eight values in this order: position, UV1, UV2,
+UV3, isLeaf, direction, strength, speed, gust amount, gust scale, trunk sway,
+leaf flutter, time. The trunk sway and the leaf flutter each scale their own
+term and nothing else: 0 turns that term off, 2 doubles it.
+
+## To match the preview
+
+Set these values the same on both sides and the tree moves the same way:
+
+1. **Width and height** of the window do not matter; the wind is in object
+   space.
+2. **Strength, Speed, Direction, Gust Amount, Gust Scale, Trunk Sway, Leaf
+   Flutter**: copy the seven numbers from the app's Wind panel.
+3. **Time**: the app's clock starts at 0 when the app starts. `_Time.y` starts
+   at 0 when the level loads. They drift apart at once. To compare one frame,
+   pass the app time in place of `_Time.y` (a float property, for example
+   `_GroveTime`) and set it to the value under the Timeline playhead.
+4. **Pause**: the app's Pause button holds the clock. A shader cannot pause on
+   its own, so feed `_GroveTime` from a script and stop adding to it, or set
+   Strength to 0 to stand the tree still.
 
 ## What the shader does with the billboard
 
@@ -100,7 +123,16 @@ the card does not look stiff.
 
 ## Limits
 
-Nothing here was opened in the Unity editor. There is no Unity on the machine
+- The wind moves the vertices on the GPU. The CPU copy of the mesh stays at
+  the rest pose, so a collider, a physics body or a CPU-side bounds check sees
+  the still tree, not the moving one. The app moves the real mesh, so its
+  bounds follow the wind. This is a difference you cannot remove with a shader.
+- The normals are not turned with the wind, so the light on a branch is a
+  little wrong at full strength. The app turns nothing either: it moves the
+  positions only, so both sides match on this.
+- The app's look (its simple light, its bark and leaf colours) is not the Unity
+  look. A match here means the motion, not the shading.
+- Nothing here was opened in the Unity editor. There is no Unity on the machine
 that writes this code, so the shader is untested against a real compiler. The
 maths itself is tested against the app to 1 mm by `cargo test --test
 wind_channels` and the file `engine/wind_samples.json`.

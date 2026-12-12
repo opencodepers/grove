@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 114 controls work, 0 is disabled.
+Totals: 125 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -102,7 +102,18 @@ Totals: 114 controls work, 0 is disabled.
 | Timeline | Playback FPS | works | Sets the clock speed. |
 | Timeline | Wind strength | works | Changes the wind at once. |
 | Timeline | Growth speed | works | Runs the growth preview while playing. |
-| Timeline | Wizard… | works | Opens the wind wizard with a live preview. |
+| Timeline | Wind panel… | works | Opens the Wind panel with every wind control. |
+| Wind | Pause wind / Play wind | works | Holds the wind clock or runs it. The pose stays where it is. |
+| Wind | Wind on | works | Turns the wind off and puts the tree back straight. |
+| Wind | Strength | works | Sets how far the whole tree moves, 0 to 1. |
+| Wind | Direction | works | Points the wind on the ground plane, 0 to 360 degrees. |
+| Wind | Speed | works | Sets how fast the sway runs, 0.05 to 3. |
+| Wind | Gust frequency | works | Sets how quickly the gusts come and go, 0.1 to 3. |
+| Wind | Gust strength | works | Sets how far the gusts rise above the steady wind, 0 to 1. |
+| Wind | Trunk sway | works | Scales the trunk lean only, 0 to 2; 0 keeps the trunk straight. |
+| Wind | Leaf flutter | works | Scales the leaf card flutter only, 0 to 2; 0 holds the cards stiff. |
+| Wind | Wind wizard… | works | Opens the wizard: a compass dial and the three main values. |
+| Wind | Close | works | Closes the Wind panel. |
 | Materials | Atlas cell | works | Cuts one cell of the 4x4 leaf atlas. |
 | Materials | Back material | works | Puts its own colour on the back face of a leaf card. |
 | Materials | Back spacing | works | Moves the back face along its normal, in metres. |

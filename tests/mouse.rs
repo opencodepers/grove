@@ -109,9 +109,13 @@ fn clicking_a_preset_selects_it() {
             Some(id),
             "{id} is not selected after a click"
         );
+        // A preset now carries its zones too: the trunk, a zone per branch
+        // level and the leaves.
+        let mut expected = preset.params.clone();
+        expected.seed_zones();
         assert_eq!(
             harness.state().params(),
-            &preset.params,
+            &expected,
             "{id} did not load its values"
         );
     }

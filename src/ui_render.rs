@@ -54,6 +54,12 @@ pub struct RenderOptions {
     pub prune_height: f32,
     /// Open the node settings under the node graph.
     pub settings: bool,
+    /// Open the Wind panel, so the image shows every wind control.
+    pub wind_panel: bool,
+    /// The wind clock time the image shows, in seconds.
+    pub wind_time: f32,
+    /// A gusty setting, so the pose image shows the tree in a strong wind.
+    pub gust: bool,
 }
 
 impl Default for RenderOptions {
@@ -81,6 +87,9 @@ impl Default for RenderOptions {
             gravity: false,
             prune_height: 0.0,
             settings: false,
+            wind_panel: false,
+            wind_time: 0.0,
+            gust: false,
         }
     }
 }
@@ -104,6 +113,8 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     let theme = Theme::for_mode(options.theme);
     theme::install_fonts(&ctx);
     theme::apply(&ctx, &theme);
+    // A still image has no clock, so a fade-in would be caught half done.
+    ctx.all_styles_mut(|style| style.animation_time = 0.0);
 
     let mut state = AppState::new(
         render_state.clone(),
@@ -157,6 +168,17 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.params_mut().prune.on = true;
         state.params_mut().prune.height = options.prune_height;
         state.params_mut().prune.radius = 0.0;
+    }
+    state.timeline.time = options.wind_time.max(0.0);
+    state.wind_window = options.wind_panel;
+    if options.gust {
+        state.wind_mut().strength = 0.9;
+        state.wind_mut().speed = 1.4;
+        state.wind_mut().direction_degrees = 20.0;
+        state.wind_mut().gust_amount = 0.7;
+        state.wind_mut().gust_scale = 1.3;
+        state.wind_mut().trunk = 1.5;
+        state.wind_mut().flutter = 1.2;
     }
     if options.demo_rules {
         let mut colour = crate::tree::studio::Rule::default();

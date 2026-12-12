@@ -34,6 +34,8 @@ fn shader_wind(sample: &WindSample) -> ShaderWind {
         direction_degrees: sample.direction_degrees,
         gust_amount: sample.gust_amount,
         gust_scale: sample.gust_scale,
+        trunk_strength: sample.trunk_strength,
+        flutter_strength: sample.flutter_strength,
     }
 }
 
@@ -152,6 +154,17 @@ fn shader_copy_matches_the_app_on_every_sample() {
     for sample in &set.samples {
         let app = wind::offset(&sample.vertex(), &sample.wind(), sample.time);
         let stored = Vec3::from_array(sample.offset);
+        // The two strength dials must be in the documented range.
+        assert!(
+            (0.0..=2.0).contains(&sample.trunk_strength),
+            "{} has a trunk strength out of range",
+            sample.name
+        );
+        assert!(
+            (0.0..=2.0).contains(&sample.flutter_strength),
+            "{} has a flutter strength out of range",
+            sample.name
+        );
         let stale = (app - stored).length();
         assert!(
             stale <= 1e-5,
@@ -231,6 +244,17 @@ fn engine_sources_agree() {
     );
 
     for line in [
+        "float trunkStrength",
+        "float flutterStrength",
+        "float trunkStrength = saturate(trunkStrength * 0.5) * 2.0;",
+        "float flutterStrength = saturate(flutterStrength * 0.5) * 2.0;",
+    ] {
+        assert!(
+            unity_block.contains(line),
+            "the shader maths is missing `{line}`"
+        );
+    }
+    for line in [
         "#define GROVE_TIP_TRAVEL 0.55",
         "#define GROVE_FLUTTER 0.07",
         "#define GROVE_TRUNK_TRAVEL 0.03",
@@ -251,6 +275,127 @@ fn engine_sources_agree() {
             "the CPU copy of the shader maths is missing {value}"
         );
     }
+}
+
+/// The fast pose path, with its baked terms, must give the same tree as the
+/// reference `offset` maths on a real tree.
+#[test]
+fn baked_pose_matches_the_reference_maths() {
+    let params = presets::find_builtin("oak").expect("the oak preset").params;
+    let tree = generate_lods(&params, 1).remove(0);
+    let wind = grove::model::Wind {
+        strength: 0.8,
+        speed: 1.1,
+        direction_degrees: 30.0,
+        gust_amount: 0.5,
+        gust_scale: 1.2,
+        trunk: 1.3,
+        flutter: 0.7,
+    };
+    let mut fast = tree.clone();
+    let mut cache = grove::wind::PoseCache::default();
+    tree.wind_into(&mut fast, &mut cache, &wind, 0.9);
+    let reference = tree.wind_at(&wind, 0.9);
+
+    let mut worst = 0.0f32;
+    for (a, b) in fast
+        .bark
+        .positions
+        .iter()
+        .chain(&fast.leaves.positions)
+        .zip(
+            reference
+                .bark
+                .positions
+                .iter()
+                .chain(&reference.leaves.positions),
+        )
+    {
+        worst = worst.max((Vec3::from_array(*a) - Vec3::from_array(*b)).length());
+    }
+    assert!(
+        worst < 1e-4,
+        "the baked pose is {worst:.6} m from the reference"
+    );
+}
+
+/// The trunk dial must move the crown only through the trunk term, the flutter
+/// dial must move the leaf cards only, and the wind off must give the still
+/// tree back.
+#[test]
+fn each_wind_term_moves_only_its_own_part() {
+    let params = presets::find_builtin("oak").expect("the oak preset").params;
+    let tree = generate_lods(&params, 1).remove(0);
+    let base = grove::model::Wind {
+        strength: 0.8,
+        speed: 1.0,
+        direction_degrees: 45.0,
+        gust_amount: 0.4,
+        gust_scale: 1.0,
+        trunk: 1.0,
+        flutter: 1.0,
+    };
+    let mut cache = grove::wind::PoseCache::default();
+    let mut on = tree.clone();
+    tree.wind_into(&mut on, &mut cache, &base, 0.7);
+    let mut no_trunk = tree.clone();
+    tree.wind_into(
+        &mut no_trunk,
+        &mut cache,
+        &grove::model::Wind { trunk: 0.0, ..base },
+        0.7,
+    );
+    let mut no_flutter = tree.clone();
+    tree.wind_into(
+        &mut no_flutter,
+        &mut cache,
+        &grove::model::Wind {
+            flutter: 0.0,
+            ..base
+        },
+        0.7,
+    );
+    let mut still = tree.clone();
+    tree.wind_into(
+        &mut still,
+        &mut cache,
+        &grove::model::Wind {
+            strength: 0.0,
+            ..base
+        },
+        0.7,
+    );
+
+    // A vertex high in the tree moves with the trunk term. Every other term is
+    // the same in both poses, so the difference is the trunk dial alone.
+    let highest = (0..tree.bark.positions.len())
+        .max_by(|a, b| tree.bark.trunk[*a].total_cmp(&tree.bark.trunk[*b]))
+        .expect("a trunk vertex");
+    assert!(
+        tree.bark.trunk[highest] > 0.9,
+        "the highest vertex must carry the crown weight"
+    );
+    let moved = |tree: &grove::mesh::TreeMesh, other: &grove::mesh::TreeMesh| {
+        (Vec3::from_array(tree.bark.positions[highest])
+            - Vec3::from_array(other.bark.positions[highest]))
+        .length()
+    };
+    assert!(
+        moved(&on, &no_trunk) > 1e-3,
+        "the trunk dial did not change the crown"
+    );
+    assert_eq!(
+        on.bark.positions, no_flutter.bark.positions,
+        "the flutter dial moved the bark"
+    );
+    assert_ne!(
+        on.leaves.positions, no_flutter.leaves.positions,
+        "the flutter dial did not move the leaf cards"
+    );
+    assert_eq!(
+        still.bark.positions, tree.bark.positions,
+        "wind off must give the still tree"
+    );
 }
 
 /// A version this build does not know must be refused.

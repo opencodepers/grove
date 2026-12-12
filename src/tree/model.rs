@@ -511,6 +511,13 @@ pub struct Wind {
     pub gust_amount: f32,
     /// How quickly the gusts come and go.
     pub gust_scale: f32,
+    /// How far the trunk leans the whole tree. 1 is the default lean, 0
+    /// leaves the trunk straight and only the branches move.
+    #[serde(default = "one")]
+    pub trunk: f32,
+    /// How much the leaf cards flutter on their own. 0 holds them stiff.
+    #[serde(default = "one")]
+    pub flutter: f32,
 }
 
 impl Default for Wind {
@@ -521,6 +528,8 @@ impl Default for Wind {
             direction_degrees: 45.0,
             gust_amount: 0.35,
             gust_scale: 1.0,
+            trunk: 1.0,
+            flutter: 1.0,
         }
     }
 }
@@ -533,7 +542,14 @@ impl Wind {
             direction_degrees: self.direction_degrees.rem_euclid(360.0),
             gust_amount: self.gust_amount.clamp(0.0, 1.0),
             gust_scale: self.gust_scale.clamp(0.1, 3.0),
+            trunk: self.trunk.clamp(0.0, 2.0),
+            flutter: self.flutter.clamp(0.0, 2.0),
         }
+    }
+
+    /// True when the tree moves at all. A still tree costs no pose work.
+    pub fn is_moving(&self) -> bool {
+        self.strength.is_finite() && self.strength > 0.0
     }
 
     /// Unit direction on the ground plane that the wind pushes toward.

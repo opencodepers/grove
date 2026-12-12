@@ -15,8 +15,9 @@ use crate::wind::{self, WindVertex};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// Version written into the sample file.
-pub const SAMPLE_VERSION: u32 = 1;
+/// Version written into the sample file. Version 2 adds the trunk and flutter
+/// strengths, which are separate dials in the app and in the shaders.
+pub const SAMPLE_VERSION: u32 = 2;
 
 /// One vertex, one wind setting, one time and the app's offset.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -39,6 +40,10 @@ pub struct WindSample {
     pub direction_degrees: f32,
     pub gust_amount: f32,
     pub gust_scale: f32,
+    /// `GroveTrunkStrength`, 0 to 2.
+    pub trunk_strength: f32,
+    /// `GroveFlutterStrength`, 0 to 2.
+    pub flutter_strength: f32,
     pub time: f32,
     /// The offset the app gives this vertex, in meters.
     pub offset: [f32; 3],
@@ -63,6 +68,8 @@ impl WindSample {
             direction_degrees: self.direction_degrees,
             gust_amount: self.gust_amount,
             gust_scale: self.gust_scale,
+            trunk: self.trunk_strength,
+            flutter: self.flutter_strength,
         }
     }
 }
@@ -116,6 +123,8 @@ fn winds() -> Vec<(&'static str, Wind)> {
                 direction_degrees: 45.0,
                 gust_amount: 0.35,
                 gust_scale: 1.0,
+                trunk: 1.0,
+                flutter: 1.0,
             },
         ),
         (
@@ -126,6 +135,20 @@ fn winds() -> Vec<(&'static str, Wind)> {
                 direction_degrees: 200.0,
                 gust_amount: 0.8,
                 gust_scale: 1.6,
+                trunk: 1.6,
+                flutter: 0.4,
+            },
+        ),
+        (
+            "stiff leaves, loose trunk",
+            Wind {
+                strength: 0.5,
+                speed: 0.6,
+                direction_degrees: 300.0,
+                gust_amount: 0.1,
+                gust_scale: 0.4,
+                trunk: 2.0,
+                flutter: 0.0,
             },
         ),
     ]
@@ -246,6 +269,8 @@ pub fn build_with(wind: &Wind) -> WindSampleSet {
                 direction_degrees: wind.direction_degrees,
                 gust_amount: wind.gust_amount,
                 gust_scale: wind.gust_scale,
+                trunk_strength: wind.trunk,
+                flutter_strength: wind.flutter,
                 time,
                 offset: offset.to_array(),
             });
@@ -278,6 +303,8 @@ pub fn build() -> WindSampleSet {
                     direction_degrees: wind.direction_degrees,
                     gust_amount: wind.gust_amount,
                     gust_scale: wind.gust_scale,
+                    trunk_strength: wind.trunk,
+                    flutter_strength: wind.flutter,
                     time,
                     offset: offset.to_array(),
                 });

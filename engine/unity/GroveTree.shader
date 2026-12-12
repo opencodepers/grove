@@ -21,6 +21,8 @@ Shader "Grove/Tree Wind (URP)"
         _GroveWindDirection ("Wind Direction (degrees)", Range(0, 360)) = 45
         _GroveWindGust ("Gust Amount", Range(0, 1)) = 0.3
         _GroveWindGustScale ("Gust Scale", Range(0.1, 3)) = 1
+        _GroveWindTrunk ("Trunk Sway", Range(0, 2)) = 1
+        _GroveWindFlutter ("Leaf Flutter", Range(0, 2)) = 1
     }
 
     SubShader
@@ -50,6 +52,8 @@ Shader "Grove/Tree Wind (URP)"
             float _GroveWindDirection;
             float _GroveWindGust;
             float _GroveWindGustScale;
+            float _GroveWindTrunk;
+            float _GroveWindFlutter;
         CBUFFER_END
 
         TEXTURE2D(_BaseMap);
@@ -82,6 +86,8 @@ Shader "Grove/Tree Wind (URP)"
                 _GroveWindSpeed,
                 _GroveWindGust,
                 _GroveWindGustScale,
+                _GroveWindTrunk,
+                _GroveWindFlutter,
                 _Time.y);
             return v.positionOS.xyz + offset;
         }

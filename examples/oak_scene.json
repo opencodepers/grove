@@ -21,8 +21,617 @@
     "leaf_density": 1.0,
     "leaf_size": 0.2,
     "leaf_aspect": 0.9,
+    "leaf_kind": "Cards",
+    "leaf_cards": 1,
+    "leaf_fold_degrees": 0.0,
+    "leaf_card_width": 1.0,
+    "leaf_card_height": 1.0,
+    "leaf_back_spacing": 0.0,
+    "displacement_bakes": [],
+    "bend_curve": null,
+    "taper_curve": null,
+    "level_curves": [],
+    "level_bend_curves": [],
     "radial_segments": 9,
-    "segments_per_branch": 6
+    "segments_per_branch": 6,
+    "level_overrides": [],
+    "leaf_mesh": true,
+    "cap": "Flat",
+    "lod_switch": [
+      0.6,
+      0.3,
+      0.12
+    ],
+    "billboard_planes": 2,
+    "cast_shadow": true,
+    "zones": [
+      {
+        "name": "Trunk",
+        "kind": "Trunk",
+        "level": 0,
+        "properties": {
+          "height": 6.8,
+          "radius": 0.46,
+          "taper": 0.12,
+          "curve": 0.12,
+          "lean": 1.5,
+          "count": 2,
+          "angle": 42.0,
+          "length": 0.62,
+          "branch_taper": 0.2,
+          "spacing": 1.0,
+          "density": 0.8,
+          "leaf_size": 0.19,
+          "aspect": 0.85,
+          "sides": 9,
+          "segments": 13,
+          "lods": 4
+        },
+        "curves": {
+          "radius": [
+            [
+              0.0,
+              0.62
+            ],
+            [
+              0.55,
+              0.5
+            ],
+            [
+              1.0,
+              0.38
+            ]
+          ],
+          "length": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "angle": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "count": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "spacing": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "taper": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ]
+        }
+      },
+      {
+        "name": "Branches 1",
+        "kind": "Branches",
+        "level": 1,
+        "properties": {
+          "height": 8.0,
+          "radius": 0.35,
+          "taper": 0.18,
+          "curve": 0.15,
+          "lean": 2.0,
+          "count": 2,
+          "angle": 58.0,
+          "length": 0.72,
+          "branch_taper": 0.35,
+          "spacing": 1.0,
+          "density": 0.8,
+          "leaf_size": 0.19,
+          "aspect": 0.85,
+          "sides": 9,
+          "segments": 6,
+          "lods": 4
+        },
+        "curves": {
+          "radius": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.34
+            ]
+          ],
+          "length": [
+            [
+              0.0,
+              0.62
+            ],
+            [
+              0.6,
+              0.5
+            ],
+            [
+              1.0,
+              0.36
+            ]
+          ],
+          "angle": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "count": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "spacing": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "taper": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ]
+        }
+      },
+      {
+        "name": "Branches 2",
+        "kind": "Branches",
+        "level": 2,
+        "properties": {
+          "height": 8.0,
+          "radius": 0.35,
+          "taper": 0.18,
+          "curve": 0.15,
+          "lean": 2.0,
+          "count": 2,
+          "angle": 58.0,
+          "length": 0.72,
+          "branch_taper": 0.35,
+          "spacing": 1.0,
+          "density": 0.8,
+          "leaf_size": 0.19,
+          "aspect": 0.85,
+          "sides": 4,
+          "segments": 6,
+          "lods": 4
+        },
+        "curves": {
+          "radius": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.34
+            ]
+          ],
+          "length": [
+            [
+              0.0,
+              0.62
+            ],
+            [
+              0.6,
+              0.5
+            ],
+            [
+              1.0,
+              0.36
+            ]
+          ],
+          "angle": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "count": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "spacing": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "taper": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ]
+        }
+      },
+      {
+        "name": "Branches 3",
+        "kind": "Branches",
+        "level": 3,
+        "properties": {
+          "height": 8.0,
+          "radius": 0.35,
+          "taper": 0.18,
+          "curve": 0.15,
+          "lean": 2.0,
+          "count": 2,
+          "angle": 58.0,
+          "length": 0.72,
+          "branch_taper": 0.35,
+          "spacing": 1.0,
+          "density": 0.8,
+          "leaf_size": 0.19,
+          "aspect": 0.85,
+          "sides": 4,
+          "segments": 6,
+          "lods": 4
+        },
+        "curves": {
+          "radius": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.34
+            ]
+          ],
+          "length": [
+            [
+              0.0,
+              0.62
+            ],
+            [
+              0.6,
+              0.5
+            ],
+            [
+              1.0,
+              0.36
+            ]
+          ],
+          "angle": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "count": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "spacing": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "taper": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ]
+        }
+      },
+      {
+        "name": "Branches 4",
+        "kind": "Branches",
+        "level": 4,
+        "properties": {
+          "height": 8.0,
+          "radius": 0.35,
+          "taper": 0.18,
+          "curve": 0.15,
+          "lean": 2.0,
+          "count": 2,
+          "angle": 58.0,
+          "length": 0.72,
+          "branch_taper": 0.35,
+          "spacing": 1.0,
+          "density": 0.8,
+          "leaf_size": 0.19,
+          "aspect": 0.85,
+          "sides": 4,
+          "segments": 6,
+          "lods": 4
+        },
+        "curves": {
+          "radius": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.34
+            ]
+          ],
+          "length": [
+            [
+              0.0,
+              0.62
+            ],
+            [
+              0.6,
+              0.5
+            ],
+            [
+              1.0,
+              0.36
+            ]
+          ],
+          "angle": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "count": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "spacing": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "taper": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ]
+        }
+      },
+      {
+        "name": "Leaves",
+        "kind": "Leaves",
+        "level": 0,
+        "properties": {
+          "height": 8.0,
+          "radius": 0.35,
+          "taper": 0.18,
+          "curve": 0.15,
+          "lean": 2.0,
+          "count": 2,
+          "angle": 42.0,
+          "length": 0.62,
+          "branch_taper": 0.2,
+          "spacing": 1.0,
+          "density": 1.0,
+          "leaf_size": 0.2,
+          "aspect": 0.9,
+          "sides": 7,
+          "segments": 5,
+          "lods": 4
+        },
+        "curves": {
+          "radius": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "length": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "angle": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "count": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "spacing": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ],
+          "taper": [
+            [
+              0.0,
+              0.5
+            ],
+            [
+              1.0,
+              0.5
+            ]
+          ]
+        }
+      }
+    ],
+    "forces": {
+      "bend": {
+        "on": false,
+        "strength": 0.5,
+        "direction": 0.0,
+        "curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "twist": {
+        "on": false,
+        "strength": 0.5,
+        "direction": 0.0,
+        "curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "gravity": {
+        "on": false,
+        "strength": 0.5,
+        "direction": 0.0,
+        "curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      }
+    },
+    "prune": {
+      "on": false,
+      "height": 0.0,
+      "radius": 0.0
+    },
+    "knots": {
+      "on": true,
+      "size": 0.12
+    }
   },
   "materials": {
     "bark_color": [
@@ -36,15 +645,224 @@
       0.2
     ],
     "bark_texture": "",
-    "leaf_texture": ""
+    "leaf_texture": "",
+    "bark_tiling": 1.0,
+    "leaf_tiling": 1.0,
+    "atlas_cell": null,
+    "cutout": 0.6,
+    "gloss": 0.3,
+    "subsurface": 0.4,
+    "height": 1.0,
+    "two_sided": true,
+    "back_color": [
+      0.22,
+      0.4,
+      0.16
+    ],
+    "back_own": false,
+    "back_spacing": 0.0,
+    "uv_rect": null
   },
   "wind": {
-    "strength": 0.35,
-    "speed": 1.0,
-    "direction_degrees": 45.0,
+    "strength": 0.4,
+    "speed": 0.9,
+    "direction_degrees": 65.0,
     "gust_amount": 0.35,
-    "gust_scale": 1.0
+    "gust_scale": 0.9,
+    "trunk": 1.2,
+    "flutter": 0.9
   },
   "lod_count": 3,
-  "growth": 1.0
+  "growth": 1.0,
+  "graph": null,
+  "season": "Summer",
+  "ao": false,
+  "studio": {
+    "page": "Materials",
+    "tab": "Settings",
+    "material_sets": [
+      {
+        "name": "Default Set",
+        "materials": {
+          "bark_color": [
+            0.33,
+            0.25,
+            0.19
+          ],
+          "leaf_color": [
+            0.31,
+            0.55,
+            0.22
+          ],
+          "bark_texture": "",
+          "leaf_texture": "",
+          "bark_tiling": 1.0,
+          "leaf_tiling": 1.0,
+          "atlas_cell": null,
+          "cutout": 0.6,
+          "gloss": 0.3,
+          "subsurface": 0.4,
+          "height": 1.0,
+          "two_sided": true,
+          "back_color": [
+            0.22,
+            0.4,
+            0.16
+          ],
+          "back_own": false,
+          "back_spacing": 0.0,
+          "uv_rect": null
+        }
+      }
+    ],
+    "active_set": 0,
+    "masks": [
+      {
+        "name": "Leaf mask",
+        "texture": "",
+        "on": true,
+        "value": 0.6,
+        "acts_on": "the leaf card and the cutout"
+      },
+      {
+        "name": "Bark mask",
+        "texture": "",
+        "on": false,
+        "value": 0.5,
+        "acts_on": "the bark colour"
+      }
+    ],
+    "displacements": [
+      {
+        "name": "Wind lean",
+        "strength": 0.0,
+        "direction": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "target": "Trunk"
+      }
+    ],
+    "rules": [],
+    "two_sided": true,
+    "variation_from": [
+      0.2,
+      0.38,
+      0.14
+    ],
+    "variation_to": [
+      0.55,
+      0.72,
+      0.24
+    ],
+    "variations_amount": 0.35,
+    "back_material": "Same as front",
+    "back_color": [
+      0.22,
+      0.4,
+      0.16
+    ],
+    "back_spacing": 0.0,
+    "atlas_scale": 1.0,
+    "atlas_handling": "Fit",
+    "atlas_name": "leaf",
+    "max_resolution": 2048,
+    "user_data": "",
+    "maps": [
+      {
+        "name": "Color",
+        "texture": "",
+        "value": 1.0,
+        "on": true
+      },
+      {
+        "name": "Opacity",
+        "texture": "",
+        "value": 0.6,
+        "on": true
+      },
+      {
+        "name": "Normal",
+        "texture": "",
+        "value": 1.0,
+        "on": true
+      },
+      {
+        "name": "Gloss",
+        "texture": "",
+        "value": 0.3,
+        "on": true
+      },
+      {
+        "name": "Specular",
+        "texture": "",
+        "value": 0.2,
+        "on": true
+      },
+      {
+        "name": "Metallic",
+        "texture": "",
+        "value": 0.0,
+        "on": true
+      },
+      {
+        "name": "Subsurface",
+        "texture": "",
+        "value": 0.4,
+        "on": true
+      },
+      {
+        "name": "Subsurface%",
+        "texture": "",
+        "value": 1.0,
+        "on": true
+      },
+      {
+        "name": "AO",
+        "texture": "",
+        "value": 1.0,
+        "on": true
+      },
+      {
+        "name": "Height",
+        "texture": "",
+        "value": 1.0,
+        "on": true
+      },
+      {
+        "name": "Custom",
+        "texture": "",
+        "value": 1.0,
+        "on": true
+      },
+      {
+        "name": "Custom2",
+        "texture": "",
+        "value": 1.0,
+        "on": true
+      }
+    ],
+    "uv_areas": [
+      {
+        "name": "Whole card",
+        "rect": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "Top leaf",
+        "rect": [
+          0.25,
+          0.0,
+          0.5,
+          0.25
+        ]
+      }
+    ],
+    "uv_active": 0
+  }
 }
