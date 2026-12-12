@@ -48,7 +48,8 @@ fn print_help() {
     println!(
         "render_ui [light|dark] [output.png] [--preset NAME] [--lod N] [--theme light|dark]\n\
          \x20         [--size WxH] [--texture PATH] [--file PATH] [--page NAME]\n\
-         \x20         [--tab NAME] [--menu file]\n\
+         \x20         [--tab NAME] [--menu file] [--ao] [--back-own] [--rules]\n\
+         \x20         [--spacing M]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, dead.\n\
          Pages: Materials, Material Sets, Meshes, Masks, Displacements, Rules.\n\
@@ -135,6 +136,17 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
                 } else {
                     return Err(format!("{value} is not a menu. Use file."));
                 }
+            }
+            "--ao" => options.ao = true,
+            "--back-own" => options.back_own = true,
+            "--rules" => options.demo_rules = true,
+            "--spacing" => {
+                index += 1;
+                let value = args.get(index).ok_or("--spacing needs a number")?;
+                let spacing = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("{value} is not a spacing"))?;
+                options.back_spacing = Some(spacing);
             }
             other if other.starts_with("--") => {
                 return Err(format!("Unknown option {other}. Try --help."));

@@ -99,6 +99,11 @@ struct MaterialUniform {
     params: [f32; 4],
     /// x is the Subsurface slot, y the Height slot, z the Two-sided tick.
     extra: [f32; 4],
+    /// The back material: rgb is its colour, w is 1 when it is its own colour.
+    back: [f32; 4],
+    /// A free rectangle of the atlas: xy is its corner, zw its size. A zero
+    /// size means the shader uses the atlas cell or the whole image.
+    uv_rect: [f32; 4],
 }
 
 #[repr(C)]
@@ -656,6 +661,9 @@ impl SceneRenderer {
                 ],
                 // y is the Height slot: the bark lifts a little with height.
                 extra: [0.0, materials.height.clamp(0.0, 1.0), 1.0, 0.0],
+                // The bark has one material on both faces.
+                back: [bark[0], bark[1], bark[2], 0.0],
+                uv_rect: [0.0, 0.0, 0.0, 0.0],
             }),
         );
         queue.write_buffer(
@@ -677,6 +685,25 @@ impl SceneRenderer {
                     if materials.two_sided { 1.0 } else { 0.0 },
                     0.0,
                 ],
+                back: {
+                    let back = if materials.back_own {
+                        materials.back_color.map(crate::model::srgb_to_linear)
+                    } else {
+                        leaves
+                    };
+                    [
+                        back[0],
+                        back[1],
+                        back[2],
+                        if materials.back_own { 1.0 } else { 0.0 },
+                    ]
+                },
+                uv_rect: match materials.uv_rect {
+                    Some(rect) if rect[2] > rect[0] && rect[3] > rect[1] => {
+                        [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]]
+                    }
+                    _ => [0.0, 0.0, 0.0, 0.0],
+                },
             }),
         );
 
@@ -813,8 +840,10 @@ impl SceneRenderer {
                 0,
                 bytemuck::bytes_of(&AoUniform {
                     texel: [1.0 / width.max(1) as f32, 1.0 / height.max(1) as f32],
-                    radius: 2.5,
-                    strength: 1.6,
+                    // The radius is in texels and grows with the image, so the
+                    // pass reads the same world distance at every window size.
+                    radius: (height as f32 * 0.010).clamp(2.0, 14.0),
+                    strength: 0.9,
                 }),
             );
             let ao_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1428,6 +1457,10 @@ struct Material {
     params: vec4<f32>,
     // x: Subsurface slot, y: Height slot, z: Two-sided tick.
     extra: vec4<f32>,
+    // rgb: the back material, w: 1 when the back has its own colour.
+    back: vec4<f32>,
+    // xy: the corner of a free UV rectangle, zw: its size. Zero size: none.
+    uv_rect: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -1477,6 +1510,11 @@ fn shade(base: vec3<f32>, normal: vec3<f32>, front: bool) -> vec3<f32> {
 // Tile the texture, and cut the 4x4 atlas cell when one is chosen.
 fn surface_uv(uv: vec2<f32>) -> vec2<f32> {
     let tiled = uv * material.params.x;
+    // A free UV area wins over the atlas cell: it reads any rectangle of the
+    // atlas, not one fixed cell.
+    if (material.uv_rect.z > 0.0 && material.uv_rect.w > 0.0) {
+        return material.uv_rect.xy + fract(tiled) * material.uv_rect.zw;
+    }
     let cell = material.params.y;
     if (cell < 0.0) {
         return tiled;
@@ -1512,7 +1550,11 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         return vec4<f32>(normalize(in.normal) * 0.5 + vec3<f32>(0.5), 1.0);
     }
     let texel = textureSample(material_texture, material_sampler, surface_uv(in.uv));
-    let base = material.color.rgb * texel.rgb;
+    // A back face shows the Back material when it has its own colour.
+    var base = material.color.rgb * texel.rgb;
+    if (!front && material.back.w > 0.5) {
+        base = material.back.rgb * texel.rgb;
+    }
     // Alpha Cutout keeps only the solid part of the card; Lit keeps the soft
     // edge, so the two modes give different pixels.
     // The threshold comes from the Opacity map slot and the leaf mask. The
@@ -1605,13 +1647,15 @@ fn ao_fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
             let spot = clamp(pixel + offset, vec2<i32>(0), limit);
             let other = textureLoad(depth_texture, spot, 0);
             samples = samples + 1.0;
-            if (other < 1.0) {
+            if (other < 1.0 && other < center - 0.000002) {
                 // A smaller depth means nearer the camera, so it blocks light.
-                blocked = blocked + clamp((center - other) * 18.0, 0.0, 1.0);
+                // The whole scene sits close to 1.0 in depth, so the gap is a
+                // count and not a weight.
+                blocked = blocked + 1.0;
             }
         }
     }
-    let open = clamp(1.0 - (blocked / samples) * ao.strength, 0.0, 1.0);
+    let open = clamp(1.0 - (blocked / samples) * ao.strength, 0.35, 1.0);
     return vec4<f32>(open, open, open, 1.0);
 }
 

@@ -149,6 +149,25 @@ pub struct TreeParams {
     /// How the leaf cards are built.
     #[serde(default)]
     pub leaf_kind: LeafKind,
+    /// Cards written for each leaf mesh, for the Cards kind. 1 to 4.
+    #[serde(default = "default_leaf_cards")]
+    pub leaf_cards: u32,
+    /// The fold along the middle of a leaf card, in degrees. 0 is flat.
+    #[serde(default)]
+    pub leaf_fold_degrees: f32,
+    /// Card width and height, as a fraction of `leaf_size`.
+    #[serde(default = "one")]
+    pub leaf_card_width: f32,
+    #[serde(default = "one")]
+    pub leaf_card_height: f32,
+    /// The gap between the front and the back face of a leaf card, in metres.
+    /// 0 writes one face.
+    #[serde(default)]
+    pub leaf_back_spacing: f32,
+    /// Displacements baked into the mesh, in the order they were baked. The
+    /// generator moves the vertices by them after it builds the tree.
+    #[serde(default)]
+    pub displacement_bakes: Vec<DisplacementBake>,
     /// Bend along the trunk: control points (height 0..1, bend 0..1). Any
     /// number of points from two up. An older three-point curve loads as it is.
     /// `None` follows `curve` with the classic square bend.
@@ -256,10 +275,30 @@ fn default_leaf_mesh() -> bool {
     true
 }
 
+fn default_leaf_cards() -> u32 {
+    1
+}
+
+/// One displacement baked into a mesh: a direction, a strength and what it
+/// moves. The bake is a second pass, so it keeps the tree shape as it was when
+/// the button was pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DisplacementBake {
+    pub target: crate::tree::studio::DisplacementTarget,
+    pub direction: [f32; 3],
+    pub strength: f32,
+}
+
 impl Default for TreeParams {
     fn default() -> Self {
         Self {
             leaf_kind: LeafKind::Cards,
+            leaf_cards: 1,
+            leaf_fold_degrees: 0.0,
+            leaf_card_width: 1.0,
+            leaf_card_height: 1.0,
+            leaf_back_spacing: 0.0,
+            displacement_bakes: Vec::new(),
             bend_curve: None,
             taper_curve: None,
             level_curves: Vec::new(),
@@ -322,6 +361,11 @@ impl TreeParams {
         p.leaf_density = p.leaf_density.clamp(0.0, 1.0);
         p.leaf_size = p.leaf_size.clamp(0.05, 2.0);
         p.leaf_aspect = p.leaf_aspect.clamp(0.05, 1.0);
+        p.leaf_cards = p.leaf_cards.clamp(1, 4);
+        p.leaf_fold_degrees = p.leaf_fold_degrees.clamp(-90.0, 90.0);
+        p.leaf_card_width = p.leaf_card_width.clamp(0.1, 4.0);
+        p.leaf_card_height = p.leaf_card_height.clamp(0.1, 4.0);
+        p.leaf_back_spacing = p.leaf_back_spacing.clamp(0.0, 0.2);
         p.radial_segments = p.radial_segments.clamp(3, 12);
         p.segments_per_branch = p.segments_per_branch.clamp(2, 8);
         p.level_overrides.truncate(4);
@@ -334,6 +378,24 @@ impl TreeParams {
             level.taper = level.taper.clamp(0.0, 1.0);
         }
         p
+    }
+
+    /// How the leaf meshes are built, from the parameters the Meshes page sets.
+    pub fn leaf_shape(&self) -> crate::mesh::LeafShape {
+        crate::mesh::LeafShape {
+            kind: self.leaf_kind,
+            cards: self.leaf_cards,
+            fold_degrees: self.leaf_fold_degrees,
+            width: self.leaf_card_width,
+            height: self.leaf_card_height,
+            back_spacing: self.leaf_back_spacing,
+        }
+    }
+
+    /// Triangles one leaf mesh of this tree writes. The Meshes page and the
+    /// polygon box both read this, so they agree with the mesh.
+    pub fn leaf_mesh_triangles(&self) -> usize {
+        self.leaf_shape().triangles()
     }
 
     /// Children per split at `level`, from the level's own settings or the
@@ -477,6 +539,20 @@ pub struct Materials {
     /// leaf card, so the tick reaches the renderer.
     #[serde(default = "default_two_sided")]
     pub two_sided: bool,
+    /// The Back material of the Materials page: the colour of the back face of
+    /// a leaf card.
+    #[serde(default = "default_back_color")]
+    pub back_color: [f32; 3],
+    /// True when the back face uses `back_color`, not the leaf colour.
+    #[serde(default)]
+    pub back_own: bool,
+    /// The gap between the front and the back face of a leaf card, in metres.
+    #[serde(default)]
+    pub back_spacing: f32,
+    /// A free rectangle of the leaf atlas the shader samples, [u0, v0, u1, v1].
+    /// `None` uses the whole image or the atlas cell.
+    #[serde(default)]
+    pub uv_rect: Option<[f32; 4]>,
 }
 
 fn default_cutout() -> f32 {
@@ -493,6 +569,10 @@ fn default_subsurface() -> f32 {
 
 fn default_two_sided() -> bool {
     true
+}
+
+fn default_back_color() -> [f32; 3] {
+    [0.22, 0.40, 0.16]
 }
 
 fn one() -> f32 {
@@ -514,6 +594,10 @@ impl Default for Materials {
             subsurface: default_subsurface(),
             height: 1.0,
             two_sided: true,
+            back_color: default_back_color(),
+            back_own: false,
+            back_spacing: 0.0,
+            uv_rect: None,
         }
     }
 }

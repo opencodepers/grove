@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 78 controls work, 0 is disabled.
+Totals: 86 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -76,6 +76,14 @@ Totals: 78 controls work, 0 is disabled.
 | Timeline | Growth speed | works | Runs the growth preview while playing. |
 | Timeline | Wizard… | works | Opens the wind wizard with a live preview. |
 | Materials | Atlas cell | works | Cuts one cell of the 4x4 leaf atlas. |
+| Materials | Back material | works | Puts its own colour on the back face of a leaf card. |
+| Materials | Back spacing | works | Moves the back face along its normal, in metres. |
+| Materials | Apply the area to the cards | works | Samples the highlighted rectangle of the leaf atlas, not one fixed cell. |
+| Meshes | Cards per leaf | works | Sets how many cards one leaf mesh holds. |
+| Meshes | Fold | works | Bends each leaf card along its middle. |
+| Meshes | Width, Height | works | Sets the card size as a fraction of the leaf size. |
+| Displacements | Bake into mesh | works | Moves the mesh by the slots in a second pass; Undo puts the mesh back. |
+| Rules | Apply rules | works | Runs the rules in order over the tree. |
 | Materials | Whole | works | Uses the whole leaf image. |
 | Materials | Colour | works | Sets the bark, frond or leaf colour. |
 | Materials | Tiling | works | Sets the texture tiling for that row. |

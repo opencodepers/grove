@@ -526,8 +526,6 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
 
             // Back.
             group(ui, theme, "Back");
-            let back_reason =
-                "The leaf shader draws one material on both faces in this build, so there is no back material to set.";
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 ui.label(
@@ -535,10 +533,39 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                         .size(10.0)
                         .color(theme.palette.text_secondary),
                 );
-                let shown = ui
-                    .add_enabled(false, egui::Button::new(egui::RichText::new(&state.studio.back_material).size(9.0)));
-                shown.on_hover_text(back_reason);
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for option in ["Same as front", "Own colour"] {
+                    let selected = state.studio.back_material == option;
+                    if ui
+                        .selectable_label(selected, egui::RichText::new(option).size(9.0))
+                        .on_hover_text(
+                            "The material the leaf shader draws on the back face of a card.",
+                        )
+                        .clicked()
+                        && !selected
+                    {
+                        state.studio.back_material = option.to_owned();
+                        state.sync_materials_from_studio();
+                    }
+                }
             });
+            if state.studio.back_material == "Own colour" {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("Colour")
+                            .size(10.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    if ui
+                        .color_edit_button_rgb(&mut state.studio.back_color)
+                        .on_hover_text("The colour of the back face.")
+                        .changed()
+                    {
+                        state.sync_materials_from_studio();
+                    }
+                });
+            }
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 ui.label(
@@ -546,14 +573,20 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                         .size(10.0)
                         .color(theme.palette.text_secondary),
                 );
-                let response = ui.add_enabled(
-                    false,
-                    egui::DragValue::new(&mut state.studio.back_spacing)
-                        .range(0.0..=4.0)
-                        .speed(0.01)
-                        .fixed_decimals(2),
-                );
-                response.on_hover_text(back_reason);
+                let response = ui
+                    .add(
+                        egui::DragValue::new(&mut state.studio.back_spacing)
+                            .range(0.0..=0.05)
+                            .speed(0.001)
+                            .fixed_decimals(3)
+                            .suffix(" m"),
+                    )
+                    .on_hover_text(
+                        "The gap between the front and the back face, in metres. 0 writes one face; more lets a leaf lit from behind show its back.",
+                    );
+                if response.changed() {
+                    state.sync_materials_from_studio();
+                }
             });
 
             // Atlas.
@@ -978,6 +1011,8 @@ fn atlas_cells(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             response.on_hover_text("Use this cell of the leaf atlas for every leaf card.");
         if response.clicked() {
             state.materials.atlas_cell = if selected { None } else { Some(index) };
+            // The free UV rectangle and the atlas cell cannot both be on.
+            state.materials.uv_rect = None;
         }
     }
     let whole = Rect::from_min_size(
@@ -1015,6 +1050,7 @@ fn atlas_cells(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     let response = response.on_hover_text("Use the whole leaf image, not one cell.");
     if response.clicked() {
         state.materials.atlas_cell = None;
+        state.materials.uv_rect = None;
     }
 }
 
@@ -1030,7 +1066,8 @@ fn material_meshes_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.add_space(2.0);
             group(ui, theme, "Leaf mesh");
-            let per_mesh = state.studio.leaf_mesh.triangles(state.params.leaf_kind);
+            let shape = state.params.leaf_shape();
+            let per_mesh = shape.triangles();
             let leaves = if per_mesh > 0 {
                 state.stats.leaf_tris / per_mesh
             } else {
@@ -1051,8 +1088,8 @@ fn material_meshes_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     ui.label(
                         egui::RichText::new(format!(
                             "{} tris per mesh · {} in the tree",
-                            state.studio.leaf_mesh.triangles(kind),
-                            state.studio.leaf_mesh.triangles(kind) * leaves
+                            crate::mesh::LeafShape { kind, ..shape }.triangles(),
+                            crate::mesh::LeafShape { kind, ..shape }.triangles() * leaves
                         ))
                         .size(9.0)
                         .color(theme.palette.text_secondary),
@@ -1084,7 +1121,8 @@ fn material_meshes_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
 // ---- UV Areas sub-tab ------------------------------------------------------
 
 fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
-    let mut use_cell: Option<u32> = None;
+    let mut apply_rect: Option<([f32; 4], String)> = None;
+    let mut apply = false;
     let mut remove: Option<usize> = None;
     let mut add = false;
     ui.horizontal(|ui| {
@@ -1096,14 +1134,15 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         {
             add = true;
         }
-        let _ = ui
-            .add_enabled(
-                false,
-                egui::Button::new(egui::RichText::new("Apply the area to the cards").size(9.0)),
-            )
+        if ui
+            .button(egui::RichText::new("Apply the area to the cards").size(9.0))
             .on_hover_text(
-                "The leaf shader samples one atlas cell, so a free UV rectangle is not used yet.",
-            );
+                "Sample the highlighted rectangle of the leaf atlas on the cards. Click a card to highlight its area.",
+            )
+            .clicked()
+        {
+            apply = true;
+        }
     });
     egui::ScrollArea::vertical()
         .id_salt("studio_uv_scroll")
@@ -1119,8 +1158,23 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 let mut touched = false;
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    let (card, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
+                    let (card, picture) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
                     draw_uv_card(ui, theme, &area.rect, card);
+                    let selected = state.studio.uv_active == index;
+                    if selected {
+                        ui.painter().rect_stroke(
+                            card,
+                            2.0,
+                            Stroke::new(1.5, theme.palette.accent),
+                            StrokeKind::Outside,
+                        );
+                    }
+                    if picture
+                        .on_hover_text("Highlight this area. Apply the area to the cards uses it.")
+                        .clicked()
+                    {
+                        state.studio.uv_active = index;
+                    }
                     ui.add_space(6.0);
                     let side = (ui.available_width() - 8.0).max(120.0);
                     ui.allocate_ui_with_layout(
@@ -1146,10 +1200,12 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                         [32.0, 18.0],
                                         egui::Button::new(egui::RichText::new("Use").size(9.0)),
                                     )
-                                    .on_hover_text("Use the atlas cell this area sits in.")
+                                    .on_hover_text(
+                                        "Sample this rectangle of the leaf atlas on the cards.",
+                                    )
                                     .clicked()
                                 {
-                                    use_cell = Some(area.atlas_cell());
+                                    apply_rect = Some((area.rect, area.name.clone()));
                                 }
                                 if ui
                                     .add_sized(
@@ -1181,13 +1237,15 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                         touched = true;
                                     }
                                 }
+                                let label = if area.rect == [0.0, 0.0, 1.0, 1.0] {
+                                    "whole image".to_owned()
+                                } else {
+                                    format!("Atlas cell {}", area.atlas_cell())
+                                };
                                 ui.label(
-                                    egui::RichText::new(format!(
-                                        "Atlas cell {}",
-                                        area.atlas_cell()
-                                    ))
-                                    .size(9.0)
-                                    .color(theme.palette.text_disabled),
+                                    egui::RichText::new(label)
+                                        .size(9.0)
+                                        .color(theme.palette.text_disabled),
                                 );
                             });
                         },
@@ -1200,9 +1258,17 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             }
             ui.add_space(4.0);
         });
-    if let Some(cell) = use_cell {
-        state.materials.atlas_cell = Some(cell);
-        state.log(LogLevel::Info, format!("Leaf cards use atlas cell {cell}."));
+    if apply {
+        let index = state
+            .studio
+            .uv_active
+            .min(state.studio.uv_areas.len().saturating_sub(1));
+        if let Some(area) = state.studio.uv_areas.get(index).cloned() {
+            state.apply_uv_area(area.rect, &area.name);
+        }
+    }
+    if let Some((rect, name)) = apply_rect {
+        state.apply_uv_area(rect, &name);
     }
     if let Some(index) = remove {
         state.studio.uv_areas.remove(index);
@@ -1444,8 +1510,8 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
 // ---- Meshes page -----------------------------------------------------------
 
 fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
-    let settings = state.studio.leaf_mesh.clone();
-    let per_mesh = settings.triangles(state.params.leaf_kind);
+    let shape = state.params.leaf_shape();
+    let per_mesh = shape.triangles();
     let leaves = if per_mesh > 0 {
         state.stats.leaf_tris / per_mesh
     } else {
@@ -1462,8 +1528,10 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             group(ui, theme, "Leaf mesh kinds");
             for kind in crate::model::LeafKind::ALL {
                 let selected = state.params.leaf_kind == kind;
-                let (row, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
+                let (row, response) = ui.allocate_exact_size(
+                    vec2((ui.available_width() - 12.0).max(120.0), 42.0),
+                    Sense::click(),
+                );
                 ui.painter().rect_filled(
                     row,
                     3.0,
@@ -1500,8 +1568,8 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     Align2::LEFT_TOP,
                     format!(
                         "{} tris per mesh · {} leaf triangles in this tree",
-                        settings.triangles(kind),
-                        settings.triangles(kind) * leaves
+                        crate::mesh::LeafShape { kind, ..shape }.triangles(),
+                        crate::mesh::LeafShape { kind, ..shape }.triangles() * leaves
                     ),
                     FontId::proportional(9.0),
                     theme.palette.text_secondary,
@@ -1512,7 +1580,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         Align2::RIGHT_CENTER,
                         "In use",
                         FontId::proportional(9.0),
-                        theme.palette.accent,
+                        theme.palette.text,
                     );
                 }
                 let response = response.on_hover_text(format!(
@@ -1527,8 +1595,8 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
 
             ui.add_space(4.0);
             group(ui, theme, "Settings");
-            let kind = state.params.leaf_kind;
-            let mut mesh = state.studio.leaf_mesh.clone();
+            let mut touched = false;
+            let mut cards = state.params.leaf_cards;
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 ui.label(
@@ -1536,14 +1604,17 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         .size(10.0)
                         .color(theme.palette.text_secondary),
                 );
-                let response = ui.add_enabled(
-                    false,
-                    egui::DragValue::new(&mut mesh.cards).range(1..=4),
-                );
-                response.on_hover_text(
-                    "The leaf mesh builder writes one card per leaf in the Cards kind, so the count is fixed.",
-                );
+                if ui
+                    .add(egui::DragValue::new(&mut cards).range(1..=4))
+                    .on_hover_text(
+                        "How many cards one leaf mesh holds. The Cards kind fans them around the leaf.",
+                    )
+                    .changed()
+                {
+                    touched = true;
+                }
             });
+            let mut fold = state.params.leaf_fold_degrees;
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 ui.label(
@@ -1551,16 +1622,35 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         .size(10.0)
                         .color(theme.palette.text_secondary),
                 );
-                let response = ui.add_enabled(
-                    false,
-                    egui::DragValue::new(&mut mesh.fold_degrees)
-                        .range(0.0..=90.0)
-                        .speed(0.5)
-                        .suffix("°"),
-                );
-                response.on_hover_text("The folded mesh keeps its own fold in this build.");
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut fold)
+                            .range(-90.0..=90.0)
+                            .speed(0.5)
+                            .suffix("°"),
+                    )
+                    .on_hover_text(
+                        "Bends each card along its middle. 0 keeps it flat; a folded card writes twice the triangles.",
+                    )
+                    .changed()
+                {
+                    touched = true;
+                }
             });
-            for (label, value) in [("Width", 0), ("Height", 1)] {
+            let mut width = state.params.leaf_card_width;
+            let mut height = state.params.leaf_card_height;
+            for (label, value, hint) in [
+                (
+                    "Width",
+                    &mut width,
+                    "Card width as a fraction of the leaf size.",
+                ),
+                (
+                    "Height",
+                    &mut height,
+                    "Card height as a fraction of the leaf size.",
+                ),
+            ] {
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
                     ui.label(
@@ -1568,30 +1658,33 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                             .size(10.0)
                             .color(theme.palette.text_secondary),
                     );
-                    let target = if value == 0 {
-                        &mut mesh.width
-                    } else {
-                        &mut mesh.height
-                    };
-                    let response = ui.add_enabled(
-                        false,
-                        egui::DragValue::new(target)
-                            .range(0.1..=4.0)
-                            .speed(0.01)
-                            .fixed_decimals(2),
-                    );
-                    response.on_hover_text(
-                        "The card size comes from the leaf size in the tree parameters.",
-                    );
+                    if ui
+                        .add(
+                            egui::DragValue::new(value)
+                                .range(0.1..=4.0)
+                                .speed(0.01)
+                                .fixed_decimals(2),
+                        )
+                        .on_hover_text(hint)
+                        .changed()
+                    {
+                        touched = true;
+                    }
                 });
             }
-            let _ = kind;
+            if touched {
+                state.params.leaf_cards = cards;
+                state.params.leaf_fold_degrees = fold;
+                state.params.leaf_card_width = width;
+                state.params.leaf_card_height = height;
+                state.params_changed();
+            }
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(format!("{} leaf meshes in this tree", leaves))
-                    .size(9.0)
-                    .color(theme.palette.text_disabled),
+                        .size(9.0)
+                        .color(theme.palette.text_disabled),
                 );
             });
             ui.add_space(4.0);
@@ -1739,6 +1832,7 @@ fn masks_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
 
 fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     let mut add = false;
+    let mut bake = false;
     let mut remove: Option<usize> = None;
     ui.horizontal(|ui| {
         ui.add_space(8.0);
@@ -1749,14 +1843,15 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         {
             add = true;
         }
-        let _ = ui
-            .add_enabled(
-                false,
-                egui::Button::new(egui::RichText::new("Bake into mesh").size(9.0)),
-            )
+        if ui
+            .button(egui::RichText::new("Bake into mesh").size(9.0))
             .on_hover_text(
-                "The generator writes the mesh in one pass, so baking a displacement is not in this build.",
-            );
+                "Move the mesh by every slot that has a strength, in one second pass. The bake is saved with the scene, and Undo puts the mesh back.",
+            )
+            .clicked()
+        {
+            bake = true;
+        }
     });
     egui::ScrollArea::vertical()
         .id_salt("studio_displacements_scroll")
@@ -1892,6 +1987,9 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 );
             });
         });
+    if bake {
+        state.bake_displacements();
+    }
     if let Some(index) = remove {
         state.studio.displacements.remove(index);
     }
@@ -1908,6 +2006,7 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
 
 fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     let mut add = false;
+    let mut apply = false;
     let mut remove: Option<usize> = None;
     let mut move_up: Option<usize> = None;
     let mut move_down: Option<usize> = None;
@@ -1920,14 +2019,15 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         {
             add = true;
         }
-        let _ = ui
-            .add_enabled(
-                false,
-                egui::Button::new(egui::RichText::new("Apply rules").size(9.0)),
-            )
+        if ui
+            .button(egui::RichText::new("Apply rules").size(9.0))
             .on_hover_text(
-                "The growth pass writes colour, density and size in one go, so a rule is not applied to the tree yet.",
-            );
+                "Run the rules in order over the whole tree. Each rule that passes its condition changes the leaf colour, the density or the size. An empty list leaves the tree as it is.",
+            )
+            .clicked()
+        {
+            apply = true;
+        }
     });
     egui::ScrollArea::vertical()
         .id_salt("studio_rules_scroll")
@@ -1961,7 +2061,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 ui.spacing_mut().item_spacing.x = 3.0;
                                 if ui
                                     .add_sized(
-                                        [(side - 70.0).max(50.0), 18.0],
+                                        [(side - 100.0).max(50.0), 18.0],
                                         egui::TextEdit::singleline(&mut rule.name)
                                             .font(FontId::proportional(10.0)),
                                     )
@@ -2075,8 +2175,18 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                             .fixed_decimals(2)
                                             .max_decimals(2),
                                     )
-                                    .on_hover_text("How strong the change is.")
+                                    .on_hover_text(
+                                        "Colour: how far the leaf colour moves. Density: the density it sets. Size: the card length, 0.06 m to 0.40 m.",
+                                    )
                                     .changed()
+                                {
+                                    state.studio.rules[index] = rule.clone();
+                                }
+                                if rule.change == RuleChange::LeafColour
+                                    && ui
+                                        .color_edit_button_rgb(&mut rule.colour)
+                                        .on_hover_text("The colour this rule moves the leaves toward.")
+                                        .changed()
                                 {
                                     state.studio.rules[index] = rule.clone();
                                 }
@@ -2116,6 +2226,9 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         if index + 1 < state.studio.rules.len() {
             state.studio.rules.swap(index, index + 1);
         }
+    }
+    if apply {
+        state.apply_rules();
     }
     if add {
         state

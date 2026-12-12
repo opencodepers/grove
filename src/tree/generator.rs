@@ -10,8 +10,9 @@
 //! the levels differ in tessellation and density, not in shape.
 
 use crate::lod::{LOD_COUNT, LodSettings};
-use crate::mesh::{Bounds, MeshData, Sway, TreeMesh, safe_normalize};
-use crate::model::{CapStyle, TreeParams, Wind};
+use crate::mesh::{Bounds, LeafShape, MeshData, Sway, TreeMesh, safe_normalize};
+use crate::model::{CapStyle, DisplacementBake, TreeParams, Wind};
+use crate::tree::studio::DisplacementTarget;
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -59,7 +60,9 @@ struct TreeStructure {
     leaves: Vec<LeafCard>,
     seed: u64,
     /// How the leaves are built, carried from the parameters.
-    leaf_kind: crate::model::LeafKind,
+    leaf_shape: LeafShape,
+    /// The displacements baked into the mesh, in the order they were baked.
+    bakes: Vec<DisplacementBake>,
 }
 
 impl TreeStructure {
@@ -145,18 +148,29 @@ impl TreeStructure {
                 card.sway,
                 card.phase,
                 card.pivot,
-                self.leaf_kind,
+                &self.leaf_shape,
             );
-            stats.leaf_tris += match self.leaf_kind {
-                crate::model::LeafKind::Cards => 2,
-                crate::model::LeafKind::Crossed => 4,
-                crate::model::LeafKind::Mesh => 6,
-            };
+            stats.leaf_tris += self.leaf_shape.triangles();
         }
 
-        let bounds = Bounds::from_meshes(&[&bark, &leaves]);
+        let mut bounds = Bounds::from_meshes(&[&bark, &leaves]);
         bark.fill_trunk_weights(&bounds);
         leaves.fill_trunk_weights(&bounds);
+
+        // The baked displacements are a second pass over the built mesh: they
+        // move the vertices in place, so the tree keeps the shape it had when
+        // the bake was made. The weights come from the mesh as it was built.
+        if !self.bakes.is_empty() {
+            for bake in &self.bakes {
+                match bake.target {
+                    DisplacementTarget::Trunk | DisplacementTarget::Branches => {
+                        displace(&mut bark, bake, bake.target == DisplacementTarget::Trunk);
+                    }
+                    DisplacementTarget::Leaves => displace(&mut leaves, bake, false),
+                }
+            }
+            bounds = Bounds::from_meshes(&[&bark, &leaves]);
+        }
         (
             TreeMesh {
                 bark,
@@ -338,6 +352,35 @@ impl TreeStructure {
             bounds.add(card.center + Vec3::splat(half));
         }
         bounds
+    }
+}
+
+/// Move every vertex one bake reaches, in place. `by_height` makes the trunk
+/// bake lean: the base stays and the top moves. The wind pivots move with the
+/// vertices, so the baked tree still bends about the same points.
+fn displace(mesh: &mut MeshData, bake: &DisplacementBake, by_height: bool) {
+    if bake.strength.abs() < 1e-6 {
+        return;
+    }
+    let direction = Vec3::from_array(bake.direction);
+    if !direction.is_finite() || direction.length_squared() < 1e-8 {
+        return;
+    }
+    let direction = direction.normalize();
+    for index in 0..mesh.positions.len() {
+        let weight = if by_height {
+            mesh.trunk.get(index).copied().unwrap_or(0.0)
+        } else {
+            mesh.sway.get(index).copied().unwrap_or(1.0)
+        };
+        if weight <= 0.0 {
+            continue;
+        }
+        let offset = direction * (bake.strength * weight);
+        mesh.positions[index] = (Vec3::from_array(mesh.positions[index]) + offset).to_array();
+        if let Some(pivot) = mesh.pivots.get_mut(index) {
+            *pivot = (Vec3::from_array(*pivot) + offset).to_array();
+        }
     }
 }
 
@@ -648,7 +691,8 @@ impl<'a> Builder<'a> {
             tubes: self.tubes,
             leaves: self.leaves,
             seed: self.params.seed,
-            leaf_kind: self.params.leaf_kind,
+            leaf_shape: self.params.leaf_shape(),
+            bakes: self.params.displacement_bakes.clone(),
         }
     }
 

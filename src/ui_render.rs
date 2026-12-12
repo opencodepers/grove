@@ -36,6 +36,14 @@ pub struct RenderOptions {
     pub file_menu: bool,
     /// How far the right column's page starts scrolled.
     pub scroll: f32,
+    /// Whether the depth-based ambient occlusion pass is on in the image.
+    pub ao: bool,
+    /// Show the Back group with its own colour, so the review image proves it.
+    pub back_own: bool,
+    /// The back spacing the image starts with, in metres.
+    pub back_spacing: Option<f32>,
+    /// Fill the Rules page with two rules, so the review image shows them.
+    pub demo_rules: bool,
 }
 
 impl Default for RenderOptions {
@@ -54,6 +62,10 @@ impl Default for RenderOptions {
             material_tab: None,
             file_menu: false,
             scroll: 0.0,
+            ao: false,
+            back_own: false,
+            back_spacing: None,
+            demo_rules: false,
         }
     }
 }
@@ -109,6 +121,29 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     state.file_menu_open = options.file_menu;
     state.studio_scroll = options.scroll;
+    state.show.ao = options.ao;
+    if options.back_own {
+        state.studio.back_material = "Own colour".to_owned();
+    }
+    if let Some(spacing) = options.back_spacing {
+        state.studio.back_spacing = spacing;
+        state.sync_materials_from_studio();
+    }
+    if options.demo_rules {
+        let mut colour = crate::tree::studio::Rule::default();
+        colour.name = "Dry tips".to_owned();
+        colour.change = crate::tree::studio::RuleChange::LeafColour;
+        colour.condition = crate::tree::studio::RuleCondition::HeightAbove;
+        colour.threshold = 4.0;
+        colour.amount = 0.7;
+        colour.colour = [0.72, 0.62, 0.20];
+        let mut thin = crate::tree::studio::Rule::default();
+        thin.name = "Thin the crown".to_owned();
+        thin.change = crate::tree::studio::RuleChange::LeafDensity;
+        thin.condition = crate::tree::studio::RuleCondition::Always;
+        thin.amount = 0.6;
+        state.studio.rules = vec![colour, thin];
+    }
     state.select_node(Some(1));
     state.toggle_node_settings();
     // The branch panel is taller than its place, so the images show it

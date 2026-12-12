@@ -7,11 +7,12 @@ use crate::generator::{self, GraphKind, MeshStats, NodeGraph};
 use crate::graph::GraphDoc;
 use crate::lod::LOD_COUNT;
 use crate::mesh::TreeMesh;
-use crate::model::{Materials, TreeParams, Wind};
+use crate::model::{DisplacementBake, Materials, TreeParams, Wind};
 use crate::presets::{self, Preset, PresetFile};
 use crate::renderer::{DisplayMode, MaterialSlot, Viewport};
 use crate::scene::{self, SceneFile};
 use crate::theme::{self, Theme, ThemeMode};
+use crate::tree::studio::RuleChange;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use serde::{Deserialize, Serialize};
@@ -586,7 +587,7 @@ impl AppState {
         // The active material set holds the materials the tree starts with, so
         // the Material Sets row and the tree agree.
         let mut studio = crate::tree::studio::Studio::default();
-        studio.set_leaf_kind(params.leaf_kind);
+
         studio.store_active(&materials);
 
         Ok(Self {
@@ -1027,6 +1028,118 @@ impl AppState {
         self.materials.subsurface = self.studio.subsurface();
         self.materials.height = self.studio.height_strength();
         self.materials.two_sided = self.studio.two_sided;
+        // Back: an own colour is a second material on the back face, and the
+        // spacing is the gap the generator writes between the two faces.
+        self.materials.back_own = self.studio.back_material == "Own colour";
+        self.materials.back_color = self.studio.back_color;
+        let spacing = self.studio.back_spacing.clamp(0.0, 0.2);
+        self.materials.back_spacing = spacing;
+        if (self.params.leaf_back_spacing - spacing).abs() > 1e-6 {
+            self.params.leaf_back_spacing = spacing;
+            self.built_params = None;
+        }
+    }
+
+    /// Bake every displacement slot with a strength into the mesh, as one undo
+    /// step. The bake is a second pass, so it keeps the tree as it is now.
+    pub fn bake_displacements(&mut self) {
+        let bakes: Vec<DisplacementBake> = self
+            .studio
+            .displacements
+            .iter()
+            .filter(|slot| slot.strength.abs() > 1e-4)
+            .filter(|slot| slot.direction.iter().any(|value| value.abs() > 1e-4))
+            .map(|slot| DisplacementBake {
+                target: slot.target,
+                direction: slot.direction,
+                strength: slot.strength,
+            })
+            .collect();
+        if bakes.is_empty() {
+            self.status
+                .error("No displacement has a strength, so there is nothing to bake.");
+            return;
+        }
+        self.snapshot();
+        let count = bakes.len();
+        self.params.displacement_bakes.extend(bakes);
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.status
+            .ok(format!("Baked {count} displacement(s) into the mesh."));
+        self.log(
+            LogLevel::Info,
+            "Baked the displacements into the mesh. Undo puts the mesh back.",
+        );
+    }
+
+    /// Run the rule list over the tree, in order. Each rule that passes its
+    /// condition changes the leaf colour, the leaf density or the leaf size.
+    /// An empty list leaves the tree as it is.
+    pub fn apply_rules(&mut self) {
+        if self.studio.rules.is_empty() {
+            self.status
+                .error("The rule list is empty, so the tree is unchanged.");
+            return;
+        }
+        self.snapshot();
+        let rules = self.studio.rules.clone();
+        let mut applied = 0;
+        for rule in &rules {
+            if !rule.holds(&self.params) {
+                continue;
+            }
+            let amount = rule.amount.clamp(0.0, 1.0);
+            match rule.change {
+                RuleChange::LeafColour => {
+                    let from = self.materials.leaf_color;
+                    self.materials.leaf_color = [
+                        from[0] + (rule.colour[0] - from[0]) * amount,
+                        from[1] + (rule.colour[1] - from[1]) * amount,
+                        from[2] + (rule.colour[2] - from[2]) * amount,
+                    ];
+                    // The Variations bar starts again at the new colour.
+                    self.studio.variation_from = self.materials.leaf_color;
+                    self.studio.variation_to = rule.colour;
+                    self.studio.variations_amount = 0.0;
+                }
+                RuleChange::LeafDensity => {
+                    self.params.leaf_density = amount;
+                    self.season_density = amount;
+                    self.built_params = None;
+                }
+                RuleChange::BranchSize => {
+                    self.params.leaf_size = (0.06 + amount * 0.34).clamp(0.05, 2.0);
+                    self.built_params = None;
+                }
+            }
+            applied += 1;
+        }
+        self.rebuild_if_changed();
+        if applied == 0 {
+            self.status
+                .ok("No rule passed its condition, so the tree is unchanged.");
+        } else {
+            self.status
+                .ok(format!("Applied {applied} of {} rules.", rules.len()));
+            self.log(
+                LogLevel::Info,
+                format!("Applied {applied} of {} rules.", rules.len()),
+            );
+        }
+    }
+
+    /// Sample a free rectangle of the leaf atlas on the cards. The atlas cell
+    /// is cleared, so the two paths never fight.
+    pub fn apply_uv_area(&mut self, rect: [f32; 4], name: &str) {
+        self.materials.uv_rect = Some(rect);
+        self.materials.atlas_cell = None;
+        self.status
+            .ok(format!("The cards sample the {} area.", name));
+        self.log(
+            LogLevel::Info,
+            format!("The leaf cards sample the {name} area."),
+        );
     }
 
     /// Put the Variations gradient into the leaf colour. Amount 0 keeps the
@@ -1377,7 +1490,6 @@ impl AppState {
 
     /// Pick the leaf mesh kind and rebuild.
     pub fn set_leaf_kind(&mut self, kind: crate::model::LeafKind) {
-        self.studio.set_leaf_kind(kind);
         if self.params.leaf_kind == kind {
             return;
         }

@@ -415,25 +415,23 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
                         egui::Button::new(egui::RichText::new("Documentation").size(11.0))
                             .min_size(vec2(180.0, 22.0)),
                     )
-                    .on_hover_text("Open docs/CONTROLS.md.");
+                    .on_hover_text("Open the docs folder: CONTROLS.md, PERFORMANCE.md and the images.");
                 if docs.clicked() {
-                    action = Some(crate::app::open_local(std::path::Path::new(
-                        "docs/CONTROLS.md",
-                    )));
+                    action = Some(crate::app::open_local(std::path::Path::new("docs")));
                     close = true;
                 }
                 for (label, reason) in [
                     (
                         "Video tutorials",
-                        "No video is in this build, so there is nothing to open.",
+                        "No video file is in this build. The docs folder has the text pages and the images; it has no video to open.",
                     ),
                     (
                         "Forum",
-                        "Grove has no forum yet, so there is no page to open.",
+                        "Grove has no forum page in this build, so there is nothing to open.",
                     ),
                     (
                         "Shop for models",
-                        "There is no model shop for Grove yet, so there is nothing to open.",
+                        "Grove has no model shop in this build, so there is nothing to open.",
                     ),
                 ] {
                     let _ = ui

@@ -213,7 +213,8 @@ the session.
 | Toolbar | LOD | Shows the last LOD in the viewport. |
 | Toolbar | Renderer | Switches between the GPU and the software renderer. |
 | Toolbar | Generator / Node / Freehand | Disabled: there is one generator mode. |
-| Toolbar | Add, Visibility, Season, Scene Objects, Show, Zoom, AO, Collision, Shade | Disabled with a reason on hover. |
+| Toolbar | Add, Visibility, Season, Scene Objects, Show, Zoom, Collision, Shade | Disabled with a reason on hover. |
+| Toolbar | AO | Turns the depth-based ambient occlusion pass off and on. |
 | Timeline | Transport | Plays, pauses, steps and rewinds the wind clock. |
 | Timeline | Current, End, Playback FPS | Set the clock and the frame rate. |
 | Timeline | Wind strength | Changes the wind at once. |
@@ -232,7 +233,6 @@ the session.
 | Lighting | Grove has one key light and one fill; the toolbar Light toggle turns it off and on. |
 | Window properties | Grove has one window. |
 | Wind wizard… | The wind has no wizard; the Timeline sliders set it. |
-| Compute AO | The viewport shader has no ambient occlusion pass. |
 | Video tutorials… | There are no videos. |
 | Forum… | There is no forum. |
 | Shop for models… | Grove generates trees; it does not sell them. |
@@ -605,9 +605,10 @@ settings the viewport uses.
   real 16-leaf atlas.
 - No file dialog: the map slots list the files in `assets/`, and the export
   folder is typed as text.
-- Ambient occlusion is off: a screen-space pass cannot stay under 2 ms on the
-  test machine. It is the one disabled control, and it says why on hover. See
-  [docs/CONTROLS.md](docs/CONTROLS.md).
+- Ambient occlusion is one extra depth-based pass over the depth buffer. It
+  costs 1.50 ms on the software rasteriser and 0.25 to 0.54 ms on a real card,
+  so the AO toggle is off by default and turns it on. See
+  [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - The collision proxy is tapered boxes, not the render mesh.
 
 ## Numbers

@@ -32,6 +32,61 @@ pub struct Sway {
     pub phase_end: f32,
 }
 
+/// How one leaf mesh is built: the kind, the cards in it, the fold angle and
+/// the card size, plus the gap between the front and the back face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeafShape {
+    pub kind: LeafKind,
+    /// Cards per leaf in the Cards kind. 1 to 4.
+    pub cards: u32,
+    /// The fold along the middle of a card, in degrees. 0 keeps it flat.
+    pub fold_degrees: f32,
+    /// Card width and height, as a fraction of the leaf size.
+    pub width: f32,
+    pub height: f32,
+    /// The gap between the front and the back face, in metres. 0 writes one
+    /// face and follows the Two-sided tick.
+    pub back_spacing: f32,
+}
+
+impl Default for LeafShape {
+    fn default() -> Self {
+        Self {
+            kind: LeafKind::Cards,
+            cards: 1,
+            fold_degrees: 0.0,
+            width: 1.0,
+            height: 1.0,
+            back_spacing: 0.0,
+        }
+    }
+}
+
+impl LeafShape {
+    /// The angle between the two halves of a card, in radians.
+    pub fn fold(&self) -> f32 {
+        self.fold_degrees.clamp(-90.0, 90.0).to_radians()
+    }
+
+    /// The cards one leaf mesh holds, before the fold splits a card in two.
+    fn quads(&self) -> usize {
+        match self.kind {
+            LeafKind::Cards => self.cards.clamp(1, 4) as usize,
+            LeafKind::Crossed => 2,
+            LeafKind::Mesh => 3,
+        }
+    }
+
+    /// Triangles one leaf mesh writes, back face included. The generator and
+    /// the Meshes page both use this, so the counts always match.
+    pub fn triangles(&self) -> usize {
+        let folded = self.fold().abs() > 1e-3 && self.kind != LeafKind::Mesh;
+        let per_quad = if folded { 4 } else { 2 };
+        let faces = if self.back_spacing > 1e-4 { 2 } else { 1 };
+        per_quad * self.quads() * faces
+    }
+}
+
 impl MeshData {
     pub fn vertex_count(&self) -> usize {
         self.positions.len()
@@ -96,7 +151,7 @@ impl MeshData {
         sway: f32,
         phase: f32,
         pivot: Vec3,
-        kind: LeafKind,
+        shape: &LeafShape,
     ) {
         if !length.is_finite() || length <= 0.0 {
             return;
@@ -111,38 +166,139 @@ impl MeshData {
         let (sin, cos) = angle.sin_cos();
         let long = hint * cos + normal.cross(hint) * sin;
         let short = normal.cross(long);
-        let half_len = length * 0.5;
-        let half_width = length * width_ratio.clamp(0.01, 1.0) * 0.5;
+        let half_len = length * 0.5 * shape.height.max(0.1);
+        let half_width = length * width_ratio.clamp(0.01, 1.0) * 0.5 * shape.width.max(0.1);
+        let fold = shape.fold();
 
-        // One flat card is the base shape. The other kinds add quads: a second
-        // card at a right angle, or three folded segments along the length.
-        self.push_quad(
-            center, normal, long, short, half_len, half_width, sway, phase, pivot,
-        );
-        if kind == LeafKind::Crossed {
-            // Turn the second card a quarter turn about the long axis.
-            self.push_quad(
-                center, short, long, normal, half_len, half_width, sway, phase, pivot,
+        // A card with a back face writes the whole shape twice. The back copy
+        // sits `back_spacing` behind the front one, along the normal, so a
+        // leaf lit from behind shows its back material and not the front one.
+        let copies = if shape.back_spacing > 1e-4 { 2 } else { 1 };
+        for copy in 0..copies {
+            let center = if copy == 0 {
+                center
+            } else {
+                center - normal * shape.back_spacing
+            };
+            self.push_leaf(
+                center, normal, long, short, half_len, half_width, fold, sway, phase, pivot, shape,
             );
         }
-        if kind == LeafKind::Mesh {
-            // Three segments, each a little tilted, make a folded leaf.
-            for (index, tilt) in [-0.35f32, 0.0, 0.35].into_iter().enumerate() {
-                let offset = (index as f32 - 1.0) * half_len * 0.66;
-                let folded = long * tilt.cos() + normal * tilt.sin();
-                self.push_quad(
-                    center + long * offset,
-                    normal,
-                    folded,
-                    short,
-                    half_len * 0.34,
-                    half_width,
-                    sway,
-                    phase,
-                    pivot,
+    }
+
+    /// The cards one leaf mesh holds, in the shape the Meshes page chose.
+    #[allow(clippy::too_many_arguments)]
+    fn push_leaf(
+        &mut self,
+        center: Vec3,
+        normal: Vec3,
+        long: Vec3,
+        short: Vec3,
+        half_len: f32,
+        half_width: f32,
+        fold: f32,
+        sway: f32,
+        phase: f32,
+        pivot: Vec3,
+        shape: &LeafShape,
+    ) {
+        match shape.kind {
+            LeafKind::Cards => {
+                // The cards fan around the long axis, so one leaf reads as one
+                // leaf and two cards give it bulk from two sides.
+                let count = shape.cards.clamp(1, 4);
+                for index in 0..count {
+                    let turn = std::f32::consts::PI * index as f32 / count as f32;
+                    let (sin, cos) = turn.sin_cos();
+                    let turned = normal * cos + short * sin;
+                    let side = turned.cross(long);
+                    self.push_folded(
+                        center, turned, long, side, half_len, half_width, fold, sway, phase, pivot,
+                    );
+                }
+            }
+            LeafKind::Crossed => {
+                // The second card stands at a right angle to the first.
+                self.push_folded(
+                    center, normal, long, short, half_len, half_width, fold, sway, phase, pivot,
+                );
+                self.push_folded(
+                    center, short, long, normal, half_len, half_width, fold, sway, phase, pivot,
                 );
             }
+            LeafKind::Mesh => {
+                // Three segments along the length. The middle one stays flat
+                // and the two outer ones lean by the fold.
+                for (index, tilt) in [-fold, 0.0, fold].into_iter().enumerate() {
+                    let offset = (index as f32 - 1.0) * half_len * 0.66;
+                    let (sin, cos) = tilt.sin_cos();
+                    let tilted = long * cos + normal * sin;
+                    self.push_quad(
+                        center + long * offset,
+                        normal,
+                        tilted,
+                        short,
+                        half_len * 0.34,
+                        half_width,
+                        sway,
+                        phase,
+                        pivot,
+                    );
+                }
+            }
         }
+    }
+
+    /// One card, bent along its middle when `fold` is not zero. The two halves
+    /// meet at the crease, so the card keeps its length.
+    #[allow(clippy::too_many_arguments)]
+    fn push_folded(
+        &mut self,
+        center: Vec3,
+        normal: Vec3,
+        long: Vec3,
+        short: Vec3,
+        half_len: f32,
+        half_width: f32,
+        fold: f32,
+        sway: f32,
+        phase: f32,
+        pivot: Vec3,
+    ) {
+        if fold.abs() <= 1e-3 {
+            self.push_quad(
+                center, normal, long, short, half_len, half_width, sway, phase, pivot,
+            );
+            return;
+        }
+        let half = fold * 0.5;
+        let (sin, cos) = half.sin_cos();
+        let near = long * cos - normal * sin;
+        let far = long * cos + normal * sin;
+        let near_center = center - long * (half_len * 0.5);
+        let far_center = center + long * (half_len * 0.5);
+        self.push_quad(
+            near_center,
+            near.cross(short),
+            near,
+            short,
+            half_len * 0.5,
+            half_width,
+            sway,
+            phase,
+            pivot,
+        );
+        self.push_quad(
+            far_center,
+            far.cross(short),
+            far,
+            short,
+            half_len * 0.5,
+            half_width,
+            sway,
+            phase,
+            pivot,
+        );
     }
 
     /// One quad, centred on `center`, spanned by `long` and `short`.

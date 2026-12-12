@@ -4,7 +4,7 @@
 //! every value is saved in the scene file. A page that cannot act on the tree
 //! yet says so on the control, and the control is drawn greyed out.
 
-use crate::model::{LeafKind, Materials};
+use crate::model::Materials;
 use serde::{Deserialize, Serialize};
 
 /// The tabs across the top of the right column.
@@ -205,50 +205,6 @@ impl RuleChange {
     }
 }
 
-/// The settings of the leaf mesh the Meshes page shows. The kind reaches the
-/// generator; the other numbers are kept for the mesh builder.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LeafMeshSettings {
-    pub kind: LeafKind,
-    /// Cards per leaf for the Cards kind.
-    pub cards: u32,
-    /// The fold of the folded mesh, in degrees.
-    pub fold_degrees: f32,
-    /// Card width and height, in card units.
-    pub width: f32,
-    pub height: f32,
-}
-
-impl Default for LeafMeshSettings {
-    fn default() -> Self {
-        Self {
-            kind: LeafKind::Cards,
-            cards: 1,
-            fold_degrees: 30.0,
-            width: 1.0,
-            height: 1.0,
-        }
-    }
-}
-
-impl LeafMeshSettings {
-    /// Triangles one mesh of `kind` uses. These are the counts the generator
-    /// writes, so the Meshes page shows real numbers.
-    pub fn triangles(&self, kind: LeafKind) -> usize {
-        match kind {
-            LeafKind::Cards => 2 * self.cards.clamp(1, 4) as usize,
-            LeafKind::Crossed => 4,
-            LeafKind::Mesh => 6,
-        }
-    }
-
-    /// Triangles one mesh of the current kind uses.
-    pub fn per_mesh(&self) -> usize {
-        self.triangles(self.kind)
-    }
-}
-
 /// One UV area over the leaf card: the rectangle the mesh reads, in 0 to 1.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UvArea {
@@ -283,6 +239,8 @@ pub struct Rule {
     pub threshold: f32,
     pub change: RuleChange,
     pub amount: f32,
+    /// The colour a Colour rule moves the leaves toward.
+    pub colour: [f32; 3],
 }
 
 impl Default for Rule {
@@ -293,6 +251,19 @@ impl Default for Rule {
             threshold: 4.0,
             change: RuleChange::LeafDensity,
             amount: 0.5,
+            colour: [0.62, 0.70, 0.24],
+        }
+    }
+}
+
+impl Rule {
+    /// Whether the tree this rule is about passes its condition. The condition
+    /// tests the whole tree, not one branch at a time.
+    pub fn holds(&self, params: &crate::model::TreeParams) -> bool {
+        match self.condition {
+            RuleCondition::Always => true,
+            RuleCondition::HeightAbove => params.trunk_height > self.threshold,
+            RuleCondition::LevelAtLeast => params.levels as f32 >= self.threshold,
         }
     }
 }
@@ -316,8 +287,11 @@ pub struct Studio {
     pub variation_from: [f32; 3],
     pub variation_to: [f32; 3],
     pub variations_amount: f32,
-    /// Back.
+    /// Back. `back_material` is "Same as front" or "Own colour"; `back_color`
+    /// is the colour of that own material, and `back_spacing` the gap between
+    /// the two faces, in metres.
     pub back_material: String,
+    pub back_color: [f32; 3],
     pub back_spacing: f32,
     /// Atlas.
     pub atlas_scale: f32,
@@ -328,10 +302,9 @@ pub struct Studio {
     pub user_data: String,
     /// The twelve map slots, in the SpeedTree order.
     pub maps: Vec<MapSlot>,
-    /// The leaf mesh settings of the Meshes page.
-    pub leaf_mesh: LeafMeshSettings,
-    /// The UV areas of the UV Areas sub-tab.
+    /// The UV areas of the UV Areas sub-tab, and the one the button applies.
     pub uv_areas: Vec<UvArea>,
+    pub uv_active: usize,
 }
 
 impl Default for Studio {
@@ -372,7 +345,8 @@ impl Default for Studio {
             variation_to: [0.55, 0.72, 0.24],
             variations_amount: 0.35,
             back_material: "Same as front".to_owned(),
-            back_spacing: 1.0,
+            back_color: [0.22, 0.40, 0.16],
+            back_spacing: 0.0,
             atlas_scale: 1.0,
             atlas_handling: "Fit".to_owned(),
             atlas_name: "leaf".to_owned(),
@@ -392,11 +366,11 @@ impl Default for Studio {
                 MapSlot::new("Custom", 1.0),
                 MapSlot::new("Custom2", 1.0),
             ],
-            leaf_mesh: LeafMeshSettings::default(),
             uv_areas: vec![
                 UvArea::new("Whole card", [0.0, 0.0, 1.0, 1.0]),
                 UvArea::new("Top leaf", [0.25, 0.0, 0.5, 0.25]),
             ],
+            uv_active: 0,
         }
     }
 }
@@ -444,16 +418,6 @@ impl Studio {
             .find(|map| map.name == name)
             .filter(|map| map.on)
             .map(|map| map.value)
-    }
-
-    /// The leaf mesh kind the Meshes page has selected.
-    pub fn leaf_kind(&self) -> LeafKind {
-        self.leaf_mesh.kind
-    }
-
-    /// Put the leaf kind into the mesh settings, so the page and the tree agree.
-    pub fn set_leaf_kind(&mut self, kind: LeafKind) {
-        self.leaf_mesh.kind = kind;
     }
 
     /// The active set, if there is one.
