@@ -1,0 +1,525 @@
+//! Software renderer for offline previews. It needs no GPU and no window.
+//!
+//! It draws a tree with the same simple directional light as the viewport and a
+//! z-buffer. The caller passes the bounds that set the camera, so every frame of
+//! an animation uses the same view. A second entry point draws a textured,
+//! alpha-tested mesh, which is how the billboard is checked without a GPU.
+
+use crate::mesh::{Bounds, TreeMesh};
+use glam::{Mat4, Vec2, Vec3, Vec4};
+use image::{Rgb, RgbImage, RgbaImage};
+
+struct Triangle {
+    points: [Vec3; 3],
+    uvs: Option<[Vec2; 3]>,
+    color: [f32; 3],
+    /// Apply the preview light. A baked texture is already shaded.
+    lit: bool,
+}
+
+/// The three-quarter view used by the preset and wind sheets.
+pub const DEFAULT_AZIMUTH: f32 = 36.53;
+
+/// Render `tree` from a fixed three-quarter view. `framing` sets the camera and
+/// must stay the same across frames if you compare them.
+pub fn render_tree(
+    tree: &TreeMesh,
+    bark_color: [f32; 3],
+    leaf_color: [f32; 3],
+    width: usize,
+    height: usize,
+    framing: Bounds,
+) -> RgbImage {
+    render_tree_view(
+        tree,
+        bark_color,
+        leaf_color,
+        width,
+        height,
+        framing,
+        DEFAULT_AZIMUTH,
+    )
+}
+
+/// Render `tree` with the camera turned `azimuth_degrees` around the tree.
+/// Azimuth 0 looks at the front of the tree, along -Z.
+#[allow(clippy::too_many_arguments)]
+pub fn render_tree_view(
+    tree: &TreeMesh,
+    bark_color: [f32; 3],
+    leaf_color: [f32; 3],
+    width: usize,
+    height: usize,
+    framing: Bounds,
+    azimuth_degrees: f32,
+) -> RgbImage {
+    let mut triangles = Vec::with_capacity(tree.triangle_count());
+    for (mesh, color) in [(&tree.bark, bark_color), (&tree.leaves, leaf_color)] {
+        for triangle in mesh.indices.chunks_exact(3) {
+            let point = |slot: u32| {
+                mesh.positions
+                    .get(slot as usize)
+                    .map(|p| Vec3::from_array(*p))
+                    .unwrap_or(Vec3::ZERO)
+            };
+            triangles.push(Triangle {
+                points: [point(triangle[0]), point(triangle[1]), point(triangle[2])],
+                uvs: None,
+                color,
+                lit: true,
+            });
+        }
+    }
+    rasterize(
+        triangles,
+        None,
+        width,
+        height,
+        framing,
+        azimuth_degrees,
+        false,
+    )
+}
+
+/// Render a textured, alpha-tested mesh from the same camera as `render_tree`.
+/// The billboard uses this so its silhouette can be compared with LOD0.
+pub fn render_textured(
+    mesh: &TreeMesh,
+    texture: &RgbaImage,
+    width: usize,
+    height: usize,
+    framing: Bounds,
+) -> RgbImage {
+    render_textured_view(mesh, texture, width, height, framing, DEFAULT_AZIMUTH)
+}
+
+/// Render a textured mesh with the camera turned `azimuth_degrees`.
+pub fn render_textured_view(
+    mesh: &TreeMesh,
+    texture: &RgbaImage,
+    width: usize,
+    height: usize,
+    framing: Bounds,
+    azimuth_degrees: f32,
+) -> RgbImage {
+    let mut triangles = Vec::with_capacity(mesh.triangle_count());
+    for data in [&mesh.bark, &mesh.leaves] {
+        for triangle in data.indices.chunks_exact(3) {
+            let mut points = [Vec3::ZERO; 3];
+            let mut uvs = [Vec2::ZERO; 3];
+            for slot in 0..3 {
+                let index = triangle[slot] as usize;
+                points[slot] = data
+                    .positions
+                    .get(index)
+                    .map(|p| Vec3::from_array(*p))
+                    .unwrap_or(Vec3::ZERO);
+                uvs[slot] = data
+                    .uvs
+                    .get(index)
+                    .map(|uv| Vec2::from_array(*uv))
+                    .unwrap_or(Vec2::ZERO);
+            }
+            triangles.push(Triangle {
+                points,
+                uvs: Some(uvs),
+                color: [1.0, 1.0, 1.0],
+                lit: false,
+            });
+        }
+    }
+    rasterize(
+        triangles,
+        Some(texture),
+        width,
+        height,
+        framing,
+        azimuth_degrees,
+        false,
+    )
+}
+
+/// Render `tree` from the front with an orthographic camera.
+///
+/// This is the projection the billboard bake uses, so a billboard drawn with
+/// the same framing matches the tree silhouette one to one.
+pub fn render_tree_ortho(
+    tree: &TreeMesh,
+    bark_color: [f32; 3],
+    leaf_color: [f32; 3],
+    width: usize,
+    height: usize,
+    framing: Bounds,
+) -> RgbImage {
+    let mut triangles = Vec::with_capacity(tree.triangle_count());
+    for (mesh, color) in [(&tree.bark, bark_color), (&tree.leaves, leaf_color)] {
+        for triangle in mesh.indices.chunks_exact(3) {
+            let point = |slot: u32| {
+                mesh.positions
+                    .get(slot as usize)
+                    .map(|p| Vec3::from_array(*p))
+                    .unwrap_or(Vec3::ZERO)
+            };
+            triangles.push(Triangle {
+                points: [point(triangle[0]), point(triangle[1]), point(triangle[2])],
+                uvs: None,
+                color,
+                lit: true,
+            });
+        }
+    }
+    rasterize(triangles, None, width, height, framing, 0.0, true)
+}
+
+/// Render a textured mesh from the front with the same orthographic camera as
+/// [`render_tree_ortho`].
+pub fn render_textured_ortho(
+    mesh: &TreeMesh,
+    texture: &RgbaImage,
+    width: usize,
+    height: usize,
+    framing: Bounds,
+) -> RgbImage {
+    let mut triangles = Vec::with_capacity(mesh.triangle_count());
+    for data in [&mesh.bark, &mesh.leaves] {
+        for triangle in data.indices.chunks_exact(3) {
+            let mut points = [Vec3::ZERO; 3];
+            let mut uvs = [Vec2::ZERO; 3];
+            for slot in 0..3 {
+                let index = triangle[slot] as usize;
+                points[slot] = data
+                    .positions
+                    .get(index)
+                    .map(|p| Vec3::from_array(*p))
+                    .unwrap_or(Vec3::ZERO);
+                uvs[slot] = data
+                    .uvs
+                    .get(index)
+                    .map(|uv| Vec2::from_array(*uv))
+                    .unwrap_or(Vec2::ZERO);
+            }
+            triangles.push(Triangle {
+                points,
+                uvs: Some(uvs),
+                color: [1.0, 1.0, 1.0],
+                lit: false,
+            });
+        }
+    }
+    rasterize(triangles, Some(texture), width, height, framing, 0.0, true)
+}
+
+fn rasterize(
+    triangles: Vec<Triangle>,
+    texture: Option<&RgbaImage>,
+    width: usize,
+    height: usize,
+    framing: Bounds,
+    azimuth_degrees: f32,
+    orthographic: bool,
+) -> RgbImage {
+    let width = width.max(1);
+    let height = height.max(1);
+    let mut pixels = background(width, height);
+    if triangles.is_empty() {
+        return image_from(pixels, width, height);
+    }
+
+    let bounds = if framing.is_valid() {
+        framing
+    } else {
+        let mut bounds = Bounds::default();
+        for triangle in &triangles {
+            for point in triangle.points {
+                bounds.add(point);
+            }
+        }
+        bounds
+    };
+    if !bounds.is_valid() {
+        return image_from(pixels, width, height);
+    }
+    let cam = Framing::new(bounds, width, height, azimuth_degrees, orthographic);
+    let eye = cam.eye;
+    let forward = cam.forward;
+    let right = cam.right;
+    let up = cam.up;
+    let focal = cam.focal;
+    let scale = cam.scale;
+    let offset_x = cam.offset_x;
+    let offset_y = cam.offset_y;
+
+    let mut depth = vec![f32::NEG_INFINITY; width * height];
+    let light = Vec3::new(0.45, 0.82, 0.36).normalize();
+
+    for triangle in &triangles {
+        let mut corners = [(0.0f32, 0.0f32, Vec2::ZERO, 0.0f32); 3];
+        let mut visible = true;
+        for (slot, point) in triangle.points.iter().enumerate() {
+            let Some((x, y, depth_value)) =
+                project_with_depth(*point, eye, forward, right, up, focal, orthographic)
+            else {
+                visible = false;
+                break;
+            };
+            let uv = triangle.uvs.map(|uvs| uvs[slot]).unwrap_or(Vec2::ZERO);
+            corners[slot] = (x * scale + offset_x, y * scale + offset_y, uv, depth_value);
+        }
+        if !visible {
+            continue;
+        }
+        let [pa, pb, pc] = corners;
+        let normal = (triangle.points[1] - triangle.points[0])
+            .cross(triangle.points[2] - triangle.points[0])
+            .normalize_or_zero();
+        let shade = if triangle.lit {
+            0.45 + 0.55 * normal.dot(light).abs()
+        } else {
+            1.0
+        };
+
+        let min_x = pa.0.min(pb.0).min(pc.0).floor().max(0.0) as i32;
+        let max_x = (pa.0.max(pb.0).max(pc.0).ceil() as i32).min(width as i32 - 1);
+        let min_y = pa.1.min(pb.1).min(pc.1).floor().max(0.0) as i32;
+        let max_y = (pa.1.max(pb.1).max(pc.1).ceil() as i32).min(height as i32 - 1);
+        if min_x > max_x || min_y > max_y {
+            continue;
+        }
+        let denominator = (pb.1 - pc.1) * (pa.0 - pc.0) + (pc.0 - pb.0) * (pa.1 - pc.1);
+        if denominator.abs() < 1e-9 {
+            continue;
+        }
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let px = x as f32 + 0.5;
+                let py = y as f32 + 0.5;
+                let w0 = ((pb.1 - pc.1) * (px - pc.0) + (pc.0 - pb.0) * (py - pc.1)) / denominator;
+                let w1 = ((pc.1 - pa.1) * (px - pc.0) + (pa.0 - pc.0) * (py - pc.1)) / denominator;
+                let w2 = 1.0 - w0 - w1;
+                if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                    continue;
+                }
+                let mut color = triangle.color;
+                if let Some(texture) = texture.filter(|_| triangle.uvs.is_some()) {
+                    let uv = pa.2 * w0 + pb.2 * w1 + pc.2 * w2;
+                    let texel = sample(texture, uv);
+                    if texel[3] < 128 {
+                        continue;
+                    }
+                    color = [
+                        texel[0] as f32 / 255.0,
+                        texel[1] as f32 / 255.0,
+                        texel[2] as f32 / 255.0,
+                    ];
+                }
+                let depth_value = w0 * pa.3 + w1 * pb.3 + w2 * pc.3;
+                let index = y as usize * width + x as usize;
+                if depth_value > depth[index] {
+                    depth[index] = depth_value;
+                    let shaded = [color[0] * shade, color[1] * shade, color[2] * shade];
+                    let i = index * 3;
+                    pixels[i] = (shaded[0] * 255.0).clamp(0.0, 255.0) as u8;
+                    pixels[i + 1] = (shaded[1] * 255.0).clamp(0.0, 255.0) as u8;
+                    pixels[i + 2] = (shaded[2] * 255.0).clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+
+    image_from(pixels, width, height)
+}
+
+/// The camera that frames a tree in the software preview. The headless wgpu
+/// renderer uses the same framing, so the two images can be compared.
+struct Framing {
+    eye: Vec3,
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    focal: f32,
+    scale: f32,
+    offset_x: f32,
+    offset_y: f32,
+    near: f32,
+    far: f32,
+    width: usize,
+    height: usize,
+}
+
+impl Framing {
+    fn new(
+        bounds: Bounds,
+        width: usize,
+        height: usize,
+        azimuth_degrees: f32,
+        orthographic: bool,
+    ) -> Self {
+        let center = bounds.center();
+        let size = bounds.size().max(Vec3::splat(0.1));
+        let max_dim = size.max_element().max(0.1);
+
+        // A three-quarter view, a little above the middle of the tree. The
+        // orthographic check looks straight at the front, like the bake.
+        let azimuth = azimuth_degrees.to_radians();
+        let elevation = if orthographic { 0.0 } else { 0.203_96_f32 };
+        let horizontal = (1.0 - elevation * elevation).sqrt();
+        let direction = Vec3::new(
+            azimuth.sin() * horizontal,
+            elevation,
+            azimuth.cos() * horizontal,
+        );
+        let eye = center + direction * (max_dim * 2.0);
+        let forward = (center - eye).normalize();
+        let right = forward.cross(Vec3::Y).normalize();
+        let up = right.cross(forward);
+        let focal = (height as f32 * 0.5) / (35.0_f32.to_radians() * 0.5).tan();
+
+        // Fit the framing box, not the frame's vertices, so the view is the same
+        // for every frame of a wind animation.
+        let mut sx_min = f32::INFINITY;
+        let mut sx_max = f32::NEG_INFINITY;
+        let mut sy_min = f32::INFINITY;
+        let mut sy_max = f32::NEG_INFINITY;
+        for index in 0..8 {
+            let corner = Vec3::new(
+                if index & 1 == 0 {
+                    bounds.min.x
+                } else {
+                    bounds.max.x
+                },
+                if index & 2 == 0 {
+                    bounds.min.y
+                } else {
+                    bounds.max.y
+                },
+                if index & 4 == 0 {
+                    bounds.min.z
+                } else {
+                    bounds.max.z
+                },
+            );
+            let Some((x, y)) = project(corner, eye, forward, right, up, focal, orthographic) else {
+                continue;
+            };
+            sx_min = sx_min.min(x);
+            sx_max = sx_max.max(x);
+            sy_min = sy_min.min(y);
+            sy_max = sy_max.max(y);
+        }
+        let span_x = (sx_max - sx_min).max(1.0);
+        let span_y = (sy_max - sy_min).max(1.0);
+        let scale = ((width as f32 * 0.88) / span_x).min((height as f32 * 0.88) / span_y);
+        let offset_x = width as f32 * 0.5 - (sx_min + sx_max) * 0.5 * scale;
+        let offset_y = height as f32 * 0.5 - (sy_min + sy_max) * 0.5 * scale;
+
+        Self {
+            eye,
+            forward,
+            right,
+            up,
+            focal,
+            scale,
+            offset_x,
+            offset_y,
+            near: (max_dim * 0.001).max(0.05),
+            far: (max_dim * 10.0).max(100.0),
+            width,
+            height,
+        }
+    }
+
+    /// The clip matrix for this framing. It reproduces the software preview's
+    /// projection, including the fit that keeps 88% of the frame around the
+    /// tree, so a GPU render lines up with a software render.
+    fn view_projection(&self) -> Mat4 {
+        let width = self.width.max(1) as f32;
+        let height = self.height.max(1) as f32;
+        let view = Mat4::look_to_rh(self.eye, self.forward, self.up);
+        let sx = 2.0 * self.scale * self.focal / width;
+        let sy = 2.0 * self.scale * self.focal / height;
+        let ox = 2.0 * self.offset_x / width - 1.0;
+        let oy = 1.0 - 2.0 * self.offset_y / height;
+        let pz = self.far / (self.near - self.far);
+        let pzw = self.far * self.near / (self.near - self.far);
+        let projection = Mat4::from_cols(
+            Vec4::new(sx, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, sy, 0.0, 0.0),
+            Vec4::new(-ox, -oy, pz, -1.0),
+            Vec4::new(0.0, 0.0, pzw, 0.0),
+        );
+        projection * view
+    }
+}
+
+/// The view-projection matrix of the software preview camera. The headless
+/// wgpu renderer uses it to draw the same view of the same tree.
+pub fn view_projection(bounds: Bounds, width: usize, height: usize, azimuth_degrees: f32) -> Mat4 {
+    Framing::new(bounds, width, height, azimuth_degrees, false).view_projection()
+}
+
+/// Screen position of `point`. Perspective divides by the view depth and
+/// stores `1/z`; orthographic keeps meters and stores the negated depth so a
+/// larger value is closer in both cases.
+fn project(
+    point: Vec3,
+    eye: Vec3,
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    focal: f32,
+    orthographic: bool,
+) -> Option<(f32, f32)> {
+    project_with_depth(point, eye, forward, right, up, focal, orthographic).map(|(x, y, _)| (x, y))
+}
+
+fn project_with_depth(
+    point: Vec3,
+    eye: Vec3,
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    focal: f32,
+    orthographic: bool,
+) -> Option<(f32, f32, f32)> {
+    let d = point - eye;
+    let z = d.dot(forward);
+    if z <= 0.05 {
+        return None;
+    }
+    if orthographic {
+        Some((d.dot(right), -d.dot(up), -z))
+    } else {
+        Some((d.dot(right) * focal / z, -d.dot(up) * focal / z, 1.0 / z))
+    }
+}
+
+fn sample(texture: &RgbaImage, uv: Vec2) -> [u8; 4] {
+    let (width, height) = texture.dimensions();
+    let u = uv.x.rem_euclid(1.0);
+    let v = uv.y.rem_euclid(1.0);
+    let x = ((u * width as f32) as u32).min(width - 1);
+    let y = ((v * height as f32) as u32).min(height - 1);
+    texture.get_pixel(x, y).0
+}
+
+fn background(width: usize, height: usize) -> Vec<u8> {
+    let mut pixels = vec![0u8; width * height * 3];
+    for y in 0..height {
+        let t = y as f32 / height as f32;
+        let color = [
+            (36.0 - 14.0 * t) as u8,
+            (39.0 - 16.0 * t) as u8,
+            (44.0 - 18.0 * t) as u8,
+        ];
+        for x in 0..width {
+            let i = (y * width + x) * 3;
+            pixels[i..i + 3].copy_from_slice(&color);
+        }
+    }
+    pixels
+}
+
+fn image_from(pixels: Vec<u8>, width: usize, height: usize) -> RgbImage {
+    RgbImage::from_raw(width as u32, height as u32, pixels)
+        .unwrap_or_else(|| RgbImage::from_pixel(width as u32, height as u32, Rgb([20, 22, 25])))
+}

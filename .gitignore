@@ -1,0 +1,49 @@
+# Build output
+/target/
+/build/
+/dist/
+/out/
+*.rlib
+*.rmeta
+*.pdb
+
+# Exported trees and engine builds
+*.obj
+*.mtl
+*.glb
+*.gltf
+*.bin
+*.fbx
+*.blend
+*.zip
+*.tar.gz
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Keys, tokens and credentials
+.env
+.env.*
+*.pem
+*.key
+*.pub
+*.p12
+*.pfx
+*.keystore
+id_rsa*
+id_ed25519*
+secrets.toml
+credentials.json
+gh_config/
+
+# User preset files, written at run time
+/grove_presets/
+
+# Editor, OS and logs
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.log

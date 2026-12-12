@@ -1,0 +1,677 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "name": "trunk base, default, t = 0",
+      "position": [
+        0.65677273,
+        -0.030631524,
+        -0.3791995
+      ],
+      "pivot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sway": 0.0,
+      "phase": 1.3024441,
+      "trunk": 0.011249614,
+      "leaf": false,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.0,
+      "offset": [
+        -0.000050114475,
+        0.0,
+        0.000050114475
+      ]
+    },
+    {
+      "name": "trunk base, default, t = 0.7",
+      "position": [
+        0.65677273,
+        -0.030631524,
+        -0.3791995
+      ],
+      "pivot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sway": 0.0,
+      "phase": 1.3024441,
+      "trunk": 0.011249614,
+      "leaf": false,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.7,
+      "offset": [
+        0.00007309679,
+        0.0,
+        0.00017297019
+      ]
+    },
+    {
+      "name": "trunk base, gusty, t = 0",
+      "position": [
+        0.65677273,
+        -0.030631524,
+        -0.3791995
+      ],
+      "pivot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sway": 0.0,
+      "phase": 1.3024441,
+      "trunk": 0.011249614,
+      "leaf": false,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.0,
+      "offset": [
+        0.00003635977,
+        0.0,
+        -0.00009989764
+      ]
+    },
+    {
+      "name": "trunk base, gusty, t = 0.7",
+      "position": [
+        0.65677273,
+        -0.030631524,
+        -0.3791995
+      ],
+      "pivot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sway": 0.0,
+      "phase": 1.3024441,
+      "trunk": 0.011249614,
+      "leaf": false,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.7,
+      "offset": [
+        -0.00042429747,
+        0.0,
+        -0.0002451909
+      ]
+    },
+    {
+      "name": "trunk top, default, t = 0",
+      "position": [
+        1.4660633,
+        8.331434,
+        -0.12592283
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 0.95,
+      "phase": 1.9740858,
+      "trunk": 0.982316,
+      "leaf": false,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.0,
+      "offset": [
+        0.31822473,
+        -0.029213049,
+        0.15210073
+      ]
+    },
+    {
+      "name": "trunk top, default, t = 0.7",
+      "position": [
+        1.4660633,
+        8.331434,
+        -0.12592283
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 0.95,
+      "phase": 1.9740858,
+      "trunk": 0.982316,
+      "leaf": false,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.7,
+      "offset": [
+        0.15246345,
+        -0.010731974,
+        0.041806214
+      ]
+    },
+    {
+      "name": "trunk top, gusty, t = 0",
+      "position": [
+        1.4660633,
+        8.331434,
+        -0.12592283
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 0.95,
+      "phase": 1.9740858,
+      "trunk": 0.982316,
+      "leaf": false,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.0,
+      "offset": [
+        -0.6200204,
+        -0.051310852,
+        -0.0044147167
+      ]
+    },
+    {
+      "name": "trunk top, gusty, t = 0.7",
+      "position": [
+        1.4660633,
+        8.331434,
+        -0.12592283
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 0.95,
+      "phase": 1.9740858,
+      "trunk": 0.982316,
+      "leaf": false,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.7,
+      "offset": [
+        0.102747045,
+        -0.015198281,
+        0.10038394
+      ]
+    },
+    {
+      "name": "branch tip, default, t = 0",
+      "position": [
+        2.1306934,
+        7.6329966,
+        -0.3854013
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 0.95,
+      "phase": 2.9543195,
+      "trunk": 0.9012081,
+      "leaf": false,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.0,
+      "offset": [
+        0.015773319,
+        -0.0056170654,
+        0.07699671
+      ]
+    },
+    {
+      "name": "branch tip, default, t = 0.7",
+      "position": [
+        2.1306934,
+        7.6329966,
+        -0.3854013
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 0.95,
+      "phase": 2.9543195,
+      "trunk": 0.9012081,
+      "leaf": false,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.7,
+      "offset": [
+        -0.21525845,
+        -0.01821575,
+        -0.065875776
+      ]
+    },
+    {
+      "name": "branch tip, gusty, t = 0",
+      "position": [
+        2.1306934,
+        7.6329966,
+        -0.3854013
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 0.95,
+      "phase": 2.9543195,
+      "trunk": 0.9012081,
+      "leaf": false,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.0,
+      "offset": [
+        -0.08062276,
+        -0.009619683,
+        -0.1069582
+      ]
+    },
+    {
+      "name": "branch tip, gusty, t = 0.7",
+      "position": [
+        2.1306934,
+        7.6329966,
+        -0.3854013
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 0.95,
+      "phase": 2.9543195,
+      "trunk": 0.9012081,
+      "leaf": false,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.7,
+      "offset": [
+        0.5265495,
+        -0.045176335,
+        -0.017151665
+      ]
+    },
+    {
+      "name": "leaf at the crown, default, t = 0",
+      "position": [
+        1.3990825,
+        8.483715,
+        -0.27028337
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 1.0,
+      "phase": 3.0033426,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.0,
+      "offset": [
+        0.0154498685,
+        0.023823185,
+        0.12029843
+      ]
+    },
+    {
+      "name": "leaf at the crown, default, t = 0.7",
+      "position": [
+        1.3990825,
+        8.483715,
+        -0.27028337
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 1.0,
+      "phase": 3.0033426,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.7,
+      "offset": [
+        -0.26343828,
+        -0.04314545,
+        -0.12328059
+      ]
+    },
+    {
+      "name": "leaf at the crown, gusty, t = 0",
+      "position": [
+        1.3990825,
+        8.483715,
+        -0.27028337
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 1.0,
+      "phase": 3.0033426,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.0,
+      "offset": [
+        -0.11205815,
+        0.040995345,
+        -0.17507309
+      ]
+    },
+    {
+      "name": "leaf at the crown, gusty, t = 0.7",
+      "position": [
+        1.3990825,
+        8.483715,
+        -0.27028337
+      ],
+      "pivot": [
+        1.1496764,
+        8.0214205,
+        -0.2300569
+      ],
+      "sway": 1.0,
+      "phase": 3.0033426,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.7,
+      "offset": [
+        0.4989054,
+        0.0030501299,
+        -0.060679868
+      ]
+    },
+    {
+      "name": "leaf on the loosest card, default, t = 0",
+      "position": [
+        1.954194,
+        7.867927,
+        -0.36151433
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 1.0,
+      "phase": 3.29001,
+      "trunk": 0.92849004,
+      "leaf": true,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.0,
+      "offset": [
+        -0.09793577,
+        0.021458775,
+        0.083504125
+      ]
+    },
+    {
+      "name": "leaf on the loosest card, default, t = 0.7",
+      "position": [
+        1.954194,
+        7.867927,
+        -0.36151433
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 1.0,
+      "phase": 3.29001,
+      "trunk": 0.92849004,
+      "leaf": true,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.7,
+      "offset": [
+        -0.33791104,
+        -0.06659306,
+        -0.164649
+      ]
+    },
+    {
+      "name": "leaf on the loosest card, gusty, t = 0",
+      "position": [
+        1.954194,
+        7.867927,
+        -0.36151433
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 1.0,
+      "phase": 3.29001,
+      "trunk": 0.92849004,
+      "leaf": true,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.0,
+      "offset": [
+        0.09428128,
+        0.038057197,
+        -0.20612039
+      ]
+    },
+    {
+      "name": "leaf on the loosest card, gusty, t = 0.7",
+      "position": [
+        1.954194,
+        7.867927,
+        -0.36151433
+      ],
+      "pivot": [
+        1.9429623,
+        7.9332943,
+        -0.14392893
+      ],
+      "sway": 1.0,
+      "phase": 3.29001,
+      "trunk": 0.92849004,
+      "leaf": true,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.7,
+      "offset": [
+        0.41446048,
+        -0.025763635,
+        -0.037431307
+      ]
+    },
+    {
+      "name": "billboard top corner, default, t = 0",
+      "position": [
+        3.2928772,
+        8.483715,
+        0.55530417
+      ],
+      "pivot": [
+        0.16637552,
+        -0.12750442,
+        0.55530417
+      ],
+      "sway": 1.0,
+      "phase": 0.0,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.0,
+      "offset": [
+        -0.094879836,
+        -0.012380342,
+        0.06569909
+      ]
+    },
+    {
+      "name": "billboard top corner, default, t = 0.7",
+      "position": [
+        3.2928772,
+        8.483715,
+        0.55530417
+      ],
+      "pivot": [
+        0.16637552,
+        -0.12750442,
+        0.55530417
+      ],
+      "sway": 1.0,
+      "phase": 0.0,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.6,
+      "speed": 1.0,
+      "direction_degrees": 45.0,
+      "gust_amount": 0.35,
+      "gust_scale": 1.0,
+      "time": 0.7,
+      "offset": [
+        0.13955113,
+        0.0080855,
+        0.32976282
+      ]
+    },
+    {
+      "name": "billboard top corner, gusty, t = 0",
+      "position": [
+        3.2928772,
+        8.483715,
+        0.55530417
+      ],
+      "pivot": [
+        0.16637552,
+        -0.12750442,
+        0.55530417
+      ],
+      "sway": 1.0,
+      "phase": 0.0,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.0,
+      "offset": [
+        0.08733705,
+        -0.01857051,
+        -0.14946233
+      ]
+    },
+    {
+      "name": "billboard top corner, gusty, t = 0.7",
+      "position": [
+        3.2928772,
+        8.483715,
+        0.55530417
+      ],
+      "pivot": [
+        0.16637552,
+        -0.12750442,
+        0.55530417
+      ],
+      "sway": 1.0,
+      "phase": 0.0,
+      "trunk": 1.0,
+      "leaf": true,
+      "strength": 0.9,
+      "speed": 1.8,
+      "direction_degrees": 200.0,
+      "gust_amount": 0.8,
+      "gust_scale": 1.6,
+      "time": 0.7,
+      "offset": [
+        -0.6484026,
+        -0.092578396,
+        -0.3491454
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1198 @@
+//! The procedural tree generator.
+//!
+//! Trunks are tapered tubes that bend, lean and wobble. Branches grow from each
+//! trunk and split into children, level by level. Each child is shorter than its
+//! parent by `length_ratio`. Leaf cards sit on the outer branches. Everything
+//! comes from one seed, so the same seed gives the same tree on every run.
+//!
+//! The builder first records the full tree as tubes and leaf cards, then turns
+//! that one structure into meshes. Every LOD comes from the same structure, so
+//! the levels differ in tessellation and density, not in shape.
+
+use crate::lod::{LOD_COUNT, LodSettings};
+use crate::mesh::{Bounds, MeshData, Sway, TreeMesh, safe_normalize};
+use crate::model::{CapStyle, TreeParams, Wind};
+use glam::{Vec2, Vec3};
+use std::f32::consts::TAU;
+
+/// Safety cap so extreme parameter values cannot hang the app.
+const MAX_BRANCHES: u32 = 1600;
+/// Safety cap on generated triangles.
+const MAX_TRIANGLES: usize = 400_000;
+
+/// One bark tube of the full tree. LODs re-tessellate it with fewer sides.
+struct Tube {
+    spine: Vec<Vec3>,
+    radii: Vec<f32>,
+    sides: u32,
+    level: u32,
+    cap_start: bool,
+    cap_end: bool,
+    uv_scale: f32,
+    sway: Sway,
+    /// The tube this one grows from. Growth scales a whole branch subtree.
+    parent: Option<usize>,
+}
+
+/// One leaf card of the full tree. LODs keep a subset and may scale it.
+struct LeafCard {
+    center: Vec3,
+    normal: Vec3,
+    length: f32,
+    width_ratio: f32,
+    long_hint: Vec3,
+    angle: f32,
+    level: u32,
+    sway: f32,
+    phase: f32,
+    /// Index of the tube the card hangs on. Growth drops a card with its branch.
+    parent: usize,
+    /// Stable 0..1 key for growth thinning, fixed at creation.
+    keep_key: f32,
+    /// The point the branch that carries the card hangs from.
+    pivot: Vec3,
+}
+
+/// The full tree before tessellation. Every LOD is a view of this structure.
+struct TreeStructure {
+    tubes: Vec<Tube>,
+    leaves: Vec<LeafCard>,
+    seed: u64,
+    /// How the leaves are built, carried from the parameters.
+    leaf_kind: crate::model::LeafKind,
+}
+
+impl TreeStructure {
+    fn mesh(&self, lod: &LodSettings) -> TreeMesh {
+        self.mesh_with_stats(lod).0
+    }
+
+    /// The mesh and the triangle counts that built it. The counts are exact,
+    /// because they are taken while the mesh is built.
+    fn mesh_with_stats(&self, lod: &LodSettings) -> (TreeMesh, MeshStats) {
+        let mut bark = MeshData::default();
+        let mut leaves = MeshData::default();
+        let mut stats = MeshStats::default();
+
+        // The silhouette of the full tree, used to keep a few cards at the
+        // crown edge and top on every LOD. That keeps the height and the crown
+        // width close to LOD0 even when the outer twigs are gone.
+        let reference = self.reference_bounds();
+        let reference_height = (reference.max.y - reference.min.y).max(0.01);
+        let center = Vec2::new(
+            (reference.min.x + reference.max.x) * 0.5,
+            (reference.min.z + reference.max.z) * 0.5,
+        );
+        let radius_of = |point: Vec3| (Vec2::new(point.x, point.z) - center).length();
+        let leaf_radius = self
+            .leaves
+            .iter()
+            .map(|card| radius_of(card.center))
+            .fold(0.0f32, f32::max);
+        let tube_radius = self
+            .tubes
+            .iter()
+            .flat_map(|tube| tube.spine.iter().map(|point| radius_of(*point)))
+            .fold(0.0f32, f32::max);
+        let max_radius = leaf_radius.max(tube_radius).max(0.01);
+
+        for tube in &self.tubes {
+            // Dropped levels leave a few limbs that set the height or the
+            // crown edge. Without them a high LOD would lose part of the
+            // silhouette even though it kept the trunk.
+            let silhouette = tube.spine.iter().any(|point| {
+                point.y >= reference.max.y - reference_height * 0.03
+                    || radius_of(*point) >= max_radius * 0.96
+            });
+            if tube.level > lod.max_level && !silhouette {
+                continue;
+            }
+            let sides = tube.sides.min(lod.sides).max(3);
+            let segments = tube.spine.len().saturating_sub(1);
+            stats.branch_tris += segments * sides as usize * 2;
+            let caps = tube.cap_start as usize + tube.cap_end as usize;
+            stats.cap_tris += caps * sides as usize;
+            stats.bones += 1;
+            bark.push_tube(
+                &tube.spine,
+                &tube.radii,
+                sides,
+                tube.cap_start,
+                tube.cap_end,
+                tube.uv_scale,
+                tube.sway,
+            );
+        }
+
+        for (index, card) in self.leaves.iter().enumerate() {
+            // A card on a branch that this LOD dropped may still stay as sparse
+            // foliage, so the crown keeps its outline without its twigs.
+            let keep = if card.level <= lod.max_level {
+                lod.leaf_keep
+            } else {
+                lod.leaf_keep * lod.orphan_leaf_keep
+            };
+            if !keep_card(self.seed, card, index, keep) {
+                continue;
+            }
+            leaves.push_card(
+                card.center,
+                card.normal,
+                card.length * lod.card_scale,
+                card.width_ratio,
+                card.long_hint,
+                card.angle,
+                card.sway,
+                card.phase,
+                card.pivot,
+                self.leaf_kind,
+            );
+            stats.leaf_tris += match self.leaf_kind {
+                crate::model::LeafKind::Cards => 2,
+                crate::model::LeafKind::Crossed => 4,
+                crate::model::LeafKind::Mesh => 6,
+            };
+        }
+
+        let bounds = Bounds::from_meshes(&[&bark, &leaves]);
+        bark.fill_trunk_weights(&bounds);
+        leaves.fill_trunk_weights(&bounds);
+        (
+            TreeMesh {
+                bark,
+                leaves,
+                bounds,
+            },
+            stats,
+        )
+    }
+
+    /// Make the full mature structure younger. Branches appear from the bottom
+    /// up, and the whole tree gets shorter, thinner and narrower. At growth 1
+    /// nothing changes, so the mature tree is exactly the one built above.
+    fn apply_growth(&mut self, growth: f32) {
+        let growth = growth.clamp(0.0, 1.0);
+        if growth >= 0.999 {
+            return;
+        }
+
+        let height_scale = 0.28 + 0.72 * growth;
+        let width_scale = 0.38 + 0.62 * growth;
+        let radius_scale = 0.20 + 0.80 * growth.powf(1.3);
+        // Leaves stay large on a young tree, which is how a sapling looks: a
+        // small plant with relatively big leaves, not a shrunken adult.
+        let leaf_scale = 0.72 + 0.28 * growth;
+        let leaf_keep = 0.80 + 0.20 * growth;
+        // A young tree has short side twigs, not the long low limbs of an adult.
+        let branch_scale = 0.15 + 0.85 * growth;
+        let adult_height = self.reference_bounds().size().y.max(0.001);
+
+        // Rank whole limbs by where they leave the trunk. The lowest share is
+        // kept, so limbs arrive from the bottom up, and each kept limb brings
+        // its full foliage. The set only grows with growth: no limb that exists
+        // is dropped again.
+        let mut ancestor = vec![0usize; self.tubes.len()];
+        for (index, tube) in self.tubes.iter().enumerate() {
+            ancestor[index] = if tube.level <= 1 {
+                index
+            } else {
+                ancestor[tube.parent.unwrap_or(index)]
+            };
+        }
+        let mut limbs: Vec<usize> = self
+            .tubes
+            .iter()
+            .enumerate()
+            .filter(|(_, tube)| tube.level == 1)
+            .map(|(index, _)| index)
+            .collect();
+        limbs.sort_by(|a, b| {
+            let ya = self.tubes[*a].spine.first().map(|p| p.y).unwrap_or(0.0);
+            let yb = self.tubes[*b].spine.first().map(|p| p.y).unwrap_or(0.0);
+            ya.partial_cmp(&yb)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.cmp(b))
+        });
+        let keep_limbs = if limbs.is_empty() {
+            0
+        } else {
+            ((limbs.len() as f32) * (0.15 + 0.85 * growth))
+                .round()
+                .clamp(1.0, limbs.len() as f32) as usize
+        };
+        let mut limb_kept = vec![false; self.tubes.len()];
+        for (rank, index) in limbs.iter().enumerate() {
+            limb_kept[*index] = rank < keep_limbs;
+        }
+        let mut keep = vec![false; self.tubes.len()];
+        for (index, tube) in self.tubes.iter().enumerate() {
+            keep[index] = tube.level == 0 || limb_kept[ancestor[index]];
+        }
+
+        // Shorten every kept branch subtree around its attachment. A child
+        // follows its parent's transform, so the skeleton stays connected and
+        // drooping twigs move up with the limb they belong to.
+        if branch_scale < 0.999 {
+            let mut scale = vec![1.0f32; self.tubes.len()];
+            let mut offset = vec![Vec3::ZERO; self.tubes.len()];
+            for (index, tube) in self.tubes.iter().enumerate() {
+                if tube.level == 0 {
+                    continue;
+                }
+                let Some(parent) = tube.parent else {
+                    continue;
+                };
+                let Some(&start) = tube.spine.first() else {
+                    continue;
+                };
+                let parent_scale = scale[parent];
+                let transformed_start = start * parent_scale + offset[parent];
+                scale[index] = parent_scale * branch_scale;
+                offset[index] =
+                    offset[parent] * branch_scale + transformed_start * (1.0 - branch_scale);
+            }
+            for (index, tube) in self.tubes.iter_mut().enumerate() {
+                if tube.level == 0 {
+                    continue;
+                }
+                for point in &mut tube.spine {
+                    *point = *point * scale[index] + offset[index];
+                }
+            }
+            for card in &mut self.leaves {
+                let parent = card.parent;
+                if self.tubes[parent].level == 0 {
+                    continue;
+                }
+                card.center = card.center * scale[parent] + offset[parent];
+            }
+        }
+
+        // The trunk keeps its leader tuft at every growth, so the top of the
+        // stem never shows as a bare pole. Branch leaves thin a little only.
+        let trunk: Vec<bool> = self.tubes.iter().map(|tube| tube.level == 0).collect();
+        self.leaves
+            .retain(|card| keep[card.parent] && (trunk[card.parent] || card.keep_key < leaf_keep));
+        let mut index = 0;
+        self.tubes.retain(|_| {
+            let kept = keep[index];
+            index += 1;
+            kept
+        });
+
+        // The leader tuft sits on the upper trunk, and the mature tree hides the
+        // bare tip with high branches. A young tree has no such branches, so
+        // stretch the tuft to the tip. At growth 1 this changes nothing.
+        let tuft_start = 0.35;
+        let tuft_end = 0.82;
+        let cover = 1.0 - growth;
+        if cover > 0.001 {
+            for card in &mut self.leaves {
+                if !trunk[card.parent] {
+                    continue;
+                }
+                let t = (card.center.y / adult_height).clamp(0.0, 1.0);
+                let stretched =
+                    tuft_start + (t - tuft_start) / (tuft_end - tuft_start) * (1.0 - tuft_start);
+                card.center.y = (t + (stretched - t) * cover) * adult_height;
+            }
+        }
+
+        // A sapling keeps its branches near the top of its short stem. Curve the
+        // height so low limbs climb the young stem; the curve is the identity at
+        // growth 1, so the full tree never changes.
+        let crown_curve = 1.0 - 0.55 * (1.0 - growth);
+        let lift = |y: f32| {
+            let t = (y / adult_height).max(0.0);
+            t.powf(crown_curve) * adult_height * height_scale
+        };
+        for tube in &mut self.tubes {
+            for point in &mut tube.spine {
+                point.x *= width_scale;
+                point.y = lift(point.y);
+                point.z *= width_scale;
+            }
+            for radius in &mut tube.radii {
+                *radius *= radius_scale;
+            }
+        }
+        for card in &mut self.leaves {
+            card.center.x *= width_scale;
+            card.center.y = lift(card.center.y);
+            card.center.z *= width_scale;
+            card.length *= leaf_scale;
+        }
+    }
+
+    /// Bounds of the full structure: every tube point and every card corner.
+    fn reference_bounds(&self) -> Bounds {
+        let mut bounds = Bounds::default();
+        for tube in &self.tubes {
+            for point in &tube.spine {
+                bounds.add(*point);
+            }
+        }
+        for card in &self.leaves {
+            let half = card.length * 0.5;
+            bounds.add(card.center - Vec3::splat(half));
+            bounds.add(card.center + Vec3::splat(half));
+        }
+        bounds
+    }
+}
+
+/// Triangle counts of one built mesh, by kind. The polygon box in the viewport
+/// shows these numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MeshStats {
+    /// Bark tube sides.
+    pub branch_tris: usize,
+    /// Bark tube end caps.
+    pub cap_tris: usize,
+    /// Frond geometry. Grove has none, so this is 0.
+    pub frond_tris: usize,
+    /// Leaf card triangles.
+    pub leaf_tris: usize,
+    /// One bone per bark tube: the wind pivots.
+    pub bones: usize,
+}
+
+impl MeshStats {
+    pub fn total(&self) -> usize {
+        self.branch_tris + self.cap_tris + self.frond_tris + self.leaf_tris
+    }
+}
+
+/// The exact triangle counts of one LOD of a tree at `growth`.
+pub fn mesh_stats(params: &TreeParams, growth: f32, level: usize) -> MeshStats {
+    let params = params.clamped();
+    let structure = build_structure(&params, growth);
+    structure
+        .mesh_with_stats(&LodSettings::for_level(level, &params))
+        .1
+}
+
+/// Branch and leaf counts plus the size of a tree at one growth value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GrowthStats {
+    pub branches: usize,
+    pub leaves: usize,
+    pub height: f32,
+    pub crown: f32,
+}
+
+/// Grow a still tree from the parameters. This is LOD0, fully grown.
+pub fn generate(params: &TreeParams) -> TreeMesh {
+    generate_grown(params, 1.0)
+}
+
+/// Grow a still tree at `growth` from 0 (sapling) to 1 (the full tree).
+pub fn generate_grown(params: &TreeParams, growth: f32) -> TreeMesh {
+    let params = params.clamped();
+    let structure = build_structure(&params, growth);
+    structure.mesh(&LodSettings::full(&params))
+}
+
+/// Grow the full tree and return up to four levels of detail, LOD0 first.
+pub fn generate_lods(params: &TreeParams, count: u32) -> Vec<TreeMesh> {
+    generate_lods_grown(params, count, 1.0)
+}
+
+/// The same levels of detail, built from a tree at `growth`.
+pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<TreeMesh> {
+    let params = params.clamped();
+    let structure = build_structure(&params, growth);
+    let count = count.clamp(1, LOD_COUNT);
+    (0..count)
+        .map(|level| structure.mesh(&LodSettings::for_level(level as usize, &params)))
+        .collect()
+}
+
+/// Grow a tree and pose it in the wind at `time` seconds.
+///
+/// The result is a pure function of the parameters and the time: there is no
+/// clock and no random state inside the animation.
+pub fn generate_at(params: &TreeParams, wind: &Wind, time: f32) -> TreeMesh {
+    generate_at_grown(params, wind, time, 1.0)
+}
+
+/// A wind pose of a tree at `growth`. The pose is applied to the grown shape.
+pub fn generate_at_grown(params: &TreeParams, wind: &Wind, time: f32, growth: f32) -> TreeMesh {
+    let mut tree = generate_grown(params, growth);
+    crate::wind::apply(&mut tree, wind, time);
+    tree
+}
+
+/// Count the branches and leaves at `growth` without keeping the mesh.
+pub fn growth_stats(params: &TreeParams, growth: f32) -> GrowthStats {
+    let params = params.clamped();
+    let structure = build_structure(&params, growth);
+    let branches = structure
+        .tubes
+        .iter()
+        .filter(|tube| tube.level >= 1)
+        .count();
+    let leaves = structure.leaves.len();
+    let bounds = structure.reference_bounds();
+    let size = bounds.size();
+    GrowthStats {
+        branches,
+        leaves,
+        height: size.y,
+        crown: size.x.max(size.z),
+    }
+}
+
+/// One tile in the read-only node graph.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphNode {
+    pub kind: GraphKind,
+    pub title: String,
+    pub detail: String,
+    /// Column and row of the tile in the graph.
+    pub column: usize,
+    pub row: usize,
+}
+
+/// What a graph tile stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphKind {
+    Trunk,
+    Branch,
+    Fronds,
+    LeafMesh,
+}
+
+/// The real structure of one tree, as tiles and links.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeGraph {
+    pub nodes: Vec<GraphNode>,
+    /// `(from, to)` pairs of node indices.
+    pub links: Vec<(usize, usize)>,
+}
+
+impl NodeGraph {
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+}
+
+/// The structure of the tree at `growth`: the trunk, one tile for each branch
+/// level that exists, the fronds and the leaf mesh, with the links between
+/// them. Read-only; the node editor comes in the next phase.
+pub fn node_graph(params: &TreeParams, growth: f32) -> NodeGraph {
+    let params = params.clamped();
+    let structure = build_structure(&params, growth);
+    let mut nodes = Vec::new();
+    let mut links = Vec::new();
+
+    let trunk_tubes = structure
+        .tubes
+        .iter()
+        .filter(|tube| tube.level == 0)
+        .count();
+    nodes.push(GraphNode {
+        kind: GraphKind::Trunk,
+        title: "Trunk".to_owned(),
+        detail: format!("{trunk_tubes} tubes"),
+        column: 0,
+        row: 0,
+    });
+
+    let mut previous = 0usize;
+    let mut row = 0usize;
+    for level in 1..=4u32 {
+        let count = structure
+            .tubes
+            .iter()
+            .filter(|tube| tube.level == level)
+            .count();
+        if count == 0 {
+            continue;
+        }
+        let index = nodes.len();
+        nodes.push(GraphNode {
+            kind: GraphKind::Branch,
+            title: format!("Branch {level}"),
+            detail: format!("{count} tubes"),
+            column: 1,
+            row,
+        });
+        links.push((previous, index));
+        previous = index;
+        row += 1;
+    }
+
+    if !structure.leaves.is_empty() {
+        let fronds = nodes.len();
+        nodes.push(GraphNode {
+            kind: GraphKind::Fronds,
+            title: "Fronds".to_owned(),
+            detail: format!("{} cards", structure.leaves.len()),
+            column: 2,
+            row: 0,
+        });
+        links.push((previous, fronds));
+
+        let mesh = nodes.len();
+        nodes.push(GraphNode {
+            kind: GraphKind::LeafMesh,
+            title: "Leaf mesh".to_owned(),
+            detail: format!("{} tris", structure.leaves.len() * 2),
+            column: 3,
+            row: 0,
+        });
+        links.push((fronds, mesh));
+    }
+
+    NodeGraph { nodes, links }
+}
+
+/// Build the mature structure and make it younger. One RNG pass serves every
+/// growth value, so the mature tree never depends on the growth code.
+fn build_structure(params: &TreeParams, growth: f32) -> TreeStructure {
+    let mut structure = Builder::new(params).build();
+    structure.apply_growth(growth);
+    structure
+}
+
+/// Stable 0..1 key for a leaf position. The same seed and position always give
+/// the same key, so growth thinning never changes its mind.
+fn leaf_key(position: Vec3, seed: u64) -> f32 {
+    let mut hash = seed ^ 0x51ED_270B_9C4E_6A11;
+    for value in position.to_array() {
+        hash ^= (value * 1000.0).round() as i64 as u64;
+        hash = hash.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        hash ^= hash >> 29;
+    }
+    (hash >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Deterministic keep/drop test for a leaf card. LOD0 keeps every card.
+fn keep_card(seed: u64, card: &LeafCard, index: usize, keep: f32) -> bool {
+    if keep >= 0.999 {
+        return true;
+    }
+    if keep <= 0.0 {
+        return false;
+    }
+    let mut hash = seed ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    for value in card.center.to_array() {
+        hash ^= (value * 1000.0).round() as i64 as u64;
+        hash = hash.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        hash ^= hash >> 29;
+    }
+    let unit = (hash >> 40) as f32 / (1u64 << 24) as f32;
+    unit < keep
+}
+
+/// SplitMix64. Small, fast and repeatable across platforms.
+#[derive(Clone, Debug)]
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Self(seed.wrapping_add(0x9E37_79B9_7F4A_7C15))
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform in `0.0..1.0`.
+    fn unit(&mut self) -> f32 {
+        (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    fn range(&mut self, low: f32, high: f32) -> f32 {
+        if !low.is_finite() || !high.is_finite() || high <= low {
+            return low;
+        }
+        low + (high - low) * self.unit()
+    }
+}
+
+struct Builder<'a> {
+    params: &'a TreeParams,
+    rng: Rng,
+    tubes: Vec<Tube>,
+    leaves: Vec<LeafCard>,
+    branches_left: u32,
+    triangles: usize,
+}
+
+impl<'a> Builder<'a> {
+    fn new(params: &'a TreeParams) -> Self {
+        Self {
+            params,
+            rng: Rng::new(params.seed),
+            tubes: Vec::new(),
+            leaves: Vec::new(),
+            branches_left: MAX_BRANCHES,
+            triangles: 0,
+        }
+    }
+
+    fn budget_left(&self) -> bool {
+        self.triangles < MAX_TRIANGLES
+    }
+
+    fn build(mut self) -> TreeStructure {
+        self.tree();
+        TreeStructure {
+            tubes: self.tubes,
+            leaves: self.leaves,
+            seed: self.params.seed,
+            leaf_kind: self.params.leaf_kind,
+        }
+    }
+
+    fn push_tube(
+        &mut self,
+        spine: &[Vec3],
+        radii: &[f32],
+        sides: u32,
+        level: u32,
+        cap_start: bool,
+        cap_end: bool,
+        uv_scale: f32,
+        sway: Sway,
+        parent: Option<usize>,
+    ) {
+        if spine.len() < 2 {
+            return;
+        }
+        // The cap style closes every tube, or none of them.
+        let caps = self.params.cap != CapStyle::None;
+        let cap_start = cap_start && caps;
+        let cap_end = cap_end && caps;
+        let sides = sides.max(3) as usize;
+        self.triangles +=
+            (spine.len() - 1) * sides * 2 + (cap_start as usize + cap_end as usize) * sides;
+        // No part of a tree may go below the ground plane: branches that droop
+        // far enough are flattened at y = 0.
+        let spine: Vec<Vec3> = spine
+            .iter()
+            .map(|point| Vec3::new(point.x, point.y.max(0.0), point.z))
+            .collect();
+        self.tubes.push(Tube {
+            spine,
+            radii: radii.to_vec(),
+            sides: sides as u32,
+            level,
+            cap_start,
+            cap_end,
+            uv_scale,
+            sway,
+            parent,
+        });
+    }
+
+    fn tree(&mut self) {
+        let stems = self.params.stems.max(1);
+        for index in 0..stems {
+            let angle = if stems == 1 {
+                0.0
+            } else {
+                index as f32 / stems as f32 * TAU + self.rng.range(0.0, 0.6)
+            };
+            let outward = Vec3::new(angle.cos(), 0.0, angle.sin());
+            let offset = if stems > 1 {
+                outward * self.params.base_radius * self.rng.range(1.5, 2.6)
+            } else {
+                Vec3::ZERO
+            };
+            let height = self.params.trunk_height
+                * if stems > 1 {
+                    self.rng.range(0.78, 1.05)
+                } else {
+                    1.0
+                };
+            let extra_lean = if stems > 1 { 0.18 } else { 0.0 };
+            self.trunk(offset, outward, height, extra_lean);
+        }
+    }
+
+    fn trunk(&mut self, offset: Vec3, outward: Vec3, height: f32, extra_lean: f32) {
+        let p = self.params;
+        let segments = (height * 2.0).clamp(8.0, 28.0) as u32;
+        let lean = p.lean_degrees.to_radians();
+        let axis = safe_normalize(
+            Vec3::new(lean.sin(), lean.cos(), 0.0) + outward * extra_lean,
+            Vec3::Y,
+        );
+        let phase = self.rng.range(0.0, TAU);
+        let wobble = height * 0.035 * p.gnarl;
+        let stem_scale = if p.stems > 1 { 0.72 } else { 1.0 };
+
+        let mut spine = Vec::with_capacity(segments as usize + 1);
+        let mut radii = Vec::with_capacity(segments as usize + 1);
+        for i in 0..=segments {
+            let t = i as f32 / segments as f32;
+            // The bend curve shapes how much of the bend is used at each
+            // height. Without a curve the classic square bend is used.
+            let bend_shape = p
+                .bend_curve
+                .as_ref()
+                .map_or(t, |curve| crate::model::curve_at(curve, t));
+            let bend = p.curve * height * 0.28 * t * bend_shape;
+            let gnarl = Vec3::new(
+                (t * 7.0 + phase).sin() * wobble * t,
+                0.0,
+                (t * 5.0 + phase * 1.7).cos() * wobble * t,
+            );
+            spine.push(offset + axis * (height * t) + Vec3::X * bend + gnarl);
+
+            let taper = p
+                .taper_curve
+                .as_ref()
+                .map_or(1.0 - (1.0 - p.taper) * t, |curve| {
+                    crate::model::curve_at(curve, t)
+                });
+            // A small flare at the ground helps the tree sit in the soil.
+            let flare = if t < 0.12 {
+                1.0 + (0.12 - t) / 0.12 * 0.65
+            } else {
+                1.0
+            };
+            radii.push((p.base_radius * stem_scale * taper * flare).max(0.003));
+        }
+
+        let sides = p.radial_segments;
+        let sway = Sway {
+            start: 0.0,
+            end: 0.14,
+            phase_start: phase,
+            phase_end: phase,
+        };
+        self.push_tube(&spine, &radii, sides, 0, true, true, 0.7, sway, None);
+        let trunk_tube = self.tubes.len().saturating_sub(1);
+
+        // A rounded cap is a short dome over the top of the trunk.
+        if p.cap == CapStyle::Rounded {
+            let top = *spine.last().unwrap_or(&Vec3::ZERO);
+            let radius = *radii.last().unwrap_or(&0.05);
+            let rise = axis * (radius * 1.6);
+            let dome = [top, top + rise * 0.55, top + rise];
+            let dome_radii = [radius, radius * 0.72, radius * 0.18];
+            self.push_tube(&dome, &dome_radii, sides, 0, false, false, 0.7, sway, None);
+        }
+
+        // How many branches leave the trunk: the shared count, unless level 1
+        // has its own.
+        let branch_count = if p
+            .level_overrides
+            .first()
+            .is_some_and(|entry| entry.is_some())
+        {
+            p.level_count(1).max(1)
+        } else {
+            p.branch_count
+        };
+        if branch_count == 0 {
+            return;
+        }
+
+        let golden_angle = 2.399_963_1_f32;
+        let branch_start = p.branch_start.clamp(0.05, 0.95);
+        for i in 0..branch_count {
+            if self.branches_left == 0 || !self.budget_left() {
+                break;
+            }
+            let spread_i = if branch_count > 1 {
+                i as f32 / (branch_count - 1) as f32
+            } else {
+                0.5
+            };
+            let along =
+                (branch_start + (0.97 - branch_start) * spread_i + self.rng.range(-0.02, 0.02))
+                    .clamp(0.03, 0.98);
+            let azimuth = i as f32 * golden_angle + self.rng.range(-0.35, 0.35);
+            let outward = Vec3::new(azimuth.cos(), 0.0, azimuth.sin());
+            let (center, radius) = sample_polyline(&spine, &radii, along);
+
+            let start = center + outward * radius * 0.65;
+            let split = p.level_angle(1).to_radians();
+            let mut dir = Vec3::Y * split.cos() + outward * split.sin();
+            // `spread` widens and roughens the crown.
+            let fan = self.rng.range(-0.55, 0.55) * p.spread;
+            dir = rotate_axis(dir, Vec3::Y, fan);
+            dir += Vec3::new(outward.x, -0.12, outward.z) * p.spread * 0.55;
+            let dir = safe_normalize(dir, outward);
+
+            // Branches get shorter toward the top of the crown.
+            let crown = (1.0 - p.level_taper(1) * along).clamp(0.15, 1.0);
+            let length = height
+                * 0.55
+                * p.level_length(1)
+                * (0.68 + 0.32 * (1.0 - along))
+                * crown
+                * self.rng.range(0.9, 1.1);
+            let branch_radius = (radius * 0.55).max(0.006);
+            // A branch starts where the trunk is at that height, so the joint
+            // does not open when the wind bends both parts.
+            self.grow(
+                start,
+                dir,
+                length,
+                branch_radius,
+                1,
+                0.14 * along,
+                phase,
+                None,
+            );
+        }
+
+        // A small tuft at the leader rounds off the crown and hides the cut top.
+        if p.leaf_density > 0.0 {
+            let leader_length = height * 0.15;
+            self.add_leaves(
+                &spine,
+                &radii,
+                leader_length,
+                0.35,
+                0.82,
+                1.0,
+                0,
+                0.0,
+                0.14,
+                phase,
+                phase,
+                trunk_tube,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn grow(
+        &mut self,
+        start: Vec3,
+        direction: Vec3,
+        length: f32,
+        radius: f32,
+        level: u32,
+        base_sway: f32,
+        base_phase: f32,
+        parent_tube: Option<usize>,
+    ) {
+        let p = self.params;
+        if level > p.levels
+            || self.branches_left == 0
+            || !self.budget_left()
+            || !length.is_finite()
+            || length < 0.02
+            || !radius.is_finite()
+            || radius < 0.001
+        {
+            return;
+        }
+        self.branches_left -= 1;
+
+        let segments = p.segments_per_branch.clamp(2, 8);
+        let sides = if level <= 1 {
+            p.radial_segments.clamp(3, 12)
+        } else {
+            (p.radial_segments / 2).max(3)
+        };
+
+        let mut spine = Vec::with_capacity(segments as usize + 1);
+        let mut radii = Vec::with_capacity(segments as usize + 1);
+        let mut position = start;
+        let mut dir = safe_normalize(direction, Vec3::Y);
+        spine.push(position);
+        radii.push(radius);
+
+        // Branches bend a little as they extend, with a slight droop. `gnarl`
+        // adds sharper kinks at each segment. A level bend curve says how much
+        // of that droop is used at each step, so a branch can bend at its base
+        // or near its tip.
+        let droop = self.rng.range(0.0, 0.15 + p.branch_droop * 1.1);
+        let bend = p.level_bend_curve(level);
+        let twistiness = 0.4 * (1.0 + p.gnarl * 2.2);
+        for step in 1..=segments {
+            let t = step as f32 / segments as f32;
+            let side = safe_normalize(dir.cross(Vec3::Y), Vec3::X);
+            let twist = self.rng.range(-twistiness, twistiness) * (1.0 - 0.5 * t);
+            dir = rotate_axis(dir, side, twist);
+            if p.gnarl > 0.0 {
+                let kink_axis = safe_normalize(
+                    dir.cross(Vec3::new(
+                        self.rng.range(-1.0, 1.0),
+                        self.rng.range(-1.0, 1.0),
+                        self.rng.range(-1.0, 1.0),
+                    )),
+                    Vec3::X,
+                );
+                dir = rotate_axis(dir, kink_axis, self.rng.range(-0.4, 0.4) * p.gnarl);
+            }
+            let shape = bend.map_or(1.0, |curve| crate::model::curve_at(curve, t));
+            dir = safe_normalize(
+                dir - Vec3::Y * droop * 0.35 * shape,
+                safe_normalize(dir, Vec3::Y),
+            );
+            position += dir * (length / segments as f32);
+            spine.push(position);
+            // A branch narrows from its base to its tip. A level curve shapes
+            // that profile; without one the classic narrowing is used.
+            let narrow = p
+                .level_curves
+                .get(level.saturating_sub(1) as usize)
+                .and_then(|curve| curve.as_ref())
+                .map_or(1.0 - 0.82 * t, |curve| crate::model::curve_at(curve, t));
+            radii.push((radius * narrow).max(0.002));
+        }
+
+        // Each branch gets its own phase from its position, so neighbouring
+        // limbs move out of step instead of as one rigid block.
+        let own_phase = phase_of(start, p.seed);
+        let tip_sway = (base_sway + 0.16 + 0.10 * level as f32).min(0.95);
+        self.push_tube(
+            &spine,
+            &radii,
+            sides,
+            level,
+            level == 1,
+            true,
+            1.1,
+            Sway {
+                start: base_sway,
+                end: tip_sway,
+                phase_start: base_phase,
+                phase_end: own_phase,
+            },
+            parent_tube,
+        );
+        let branch_tube = self.tubes.len().saturating_sub(1);
+
+        let terminal = level >= p.levels || p.level_count(level + 1) == 0;
+        if terminal {
+            self.add_leaves(
+                &spine,
+                &radii,
+                length,
+                1.0,
+                0.25,
+                1.0,
+                level,
+                base_sway,
+                tip_sway,
+                base_phase,
+                own_phase,
+                branch_tube,
+            );
+            return;
+        }
+        // The level just inside the tips also carries some leaves, which fills
+        // the crown without changing the branch structure.
+        if level + 1 == p.levels {
+            self.add_leaves(
+                &spine,
+                &radii,
+                length,
+                0.45,
+                0.25,
+                1.0,
+                level,
+                base_sway,
+                tip_sway,
+                base_phase,
+                own_phase,
+                branch_tube,
+            );
+        }
+
+        // Children leave from the outer part of the parent. The numbers of the
+        // child level shape them, so level 1 can be long and level 3 upright.
+        let child_level = level + 1;
+        let children = p.level_count(child_level);
+        for child in 0..children {
+            let fraction = if children == 1 {
+                0.7
+            } else {
+                0.5 + 0.45 * (child as f32 / (children - 1) as f32)
+            };
+            let fraction = (fraction + self.rng.range(-0.05, 0.05)).clamp(0.3, 0.98);
+            let index =
+                ((fraction * (spine.len() - 1) as f32).round() as usize).clamp(1, spine.len() - 1);
+            let attach = spine[index];
+            let radius_here = radii[index];
+            let tangent = safe_normalize(spine[index] - spine[index - 1], Vec3::Y);
+
+            let side = safe_normalize(tangent.cross(Vec3::Y), Vec3::X);
+            let other = safe_normalize(tangent.cross(side), Vec3::Z);
+            let azimuth = TAU * (child as f32 / children as f32) + self.rng.range(0.0, TAU);
+            let axis = side * azimuth.cos() + other * azimuth.sin();
+            let angle = p.level_angle(child_level).to_radians() * self.rng.range(0.75, 1.15);
+            let mut dir = rotate_axis(tangent, axis, angle);
+
+            let outward = safe_normalize(
+                Vec3::new(attach.x, 0.0, attach.z) - Vec3::new(start.x, 0.0, start.z),
+                Vec3::X,
+            );
+            dir += outward * p.spread * 0.35;
+            dir += Vec3::new(
+                self.rng.range(-1.0, 1.0),
+                self.rng.range(-0.25, 0.35),
+                self.rng.range(-1.0, 1.0),
+            ) * p.spread
+                * 0.18;
+            let dir = safe_normalize(dir, tangent);
+
+            let child_length = length * p.level_length(child_level) * self.rng.range(0.85, 1.12);
+            let child_radius = (radius_here * 0.62).max(0.004);
+            // The child inherits the parent's sway at the joint, then adds its
+            // own part further out.
+            let joint_sway = base_sway + (tip_sway - base_sway) * fraction;
+            let joint_phase = base_phase + (own_phase - base_phase) * fraction;
+            self.grow(
+                attach,
+                dir,
+                child_length,
+                child_radius,
+                level + 1,
+                joint_sway,
+                joint_phase,
+                Some(branch_tube),
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_leaves(
+        &mut self,
+        spine: &[Vec3],
+        radii: &[f32],
+        length: f32,
+        scale: f32,
+        from: f32,
+        to: f32,
+        level: u32,
+        sway_start: f32,
+        sway_end: f32,
+        phase_start: f32,
+        phase_end: f32,
+        parent: usize,
+    ) {
+        let p = self.params;
+        if !p.leaf_mesh || p.leaf_density <= 0.0 || p.leaf_size <= 0.0 || scale <= 0.0 {
+            return;
+        }
+        // A card bends about the base of the branch it hangs on.
+        let pivot = self
+            .tubes
+            .get(parent)
+            .and_then(|tube| tube.spine.first().copied())
+            .or_else(|| spine.first().copied())
+            .unwrap_or(Vec3::ZERO);
+        let count = (p.leaf_density * scale * length * 42.0)
+            .round()
+            .clamp(0.0, 72.0) as u32;
+        for _ in 0..count {
+            if !self.budget_left() {
+                return;
+            }
+            let along = self.rng.range(from, to);
+            let (center, radius) = sample_polyline(spine, radii, along);
+            let tangent = sample_tangent(spine, along);
+            let outward = safe_normalize(
+                Vec3::new(center.x, 0.0, center.z),
+                Vec3::new(self.rng.range(-1.0, 1.0), 0.0, self.rng.range(-1.0, 1.0)),
+            );
+            let jitter = Vec3::new(
+                self.rng.range(-1.0, 1.0),
+                self.rng.range(-0.35, 0.85),
+                self.rng.range(-1.0, 1.0),
+            );
+            let mut position = center + outward * radius * 1.1 + jitter * p.leaf_size * 0.55;
+            // Keep the lowest cards above the ground plane.
+            position.y = position.y.max(0.03);
+            // Mix upward and outward faces, then tilt them at random so the
+            // crown does not read as a set of flat plates.
+            let normal = safe_normalize(
+                outward * self.rng.range(0.15, 0.75)
+                    + Vec3::Y * self.rng.range(0.2, 0.9)
+                    + jitter * self.rng.range(0.2, 0.6),
+                Vec3::Y,
+            );
+            let angle = self.rng.range(-0.5, 0.5);
+            let size = p.leaf_size * self.rng.range(0.75, 1.25);
+            // Leaves are the loosest part: more travel than the twig, and a
+            // phase a little away from the branch so they flutter on their own.
+            let leaf_sway = (sway_start + (sway_end - sway_start) * along + 0.16).min(1.0);
+            let leaf_phase = phase_start
+                + (phase_end - phase_start) * along
+                + (phase_of(position, p.seed ^ 0x51ED_270B_9C4E_6A11) - std::f32::consts::PI) * 0.5;
+            self.triangles += 2;
+            self.leaves.push(LeafCard {
+                center: position,
+                normal,
+                length: size,
+                width_ratio: p.leaf_aspect,
+                long_hint: tangent,
+                angle,
+                level,
+                sway: leaf_sway,
+                phase: leaf_phase,
+                parent,
+                keep_key: leaf_key(position, p.seed),
+                pivot,
+            });
+        }
+    }
+}
+
+/// Position and radius at `t` (0..1) along a polyline.
+fn sample_polyline(spine: &[Vec3], radii: &[f32], t: f32) -> (Vec3, f32) {
+    if spine.is_empty() {
+        return (Vec3::ZERO, 0.0);
+    }
+    if spine.len() == 1 {
+        return (spine[0], radii.first().copied().unwrap_or(0.0));
+    }
+    let t = t.clamp(0.0, 1.0) * (spine.len() - 1) as f32;
+    let i0 = (t.floor() as usize).min(spine.len() - 1);
+    let i1 = (i0 + 1).min(spine.len() - 1);
+    let f = t - i0 as f32;
+    let position = spine[i0].lerp(spine[i1], f);
+    let r0 = radii.get(i0).copied().unwrap_or(0.0);
+    let r1 = radii.get(i1).copied().unwrap_or(r0);
+    (position, r0 + (r1 - r0) * f)
+}
+
+/// Unit direction of a polyline at `t` (0..1).
+fn sample_tangent(spine: &[Vec3], t: f32) -> Vec3 {
+    if spine.len() < 2 {
+        return Vec3::Y;
+    }
+    let t = t.clamp(0.0, 1.0) * (spine.len() - 1) as f32;
+    let i0 = (t.floor() as usize).min(spine.len() - 2);
+    safe_normalize(spine[i0 + 1] - spine[i0], Vec3::Y)
+}
+
+/// Stable phase in radians for a position. The same seed and position always
+/// give the same phase, so the motion is repeatable.
+fn phase_of(position: Vec3, seed: u64) -> f32 {
+    let mut hash = seed ^ 0x9E37_79B9_7F4A_7C15;
+    for value in [position.x, position.y, position.z] {
+        let fixed = (value * 1000.0).round() as i64 as u64;
+        hash ^= fixed;
+        hash = hash.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        hash ^= hash >> 29;
+    }
+    (hash >> 40) as f32 / (1u64 << 24) as f32 * TAU
+}
+
+/// Rodrigues rotation of `v` around `axis` by `angle` radians.
+fn rotate_axis(v: Vec3, axis: Vec3, angle: f32) -> Vec3 {
+    if !angle.is_finite() {
+        return v;
+    }
+    let a = safe_normalize(axis, Vec3::X);
+    let (sin, cos) = angle.sin_cos();
+    v * cos + a.cross(v) * sin + a * (a.dot(v) * (1.0 - cos))
+}

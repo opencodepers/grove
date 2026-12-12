@@ -1,0 +1,1418 @@
+//! wgpu viewport renderer.
+//!
+//! The tree is drawn to an offscreen texture that egui shows as an image. That
+//! keeps the whole app in one window and one wgpu device, with a depth buffer
+//! and clean resize handling.
+
+use crate::camera::OrbitCamera;
+use crate::mesh::{MeshData, TreeMesh};
+use crate::model::Materials;
+use eframe::egui;
+use eframe::egui_wgpu::RenderState;
+use eframe::wgpu;
+use glam::Mat4;
+use std::path::Path;
+
+/// Same format that `Renderer::register_native_texture` expects.
+pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayMode {
+    Lit,
+    Unlit,
+    Wireframe,
+    Normals,
+    AlphaCutout,
+}
+
+impl DisplayMode {
+    pub const ALL: [DisplayMode; 5] = [
+        DisplayMode::Lit,
+        DisplayMode::Unlit,
+        DisplayMode::Wireframe,
+        DisplayMode::Normals,
+        DisplayMode::AlphaCutout,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DisplayMode::Lit => "Lit",
+            DisplayMode::Unlit => "Unlit",
+            DisplayMode::Wireframe => "Wireframe",
+            DisplayMode::Normals => "Normals",
+            DisplayMode::AlphaCutout => "Alpha Cutout",
+        }
+    }
+
+    /// A short name that fits the toolbar button.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            DisplayMode::Lit => "Lit",
+            DisplayMode::Unlit => "Unlit",
+            DisplayMode::Wireframe => "Wire",
+            DisplayMode::Normals => "Nrm",
+            DisplayMode::AlphaCutout => "Cut",
+        }
+    }
+
+    /// The value the shader reads. Wireframe draws lines, so it uses Lit.
+    fn code(self) -> f32 {
+        match self {
+            DisplayMode::Lit | DisplayMode::Wireframe => 0.0,
+            DisplayMode::Unlit => 1.0,
+            DisplayMode::Normals => 2.0,
+            DisplayMode::AlphaCutout => 3.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum MaterialSlot {
+    Bark,
+    Leaves,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct CameraUniform {
+    view_proj: [[f32; 4]; 4],
+    light_dir: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct MaterialUniform {
+    color: [f32; 4],
+    /// x is the tiling, y the atlas cell (-1 for the whole image), z the
+    /// display mode, w is unused.
+    params: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuVertex {
+    position: [f32; 3],
+    normal: [f32; 3],
+    uv: [f32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GridVertex {
+    position: [f32; 3],
+    color: [f32; 4],
+}
+
+struct GpuMesh {
+    vertices: wgpu::Buffer,
+    vertex_count: u32,
+    indices: wgpu::Buffer,
+    index_count: u32,
+    lines: wgpu::Buffer,
+    line_count: u32,
+}
+
+struct MaterialGpu {
+    uniform: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    _texture: wgpu::Texture,
+}
+
+/// GPU state for the 3D viewport.
+
+/// What the renderer draws behind the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backdrop {
+    /// Gradient sky and ground grid, as in the app.
+    Viewport,
+    /// Gradient sky only, for a clean still.
+    Scene,
+    /// No backdrop and a transparent clear, so the image keeps its alpha.
+    Transparent,
+}
+
+/// Pipelines, buffers and materials for one tree. This needs only a wgpu
+/// device and queue, so the app viewport and the headless renderer share it.
+pub struct SceneRenderer {
+    bark_pipeline: wgpu::RenderPipeline,
+    leaf_pipeline: wgpu::RenderPipeline,
+    line_pipeline: wgpu::RenderPipeline,
+    grid_pipeline: wgpu::RenderPipeline,
+    /// The ground shadow fan. Written each frame when the shadow is on.
+    shadow: wgpu::Buffer,
+    sky_pipeline: wgpu::RenderPipeline,
+
+    camera_buffer: wgpu::Buffer,
+    camera_bind_group: wgpu::BindGroup,
+    material_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+
+    bark: MaterialGpu,
+    leaves: MaterialGpu,
+    wire: MaterialGpu,
+
+    bark_mesh: Option<GpuMesh>,
+    leaf_mesh: Option<GpuMesh>,
+
+    grid: wgpu::Buffer,
+    /// The grid in world space, before the frustum clip of each frame.
+    grid_lines: Vec<GridVertex>,
+}
+
+/// GPU state for the 3D viewport: the shared scene renderer plus the egui
+/// texture that shows it.
+pub struct Viewport {
+    size: [u32; 2],
+    texture_id: Option<egui::TextureId>,
+    color_view: wgpu::TextureView,
+    depth_view: wgpu::TextureView,
+    renderer: SceneRenderer,
+}
+
+impl SceneRenderer {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let device = &device;
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("grove shader"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+
+        let camera_layout = layout(
+            device,
+            "camera layout",
+            &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+        );
+        let material_layout = layout(
+            device,
+            "material layout",
+            &[
+                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        );
+
+        let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("camera uniform"),
+            size: std::mem::size_of::<CameraUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("camera bind group"),
+            layout: &camera_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            }],
+        });
+
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("grove sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let material_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("mesh pipeline layout"),
+                bind_group_layouts: &[Some(&camera_layout), Some(&material_layout)],
+                immediate_size: 0,
+            });
+        let camera_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("camera pipeline layout"),
+                bind_group_layouts: &[Some(&camera_layout)],
+                immediate_size: 0,
+            });
+
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GpuVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 12,
+                    shader_location: 1,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x2,
+                    offset: 24,
+                    shader_location: 2,
+                },
+            ],
+        };
+
+        let depth_state = wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        };
+        let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
+
+        let mesh_pipeline = |cull: Option<wgpu::Face>, entry: &str, label: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&material_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("mesh_vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(vertex_layout.clone())],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: cull,
+                    front_face: wgpu::FrontFace::Ccw,
+                    ..Default::default()
+                },
+                depth_stencil: Some(depth_state.clone()),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+
+        let bark_pipeline = mesh_pipeline(Some(wgpu::Face::Back), "mesh_fs", "bark pipeline");
+        let leaf_pipeline = mesh_pipeline(None, "leaf_fs", "leaf pipeline");
+
+        let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("wireframe pipeline"),
+            layout: Some(&material_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("mesh_vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(vertex_layout.clone())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("line_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                depth_write_enabled: Some(true),
+                ..depth_state.clone()
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let grid_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GridVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 12,
+                    shader_location: 1,
+                },
+            ],
+        };
+
+        let grid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("grid pipeline"),
+            layout: Some(&camera_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("grid_vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(grid_layout)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("grid_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                ..Default::default()
+            },
+            // The grid is a backdrop: it must never hide the tree, so it tests
+            // depth but does not write it.
+            depth_stencil: Some(wgpu::DepthStencilState {
+                depth_write_enabled: Some(false),
+                ..depth_state.clone()
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky pipeline"),
+            layout: Some(&camera_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("sky_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("sky_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let grid_data = grid_vertices(20, 1.0);
+        let shadow = create_buffer(
+            device,
+            queue,
+            "ground shadow",
+            bytemuck::cast_slice(&vec![
+                GridVertex {
+                    position: [0.0, 0.0, 0.0],
+                    color: [0.0, 0.0, 0.0, 0.0],
+                };
+                256
+            ]),
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        );
+        let grid = create_buffer(
+            device,
+            queue,
+            "ground grid",
+            bytemuck::cast_slice(&grid_data),
+            wgpu::BufferUsages::VERTEX,
+        );
+
+        let bark = MaterialGpu::new(device, queue, &material_layout, &sampler);
+        let leaves = MaterialGpu::new(device, queue, &material_layout, &sampler);
+        let wire = MaterialGpu::new(device, queue, &material_layout, &sampler);
+
+        Self {
+            bark_pipeline,
+            leaf_pipeline,
+            line_pipeline,
+            grid_pipeline,
+            shadow,
+            sky_pipeline,
+            camera_buffer,
+            camera_bind_group,
+            material_layout,
+            sampler,
+            bark,
+            leaves,
+            wire,
+            bark_mesh: None,
+            leaf_mesh: None,
+            grid,
+            grid_lines: grid_data,
+        }
+    }
+
+    /// Replace the GPU buffers for a new tree.
+    pub fn upload_tree(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tree: &TreeMesh) {
+        self.bark_mesh = GpuMesh::new(device, queue, "bark", &tree.bark);
+        self.leaf_mesh = GpuMesh::new(device, queue, "leaves", &tree.leaves);
+    }
+
+    /// Replace the vertices of the current mesh, keeping its buffers and
+    /// indices. Used for wind poses, which move points but do not change the
+    /// topology. Falls back to a full upload when the counts differ.
+    pub fn update_vertices(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tree: &TreeMesh) {
+        let bark_ok = reuse_mesh(&self.bark_mesh, queue, &tree.bark);
+        let leaf_ok = reuse_mesh(&self.leaf_mesh, queue, &tree.leaves);
+        if !bark_ok || !leaf_ok {
+            self.upload_tree(device, queue, tree);
+        }
+    }
+
+    /// Load a leaf or bark texture from disk. An empty path clears the slot.
+    pub fn load_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        slot: MaterialSlot,
+        path: &str,
+    ) -> Result<(), String> {
+        let (texture, view) = if path.trim().is_empty() {
+            white_texture(device, queue)
+        } else {
+            let image = image::open(Path::new(path))
+                .map_err(|e| format!("Cannot load image {}: {e}", path))?
+                .to_rgba8();
+            upload_texture(device, queue, &image)
+        };
+
+        let material = match slot {
+            MaterialSlot::Bark => &mut self.bark,
+            MaterialSlot::Leaves => &mut self.leaves,
+        };
+        let bind_group = material_bind_group(
+            device,
+            &self.material_layout,
+            &self.sampler,
+            &material.uniform,
+            &view,
+        );
+        material.bind_group = bind_group;
+        material._texture = texture;
+        Ok(())
+    }
+
+    /// Draw one frame into `color_view`. The caller owns the target, so this
+    /// works for the egui viewport and for an offscreen headless texture.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        materials: &Materials,
+        mode: DisplayMode,
+        light_on: bool,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        backdrop: Backdrop,
+        shadow: Option<[f32; 3]>,
+        tree_visible: bool,
+        grid_on: bool,
+    ) {
+        let uniform = CameraUniform {
+            view_proj: view_proj.to_cols_array_2d(),
+            // w is the light switch: 1 is lit, 0 is ambient only.
+            light_dir: [0.45, 0.82, 0.36, if light_on { 1.0 } else { 0.0 }],
+        };
+        queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
+
+        let bark = materials.linear_bark();
+        let leaves = materials.linear_leaves();
+        queue.write_buffer(
+            &self.bark.uniform,
+            0,
+            bytemuck::bytes_of(&MaterialUniform {
+                color: [bark[0], bark[1], bark[2], 1.0],
+                params: [materials.bark_tiling.max(0.01), -1.0, mode.code(), 0.0],
+            }),
+        );
+        queue.write_buffer(
+            &self.leaves.uniform,
+            0,
+            bytemuck::bytes_of(&MaterialUniform {
+                color: [leaves[0], leaves[1], leaves[2], 1.0],
+                params: [
+                    materials.leaf_tiling.max(0.01),
+                    materials.atlas_cell.map_or(-1.0, |cell| cell as f32),
+                    mode.code(),
+                    0.0,
+                ],
+            }),
+        );
+
+        let clear = match backdrop {
+            Backdrop::Transparent => wgpu::Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            },
+            _ => wgpu::Color {
+                r: 0.07,
+                g: 0.08,
+                b: 0.10,
+                a: 1.0,
+            },
+        };
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grove scene"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("grove scene pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            if backdrop != Backdrop::Transparent {
+                pass.set_pipeline(&self.sky_pipeline);
+                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+
+            if backdrop == Backdrop::Viewport && grid_on {
+                pass.set_pipeline(&self.grid_pipeline);
+                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                // Clip the grid to the view frustum before drawing. See
+                // `clip_segment` for why the rasterizer needs this.
+                let clipped = clip_grid(&self.grid_lines, view_proj);
+                queue.write_buffer(&self.grid, 0, bytemuck::cast_slice(&clipped));
+                pass.set_vertex_buffer(0, self.grid.slice(..));
+                pass.draw(0..clipped.len() as u32, 0..1);
+            }
+
+            // A simple ground shadow: a dark fan of lines under the crown. It
+            // is not a shadow map and it does not follow the light.
+            if let Some([x, z, radius]) = shadow {
+                let mut vertices = Vec::with_capacity(192);
+                let center = [x, 0.012, z];
+                let segments = 48;
+                let mut previous = [0.0f32; 3];
+                for index in 0..=segments {
+                    let angle = index as f32 / segments as f32 * std::f32::consts::TAU;
+                    let point = [x + angle.cos() * radius, 0.012, z + angle.sin() * radius];
+                    vertices.push(GridVertex {
+                        position: center,
+                        color: [0.0, 0.0, 0.0, 0.55],
+                    });
+                    vertices.push(GridVertex {
+                        position: point,
+                        color: [0.0, 0.0, 0.0, 0.55],
+                    });
+                    if index > 0 {
+                        vertices.push(GridVertex {
+                            position: previous,
+                            color: [0.0, 0.0, 0.0, 0.55],
+                        });
+                        vertices.push(GridVertex {
+                            position: point,
+                            color: [0.0, 0.0, 0.0, 0.55],
+                        });
+                    }
+                    previous = point;
+                }
+                queue.write_buffer(&self.shadow, 0, bytemuck::cast_slice(&vertices));
+                pass.set_pipeline(&self.grid_pipeline);
+                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                pass.set_vertex_buffer(0, self.shadow.slice(..));
+                pass.draw(0..vertices.len() as u32, 0..1);
+            }
+
+            if tree_visible {
+                match mode {
+                    DisplayMode::Wireframe => {
+                        pass.set_pipeline(&self.line_pipeline);
+                        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                        pass.set_bind_group(1, &self.wire.bind_group, &[]);
+                        for mesh in [&self.bark_mesh, &self.leaf_mesh].into_iter().flatten() {
+                            mesh.draw_lines(&mut pass);
+                        }
+                    }
+                    _ => {
+                        if let Some(bark_mesh) = &self.bark_mesh {
+                            pass.set_pipeline(&self.bark_pipeline);
+                            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                            pass.set_bind_group(1, &self.bark.bind_group, &[]);
+                            bark_mesh.draw(&mut pass);
+                        }
+                        if let Some(leaf_mesh) = &self.leaf_mesh {
+                            pass.set_pipeline(&self.leaf_pipeline);
+                            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                            pass.set_bind_group(1, &self.leaves.bind_group, &[]);
+                            leaf_mesh.draw(&mut pass);
+                        }
+                    }
+                }
+            }
+        }
+        queue.submit(Some(encoder.finish()));
+    }
+}
+
+impl Viewport {
+    pub fn new(rs: &RenderState) -> Self {
+        let (color_view, depth_view) = create_targets(&rs.device, [1, 1]);
+        Self {
+            size: [0, 0],
+            texture_id: None,
+            color_view,
+            depth_view,
+            renderer: SceneRenderer::new(&rs.device, &rs.queue),
+        }
+    }
+
+    pub fn texture_id(&self) -> Option<egui::TextureId> {
+        self.texture_id
+    }
+
+    /// Replace the GPU buffers for a new tree.
+    pub fn upload_tree(&mut self, rs: &RenderState, tree: &TreeMesh) {
+        self.renderer.upload_tree(&rs.device, &rs.queue, tree);
+    }
+
+    /// Replace the vertices of the current mesh, keeping its buffers and
+    /// indices. Used for wind poses.
+    pub fn update_vertices(&mut self, rs: &RenderState, tree: &TreeMesh) {
+        self.renderer.update_vertices(&rs.device, &rs.queue, tree);
+    }
+
+    /// Load a leaf or bark texture from disk. An empty path clears the slot.
+    pub fn load_texture(
+        &mut self,
+        rs: &RenderState,
+        slot: MaterialSlot,
+        path: &str,
+    ) -> Result<(), String> {
+        self.renderer
+            .load_texture(&rs.device, &rs.queue, slot, path)
+    }
+
+    /// Draw one frame into the viewport texture. Returns the egui texture to show.
+    pub fn render(
+        &mut self,
+        rs: &RenderState,
+        size_px: [u32; 2],
+        camera: &OrbitCamera,
+        materials: &Materials,
+        mode: DisplayMode,
+        light_on: bool,
+        shadow: Option<[f32; 3]>,
+        tree_visible: bool,
+        grid_on: bool,
+    ) -> Option<egui::TextureId> {
+        self.ensure_target(rs, size_px);
+        let aspect = self.size[0] as f32 / self.size[1].max(1) as f32;
+        self.renderer.draw(
+            &rs.device,
+            &rs.queue,
+            camera.view_projection(aspect),
+            materials,
+            mode,
+            light_on,
+            &self.color_view,
+            &self.depth_view,
+            Backdrop::Viewport,
+            shadow,
+            tree_visible,
+            grid_on,
+        );
+        self.texture_id
+    }
+
+    fn ensure_target(&mut self, rs: &RenderState, size: [u32; 2]) {
+        // Stay inside the guaranteed wgpu texture limit.
+        let size = [size[0].clamp(1, 8192), size[1].clamp(1, 8192)];
+        if self.size == size && self.texture_id.is_some() {
+            return;
+        }
+
+        let texture = rs.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("grove viewport color"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let color_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth = rs.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("grove viewport depth"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut renderer = rs.renderer.write();
+        if let Some(old) = self.texture_id.take() {
+            renderer.free_texture(&old);
+        }
+        let id =
+            renderer.register_native_texture(&rs.device, &color_view, wgpu::FilterMode::Linear);
+        drop(renderer);
+
+        self.texture_id = Some(id);
+        self.color_view = color_view;
+        self.depth_view = depth_view;
+        self.size = size;
+    }
+}
+
+impl MaterialGpu {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+    ) -> Self {
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("material uniform"),
+            size: std::mem::size_of::<MaterialUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let (texture, view) = white_texture(device, queue);
+        let bind_group = material_bind_group(device, layout, sampler, &uniform, &view);
+        Self {
+            uniform,
+            bind_group,
+            _texture: texture,
+        }
+    }
+}
+
+impl GpuMesh {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        data: &MeshData,
+    ) -> Option<Self> {
+        if data.is_empty() {
+            return None;
+        }
+        let vertices: Vec<GpuVertex> = data
+            .positions
+            .iter()
+            .zip(&data.normals)
+            .zip(&data.uvs)
+            .map(|((p, n), uv)| GpuVertex {
+                position: *p,
+                normal: *n,
+                uv: *uv,
+            })
+            .collect();
+        let lines = data.wireframe_indices();
+
+        let vertex_buffer = create_buffer(
+            device,
+            queue,
+            &format!("{label} vertices"),
+            bytemuck::cast_slice(&vertices),
+            wgpu::BufferUsages::VERTEX,
+        );
+        let index_buffer = create_buffer(
+            device,
+            queue,
+            &format!("{label} indices"),
+            bytemuck::cast_slice(&data.indices),
+            wgpu::BufferUsages::INDEX,
+        );
+        let line_buffer = create_buffer(
+            device,
+            queue,
+            &format!("{label} wireframe"),
+            bytemuck::cast_slice(&lines),
+            wgpu::BufferUsages::INDEX,
+        );
+
+        Some(Self {
+            vertices: vertex_buffer,
+            vertex_count: vertices.len() as u32,
+            indices: index_buffer,
+            index_count: data.indices.len() as u32,
+            lines: line_buffer,
+            line_count: lines.len() as u32,
+        })
+    }
+
+    /// Write new vertex positions into the existing buffer. The caller checks
+    /// that the counts still match.
+    fn write_vertices(&self, queue: &wgpu::Queue, data: &MeshData) {
+        let vertices: Vec<GpuVertex> = data
+            .positions
+            .iter()
+            .zip(&data.normals)
+            .zip(&data.uvs)
+            .map(|((p, n), uv)| GpuVertex {
+                position: *p,
+                normal: *n,
+                uv: *uv,
+            })
+            .collect();
+        queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(&vertices));
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.index_count, 0, 0..1);
+    }
+
+    fn draw_lines(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.lines.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.line_count, 0, 0..1);
+    }
+}
+
+fn layout(
+    device: &wgpu::Device,
+    label: &str,
+    entries: &[wgpu::BindGroupLayoutEntry],
+) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries,
+    })
+}
+
+fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn material_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    uniform: &wgpu::Buffer,
+    view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("material bind group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+/// Write a new pose into an existing mesh, or report that a full upload is
+/// needed because the vertex or index count changed.
+fn reuse_mesh(mesh: &Option<GpuMesh>, queue: &wgpu::Queue, data: &MeshData) -> bool {
+    match mesh {
+        Some(gpu) => {
+            if gpu.vertex_count as usize == data.vertex_count()
+                && gpu.index_count as usize == data.indices.len()
+            {
+                gpu.write_vertices(queue, data);
+                true
+            } else {
+                false
+            }
+        }
+        None => data.is_empty(),
+    }
+}
+
+fn create_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    bytes: &[u8],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    let size = bytes.len().max(4) as u64;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    if !bytes.is_empty() {
+        queue.write_buffer(&buffer, 0, bytes);
+    }
+    buffer
+}
+
+fn white_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("white pixel"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    // Fill the pixel. A new texture is zeroed, and a black texture would make
+    // bark black and discard every leaf card, so an untextured tree must get
+    // an opaque white pixel here.
+    let mut white = [255u8; 256];
+    white[..4].copy_from_slice(&[255, 255, 255, 255]);
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &white,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(256),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+fn upload_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    image: &image::RgbaImage,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let width = image.width().max(1);
+    let height = image.height().max(1);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("material texture"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+
+    let raw = image.as_raw();
+    let unpadded = width as usize * 4;
+    let padded = unpadded.div_ceil(256) * 256;
+    let mut data = vec![0u8; padded * height as usize];
+    for row in 0..height as usize {
+        let src = row * unpadded;
+        let dst = row * padded;
+        data[dst..dst + unpadded].copy_from_slice(&raw[src..src + unpadded]);
+    }
+
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(padded as u32),
+            rows_per_image: Some(height),
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+fn create_targets(device: &wgpu::Device, size: [u32; 2]) -> (wgpu::TextureView, wgpu::TextureView) {
+    let color = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("grove viewport color"),
+        size: wgpu::Extent3d {
+            width: size[0].max(1),
+            height: size[1].max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: COLOR_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let depth = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("grove viewport depth"),
+        size: wgpu::Extent3d {
+            width: size[0].max(1),
+            height: size[1].max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    (
+        color.create_view(&wgpu::TextureViewDescriptor::default()),
+        depth.create_view(&wgpu::TextureViewDescriptor::default()),
+    )
+}
+
+/// Clip every grid line to the view frustum. Both ends of the result land
+/// inside the viewport, so the line rasterizer only ever sees ordinary screen
+/// coordinates.
+fn clip_grid(lines: &[GridVertex], view_proj: Mat4) -> Vec<GridVertex> {
+    let mut out = Vec::with_capacity(lines.len());
+    for pair in lines.chunks_exact(2) {
+        let a = glam::Vec3::from(pair[0].position);
+        let b = glam::Vec3::from(pair[1].position);
+        if let Some((a, b)) = clip_segment(a, b, view_proj) {
+            out.push(GridVertex {
+                position: a.to_array(),
+                color: pair[0].color,
+            });
+            out.push(GridVertex {
+                position: b.to_array(),
+                color: pair[1].color,
+            });
+        }
+    }
+    out
+}
+
+/// Clip one world-space segment to the six frustum planes in clip space and
+/// return the visible part as world-space ends.
+///
+/// A grid line that runs behind the camera crosses the near plane. The clipped
+/// end then projects to a screen coordinate far outside the viewport, and the
+/// line rasterizer fills a large polygon instead of a line: that is the grey
+/// shape on the ground. Clipping to the whole frustum keeps both ends inside
+/// the viewport, so the artifact cannot happen at any window size.
+fn clip_segment(a: glam::Vec3, b: glam::Vec3, view_proj: Mat4) -> Option<(glam::Vec3, glam::Vec3)> {
+    let ca = view_proj * a.extend(1.0);
+    let cb = view_proj * b.extend(1.0);
+    // Each plane keeps the half-space where dot(clip, plane) >= 0.
+    let planes = [
+        glam::Vec4::new(0.0, 0.0, 1.0, 0.0),  // near: z >= 0
+        glam::Vec4::new(0.0, 0.0, -1.0, 1.0), // far: z <= w
+        glam::Vec4::new(1.0, 0.0, 0.0, 1.0),  // left: x >= -w
+        glam::Vec4::new(-1.0, 0.0, 0.0, 1.0), // right: x <= w
+        glam::Vec4::new(0.0, 1.0, 0.0, 1.0),  // bottom: y >= -w
+        glam::Vec4::new(0.0, -1.0, 0.0, 1.0), // top: y <= w
+    ];
+    let mut t0 = 0.0_f32;
+    let mut t1 = 1.0_f32;
+    for plane in planes {
+        let da = plane.dot(ca);
+        let db = plane.dot(cb);
+        if da < 0.0 && db < 0.0 {
+            return None;
+        }
+        if da < 0.0 {
+            t0 = t0.max(da / (da - db));
+        } else if db < 0.0 {
+            t1 = t1.min(da / (da - db));
+        }
+        if t0 > t1 {
+            return None;
+        }
+    }
+    Some((a.lerp(b, t0), a.lerp(b, t1)))
+}
+
+fn grid_vertices(half_extent: i32, step: f32) -> Vec<GridVertex> {
+    let mut out = Vec::new();
+    let limit = half_extent as f32 * step;
+    for i in -half_extent..=half_extent {
+        let coordinate = i as f32 * step;
+        let major = i % 5 == 0;
+        let base = if major { 0.27 } else { 0.19 };
+
+        // Lines that run along Z.
+        let color = if i == 0 {
+            [0.42, 0.30, 0.26, 1.0]
+        } else {
+            [base, base * 1.05, base * 1.05, 1.0]
+        };
+        out.push(GridVertex {
+            position: [coordinate, 0.0, -limit],
+            color,
+        });
+        out.push(GridVertex {
+            position: [coordinate, 0.0, limit],
+            color,
+        });
+
+        // Lines that run along X.
+        let color = if i == 0 {
+            [0.26, 0.32, 0.42, 1.0]
+        } else {
+            [base, base * 1.05, base * 1.05, 1.0]
+        };
+        out.push(GridVertex {
+            position: [-limit, 0.0, coordinate],
+            color,
+        });
+        out.push(GridVertex {
+            position: [limit, 0.0, coordinate],
+            color,
+        });
+    }
+    out
+}
+
+pub const SHADER: &str = r#"
+struct Camera {
+    view_proj: mat4x4<f32>,
+    light_dir: vec4<f32>,
+};
+
+struct Material {
+    color: vec4<f32>,
+    params: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(1) @binding(0) var<uniform> material: Material;
+@group(1) @binding(1) var material_texture: texture_2d<f32>;
+@group(1) @binding(2) var material_sampler: sampler;
+
+struct MeshIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+};
+
+struct MeshOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) height: f32,
+};
+
+@vertex
+fn mesh_vs(in: MeshIn) -> MeshOut {
+    var out: MeshOut;
+    out.clip_position = camera.view_proj * vec4<f32>(in.position, 1.0);
+    out.normal = in.normal;
+    out.uv = in.uv;
+    out.height = in.position.y;
+    return out;
+}
+
+// Encode linear light for an Rgba8Unorm target, which egui treats as sRGB.
+fn encode(color: vec3<f32>) -> vec3<f32> {
+    return pow(max(color, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+}
+
+fn shade(base: vec3<f32>, normal: vec3<f32>, front: bool) -> vec3<f32> {
+    var n = normalize(normal);
+    if (!front) {
+        n = -n;
+    }
+    let light = normalize(camera.light_dir.xyz);
+    let diffuse = max(dot(n, light), 0.0) * camera.light_dir.w;
+    let sky = 0.55 + 0.35 * clamp(n.y, -1.0, 1.0);
+    return base * (diffuse * 0.85 + sky * 0.45);
+}
+
+// Tile the texture, and cut the 4x4 atlas cell when one is chosen.
+fn surface_uv(uv: vec2<f32>) -> vec2<f32> {
+    let tiled = uv * material.params.x;
+    let cell = material.params.y;
+    if (cell < 0.0) {
+        return tiled;
+    }
+    let columns = 4.0;
+    let index = vec2<f32>(cell % columns, floor(cell / columns));
+    return (index + fract(tiled)) / columns;
+}
+
+@fragment
+fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let mode = material.params.z;
+    if (mode > 1.5 && mode < 2.5) {
+        return vec4<f32>(normalize(in.normal) * 0.5 + vec3<f32>(0.5), 1.0);
+    }
+    let texel = textureSample(material_texture, material_sampler, surface_uv(in.uv));
+    let base = material.color.rgb * texel.rgb;
+    if (mode > 0.5 && mode < 1.5) {
+        return vec4<f32>(encode(base), 1.0);
+    }
+    return vec4<f32>(encode(shade(base, in.normal, front)), 1.0);
+}
+
+@fragment
+fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let mode = material.params.z;
+    if (mode > 1.5 && mode < 2.5) {
+        return vec4<f32>(normalize(in.normal) * 0.5 + vec3<f32>(0.5), 1.0);
+    }
+    let texel = textureSample(material_texture, material_sampler, surface_uv(in.uv));
+    let base = material.color.rgb * texel.rgb;
+    // Alpha Cutout keeps only the solid part of the card; Lit keeps the soft
+    // edge, so the two modes give different pixels.
+    let cut = select(0.2, 0.6, mode > 2.5);
+    if (texel.a < cut) {
+        discard;
+    }
+    if (mode > 0.5 && mode < 1.5) {
+        return vec4<f32>(encode(base), 1.0);
+    }
+    // Leaves let a little light through, so the shaded side is not black.
+    let lit = shade(base, in.normal, front);
+    return vec4<f32>(encode(lit), 1.0);
+}
+
+@fragment
+fn line_fs() -> @location(0) vec4<f32> {
+    return vec4<f32>(material.color.rgb, 1.0);
+}
+
+struct GridIn {
+    @location(0) position: vec3<f32>,
+    @location(1) color: vec4<f32>,
+};
+
+struct GridOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+
+@vertex
+fn grid_vs(in: GridIn) -> GridOut {
+    var out: GridOut;
+    out.clip_position = camera.view_proj * vec4<f32>(in.position, 1.0);
+    out.color = in.color;
+    return out;
+}
+
+@fragment
+fn grid_fs(in: GridOut) -> @location(0) vec4<f32> {
+    return in.color;
+}
+
+struct SkyOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn sky_vs(@builtin(vertex_index) index: u32) -> SkyOut {
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    let p = positions[index];
+    var out: SkyOut;
+    out.clip_position = vec4<f32>(p, 0.0, 1.0);
+    out.uv = p * 0.5 + 0.5;
+    return out;
+}
+
+@fragment
+fn sky_fs(in: SkyOut) -> @location(0) vec4<f32> {
+    let bottom = vec3<f32>(0.15, 0.16, 0.17);
+    let top = vec3<f32>(0.045, 0.06, 0.08);
+    return vec4<f32>(mix(bottom, top, clamp(in.uv.y, 0.0, 1.0)), 1.0);
+}
+"#;

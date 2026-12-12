@@ -1,0 +1,150 @@
+//! Wavefront OBJ + MTL export. One object per material.
+//!
+//! If a material has a texture, the image is copied next to the OBJ and added
+//! to the MTL with `map_Kd` (and `map_d` for the leaf alpha).
+
+use crate::mesh::{MeshData, TreeMesh};
+use crate::model::Materials;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+
+/// Write `path` plus a material library and any texture images next to it.
+pub fn export_obj(path: &Path, mesh: &TreeMesh, materials: &Materials) -> Result<(), String> {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("grove");
+    let mtl_name = format!("{stem}.mtl");
+    let mtl_path = path.with_file_name(&mtl_name);
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+
+    let bark_map = copy_texture(&materials.bark_texture, directory, &format!("{stem}_bark"))?;
+    let leaf_map = copy_texture(
+        &materials.leaf_texture,
+        directory,
+        &format!("{stem}_leaves"),
+    )?;
+
+    let obj = obj_text(mesh, &mtl_name);
+    fs::write(path, obj).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    fs::write(
+        &mtl_path,
+        mtl_text(materials, bark_map.as_deref(), leaf_map.as_deref()),
+    )
+    .map_err(|e| format!("Cannot write {}: {e}", mtl_path.display()))?;
+    Ok(())
+}
+
+fn copy_texture(source: &str, directory: &Path, base: &str) -> Result<Option<String>, String> {
+    let source = source.trim();
+    if source.is_empty() {
+        return Ok(None);
+    }
+    let source_path = Path::new(source);
+    let extension = source_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    let extension = match extension.as_deref() {
+        Some("png") => "png",
+        Some("jpg") | Some("jpeg") => "jpg",
+        _ => return Err(format!("Texture {source} is not a PNG or JPEG image.")),
+    };
+    let name = format!("{base}.{extension}");
+    fs::copy(source_path, directory.join(&name))
+        .map_err(|e| format!("Cannot copy texture {source}: {e}"))?;
+    Ok(Some(name))
+}
+
+pub fn obj_text(mesh: &TreeMesh, mtl_name: &str) -> String {
+    let mut out = String::with_capacity(mesh.vertex_count() * 64);
+    let _ = writeln!(out, "# Grove tree export");
+    let _ = writeln!(out, "# units: meters, Y up");
+    let _ = writeln!(out, "mtllib {mtl_name}");
+
+    let mut offset = 0u32;
+    for (object, material, data) in [
+        ("Bark", "Bark", &mesh.bark),
+        ("Leaves", "Leaves", &mesh.leaves),
+    ] {
+        if data.is_empty() {
+            continue;
+        }
+        write_mesh(&mut out, object, material, data, offset);
+        offset += data.vertex_count() as u32;
+    }
+    out
+}
+
+fn write_mesh(out: &mut String, object: &str, material: &str, data: &MeshData, offset: u32) {
+    let _ = writeln!(out, "o {object}");
+    for p in &data.positions {
+        let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
+    }
+    for uv in &data.uvs {
+        // OBJ texture coordinates start at the lower left; Grove stores v from
+        // the top, so flip it here.
+        let _ = writeln!(out, "vt {:.6} {:.6}", uv[0], 1.0 - uv[1]);
+    }
+    for n in &data.normals {
+        let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", n[0], n[1], n[2]);
+    }
+    let _ = writeln!(out, "usemtl {material}");
+    let _ = writeln!(out, "s 1");
+    for tri in data.indices.chunks_exact(3) {
+        let a = tri[0] + offset + 1;
+        let b = tri[1] + offset + 1;
+        let c = tri[2] + offset + 1;
+        let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
+    }
+}
+
+pub fn mtl_text(materials: &Materials, bark_map: Option<&str>, leaf_map: Option<&str>) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "# Grove material library");
+
+    let _ = writeln!(out, "newmtl Bark");
+    write_color(&mut out, materials.bark_color);
+    let _ = writeln!(out, "Ka 0.0 0.0 0.0");
+    let _ = writeln!(out, "Ks 0.05 0.05 0.05");
+    let _ = writeln!(out, "Ns 16.0");
+    let _ = writeln!(out, "d 1.0");
+    let _ = writeln!(out, "illum 2");
+    if let Some(map) = bark_map {
+        let _ = writeln!(
+            out,
+            "map_Kd -s {:.3} {:.3} 1 {map}",
+            materials.bark_tiling, materials.bark_tiling
+        );
+    }
+
+    let _ = writeln!(out, "newmtl Leaves");
+    write_color(&mut out, materials.leaf_color);
+    let _ = writeln!(out, "Ka 0.0 0.0 0.0");
+    let _ = writeln!(out, "Ks 0.05 0.05 0.05");
+    let _ = writeln!(out, "Ns 16.0");
+    let _ = writeln!(out, "d 1.0");
+    let _ = writeln!(out, "illum 2");
+    if let Some(map) = leaf_map {
+        let _ = writeln!(
+            out,
+            "map_Kd -s {:.3} {:.3} 1 {map}",
+            materials.leaf_tiling, materials.leaf_tiling
+        );
+        // Alpha mask for leaf sprites; loaders that ignore it still get map_Kd.
+        let _ = writeln!(out, "map_d {map}");
+    }
+    out
+}
+
+fn write_color(out: &mut String, color: [f32; 3]) {
+    let _ = writeln!(
+        out,
+        "Kd {:.5} {:.5} {:.5}",
+        color[0].clamp(0.0, 1.0),
+        color[1].clamp(0.0, 1.0),
+        color[2].clamp(0.0, 1.0)
+    );
+}

@@ -1,0 +1,214 @@
+//! Background export runs, so the window keeps drawing while files are written.
+//!
+//! One worker thread runs the rows in order and sends a line for each step. The
+//! app drains those lines into the Output log every frame, so a slow export
+//! never blocks a frame and a failed row does not stop the next one.
+
+use crate::billboard::Billboard;
+use crate::export;
+use crate::mesh::TreeMesh;
+use crate::model::{Materials, Wind};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+
+/// One export the Output panel can run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportKind {
+    Obj,
+    Gltf,
+    Lods,
+    Billboard,
+    WindSamples,
+    Collision,
+}
+
+impl ExportKind {
+    pub const ALL: [ExportKind; 6] = [
+        ExportKind::Obj,
+        ExportKind::Gltf,
+        ExportKind::Lods,
+        ExportKind::Billboard,
+        ExportKind::WindSamples,
+        ExportKind::Collision,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ExportKind::Obj => "OBJ",
+            ExportKind::Gltf => "glTF",
+            ExportKind::Lods => "LOD set",
+            ExportKind::Billboard => "Billboard",
+            ExportKind::WindSamples => "Wind samples",
+            ExportKind::Collision => "Collision",
+        }
+    }
+
+    pub fn format(self) -> &'static str {
+        match self {
+            ExportKind::Obj => ".obj + .mtl",
+            ExportKind::Gltf => ".glb",
+            ExportKind::Lods => ".glb per level",
+            ExportKind::Billboard => ".glb sheet",
+            ExportKind::WindSamples => ".json",
+            ExportKind::Collision => ".glb boxes",
+        }
+    }
+
+    pub fn pattern(self) -> &'static str {
+        match self {
+            ExportKind::Obj => "<name>.obj",
+            ExportKind::Gltf => "<name>.glb",
+            ExportKind::Lods => "<name>_LOD0.glb …",
+            ExportKind::Billboard => "<name>_billboard.glb",
+            ExportKind::WindSamples => "wind_samples.json",
+            ExportKind::Collision => "<name>_collision.glb",
+        }
+    }
+}
+
+/// What the worker needs. Everything is cloned, so the app keeps drawing.
+pub struct ExportInput {
+    pub folder: PathBuf,
+    pub name: String,
+    pub tree: TreeMesh,
+    pub lods: Vec<TreeMesh>,
+    pub billboard: Option<Billboard>,
+    pub materials: Materials,
+    pub wind: Wind,
+    pub cast_shadow: bool,
+    pub billboard_planes: u32,
+    pub params: crate::model::TreeParams,
+}
+
+/// A running export: the lines it has sent, and whether it is still working.
+pub struct ExportJob {
+    pub rx: Receiver<(bool, String)>,
+    pub running: Arc<AtomicBool>,
+}
+
+/// Start the rows on a worker thread. The lines arrive through the receiver.
+pub fn start(input: ExportInput, kinds: Vec<ExportKind>) -> ExportJob {
+    let (tx, rx) = channel();
+    let running = Arc::new(AtomicBool::new(true));
+    let flag = running.clone();
+    std::thread::spawn(move || {
+        for kind in kinds {
+            let _ = tx.send((
+                false,
+                format!(
+                    "{}: writing {} triangles…",
+                    kind.label(),
+                    input.tree.triangle_count()
+                ),
+            ));
+            match run(kind, &input) {
+                Ok(note) => {
+                    let _ = tx.send((false, format!("{}: done, {note}", kind.label())));
+                }
+                Err(error) => {
+                    let _ = tx.send((true, format!("{}: failed, {error}", kind.label())));
+                }
+            }
+        }
+        flag.store(false, Ordering::SeqCst);
+    });
+    ExportJob { rx, running }
+}
+
+fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
+    std::fs::create_dir_all(&input.folder)
+        .map_err(|error| format!("cannot make the folder {}: {error}", input.folder.display()))?;
+    let shadow = if input.cast_shadow {
+        ", shadow on (a ground blob, not a shadow map)"
+    } else {
+        ", shadow off"
+    };
+    match kind {
+        ExportKind::Obj => {
+            let path = input.folder.join(format!("{}.obj", input.name));
+            export::export_obj(&path, &input.tree, &input.materials)?;
+            Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))
+        }
+        ExportKind::Gltf => {
+            let path = input.folder.join(format!("{}.glb", input.name));
+            export::export_gltf(&path, &input.tree, &input.materials)?;
+            Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))
+        }
+        ExportKind::Lods => {
+            let manifest = export::export_lod_set(
+                &input.folder,
+                &input.name,
+                &input.lods,
+                &input.materials,
+                input.billboard.as_ref(),
+            )?;
+            // The collision proxy goes in the same folder and in lod.json.
+            let collision = format!("{}_collision.glb", input.name);
+            let hulls = export::collision::export_collision(
+                &input.folder.join(&collision),
+                &input.tree,
+                &input.params,
+                &input.materials,
+            )?;
+            export::lods::add_collision(&input.folder, &collision)?;
+            Ok(format!(
+                "{} levels and {} collision boxes to {}{shadow}",
+                manifest.lods.len(),
+                hulls,
+                input.folder.display()
+            ))
+        }
+        ExportKind::Billboard => {
+            // Bake one when the app has none, so the row always works.
+            let baked;
+            let billboard = match &input.billboard {
+                Some(billboard) => billboard,
+                None => {
+                    baked = crate::billboard::bake_with(
+                        &input.tree,
+                        &input.materials,
+                        input.billboard_planes.clamp(1, 3),
+                    )?;
+                    &baked
+                }
+            };
+            let path = input.folder.join(format!("{}_billboard.glb", input.name));
+            export::billboard::export_billboard(&path, billboard)?;
+            Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))
+        }
+        ExportKind::Collision => {
+            let path = input.folder.join(format!("{}_collision.glb", input.name));
+            let hulls = export::collision::export_collision(
+                &path,
+                &input.tree,
+                &input.params,
+                &input.materials,
+            )?;
+            Ok(format!(
+                "{}, {} tapered boxes, {}",
+                path.display(),
+                hulls,
+                size_note(&path)
+            ))
+        }
+        ExportKind::WindSamples => {
+            let path = input.folder.join("wind_samples.json");
+            let set = crate::wind_samples::build_with(&input.wind);
+            crate::wind_samples::save(&path, &set)?;
+            Ok(format!(
+                "{} samples to {}{shadow}",
+                set.samples.len(),
+                path.display()
+            ))
+        }
+    }
+}
+
+fn size_note(path: &std::path::Path) -> String {
+    match std::fs::metadata(path) {
+        Ok(meta) => format!("{:.1} MB", meta.len() as f64 / (1024.0 * 1024.0)),
+        Err(_) => "size unknown".to_owned(),
+    }
+}

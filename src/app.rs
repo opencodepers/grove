@@ -1,0 +1,2009 @@
+//! The Grove window: presets, parameters, viewport and file actions.
+
+use crate::billboard::{self, Billboard};
+use crate::camera::OrbitCamera;
+use crate::export;
+use crate::generator::{self, GraphKind, MeshStats, NodeGraph};
+use crate::graph::GraphDoc;
+use crate::lod::LOD_COUNT;
+use crate::mesh::TreeMesh;
+use crate::model::{Materials, TreeParams, Wind};
+use crate::presets::{self, Preset, PresetFile};
+use crate::renderer::{DisplayMode, MaterialSlot, Viewport};
+use crate::scene::{self, SceneFile};
+use crate::theme::{self, Theme, ThemeMode};
+use eframe::egui;
+use eframe::egui_wgpu::RenderState;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// Folder scanned for the user's own preset files.
+const PRESETS_DIR: &str = "grove_presets";
+
+/// What the window and the offscreen renderer start with.
+#[derive(Clone, Debug)]
+pub struct UiOptions {
+    pub preset: Option<String>,
+    pub lod_count: u32,
+    pub theme: ThemeMode,
+    pub leaf_texture: Option<String>,
+    pub file_path: String,
+    pub wind_strength: f32,
+}
+
+impl UiOptions {
+    /// The normal window: no preset selected, all LODs, no texture.
+    pub fn app() -> Self {
+        Self {
+            preset: None,
+            lod_count: LOD_COUNT,
+            theme: ThemeMode::Light,
+            leaf_texture: None,
+            file_path: "grove_tree.json".to_owned(),
+            wind_strength: Wind::default().strength,
+        }
+    }
+
+    /// A used app for the offscreen images: oak, 3 LODs, wind and a texture.
+    pub fn showcase() -> Self {
+        Self {
+            preset: Some("oak".to_owned()),
+            lod_count: 3,
+            theme: ThemeMode::Light,
+            leaf_texture: Some("assets/textures/leaf.png".to_owned()),
+            file_path: "examples/oak_scene.json".to_owned(),
+            wind_strength: 0.55,
+        }
+    }
+}
+
+/// The five panels of the shell. Each one can be hidden and shown again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Panel {
+    Generation,
+    Properties,
+    Materials,
+    Output,
+    Timeline,
+}
+
+impl Panel {
+    pub const ALL: [Panel; 5] = [
+        Panel::Generation,
+        Panel::Properties,
+        Panel::Materials,
+        Panel::Output,
+        Panel::Timeline,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Generation => "Generation",
+            Self::Properties => "Properties",
+            Self::Materials => "Materials",
+            Self::Output => "Output",
+            Self::Timeline => "Timeline",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Generation => 0,
+            Self::Properties => 1,
+            Self::Materials => 2,
+            Self::Output => 3,
+            Self::Timeline => 4,
+        }
+    }
+}
+
+/// Panel sizes and which panels are open. The sizes are kept for the session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub left_width: f32,
+    pub right_width: f32,
+    pub generation_height: f32,
+    pub materials_height: f32,
+    pub timeline_height: f32,
+    visible: [bool; 5],
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            left_width: 316.0,
+            right_width: 450.0,
+            generation_height: 360.0,
+            materials_height: 640.0,
+            timeline_height: 200.0,
+            visible: [true; 5],
+        }
+    }
+}
+
+impl Layout {
+    pub fn visible(&self, panel: Panel) -> bool {
+        self.visible[panel.index()]
+    }
+
+    pub fn set_visible(&mut self, panel: Panel, open: bool) {
+        self.visible[panel.index()] = open;
+    }
+
+    pub fn toggle(&mut self, panel: Panel) {
+        let index = panel.index();
+        self.visible[index] = !self.visible[index];
+    }
+}
+
+/// The timeline: a wind clock, a growth preview and the transport that runs
+/// them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Timeline {
+    /// The wind clock, in seconds. The pose is a function of it.
+    pub time: f32,
+    /// Where the clock stops, in seconds.
+    pub end: f32,
+    /// Timeline frames per second. The step buttons move one frame.
+    pub fps: f32,
+    pub playing: bool,
+    /// How fast the growth preview runs, 0 to 2.
+    pub growth_speed: f32,
+    pub looping: bool,
+}
+
+impl Timeline {
+    /// The playhead as a frame number at the playback rate.
+    pub fn frame(&self) -> u32 {
+        (self.time.max(0.0) * self.fps.max(1.0)).round() as u32
+    }
+}
+
+impl Default for Timeline {
+    fn default() -> Self {
+        Self {
+            time: 0.0,
+            end: 10.0,
+            fps: 30.0,
+            playing: true,
+            growth_speed: 1.0,
+            looping: true,
+        }
+    }
+}
+
+impl Timeline {
+    /// One timeline frame, in seconds.
+    pub fn step(&self) -> f32 {
+        1.0 / self.fps.clamp(1.0, 120.0)
+    }
+}
+
+/// The viewport and scene switches that are real today.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toggles {
+    pub wind_on: bool,
+    pub light_on: bool,
+    pub gizmo_on: bool,
+    /// Show the last LOD instead of LOD0.
+    pub lod_preview: bool,
+    pub two_sided: bool,
+}
+
+impl Default for Toggles {
+    fn default() -> Self {
+        Self {
+            wind_on: true,
+            light_on: true,
+            gizmo_on: true,
+            lod_preview: false,
+            two_sided: true,
+        }
+    }
+}
+
+/// One line of the output log.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogLine {
+    pub text: String,
+    pub level: LogLevel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+/// Pan and zoom of the read-only node canvas.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeView {
+    pub pan: egui::Vec2,
+    pub zoom: f32,
+    /// Fit the tiles to the canvas until the user pans or zooms.
+    pub auto_fit: bool,
+}
+
+impl Default for NodeView {
+    fn default() -> Self {
+        Self {
+            pan: egui::vec2(24.0, 24.0),
+            zoom: 1.0,
+            auto_fit: true,
+        }
+    }
+}
+
+/// The node graph editor: which tile is selected, where the user dragged it,
+/// and which tile is being dragged. The tiles themselves come from the tree, so
+/// the graph always shows the tree that is in the viewport.
+#[derive(Clone, Debug)]
+pub struct GraphEdit {
+    pub selected: Option<usize>,
+    /// How far each tile was dragged from its place in the graph.
+    pub offsets: Vec<egui::Vec2>,
+    pub dragging: Option<usize>,
+    /// Where the pointer was on the last frame of a drag.
+    pub last_pos: Option<egui::Pos2>,
+    /// Where the canvas was drawn last frame, for the fit and the tests.
+    pub canvas: egui::Rect,
+    /// The tile an output port drag started from.
+    pub link_from: Option<usize>,
+    /// Where the pending link ends.
+    pub link_pos: Option<egui::Pos2>,
+    /// Where each tile was drawn last frame, for the hit test and the tests.
+    pub rects: Vec<egui::Rect>,
+}
+
+impl Default for GraphEdit {
+    fn default() -> Self {
+        Self {
+            selected: None,
+            offsets: Vec::new(),
+            dragging: None,
+            last_pos: None,
+            canvas: egui::Rect::NOTHING,
+            link_from: None,
+            link_pos: None,
+            rects: Vec::new(),
+        }
+    }
+}
+
+impl GraphEdit {
+    /// The offset of one tile, or zero when it was never dragged.
+    pub fn offset(&self, index: usize) -> egui::Vec2 {
+        self.offsets.get(index).copied().unwrap_or(egui::Vec2::ZERO)
+    }
+}
+
+/// What a click in the viewport does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    /// Orbit, pan and zoom only.
+    #[default]
+    Select,
+    /// A click opens a small menu and adds a tile there.
+    Node,
+    /// A drag bends the tree along the drawn path.
+    Freehand,
+}
+
+/// The season. It sets the leaf tint and how many leaves stay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Season {
+    Spring,
+    #[default]
+    Summer,
+    Autumn,
+    Winter,
+}
+
+impl Season {
+    pub const ALL: [Season; 4] = [
+        Season::Spring,
+        Season::Summer,
+        Season::Autumn,
+        Season::Winter,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Season::Spring => "Spring",
+            Season::Summer => "Summer",
+            Season::Autumn => "Autumn",
+            Season::Winter => "Winter",
+        }
+    }
+
+    /// The leaf tint and the fraction of the leaves that stay.
+    pub fn look(self) -> ([f32; 3], f32) {
+        match self {
+            Season::Spring => ([0.52, 0.76, 0.30], 0.85),
+            Season::Summer => ([0.29, 0.55, 0.22], 1.0),
+            Season::Autumn => ([0.78, 0.45, 0.16], 0.90),
+            Season::Winter => ([0.55, 0.55, 0.52], 0.12),
+        }
+    }
+}
+
+/// The object the Properties panel edits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SceneObject {
+    #[default]
+    Tree,
+    Ground,
+    Sun,
+    Camera,
+}
+
+impl SceneObject {
+    pub const ALL: [SceneObject; 4] = [
+        SceneObject::Tree,
+        SceneObject::Ground,
+        SceneObject::Sun,
+        SceneObject::Camera,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SceneObject::Tree => "Tree",
+            SceneObject::Ground => "Ground",
+            SceneObject::Sun => "Sun",
+            SceneObject::Camera => "Camera",
+        }
+    }
+}
+
+/// The viewport aids the Show menu turns on and off.
+#[derive(Clone, Copy, Debug)]
+pub struct ShowAids {
+    pub grid: bool,
+    pub axes: bool,
+    pub bounds: bool,
+    pub stats: bool,
+}
+
+impl Default for ShowAids {
+    fn default() -> Self {
+        Self {
+            grid: true,
+            axes: true,
+            bounds: false,
+            stats: true,
+        }
+    }
+}
+
+pub struct AppState {
+    pub(crate) render_state: RenderState,
+    /// Whether the wind wizard window is open.
+    pub wind_wizard: bool,
+    /// Where the node settings panel starts scrolled. The render tool sets it
+    /// so the images can show the lower part of a tall panel.
+    pub settings_scroll: f32,
+    /// Where the exports go. The Output panel shows and edits this.
+    pub export_folder: String,
+    /// The export run in flight, if any.
+    pub export_run: Option<crate::export::job::ExportJob>,
+    pub(crate) viewport: Viewport,
+    pub(crate) params: TreeParams,
+    pub(crate) materials: Materials,
+    pub(crate) wind: Wind,
+    /// 0 is a sapling, 1 is the full tree.
+    pub(crate) growth: f32,
+    pub(crate) built_params: Option<TreeParams>,
+    pub(crate) built_growth: Option<f32>,
+    /// The still tree. Exports use this pose.
+    pub(crate) still_tree: TreeMesh,
+    /// LOD0 to LODn, built from one structure.
+    pub(crate) lods: Vec<TreeMesh>,
+    pub(crate) lod_count: u32,
+    pub(crate) built_lod_count: Option<u32>,
+    /// The baked billboard for the last level, when the toggle is on.
+    pub(crate) billboard_enabled: bool,
+    pub(crate) billboard: Option<Billboard>,
+    /// What the current billboard was baked from.
+    pub(crate) built_billboard: Option<BillboardKey>,
+    /// What the viewport shows. With wind on, this is the current pose.
+    pub(crate) tree: TreeMesh,
+    pub(crate) tree_posed: bool,
+    pub(crate) camera: OrbitCamera,
+    pub(crate) mode: DisplayMode,
+    pub(crate) generation_ms: f64,
+    pub(crate) file_path: String,
+    pub(crate) user_presets: Vec<UserPreset>,
+    pub(crate) status: Status,
+    pub(crate) theme: Theme,
+    pub(crate) theme_mode: ThemeMode,
+    pub(crate) applied_theme: ThemeMode,
+    /// The built-in preset that was last applied, for its selected state.
+    pub(crate) selected_preset: Option<String>,
+    /// Panel sizes and which panels are open.
+    pub(crate) layout: Layout,
+    pub(crate) timeline: Timeline,
+    pub(crate) toggles: Toggles,
+    pub(crate) log: Vec<LogLine>,
+    pub(crate) node_view: NodeView,
+    /// The node graph editor: selection, drag offsets and the drawn tiles.
+    pub(crate) graph_edit: GraphEdit,
+    /// The graph document: tiles, links, places and per-node settings.
+    pub(crate) graph_doc: GraphDoc,
+    /// Scene snapshots for undo and redo.
+    pub(crate) undo: Vec<(TreeParams, GraphDoc)>,
+    pub(crate) redo: Vec<(TreeParams, GraphDoc)>,
+    /// The link that is selected, if any.
+    pub(crate) selected_link: Option<usize>,
+    /// Whether the per-node settings panel is open.
+    pub(crate) node_settings: bool,
+    /// The real structure of the current tree, for the node canvas.
+    pub(crate) graph: NodeGraph,
+    /// Exact triangle counts of the current LOD0.
+    pub(crate) stats: MeshStats,
+    /// The material the Materials panel edits.
+    /// The last viewport draw time, in milliseconds.
+    pub(crate) draw_ms: f64,
+    /// The number of worker threads this machine reports.
+    pub(crate) threads: usize,
+    /// The wind settings window and the scene settings window.
+    pub(crate) wind_window: bool,
+    pub(crate) scene_window: bool,
+    pub(crate) tool: Tool,
+    pub(crate) tree_visible: bool,
+    pub(crate) season: Season,
+    pub(crate) season_density: f32,
+    pub(crate) season_factor: f32,
+    pub(crate) scene_object: SceneObject,
+    pub(crate) show: ShowAids,
+    pub(crate) freehand: Vec<[f32; 2]>,
+    pub(crate) node_menu: Option<[f32; 2]>,
+    pub(crate) ground_color: [f32; 3],
+    pub(crate) ground_size: f32,
+    pub(crate) sun_angle: f32,
+    pub(crate) sun_color: [f32; 3],
+    pub(crate) collision: bool,
+    /// The close-scene confirmation.
+    pub(crate) close_confirm: bool,
+    /// The last status line that went into the log.
+    pub(crate) logged_status: String,
+    /// Whether the viewport holds the LOD preview mesh.
+    pub(crate) built_lod_preview: bool,
+}
+
+/// What the billboard was baked from. A change here bakes it again.
+#[derive(Clone, PartialEq)]
+pub(crate) struct BillboardKey {
+    enabled: bool,
+    bark_color: [f32; 3],
+    leaf_color: [f32; 3],
+    leaf_texture: String,
+    growth: f32,
+}
+
+impl BillboardKey {
+    fn off() -> Self {
+        Self {
+            enabled: false,
+            bark_color: [0.0; 3],
+            leaf_color: [0.0; 3],
+            leaf_texture: String::new(),
+            growth: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct UserPreset {
+    path: PathBuf,
+    name: String,
+}
+
+pub(crate) struct Status {
+    message: String,
+    error: bool,
+}
+
+impl Status {
+    fn idle() -> Self {
+        Self {
+            message: "Ready.".to_owned(),
+            error: false,
+        }
+    }
+
+    fn ok(&mut self, message: impl Into<String>) {
+        self.message = message.into();
+        self.error = false;
+    }
+
+    fn error(&mut self, message: impl Into<String>) {
+        self.message = message.into();
+        self.error = true;
+    }
+}
+
+impl AppState {
+    pub fn new(render_state: RenderState, options: UiOptions) -> Result<Self, String> {
+        let theme_mode = options.theme;
+        let theme = Theme::for_mode(theme_mode);
+        let mut params = TreeParams::default();
+        let mut materials = Materials::default();
+        let mut selected_preset = None;
+        let mut status = Status::idle();
+
+        if let Some(id) = &options.preset {
+            let preset = presets::find_builtin(id).ok_or_else(|| {
+                format!("No preset named {id}. Use oak, pine, birch, palm, bush or dead.")
+            })?;
+            preset.apply(&mut params, &mut materials);
+            selected_preset = Some(preset.id.to_owned());
+            status.ok(format!("Loaded preset “{}”.", preset.name));
+        }
+        if let Some(path) = &options.leaf_texture {
+            materials.leaf_texture = path.clone();
+        }
+        // The graph follows the tree that was chosen above.
+        let graph_doc = GraphDoc::from_params(&params);
+
+        let wind = Wind {
+            strength: options.wind_strength.clamp(0.0, 1.0),
+            ..Wind::default()
+        };
+        let lod_count = options.lod_count.clamp(1, LOD_COUNT);
+        let growth = 1.0;
+        let started = Instant::now();
+        let lods = generator::generate_lods_grown(&params, lod_count, growth);
+        let generation_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let still_tree = lods[0].clone();
+        let tree = still_tree.clone();
+        let mut viewport = Viewport::new(&render_state);
+        viewport.upload_tree(&render_state, &still_tree);
+        if let Some(path) = &options.leaf_texture {
+            viewport.load_texture(&render_state, MaterialSlot::Leaves, path)?;
+        }
+
+        let mut camera = OrbitCamera::default();
+        camera.frame(still_tree.bounds.size().y);
+        let _ = std::fs::create_dir_all(presets_dir());
+        let user_presets = scan_user_presets();
+        let graph = generator::node_graph(&params, growth);
+        let stats = generator::mesh_stats(&params, growth, 0);
+        let logged_status = status.message.clone();
+
+        Ok(Self {
+            render_state,
+            wind_wizard: false,
+            settings_scroll: 0.0,
+            export_folder: "examples/export/".to_owned(),
+            export_run: None,
+            viewport,
+            built_params: Some(params.clone()),
+            built_growth: Some(growth),
+            params,
+            materials,
+            wind,
+            growth,
+            still_tree,
+            lods,
+            lod_count,
+            built_lod_count: Some(lod_count),
+            billboard_enabled: false,
+            billboard: None,
+            built_billboard: Some(BillboardKey::off()),
+            tree,
+            tree_posed: false,
+            camera,
+            mode: DisplayMode::Lit,
+            generation_ms,
+            file_path: options.file_path,
+            user_presets,
+            status,
+            theme,
+            theme_mode,
+            applied_theme: theme_mode,
+            selected_preset,
+            layout: Layout::default(),
+            timeline: Timeline::default(),
+            toggles: Toggles::default(),
+            log: vec![LogLine {
+                text: "Grove ready.".to_owned(),
+                level: LogLevel::Info,
+            }],
+            node_view: NodeView::default(),
+            graph_edit: GraphEdit::default(),
+            graph_doc,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            selected_link: None,
+            node_settings: false,
+            graph,
+            stats,
+            draw_ms: 0.0,
+            threads: std::thread::available_parallelism()
+                .map(|count| count.get())
+                .unwrap_or(1),
+            wind_window: false,
+            scene_window: false,
+            tool: Tool::Select,
+            tree_visible: true,
+            season: Season::Summer,
+            season_density: 1.0,
+            season_factor: 1.0,
+            scene_object: SceneObject::Tree,
+            show: ShowAids::default(),
+            freehand: Vec::new(),
+            node_menu: None,
+            ground_color: [0.22, 0.24, 0.20],
+            ground_size: 24.0,
+            sun_angle: 42.0,
+            sun_color: [1.0, 0.96, 0.88],
+            collision: false,
+            close_confirm: false,
+            logged_status,
+            built_lod_preview: false,
+        })
+    }
+
+    fn rebuild_if_changed(&mut self) {
+        let tree_stale = self.built_params.as_ref() != Some(&self.params)
+            || self.built_lod_count != Some(self.lod_count)
+            || self.built_growth != Some(self.growth);
+        let preview_stale = self.built_lod_preview != self.toggles.lod_preview;
+        let key = self.billboard_key();
+        if !tree_stale && !preview_stale && self.built_billboard.as_ref() == Some(&key) {
+            return;
+        }
+        if tree_stale {
+            let started = Instant::now();
+            self.lods = generator::generate_lods_grown(&self.params, self.lod_count, self.growth);
+            self.still_tree = self.lods.first().cloned().unwrap_or_default();
+            self.tree = self.still_tree.clone();
+            self.tree_posed = false;
+            self.generation_ms = started.elapsed().as_secs_f64() * 1000.0;
+            self.built_params = Some(self.params.clone());
+            self.built_lod_count = Some(self.lod_count);
+            self.built_growth = Some(self.growth);
+            self.graph = generator::node_graph(&self.params, self.growth);
+            self.stats = generator::mesh_stats(&self.params, self.growth, 0);
+            let shown = self.shown_tree().clone();
+            self.viewport.upload_tree(&self.render_state, &shown);
+            // The billboard is baked from the still tree, so a new tree makes
+            // the old bake stale even when its own settings did not change.
+            self.built_billboard = None;
+        }
+        if preview_stale {
+            self.built_lod_preview = self.toggles.lod_preview;
+            let shown = self.shown_tree().clone();
+            self.viewport.upload_tree(&self.render_state, &shown);
+            self.tree_posed = false;
+        }
+        if self.built_billboard.as_ref() != Some(&key) {
+            self.refresh_billboard();
+            self.built_billboard = Some(key);
+        }
+    }
+
+    /// The mesh the viewport shows: LOD0, or the last level when the LOD
+    /// preview is on.
+    pub(crate) fn shown_tree(&self) -> &TreeMesh {
+        if self.toggles.lod_preview {
+            let level = self.lod_for_projected_height();
+            self.lods.get(level).unwrap_or(&self.still_tree)
+        } else {
+            &self.still_tree
+        }
+    }
+
+    fn billboard_key(&self) -> BillboardKey {
+        if !self.billboard_enabled {
+            return BillboardKey::off();
+        }
+        BillboardKey {
+            enabled: true,
+            bark_color: self.materials.bark_color,
+            leaf_color: self.materials.leaf_color,
+            leaf_texture: self.materials.leaf_texture.clone(),
+            growth: self.growth,
+        }
+    }
+
+    fn refresh_billboard(&mut self) {
+        self.billboard = if self.billboard_enabled {
+            match billboard::bake_with(
+                &self.still_tree,
+                &self.materials,
+                self.params.billboard_planes,
+            ) {
+                Ok(billboard) => Some(billboard),
+                Err(error) => {
+                    self.status.error(error);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+    }
+
+    /// Pose the tree for this frame and show it. The pose is a pure function of
+    /// the still tree, the wind settings and the app time.
+    fn animate(&mut self, ui: &egui::Ui) {
+        let wind_on = self.toggles.wind_on && self.wind.strength > 0.0 && self.wind.speed > 0.0;
+        if wind_on {
+            let time = self.timeline.time;
+            self.tree = self.shown_tree().wind_at(&self.wind, time);
+            self.tree_posed = true;
+            self.viewport
+                .update_vertices(&self.render_state, &self.tree);
+            if self.timeline.playing {
+                ui.ctx().request_repaint();
+            }
+        } else if self.tree_posed {
+            self.tree = self.shown_tree().clone();
+            self.tree_posed = false;
+            self.viewport
+                .update_vertices(&self.render_state, &self.tree);
+        }
+    }
+
+    /// Run the timeline clock and the growth preview for one frame.
+    pub(crate) fn advance_timeline(&mut self, ui: &egui::Ui) {
+        if !self.timeline.playing {
+            return;
+        }
+        let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
+        self.timeline.time += dt;
+        if self.timeline.time >= self.timeline.end {
+            if self.timeline.looping {
+                self.timeline.time = 0.0;
+            } else {
+                self.timeline.time = self.timeline.end;
+                self.timeline.playing = false;
+            }
+        }
+        // The growth preview runs once, from the current value up to 1.
+        if self.growth < 1.0 {
+            let step = dt * self.timeline.growth_speed.clamp(0.0, 2.0) * 0.25;
+            let next = (self.growth + step).min(1.0);
+            if (next - self.growth).abs() >= 0.01 || next >= 1.0 {
+                self.growth = next;
+            }
+        }
+        // Only ask for another frame when something on screen will change.
+        // A still tree at strength 0 must settle, or the tests never finish.
+        if (self.toggles.wind_on && self.wind.strength > 0.0) || self.growth < 1.0 {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn apply_preset(&mut self, preset: &Preset) {
+        preset.apply(&mut self.params, &mut self.materials);
+        // The graph follows the preset, so its tiles carry the preset values.
+        self.graph_doc = GraphDoc::from_params(&self.params);
+        self.graph_edit = GraphEdit::default();
+        self.undo.clear();
+        self.redo.clear();
+        self.selected_preset = Some(preset.id.to_owned());
+        self.growth = 1.0;
+        self.built_params = None;
+        self.built_growth = None;
+        self.rebuild_if_changed();
+        self.camera.frame(self.params.trunk_height);
+        self.status.ok(format!("Loaded preset “{}”.", preset.name));
+    }
+
+    pub(crate) fn presets_section(&mut self, ui: &mut egui::Ui) {
+        theme::section_header(ui, "Presets");
+        ui.label(
+            egui::RichText::new("Start from a shape, then change any value.")
+                .size(self.theme.type_scale.label)
+                .color(self.theme.palette.text_secondary),
+        );
+        ui.add_space(4.0);
+        for row in [["oak", "pine"], ["birch", "palm"], ["bush", "dead"]] {
+            ui.horizontal(|ui| {
+                let spacing = ui.spacing().item_spacing.x;
+                let width = ((ui.available_width() - spacing) * 0.5).max(70.0);
+                for id in row {
+                    if let Some(preset) = presets::find_builtin(id) {
+                        let selected = self.selected_preset.as_deref() == Some(preset.id);
+                        if theme::preset_button(ui, preset.name, selected, width)
+                            .on_hover_text(preset.summary)
+                            .clicked()
+                        {
+                            self.apply_preset(&preset);
+                        }
+                    }
+                }
+            });
+        }
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            let spacing = ui.spacing().item_spacing.x;
+            let width = ((ui.available_width() - spacing) * 0.5).max(70.0);
+            if theme::button(ui, "Save preset…", width).clicked() {
+                self.save_preset_dialog();
+            }
+            if theme::button(ui, "Load preset…", width).clicked() {
+                self.open_preset_dialog();
+            }
+        });
+
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Your presets")
+                    .size(self.theme.type_scale.label)
+                    .color(self.theme.palette.text_secondary),
+            );
+            if theme::button(ui, "Refresh", 72.0).clicked() {
+                self.refresh_user_presets();
+            }
+        });
+        if self.user_presets.is_empty() {
+            ui.label(
+                egui::RichText::new(format!("Saved presets appear here ({PRESETS_DIR}/)."))
+                    .size(self.theme.type_scale.label)
+                    .color(self.theme.palette.text_secondary),
+            );
+        }
+        for entry in self.user_presets.clone() {
+            if theme::button(ui, &entry.name, ui.available_width()).clicked() {
+                self.open_preset_from(entry.path);
+            }
+        }
+        ui.separator();
+    }
+
+    pub(crate) fn texture_row(&mut self, ui: &mut egui::Ui, label: &str, slot: MaterialSlot) {
+        let mut path = self.texture_path(slot).to_owned();
+        let mut load = false;
+        let mut clear = false;
+        let theme = self.theme;
+        ui.label(
+            egui::RichText::new(label)
+                .size(theme.type_scale.label)
+                .color(theme.palette.text_secondary),
+        );
+        ui.horizontal(|ui| {
+            theme::text_field(ui, &mut path, 112.0, "none");
+            if theme::button(ui, "…", 32.0)
+                .on_hover_text("Choose an image")
+                .clicked()
+                && let Some(chosen) = dialog_open(&path, "Image", &["png", "jpg", "jpeg"])
+            {
+                path = chosen.display().to_string();
+                load = true;
+            }
+            if theme::button(ui, "Load", 56.0).clicked() {
+                load = true;
+            }
+            if theme::button(ui, "Clear", 56.0).clicked() {
+                clear = true;
+            }
+        });
+        if clear {
+            path.clear();
+            load = true;
+        }
+        *self.texture_path_mut(slot) = path;
+        if load {
+            self.load_texture(slot);
+            if self.billboard_enabled {
+                self.built_billboard = None;
+            }
+        }
+        ui.add_space(2.0);
+    }
+
+    fn texture_path(&self, slot: MaterialSlot) -> &str {
+        match slot {
+            MaterialSlot::Bark => &self.materials.bark_texture,
+            MaterialSlot::Leaves => &self.materials.leaf_texture,
+        }
+    }
+
+    fn texture_path_mut(&mut self, slot: MaterialSlot) -> &mut String {
+        match slot {
+            MaterialSlot::Bark => &mut self.materials.bark_texture,
+            MaterialSlot::Leaves => &mut self.materials.leaf_texture,
+        }
+    }
+
+    fn load_texture(&mut self, slot: MaterialSlot) {
+        let path = self.texture_path(slot).to_owned();
+        match self.viewport.load_texture(&self.render_state, slot, &path) {
+            Ok(()) => {
+                let name = match slot {
+                    MaterialSlot::Bark => "bark",
+                    MaterialSlot::Leaves => "leaf",
+                };
+                if path.is_empty() {
+                    self.status.ok(format!("{name} texture cleared."));
+                } else {
+                    self.status.ok(format!("{name} texture loaded."));
+                }
+            }
+            Err(error) => self.status.error(error),
+        }
+    }
+
+    fn save_scene(&mut self) {
+        let path = self.export_path("json");
+        match self.save_scene_to(&path) {
+            Ok(()) => self.status.ok(format!("Saved {}", path.display())),
+            Err(error) => self.status.error(error),
+        }
+    }
+
+    fn open_scene(&mut self) {
+        let path = self.export_path("json");
+        match self.open_scene_from(&path) {
+            Ok(()) => self.status.ok(format!("Opened {}", path.display())),
+            Err(error) => self.status.error(error),
+        }
+    }
+
+    /// Write the scene to `path`. The file dialog is the caller's problem, so
+    /// this works with no window.
+    pub fn save_scene_to(&mut self, path: &Path) -> Result<(), String> {
+        let mut scene = SceneFile::new(
+            self.params.clone(),
+            self.materials.clone(),
+            self.wind.clone(),
+            self.lod_count,
+            self.growth,
+        );
+        scene.graph = Some(self.graph_doc.clone());
+        scene.season = self.season;
+        scene::save_scene(path, &scene)
+    }
+
+    /// Read the scene at `path` and show it. The file dialog is the caller's
+    /// problem, so this works with no window.
+    pub fn open_scene_from(&mut self, path: &Path) -> Result<(), String> {
+        let scene = scene::load_scene(path)?;
+        self.params = scene.params;
+        self.materials = scene.materials;
+        self.wind = scene.wind;
+        self.lod_count = scene.lod_count;
+        self.growth = scene.growth;
+        self.season = scene.season;
+        // A scene carries its own graph. An older scene gets the graph that
+        // matches its parameters.
+        self.graph_doc = scene
+            .graph
+            .unwrap_or_else(|| GraphDoc::from_params(&self.params));
+        self.undo.clear();
+        self.redo.clear();
+        self.graph_edit = GraphEdit::default();
+        self.selected_link = None;
+        self.selected_preset = None;
+        self.built_params = None;
+        self.built_lod_count = None;
+        self.built_growth = None;
+        self.rebuild_if_changed();
+        self.camera.frame(self.params.trunk_height);
+        self.reload_textures();
+        Ok(())
+    }
+
+    pub(crate) fn reload_textures(&mut self) {
+        for slot in [MaterialSlot::Bark, MaterialSlot::Leaves] {
+            let path = self.texture_path(slot).to_owned();
+            if let Err(error) = self.viewport.load_texture(&self.render_state, slot, &path) {
+                self.status.error(error);
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn export_obj(&mut self) {
+        let path = self.export_path("obj");
+        match export::export_obj(&path, &self.still_tree, &self.materials) {
+            Ok(()) => self.status.ok(format!("Exported {}", path.display())),
+            Err(error) => self.status.error(error),
+        }
+    }
+
+    pub(crate) fn export_gltf(&mut self) {
+        let extension = PathBuf::from(self.file_path.trim())
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase());
+        let extension = match extension.as_deref() {
+            Some("gltf") => "gltf",
+            _ => "glb",
+        };
+        let path = self.export_path(extension);
+        match export::export_gltf(&path, &self.still_tree, &self.materials) {
+            Ok(()) => self.status.ok(format!("Exported {}", path.display())),
+            Err(error) => self.status.error(error),
+        }
+    }
+
+    fn save_preset_dialog(&mut self) {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("Grove preset", &["json"])
+            .set_file_name("my_tree.preset.json");
+        let directory = presets_dir();
+        if directory.is_dir() {
+            dialog = dialog.set_directory(directory);
+        }
+        let Some(path) = dialog.save_file() else {
+            return;
+        };
+        self.save_preset_to(path);
+    }
+
+    fn open_preset_dialog(&mut self) {
+        let Some(path) = dialog_open(&self.file_path, "Grove preset", &["json"]) else {
+            return;
+        };
+        self.open_preset_from(path);
+    }
+
+    fn save_preset_to(&mut self, path: PathBuf) {
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("My tree")
+            .trim_end_matches(".preset")
+            .to_owned();
+        let preset = PresetFile::from_tree(name.clone(), self.params.clone(), &self.materials);
+        match presets::save_preset_file(&path, &preset) {
+            Ok(()) => {
+                self.status
+                    .ok(format!("Saved preset “{name}” to {}", path.display()));
+                self.refresh_user_presets();
+                self.remember_preset(path, name);
+            }
+            Err(error) => self.status.error(error),
+        }
+    }
+
+    fn open_preset_from(&mut self, path: PathBuf) {
+        match presets::load_preset_file(&path) {
+            Ok(preset) => {
+                preset.apply(&mut self.params, &mut self.materials);
+                self.growth = 1.0;
+                self.selected_preset = None;
+                self.built_params = None;
+                self.built_growth = None;
+                self.rebuild_if_changed();
+                self.camera.frame(self.params.trunk_height);
+                self.status.ok(format!("Loaded preset “{}”.", preset.name));
+                self.remember_preset(path, preset.name);
+            }
+            Err(error) => self.status.error(error),
+        }
+    }
+
+    fn refresh_user_presets(&mut self) {
+        self.user_presets = scan_user_presets();
+    }
+
+    fn remember_preset(&mut self, path: PathBuf, name: String) {
+        if !self.user_presets.iter().any(|entry| entry.path == path) {
+            self.user_presets.push(UserPreset { path, name });
+            self.user_presets
+                .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        }
+    }
+
+    fn export_path(&self, extension: &str) -> PathBuf {
+        let typed = self.file_path.trim();
+        let base = if typed.is_empty() {
+            "grove_tree"
+        } else {
+            typed
+        };
+        PathBuf::from(base).with_extension(extension)
+    }
+}
+
+impl AppState {
+    /// Draw the whole interface into `ui`. This is the same code the window,
+    /// the offscreen renderer and the tests use.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if self.applied_theme != self.theme_mode {
+            self.theme = Theme::for_mode(self.theme_mode);
+            theme::apply(&ctx, &self.theme);
+            self.applied_theme = self.theme_mode;
+        }
+        theme::set_current(&ctx, self.theme);
+        self.poll_exports();
+        self.advance_timeline(ui);
+        self.rebuild_if_changed();
+        self.animate(ui);
+        self.sync_log();
+        crate::ui::shell::draw(self, ui);
+    }
+
+    /// Copy a new status line into the output log.
+    fn sync_log(&mut self) {
+        if self.status.message == self.logged_status {
+            return;
+        }
+        self.logged_status = self.status.message.clone();
+        let level = if self.status.error {
+            LogLevel::Warning
+        } else {
+            LogLevel::Info
+        };
+        self.log(level, self.status.message.clone());
+    }
+
+    /// Add one line to the output log.
+    pub(crate) fn log(&mut self, level: LogLevel, text: impl Into<String>) {
+        self.log.push(LogLine {
+            text: text.into(),
+            level,
+        });
+        if self.log.len() > 200 {
+            self.log.drain(0..self.log.len() - 200);
+        }
+    }
+
+    /// The name shown on the scene tab.
+    pub(crate) fn scene_name(&self) -> String {
+        Path::new(self.file_path.trim())
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Untitled")
+            .to_owned()
+    }
+
+    /// Close the scene and start a new, empty one.
+    pub(crate) fn close_scene(&mut self) {
+        self.params = TreeParams::default();
+        self.materials = Materials::default();
+        self.wind = Wind::default();
+        self.growth = 1.0;
+        self.lod_count = LOD_COUNT;
+        self.billboard_enabled = false;
+        self.selected_preset = None;
+        self.file_path = String::new();
+        self.timeline = Timeline::default();
+        self.built_params = None;
+        self.built_lod_count = None;
+        self.built_growth = None;
+        self.built_billboard = None;
+        self.rebuild_if_changed();
+        self.camera.frame(self.params.trunk_height);
+        self.reload_textures();
+        self.status.ok("New scene.");
+    }
+
+    /// Reset the tree to the default values.
+    pub(crate) fn new_scene(&mut self) {
+        self.close_scene();
+    }
+
+    /// Reseed the tree and keep every other value.
+    /// The graph document the canvas edits.
+    /// Clamp a value to its limit and say so in the Output log.
+    pub fn clamp_logged(&mut self, name: &str, value: f32, min: f32, max: f32, unit: &str) -> f32 {
+        let clamped = value.clamp(min, max);
+        if (clamped - value).abs() > 1e-6 {
+            let text = format!(
+                "{name} clamped to {clamped:.2}{unit}. The limit is {min:.2} to {max:.2}{unit}."
+            );
+            self.status.ok(text.clone());
+            self.log(LogLevel::Info, text);
+        }
+        clamped
+    }
+
+    /// Mark the tree as needing a rebuild after a parameter change.
+    pub fn params_changed(&mut self) {
+        self.built_params = None;
+    }
+
+    /// Put the current preset's values back, as one undo step.
+    pub fn reset_to_preset(&mut self) {
+        let Some(id) = self.selected_preset.clone() else {
+            self.status
+                .error("No preset is selected, so there is nothing to reset to.");
+            return;
+        };
+        let Some(preset) = presets::find_builtin(&id) else {
+            self.status.error(format!("No preset named {id}."));
+            return;
+        };
+        self.begin_edit();
+        preset.apply(&mut self.params, &mut self.materials);
+        self.graph_doc = GraphDoc::from_params(&self.params);
+        self.params_changed();
+        self.rebuild_if_changed();
+        self.status
+            .ok(format!("Reset to the {} preset.", preset.name));
+    }
+
+    pub fn params_mut(&mut self) -> &mut TreeParams {
+        &mut self.params
+    }
+
+    /// The name of the preset the tree came from, if any.
+    pub fn selected_preset_name(&self) -> Option<String> {
+        let id = self.selected_preset.as_deref()?;
+        crate::presets::find_builtin(id).map(|preset| preset.name.to_owned())
+    }
+
+    /// The LOD level for the current camera, from the switch heights.
+    pub fn lod_for_screen(&self) -> usize {
+        let height = self.params.trunk_height.max(0.1);
+        let fraction = (height / self.camera.distance.max(0.1)).clamp(0.0, 1.0);
+        let mut level = 0;
+        for (index, threshold) in self.params.lod_switch.iter().enumerate() {
+            if fraction < *threshold {
+                level = index + 1;
+            }
+        }
+        level.min(self.lods.len().saturating_sub(1))
+    }
+
+    pub fn wind(&self) -> &Wind {
+        &self.wind
+    }
+
+    pub fn wind_mut(&mut self) -> &mut Wind {
+        &mut self.wind
+    }
+
+    pub fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+
+    pub fn timeline_mut(&mut self) -> &mut Timeline {
+        &mut self.timeline
+    }
+
+    pub fn set_wind_on(&mut self, on: bool) {
+        self.toggles.wind_on = on;
+    }
+
+    /// Move the playhead. Scrubbing and the track both use this.
+    pub fn scrub_to(&mut self, time: f32) {
+        self.timeline.time = time.clamp(0.0, self.timeline.end);
+        self.timeline.playing = false;
+    }
+
+    /// Open the wind wizard and turn the wind on, so every step previews.
+    pub fn open_wind_wizard(&mut self) {
+        self.wind_wizard = true;
+        self.toggles.wind_on = true;
+    }
+
+    /// Rewrite the engine sample file from the current wind settings.
+    pub fn copy_wind_samples_to(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let set = crate::wind_samples::build_with(&self.wind);
+        crate::wind_samples::save(path, &set)?;
+        self.status.ok(format!(
+            "Wrote {} wind samples to {}.",
+            set.samples.len(),
+            path.display()
+        ));
+        Ok(())
+    }
+
+    /// The same, for the file the engine shaders read.
+    pub fn copy_wind_samples(&mut self) {
+        let path = std::path::Path::new("engine/wind_samples.json");
+        if let Err(error) = self.copy_wind_samples_to(path) {
+            self.status.error(error);
+        }
+    }
+
+    pub fn select_tile(&mut self, index: usize) {
+        self.graph_edit.selected = Some(index);
+    }
+
+    pub fn can_add_tile(&self, kind: GraphKind) -> bool {
+        self.graph_doc.can_add(kind).is_ok()
+    }
+
+    pub fn graph_doc_mut(&mut self) -> &mut GraphDoc {
+        &mut self.graph_doc
+    }
+
+    pub fn selected_tile(&self) -> Option<usize> {
+        self.graph_edit.selected
+    }
+
+    /// Pick the leaf mesh kind and rebuild.
+    pub fn set_leaf_kind(&mut self, kind: crate::model::LeafKind) {
+        if self.params.leaf_kind == kind {
+            return;
+        }
+        self.snapshot();
+        self.params.leaf_kind = kind;
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.log(LogLevel::Info, format!("Leaf mesh: {}.", kind.label()));
+    }
+
+    pub fn season_factor(&self) -> f32 {
+        self.season_factor
+    }
+
+    pub fn season_density(&self) -> f32 {
+        self.season_density
+    }
+
+    /// Add a tile and put it at a free spot on the graph canvas.
+    pub fn add_node_free(&mut self, kind: GraphKind) {
+        self.add_node(kind);
+        let Some(index) = self.graph_edit.selected else {
+            return;
+        };
+        if index >= self.graph_doc.nodes.len() {
+            return;
+        }
+        let base = self.graph_doc.default_pos(index);
+        let mut taken: Vec<[f32; 2]> = Vec::new();
+        for (other, node) in self.graph_doc.nodes.iter().enumerate() {
+            if other == index {
+                continue;
+            }
+            let place = self.graph_doc.default_pos(other);
+            let saved = node.pos.unwrap_or([0.0, 0.0]);
+            taken.push([place[0] + saved[0], place[1] + saved[1]]);
+        }
+        let mut chosen = [0.0, 0.0];
+        'search: for row in 0..8 {
+            for col in 0..3 {
+                let candidate = [col as f32 * 168.0, row as f32 * 62.0];
+                let x = base[0] + candidate[0];
+                let y = base[1] + candidate[1];
+                let free = taken
+                    .iter()
+                    .all(|place| (place[0] - x).abs() > 60.0 || (place[1] - y).abs() > 40.0);
+                if free {
+                    chosen = candidate;
+                    break 'search;
+                }
+            }
+        }
+        self.graph_doc.nodes[index].pos = Some(chosen);
+    }
+
+    /// Put the graph canvas back to its default pan and zoom.
+    pub fn fit_graph(&mut self) {
+        self.node_view.auto_fit = true;
+        self.node_view.zoom = 1.0;
+        self.log(LogLevel::Info, "Graph fitted to the canvas.");
+    }
+
+    /// Where the graph canvas was drawn last frame.
+    pub fn graph_canvas(&self) -> egui::Rect {
+        self.graph_edit.canvas
+    }
+
+    /// Where each tile was drawn last frame.
+    pub fn graph_tiles(&self) -> &[egui::Rect] {
+        &self.graph_edit.rects
+    }
+
+    pub fn tool(&self) -> Tool {
+        self.tool
+    }
+
+    pub fn set_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+    }
+
+    pub fn tree_visible(&self) -> bool {
+        self.tree_visible
+    }
+
+    pub fn set_tree_visible(&mut self, on: bool) {
+        self.tree_visible = on;
+    }
+
+    pub fn scene_object(&self) -> SceneObject {
+        self.scene_object
+    }
+
+    pub fn set_scene_object(&mut self, object: SceneObject) {
+        self.scene_object = object;
+    }
+
+    pub fn show_aids(&self) -> ShowAids {
+        self.show
+    }
+
+    pub fn set_show_aids(&mut self, show: ShowAids) {
+        self.show = show;
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.graph_doc.nodes.len()
+    }
+
+    pub fn camera_mut(&mut self) -> &mut OrbitCamera {
+        &mut self.camera
+    }
+
+    pub fn materials(&self) -> &Materials {
+        &self.materials
+    }
+
+    pub fn materials_mut(&mut self) -> &mut Materials {
+        &mut self.materials
+    }
+
+    /// The live viewport stats line: the mode, the triangles, the nodes and
+    /// the frame time of the last viewport render.
+    pub fn viewport_stats(&self) -> String {
+        format!(
+            "{} · {} tris · {} nodes · LOD {} · {:.2} ms",
+            self.mode.label(),
+            self.tree().triangle_count(),
+            self.graph_doc.nodes.len(),
+            self.lod_for_projected_height(),
+            self.draw_ms
+        )
+    }
+
+    pub fn graph_doc(&self) -> &GraphDoc {
+        &self.graph_doc
+    }
+
+    /// Take a snapshot before a graph edit, so undo can go back.
+    fn snapshot(&mut self) {
+        self.undo
+            .push((self.params.clone(), self.graph_doc.clone()));
+        if self.undo.len() > 64 {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    /// Take a snapshot before a settings change, so undo can go back.
+    pub fn begin_edit(&mut self) {
+        self.snapshot();
+    }
+
+    /// Write the graph into the parameters and rebuild the tree.
+    pub fn apply_graph(&mut self) {
+        self.graph_doc.apply(&mut self.params);
+        // The fronds slider sets the base density. The season multiplies it.
+        if let Some(node) = self
+            .graph_doc
+            .nodes
+            .iter()
+            .find(|node| node.kind == GraphKind::Fronds)
+        {
+            self.season_density = node.density.clamp(0.0, 1.0);
+            self.params.leaf_density = (self.season_density * self.season_factor).clamp(0.0, 1.0);
+        }
+        self.selected_preset = None;
+        self.built_params = None;
+        self.rebuild_if_changed();
+    }
+
+    /// Set the season. The leaf tint and the leaf density follow, and the
+    /// exports use the same materials, so they follow too.
+    pub fn set_season(&mut self, season: Season) {
+        if self.season == season {
+            return;
+        }
+        self.snapshot();
+        self.season = season;
+        let (tint, fraction) = season.look();
+        self.materials.leaf_color = tint;
+        self.season_factor = fraction;
+        self.params.leaf_density = (self.season_density * fraction).clamp(0.0, 1.0);
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.log(LogLevel::Info, format!("Season: {}.", season.label()));
+    }
+
+    /// Fit the whole tree in the viewport.
+    pub fn fit_view(&mut self) {
+        self.camera.frame(self.params.trunk_height.max(1.0));
+        self.log(LogLevel::Info, "View fitted to the tree.");
+    }
+
+    /// Back to the default camera distance.
+    pub fn reset_view(&mut self) {
+        self.camera = OrbitCamera::default();
+        self.camera.frame(self.params.trunk_height.max(1.0));
+        self.log(LogLevel::Info, "View reset to 1:1.");
+    }
+
+    /// Turn a drawn stroke into Bend and Shape. The stroke is in viewport
+    /// pixels, so the numbers do not depend on the window size.
+    pub fn apply_freehand(&mut self, stroke: &[[f32; 2]], size: [f32; 2]) {
+        if stroke.len() < 2 {
+            return;
+        }
+        let first = stroke[0];
+        let last = stroke[stroke.len() - 1];
+        let dx = (last[0] - first[0]) / size[0].max(1.0);
+        let dy = (last[1] - first[1]) / size[1].max(1.0);
+        self.snapshot();
+        self.params.curve = (dx * 2.0).clamp(-1.0, 1.0);
+        self.params.lean_degrees = (-dy * 60.0).clamp(-45.0, 45.0);
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.log(
+            LogLevel::Info,
+            format!(
+                "Bend {:.1}°, shape {:.2}.",
+                self.params.lean_degrees, self.params.curve
+            ),
+        );
+    }
+
+    /// Add a branch level from the toolbar. One undo step, like the graph.
+    pub fn add_branch_level(&mut self) {
+        self.add_node(GraphKind::Branch);
+    }
+
+    /// Add a tile of `kind`, linked after the last tile in the chain.
+    pub fn add_node(&mut self, kind: GraphKind) {
+        self.snapshot();
+        match self.graph_doc.add(kind) {
+            Ok(index) => {
+                self.graph_edit.selected = Some(index);
+                self.node_view.auto_fit = true;
+                self.apply_graph();
+                self.log(LogLevel::Info, format!("Added {}.", node_label(kind)));
+            }
+            Err(reason) => {
+                self.undo.pop();
+                self.log(LogLevel::Warning, reason);
+            }
+        }
+    }
+
+    /// Why the selected tile cannot be removed, or `Ok` when it can.
+    pub fn can_delete_selected(&self) -> Result<(), &'static str> {
+        let Some(index) = self.graph_edit.selected else {
+            return Err("Select a node in the graph first.");
+        };
+        self.graph_doc.can_remove(index)
+    }
+
+    /// Remove the selected tile. The graph and the viewport follow.
+    pub fn delete_selected_node(&mut self) {
+        let Some(index) = self.graph_edit.selected else {
+            self.log(LogLevel::Warning, "Select a node in the graph first.");
+            return;
+        };
+        if let Err(reason) = self.graph_doc.can_remove(index) {
+            self.log(LogLevel::Warning, reason);
+            return;
+        }
+        let kind = self.graph_doc.nodes[index].kind;
+        self.snapshot();
+        if let Err(reason) = self.graph_doc.remove(index) {
+            self.undo.pop();
+            self.log(LogLevel::Warning, reason);
+            return;
+        }
+        self.graph_edit.selected = None;
+        self.apply_graph();
+        self.log(LogLevel::Info, format!("Removed {}.", node_label(kind)));
+    }
+
+    /// Link two tiles, or say why the link is refused.
+    pub fn link_nodes(&mut self, from: usize, to: usize) {
+        if let Err(reason) = self.graph_doc.can_link(from, to) {
+            self.log(LogLevel::Warning, reason);
+            return;
+        }
+        self.snapshot();
+        let _ = self.graph_doc.link(from, to);
+        self.apply_graph();
+        self.log(LogLevel::Info, "Linked two nodes.");
+    }
+
+    /// Cut the link at `index`.
+    pub fn cut_link(&mut self, index: usize) {
+        if index >= self.graph_doc.links.len() {
+            self.log(LogLevel::Warning, "There is no link there.");
+            return;
+        }
+        self.snapshot();
+        let _ = self.graph_doc.cut(index);
+        self.selected_link = None;
+        self.apply_graph();
+        self.log(LogLevel::Info, "Cut a link.");
+    }
+
+    /// Put every tile back in its place.
+    pub fn tidy_graph(&mut self) {
+        self.snapshot();
+        self.graph_doc.tidy();
+        self.graph_edit.offsets.clear();
+        self.log(LogLevel::Info, "Tidied the graph.");
+    }
+
+    /// Save where a tile was dragged to.
+    pub fn set_node_pos(&mut self, index: usize, offset: egui::Vec2) {
+        if let Some(node) = self.graph_doc.nodes.get_mut(index) {
+            node.pos = Some([offset.x, offset.y]);
+        }
+    }
+
+    /// Go back one graph edit.
+    pub fn undo(&mut self) {
+        let Some((params, doc)) = self.undo.pop() else {
+            self.log(LogLevel::Warning, "Nothing to undo.");
+            return;
+        };
+        self.redo
+            .push((self.params.clone(), self.graph_doc.clone()));
+        self.params = params;
+        self.graph_doc = doc;
+        self.graph_edit.selected = None;
+        self.selected_link = None;
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.log(LogLevel::Info, "Undo.");
+    }
+
+    /// Go forward one graph edit.
+    pub fn redo(&mut self) {
+        let Some((params, doc)) = self.redo.pop() else {
+            self.log(LogLevel::Warning, "Nothing to redo.");
+            return;
+        };
+        self.undo
+            .push((self.params.clone(), self.graph_doc.clone()));
+        self.params = params;
+        self.graph_doc = doc;
+        self.graph_edit.selected = None;
+        self.selected_link = None;
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.log(LogLevel::Info, "Redo.");
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Whether the per-node settings panel is open.
+    pub fn node_settings_open(&self) -> bool {
+        self.node_settings
+    }
+
+    /// Open or close the per-node settings panel.
+    pub fn toggle_node_settings(&mut self) {
+        self.node_settings = !self.node_settings;
+    }
+
+    /// The index of the selected graph tile.
+    pub fn selected_node(&self) -> Option<usize> {
+        self.graph_edit.selected
+    }
+
+    /// Select a tile, or clear the selection.
+    pub fn select_node(&mut self, index: Option<usize>) {
+        self.graph_edit.selected = index;
+    }
+
+    /// The link that is selected, if any.
+    pub fn selected_link(&self) -> Option<usize> {
+        self.selected_link
+    }
+
+    /// Select a link, or clear the selection.
+    pub fn select_link(&mut self, index: Option<usize>) {
+        self.selected_link = index;
+    }
+
+    /// Where a graph tile was drawn last frame.
+    pub fn node_tile_rect(&self, index: usize) -> Option<egui::Rect> {
+        self.graph_edit.rects.get(index).copied()
+    }
+
+    /// How far the node canvas is panned.
+    pub fn node_pan(&self) -> egui::Vec2 {
+        self.node_view.pan
+    }
+
+    /// How far a graph tile was dragged from its place.
+    pub fn node_offset(&self, index: usize) -> egui::Vec2 {
+        self.graph_edit.offset(index)
+    }
+
+    pub(crate) fn randomize(&mut self) {
+        self.params.randomize_seed(fresh_entropy());
+        self.selected_preset = None;
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.status.ok(format!(
+            "New seed {}. Randomize keeps every other value.",
+            self.params.seed
+        ));
+    }
+
+    /// Open a scene file with the system dialog.
+    pub(crate) fn open_scene_dialog(&mut self) {
+        self.open_scene();
+    }
+
+    /// Save the scene with the system dialog.
+    pub(crate) fn save_scene_dialog(&mut self) {
+        self.save_scene();
+    }
+
+    /// The panel sizes and which panels are open.
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// Whether a panel is open.
+    pub fn panel_visible(&self, panel: Panel) -> bool {
+        self.layout.visible(panel)
+    }
+
+    /// The wind switch in the toolbar.
+    pub fn wind_on(&self) -> bool {
+        self.toggles.wind_on
+    }
+
+    /// The wind strength, 0 to 1.
+    pub fn wind_strength(&self) -> f32 {
+        self.wind.strength
+    }
+
+    /// The growth value, 0 to 1.
+    pub fn growth(&self) -> f32 {
+        self.growth
+    }
+
+    /// The wind clock, in seconds.
+    pub fn timeline_time(&self) -> f32 {
+        self.timeline.time
+    }
+
+    /// Whether the timeline is running.
+    pub fn timeline_playing(&self) -> bool {
+        self.timeline.playing
+    }
+
+    /// The growth preview speed, 0 to 2.
+    pub fn growth_speed(&self) -> f32 {
+        self.timeline.growth_speed
+    }
+
+    /// The exact triangle counts of the current tree.
+    pub fn polygon_stats(&self) -> MeshStats {
+        self.stats
+    }
+
+    /// The output log.
+    pub fn log_lines(&self) -> &[LogLine] {
+        &self.log
+    }
+
+    /// The read-only node graph of the current tree.
+    pub fn node_graph(&self) -> &NodeGraph {
+        &self.graph
+    }
+
+    /// The theme mode in use.
+    pub fn theme_mode(&self) -> ThemeMode {
+        self.theme_mode
+    }
+
+    /// The built-in preset that is shown as selected, if any.
+    pub fn selected_preset(&self) -> Option<&str> {
+        self.selected_preset.as_deref()
+    }
+
+    /// The tree parameters that are being edited.
+    /// Start the given export rows on a worker thread.
+    pub fn start_export(&mut self, kinds: Vec<crate::export::job::ExportKind>) {
+        if kinds.is_empty() {
+            return;
+        }
+        let name = PathBuf::from(self.file_path.trim())
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("tree")
+            .to_owned();
+        let input = crate::export::job::ExportInput {
+            folder: PathBuf::from(self.export_folder.trim()),
+            name,
+            tree: self.still_tree.clone(),
+            lods: self.lods.clone(),
+            billboard: self.billboard.clone(),
+            materials: self.materials.clone(),
+            wind: self.wind.clone(),
+            cast_shadow: self.params.cast_shadow,
+            billboard_planes: self.params.billboard_planes,
+            params: self.params.clone(),
+        };
+        self.log(
+            LogLevel::Info,
+            format!(
+                "Export started: {} rows to {}.",
+                kinds.len(),
+                self.export_folder.trim()
+            ),
+        );
+        self.export_run = Some(crate::export::job::start(input, kinds));
+    }
+
+    /// Move the worker's lines into the log. Called once per frame.
+    pub fn poll_exports(&mut self) {
+        let Some(job) = &self.export_run else {
+            return;
+        };
+        let mut lines = Vec::new();
+        while let Ok((error, text)) = job.rx.try_recv() {
+            lines.push((error, text));
+        }
+        let finished = !job.running.load(std::sync::atomic::Ordering::SeqCst);
+        for (error, text) in lines {
+            let level = if error {
+                LogLevel::Warning
+            } else {
+                LogLevel::Info
+            };
+            self.log(level, text);
+        }
+        if finished {
+            self.export_run = None;
+        }
+    }
+
+    /// The ground shadow footprint: centre x, centre z and radius, when the
+    /// tree casts a shadow. It is a dark blob on the ground, not a shadow map.
+    pub fn shadow_footprint(&self) -> Option<[f32; 3]> {
+        if !self.params.cast_shadow {
+            return None;
+        }
+        let bounds = self.still_tree.bounds;
+        if !bounds.is_valid() {
+            return None;
+        }
+        let center = bounds.center();
+        let radius =
+            ((bounds.max.x - bounds.min.x).max(bounds.max.z - bounds.min.z) * 0.5).max(0.2);
+        Some([center.x, center.z, radius])
+    }
+
+    /// Empty the Output log.
+    pub fn clear_log(&mut self) {
+        self.log.clear();
+    }
+
+    pub fn export_running(&self) -> bool {
+        self.export_run.is_some()
+    }
+
+    /// The LOD level for the tree's projected height on screen.
+    ///
+    /// The height fraction is `height / (2 * distance * tan(fov / 2))`, so the
+    /// same tree and camera give the same level at any window size.
+    pub fn lod_for_projected_height(&self) -> usize {
+        let height = self.params.trunk_height.max(0.1);
+        let distance = self.camera.distance.max(0.1);
+        let half_fov = 22.5_f32.to_radians();
+        let fraction = (height / (2.0 * distance * half_fov.tan())).clamp(0.0, 1.0);
+        let mut level = 0;
+        for (index, threshold) in self.params.lod_switch.iter().enumerate() {
+            if fraction < *threshold {
+                level = index + 1;
+            }
+        }
+        level.min(self.lods.len().saturating_sub(1))
+    }
+
+    pub fn params(&self) -> &TreeParams {
+        &self.params
+    }
+
+    /// The camera that shows the viewport.
+    pub fn camera(&self) -> &OrbitCamera {
+        &self.camera
+    }
+
+    /// The still tree, which exports use.
+    pub fn tree(&self) -> &TreeMesh {
+        &self.still_tree
+    }
+
+    /// The tree as the viewport shows it: posed in the wind at the playhead.
+    pub fn posed_tree(&self) -> &TreeMesh {
+        &self.tree
+    }
+
+    /// The last status line shown in the panel.
+    pub fn status_message(&self) -> &str {
+        &self.status.message
+    }
+}
+
+/// The window wrapper. The interface itself lives in [`AppState::show`].
+pub struct GroveApp {
+    pub state: AppState,
+}
+
+impl GroveApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
+        let theme = Theme::for_mode(ThemeMode::Light);
+        theme::install_fonts(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx, &theme);
+        let render_state = cc.wgpu_render_state.clone().ok_or_else(|| {
+            "Grove needs the wgpu renderer, but eframe did not create one.".to_owned()
+        })?;
+        Ok(Self {
+            state: AppState::new(render_state, UiOptions::app())?,
+        })
+    }
+}
+
+impl eframe::App for GroveApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        crate::ui::build(ui, &mut self.state);
+    }
+}
+
+fn dialog_open(current: &str, filter: &str, extensions: &[&str]) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().add_filter(filter, extensions);
+    if let Some(directory) = Path::new(current).parent().filter(|p| p.is_dir()) {
+        dialog = dialog.set_directory(directory);
+    }
+    dialog.pick_file()
+}
+
+fn presets_dir() -> PathBuf {
+    PathBuf::from(PRESETS_DIR)
+}
+
+fn scan_user_presets() -> Vec<UserPreset> {
+    let mut list = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(presets_dir()) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_json = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+            if is_json && let Ok(preset) = presets::load_preset_file(&path) {
+                list.push(UserPreset {
+                    path,
+                    name: preset.name,
+                });
+            }
+        }
+    }
+    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    list
+}
+
+fn fresh_entropy() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(1);
+    (nanos as u64) ^ (nanos >> 64) as u64
+}
+
+/// The name of a tile kind, for the log.
+fn node_label(kind: GraphKind) -> &'static str {
+    match kind {
+        GraphKind::Trunk => "the trunk",
+        GraphKind::Branch => "a branch level",
+        GraphKind::Fronds => "the fronds",
+        GraphKind::LeafMesh => "the leaf mesh",
+    }
+}

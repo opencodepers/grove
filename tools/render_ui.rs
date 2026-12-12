@@ -1,0 +1,133 @@
+//! Development tool: draw the real Grove interface with no window and write a
+//! PNG. The same `ui::build` function the window uses runs here.
+//!
+//! Run with:
+//! `cargo run --release --bin render_ui -- light docs/images/ui/light.png`
+//! `cargo run --release --bin render_ui -- dark docs/images/ui/dark.png`
+//! Options: `--preset pine`, `--lod 2`, `--theme dark`, `--size 1280x720`.
+
+use grove::theme::ThemeMode;
+use grove::ui_render::{self, RenderOptions};
+use std::path::Path;
+
+fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print_help();
+        return Ok(());
+    }
+    let (options, output) = parse(&args)?;
+    let rendered = ui_render::render(&options)?;
+    if let Some(parent) = Path::new(&output)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Cannot create {}: {error}", parent.display()))?;
+    }
+    rendered
+        .image
+        .save(&output)
+        .map_err(|error| format!("Cannot save {output}: {error}"))?;
+    println!(
+        "{}x{} {} from {} saved to {}",
+        options.width,
+        options.height,
+        match options.theme {
+            ThemeMode::Light => "light",
+            ThemeMode::Dark => "dark",
+        },
+        rendered.adapter,
+        output
+    );
+    Ok(())
+}
+
+fn print_help() {
+    println!(
+        "render_ui [light|dark] [output.png] [--preset NAME] [--lod N] [--theme light|dark]\n\
+         \x20         [--size WxH] [--texture PATH] [--file PATH]\n\
+         Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
+         a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, dead."
+    );
+}
+
+fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
+    let mut options = RenderOptions::default();
+    let mut output = "ui.png".to_owned();
+    let mut positional = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--preset" => {
+                index += 1;
+                options.preset = args
+                    .get(index)
+                    .ok_or("--preset needs a name")?
+                    .to_ascii_lowercase();
+            }
+            "--lod" => {
+                index += 1;
+                let value = args.get(index).ok_or("--lod needs a number from 1 to 4")?;
+                options.lod = value
+                    .parse::<u32>()
+                    .map_err(|_| format!("{value} is not a LOD count"))?
+                    .clamp(1, 4);
+            }
+            "--theme" => {
+                index += 1;
+                options.theme = parse_theme(args.get(index).ok_or("--theme needs light or dark")?)?;
+            }
+            "--size" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or("--size needs WxH, for example 1280x720")?;
+                let (width, height) = value
+                    .split_once('x')
+                    .ok_or_else(|| format!("{value} is not WxH"))?;
+                options.width = width
+                    .parse::<u32>()
+                    .map_err(|_| format!("{width} is not a width"))?
+                    .clamp(1, 8192);
+                options.height = height
+                    .parse::<u32>()
+                    .map_err(|_| format!("{height} is not a height"))?
+                    .clamp(1, 8192);
+            }
+            "--texture" => {
+                index += 1;
+                options.texture = Some(args.get(index).ok_or("--texture needs a path")?.to_owned());
+            }
+            "--file" => {
+                index += 1;
+                options.file_path = args.get(index).ok_or("--file needs a path")?.to_owned();
+            }
+            other if other.starts_with("--") => {
+                return Err(format!("Unknown option {other}. Try --help."));
+            }
+            other => positional.push(other.to_owned()),
+        }
+        index += 1;
+    }
+
+    if let Some(first) = positional.first() {
+        if first.eq_ignore_ascii_case("light") || first.eq_ignore_ascii_case("dark") {
+            options.theme = parse_theme(first)?;
+        } else {
+            output = first.clone();
+        }
+    }
+    if let Some(second) = positional.get(1) {
+        output = second.clone();
+    }
+    Ok((options, output))
+}
+
+fn parse_theme(value: &str) -> Result<ThemeMode, String> {
+    match value.to_ascii_lowercase().as_str() {
+        "light" => Ok(ThemeMode::Light),
+        "dark" => Ok(ThemeMode::Dark),
+        other => Err(format!("{other} is not light or dark")),
+    }
+}

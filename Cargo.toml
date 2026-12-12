@@ -1,0 +1,80 @@
+[package]
+name = "grove"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Grove - a free procedural tree and plant generator"
+
+[[bin]]
+name = "grove"
+path = "src/main.rs"
+
+[[bin]]
+name = "bench_wind"
+path = "tools/bench_wind.rs"
+
+[[bin]]
+name = "measure"
+path = "tools/measure.rs"
+
+[[bin]]
+name = "make_examples"
+path = "tools/make_examples.rs"
+
+[[bin]]
+name = "render_billboard"
+path = "tools/render_billboard.rs"
+
+[[bin]]
+name = "render_gpu"
+path = "tools/render_gpu.rs"
+
+[[bin]]
+name = "render_growth"
+path = "tools/render_growth.rs"
+
+[[bin]]
+name = "render_lods"
+path = "tools/render_lods.rs"
+
+[[bin]]
+name = "render_presets"
+path = "tools/render_presets.rs"
+
+[[bin]]
+name = "render_ui"
+path = "tools/render_ui.rs"
+
+[[bin]]
+name = "render_wind"
+path = "tools/render_wind.rs"
+
+[[bin]]
+name = "wind_samples"
+path = "tools/wind_samples.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = [
+    "wgpu",
+    "default_fonts",
+    "x11",
+    "wayland",
+] }
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+rfd = "0.18"
+pollster = "1"
+
+[dev-dependencies]
+gltf = "1.4"
+tobj = "4"
+tempfile = "3"
+naga = { version = "30", features = ["wgsl-in"] }
+egui_kittest = "0.38"
+
+[profile.release]
+opt-level = 3

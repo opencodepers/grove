@@ -1,0 +1,185 @@
+//! Draw the real Grove interface with no window and no surface.
+//!
+//! The same [`crate::ui::build`] function the window uses runs in an
+//! `egui::Context`, is tessellated, and is drawn by `egui_wgpu::Renderer` into
+//! an offscreen texture. The texture is copied back to an image.
+
+use crate::app::{AppState, UiOptions};
+use crate::gpu;
+use crate::renderer::DisplayMode;
+use crate::theme::{self, Theme, ThemeMode};
+use crate::ui;
+use eframe::egui;
+use eframe::egui_wgpu;
+use eframe::wgpu;
+use image::RgbaImage;
+
+/// What the offscreen image shows.
+#[derive(Clone, Debug)]
+pub struct RenderOptions {
+    pub theme: ThemeMode,
+    pub width: u32,
+    pub height: u32,
+    pub preset: String,
+    pub lod: u32,
+    pub texture: Option<String>,
+    pub file_path: String,
+    pub mode: DisplayMode,
+    /// Overrides the scene materials, so a test can prove a colour reaches the
+    /// renderer.
+    pub materials: Option<crate::tree::model::Materials>,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            theme: ThemeMode::Light,
+            width: 1440,
+            height: 880,
+            preset: "oak".to_owned(),
+            lod: 3,
+            texture: Some("assets/textures/leaf.png".to_owned()),
+            file_path: "examples/oak_scene.json".to_owned(),
+            mode: DisplayMode::Lit,
+            materials: None,
+        }
+    }
+}
+
+/// One rendered interface image and the adapter that drew it.
+#[derive(Debug)]
+pub struct RenderedUi {
+    pub image: RgbaImage,
+    pub adapter: String,
+}
+
+/// Draw the interface offscreen at the asked size.
+pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
+    let width = options.width.clamp(1, 8192);
+    let height = options.height.clamp(1, 8192);
+    let render_state = gpu::headless_render_state()?;
+    let info = render_state.adapter.get_info();
+    let adapter = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
+
+    let ctx = egui::Context::default();
+    let theme = Theme::for_mode(options.theme);
+    theme::install_fonts(&ctx);
+    theme::apply(&ctx, &theme);
+
+    let mut state = AppState::new(
+        render_state.clone(),
+        UiOptions {
+            preset: Some(options.preset.clone()),
+            lod_count: options.lod,
+            theme: options.theme,
+            leaf_texture: options.texture.clone(),
+            file_path: options.file_path.clone(),
+            wind_strength: 0.55,
+        },
+    )?;
+    // The images show the graph editor at work: a branch tile selected and its
+    // settings open.
+    state.mode = options.mode;
+    if let Some(materials) = &options.materials {
+        *state.materials_mut() = materials.clone();
+    }
+    state.select_node(Some(1));
+    state.toggle_node_settings();
+    // The branch panel is taller than its place, so the images show it
+    // scrolled to the level curves.
+    state.settings_scroll = 212.0;
+    // The images show a four-point bend curve, so the added points are visible.
+    state.params_mut().bend_curve = Some(vec![[0.0, 0.0], [0.32, 0.62], [0.68, 0.78], [1.0, 0.34]]);
+
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width as f32, height as f32),
+        )),
+        ..Default::default()
+    };
+    let output = ctx.run_pass(raw_input, |ctx| ctx.root_ui(|ui| ui::build(ui, &mut state)));
+    let pixels_per_point = output.pixels_per_point;
+    let paint_jobs = ctx.tessellate(output.shapes, pixels_per_point);
+    let mut textures_delta = output.textures_delta;
+
+    let target = render_state
+        .device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("grove ui target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: render_state.target_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [width, height],
+        pixels_per_point,
+    };
+
+    let mut encoder = render_state
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grove ui"),
+        });
+    let user_commands = {
+        let mut renderer = render_state.renderer.write();
+        for (id, deltas) in &textures_delta.set {
+            for delta in deltas {
+                renderer.update_texture(&render_state.device, &render_state.queue, *id, delta);
+            }
+        }
+        for id in &textures_delta.free {
+            renderer.free_texture(id);
+        }
+        let commands = renderer.update_buffers(
+            &render_state.device,
+            &render_state.queue,
+            &mut encoder,
+            &paint_jobs,
+            &screen,
+        );
+        {
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("grove ui pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            renderer.render(&mut pass.forget_lifetime(), &paint_jobs, &screen);
+        }
+        commands
+    };
+    textures_delta.clear();
+    render_state.queue.submit(
+        user_commands
+            .into_iter()
+            .chain(std::iter::once(encoder.finish())),
+    );
+
+    let image = gpu::read_texture(
+        &render_state.device,
+        &render_state.queue,
+        &target,
+        [width, height],
+    )?;
+    Ok(RenderedUi { image, adapter })
+}

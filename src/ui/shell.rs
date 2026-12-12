@@ -1,0 +1,1547 @@
+//! The Grove shell: three columns, the tab strip, the toolbar, the viewport
+//! overlays and the windows that the Properties buttons open.
+//!
+//! The layout follows SpeedTree Modeler 10: Generation and Properties on the
+//! left, the scene in the middle, Materials and Output on the right. The skin
+//! is the Spectrum theme from [`crate::theme`]; this module only places things.
+//!
+//! Every control here is either wired to real state or drawn disabled with a
+//! one-line reason on hover. Nothing pretends.
+
+use super::panels::*;
+use super::widgets::*;
+use crate::app::{AppState, Panel, SceneObject, Season, Tool};
+use crate::generator::MeshStats;
+use crate::renderer::{DisplayMode, MaterialSlot};
+use crate::theme;
+use eframe::egui;
+use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
+
+// ---- entry point -----------------------------------------------------------
+
+/// Draw the whole shell into `ui`.
+pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
+    let theme = state.theme;
+    let full = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(full, 0.0, theme.palette.app_bg);
+
+    let left_open =
+        state.layout.visible(Panel::Generation) || state.layout.visible(Panel::Properties);
+    let right_open = state.layout.visible(Panel::Materials) || state.layout.visible(Panel::Output);
+
+    let mut left = if left_open {
+        state.layout.left_width.clamp(LEFT_MIN, LEFT_MAX)
+    } else {
+        0.0
+    };
+    let mut right = if right_open {
+        state.layout.right_width.clamp(RIGHT_MIN, RIGHT_MAX)
+    } else {
+        0.0
+    };
+    let splits = if left_open { SPLIT } else { 0.0 } + if right_open { SPLIT } else { 0.0 };
+    let centre = full.width() - left - right - splits;
+    if centre < CENTRE_MIN && left + right > 0.0 {
+        let need = CENTRE_MIN - centre;
+        let total = left + right;
+        left = (left - need * left / total).max(0.0);
+        right = (right - need * right / total).max(0.0);
+    }
+
+    // Column rectangles.
+    let left_rect = Rect::from_min_max(full.min, pos2(full.left() + left, full.bottom()));
+    let left_split = Rect::from_min_size(
+        pos2(left_rect.right(), full.top()),
+        vec2(SPLIT, full.height()),
+    );
+    let right_rect = Rect::from_min_max(pos2(full.right() - right, full.top()), full.max);
+    let right_split = Rect::from_min_size(
+        pos2(right_rect.left() - SPLIT, full.top()),
+        vec2(SPLIT, full.height()),
+    );
+    let centre_rect = Rect::from_min_max(
+        pos2(
+            left_rect.right() + if left_open { SPLIT } else { 0.0 },
+            full.top(),
+        ),
+        pos2(
+            right_rect.left() - if right_open { SPLIT } else { 0.0 },
+            full.bottom(),
+        ),
+    );
+
+    // Left column: Generation over Properties.
+    if left_open {
+        let gen_open = state.layout.visible(Panel::Generation);
+        let props_open = state.layout.visible(Panel::Properties);
+        let (gen_rect, gen_split, props_rect) = if gen_open && props_open {
+            let max = (left_rect.height() - GEN_MIN - SPLIT).max(GEN_MIN);
+            let height = state
+                .layout
+                .generation_height
+                .clamp(GEN_MIN, max.min(GEN_MAX))
+                .min(left_rect.height() * 0.45);
+            (
+                Rect::from_min_max(
+                    left_rect.min,
+                    pos2(left_rect.right(), left_rect.top() + height),
+                ),
+                Rect::from_min_size(
+                    pos2(left_rect.left(), left_rect.top() + height),
+                    vec2(left_rect.width(), SPLIT),
+                ),
+                Rect::from_min_max(
+                    pos2(left_rect.left(), left_rect.top() + height + SPLIT),
+                    left_rect.max,
+                ),
+            )
+        } else if gen_open {
+            (left_rect, Rect::NOTHING, Rect::NOTHING)
+        } else {
+            (Rect::NOTHING, Rect::NOTHING, left_rect)
+        };
+
+        if gen_open {
+            generation_panel(ui, state, gen_rect);
+        }
+        if props_open {
+            properties_panel(ui, state, props_rect);
+        }
+        if gen_open && props_open {
+            if let Some(delta) = splitter(ui, gen_split, false, "Splitter generation") {
+                state.layout.generation_height =
+                    (state.layout.generation_height + delta).clamp(GEN_MIN, GEN_MAX);
+            }
+        }
+    }
+
+    // Right column: Materials over Output.
+    if right_open {
+        let mat_open = state.layout.visible(Panel::Materials);
+        let out_open = state.layout.visible(Panel::Output);
+        let (mat_rect, mat_split, out_rect) = if mat_open && out_open {
+            let max = (right_rect.height() - 254.0 - SPLIT).max(MAT_MIN);
+            let height = state
+                .layout
+                .materials_height
+                .clamp(MAT_MIN, max.min(MAT_MAX))
+                .min(right_rect.height() - 254.0);
+            (
+                Rect::from_min_max(
+                    right_rect.min,
+                    pos2(right_rect.right(), right_rect.top() + height),
+                ),
+                Rect::from_min_size(
+                    pos2(right_rect.left(), right_rect.top() + height),
+                    vec2(right_rect.width(), SPLIT),
+                ),
+                Rect::from_min_max(
+                    pos2(right_rect.left(), right_rect.top() + height + SPLIT),
+                    right_rect.max,
+                ),
+            )
+        } else if mat_open {
+            (right_rect, Rect::NOTHING, Rect::NOTHING)
+        } else {
+            (Rect::NOTHING, Rect::NOTHING, right_rect)
+        };
+
+        if mat_open {
+            materials_panel(ui, state, mat_rect);
+        }
+        if out_open {
+            output_panel(ui, state, out_rect);
+        }
+        if mat_open && out_open {
+            if let Some(delta) = splitter(ui, mat_split, false, "Splitter materials") {
+                state.layout.materials_height =
+                    (state.layout.materials_height + delta).clamp(MAT_MIN, MAT_MAX);
+            }
+        }
+    }
+
+    // Centre column.
+    let tab_rect = Rect::from_min_size(centre_rect.min, vec2(centre_rect.width(), TAB_H));
+    let toolbar_h = measure_toolbar(ui, centre_rect.width());
+    let tool_rect = Rect::from_min_size(
+        pos2(centre_rect.left(), tab_rect.bottom()),
+        vec2(centre_rect.width(), toolbar_h),
+    );
+    let timeline_open = state.layout.visible(Panel::Timeline);
+    let timeline_h = if timeline_open {
+        let max = (centre_rect.height() - TAB_H - toolbar_h - 120.0 - SPLIT).max(TL_MIN);
+        state
+            .layout
+            .timeline_height
+            .clamp(TL_MIN, max.min(TL_MAX))
+            .min(centre_rect.height() * 0.28)
+    } else {
+        0.0
+    };
+    let view_rect = Rect::from_min_max(
+        pos2(centre_rect.left(), tool_rect.bottom()),
+        pos2(
+            centre_rect.right(),
+            centre_rect.bottom() - timeline_h - if timeline_open { SPLIT } else { 0.0 },
+        ),
+    );
+    let timeline_rect = Rect::from_min_max(
+        pos2(
+            centre_rect.left(),
+            view_rect.bottom() + if timeline_open { SPLIT } else { 0.0 },
+        ),
+        centre_rect.max,
+    );
+
+    tab_strip(ui, state, tab_rect);
+    toolbar(ui, state, tool_rect);
+    viewport(ui, state, view_rect);
+    if timeline_open {
+        timeline_panel(ui, state, timeline_rect);
+        let split_rect = Rect::from_min_size(
+            pos2(centre_rect.left(), view_rect.bottom()),
+            vec2(centre_rect.width(), SPLIT),
+        );
+        if let Some(delta) = splitter(ui, split_rect, false, "Splitter timeline") {
+            state.layout.timeline_height =
+                (state.layout.timeline_height - delta).clamp(TL_MIN, TL_MAX);
+        }
+    }
+
+    // Column splitters.
+    if left_open {
+        if let Some(delta) = splitter(ui, left_split, true, "Splitter left") {
+            state.layout.left_width = (state.layout.left_width + delta).clamp(LEFT_MIN, LEFT_MAX);
+        }
+    }
+    if right_open {
+        if let Some(delta) = splitter(ui, right_split, true, "Splitter right") {
+            state.layout.right_width =
+                (state.layout.right_width - delta).clamp(RIGHT_MIN, RIGHT_MAX);
+        }
+    }
+
+    windows(state, ui);
+}
+
+// ---- tab strip and toolbar -------------------------------------------------
+
+fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
+    let theme = state.theme;
+    ui.painter().rect_filled(rect, 0.0, theme.palette.panel_bg);
+    ui.painter().rect_filled(
+        Rect::from_min_size(
+            pos2(rect.left(), rect.bottom() - 1.0),
+            vec2(rect.width(), 1.0),
+        ),
+        0.0,
+        theme.palette.divider,
+    );
+
+    let name = state.scene_name();
+    let tab_width = (text_width(ui, &name, 12.0) + 56.0).clamp(120.0, 260.0);
+    let tab = Rect::from_min_size(
+        pos2(rect.left() + 6.0, rect.top() + 4.0),
+        vec2(tab_width, rect.height() - 8.0),
+    );
+    ui.painter().rect_filled(tab, 4.0, theme.palette.raised);
+    ui.painter().rect_stroke(
+        tab,
+        4.0,
+        Stroke::new(1.0, theme.palette.border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        pos2(tab.left() + 10.0, tab.center().y),
+        Align2::LEFT_CENTER,
+        &name,
+        FontId::proportional(12.0),
+        theme.palette.text,
+    );
+    let close = Rect::from_center_size(pos2(tab.right() - 14.0, tab.center().y), vec2(18.0, 18.0));
+    let response = ui.interact(close, egui::Id::unique("close_scene"), Sense::click());
+    icon(
+        ui.painter(),
+        Rect::from_center_size(close.center(), vec2(9.0, 9.0)),
+        Icon::Close,
+        if response.hovered() {
+            theme.palette.text
+        } else {
+            theme.palette.text_secondary
+        },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close scene"));
+    if response.clicked() {
+        state.close_confirm = true;
+    }
+
+    // The Window menu restores any hidden panel.
+    let menu_rect = Rect::from_min_size(
+        pos2(rect.right() - 96.0, rect.top() + 6.0),
+        vec2(90.0, rect.height() - 12.0),
+    );
+    let response = ui.interact(menu_rect, egui::Id::unique("window_menu"), Sense::click());
+    ui.painter().rect_filled(
+        menu_rect,
+        4.0,
+        if response.hovered() {
+            theme.palette.divider
+        } else {
+            theme.palette.raised
+        },
+    );
+    ui.painter().rect_stroke(
+        menu_rect,
+        4.0,
+        Stroke::new(1.0, theme.palette.border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        pos2(menu_rect.left() + 10.0, menu_rect.center().y),
+        Align2::LEFT_CENTER,
+        "Window",
+        FontId::proportional(12.0),
+        theme.palette.text,
+    );
+    icon(
+        ui.painter(),
+        Rect::from_center_size(
+            pos2(menu_rect.right() - 12.0, menu_rect.center().y),
+            vec2(10.0, 10.0),
+        ),
+        Icon::Chevron,
+        theme.palette.text_secondary,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Window"));
+    egui::Popup::menu(&response).show(|ui| {
+        for panel in Panel::ALL {
+            let mut open = state.layout.visible(panel);
+            if ui
+                .checkbox(&mut open, format!("Show {}", panel.label()))
+                .changed()
+            {
+                state.layout.set_visible(panel, open);
+            }
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Theme");
+            for mode in [
+                crate::theme::ThemeMode::Light,
+                crate::theme::ThemeMode::Dark,
+            ] {
+                let name = match mode {
+                    crate::theme::ThemeMode::Light => "Light theme",
+                    crate::theme::ThemeMode::Dark => "Dark theme",
+                };
+                if ui
+                    .selectable_label(state.theme_mode == mode, name)
+                    .clicked()
+                {
+                    state.theme_mode = mode;
+                }
+            }
+        });
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolAction {
+    ModeGenerator,
+    ModeNode,
+    ModeFreehand,
+    EditAdd,
+    EditVisibility,
+    EditSeason,
+    EditLod,
+    SceneObjects,
+    Wind,
+    Light,
+    Render,
+    Show,
+    Gizmo,
+    Zoom,
+    Ao,
+    Collision,
+    Shade,
+}
+
+struct ToolItem {
+    label: &'static str,
+    icon: Icon,
+    action: ToolAction,
+}
+
+struct ToolCell {
+    label: &'static str,
+    items: &'static [ToolItem],
+}
+
+const TOOL_CELLS: &[ToolCell] = &[
+    ToolCell {
+        label: "Mode",
+        items: &[
+            ToolItem {
+                label: "Generator",
+                icon: Icon::Node,
+                action: ToolAction::ModeGenerator,
+            },
+            ToolItem {
+                label: "Node",
+                icon: Icon::Grid,
+                action: ToolAction::ModeNode,
+            },
+            ToolItem {
+                label: "Freehand",
+                icon: Icon::Squiggle,
+                action: ToolAction::ModeFreehand,
+            },
+        ],
+    },
+    ToolCell {
+        label: "Edit",
+        items: &[
+            ToolItem {
+                label: "Add",
+                icon: Icon::Plus,
+                action: ToolAction::EditAdd,
+            },
+            ToolItem {
+                label: "Visibility",
+                icon: Icon::Eye,
+                action: ToolAction::EditVisibility,
+            },
+            ToolItem {
+                label: "Season",
+                icon: Icon::Leaf,
+                action: ToolAction::EditSeason,
+            },
+            ToolItem {
+                label: "LOD",
+                icon: Icon::Bars,
+                action: ToolAction::EditLod,
+            },
+        ],
+    },
+    ToolCell {
+        label: "Scene",
+        items: &[
+            ToolItem {
+                label: "Scene Objects",
+                icon: Icon::Cube,
+                action: ToolAction::SceneObjects,
+            },
+            ToolItem {
+                label: "Wind",
+                icon: Icon::Wind,
+                action: ToolAction::Wind,
+            },
+            ToolItem {
+                label: "Light",
+                icon: Icon::Sun,
+                action: ToolAction::Light,
+            },
+        ],
+    },
+    ToolCell {
+        label: "View",
+        items: &[
+            ToolItem {
+                label: "Render",
+                icon: Icon::Circle,
+                action: ToolAction::Render,
+            },
+            ToolItem {
+                label: "Show",
+                icon: Icon::Eye,
+                action: ToolAction::Show,
+            },
+            ToolItem {
+                label: "Gizmo",
+                icon: Icon::Gizmo,
+                action: ToolAction::Gizmo,
+            },
+            ToolItem {
+                label: "Zoom",
+                icon: Icon::Zoom,
+                action: ToolAction::Zoom,
+            },
+        ],
+    },
+    ToolCell {
+        label: "Post",
+        items: &[
+            ToolItem {
+                label: "AO",
+                icon: Icon::Half,
+                action: ToolAction::Ao,
+            },
+            ToolItem {
+                label: "Collision",
+                icon: Icon::Dashed,
+                action: ToolAction::Collision,
+            },
+            ToolItem {
+                label: "Shade",
+                icon: Icon::Half,
+                action: ToolAction::Shade,
+            },
+        ],
+    },
+];
+
+fn tool_state(state: &AppState, action: ToolAction) -> (bool, bool, &'static str) {
+    match action {
+        ToolAction::ModeGenerator => (state.tool == Tool::Select, true, ""),
+        ToolAction::ModeNode => (state.tool == Tool::Node, true, ""),
+        ToolAction::ModeFreehand => (state.tool == Tool::Freehand, true, ""),
+        ToolAction::EditAdd => (false, true, ""),
+        ToolAction::EditVisibility => (state.tree_visible, true, ""),
+        ToolAction::EditSeason => (true, true, ""),
+        ToolAction::EditLod => (state.toggles.lod_preview, true, ""),
+        ToolAction::SceneObjects => (true, true, ""),
+        ToolAction::Wind => (state.toggles.wind_on, true, ""),
+        ToolAction::Light => (state.toggles.light_on, true, ""),
+        ToolAction::Render => (state.mode != DisplayMode::Wireframe, true, ""),
+        ToolAction::Show => (true, true, ""),
+        ToolAction::Gizmo => (state.show.axes, true, ""),
+        ToolAction::Zoom => (false, true, ""),
+        ToolAction::Ao => (
+            false,
+            false,
+            "A real screen-space pass needs a second colour target and a depth read. One extra full-screen pass already costs 1.50 ms at 1600x900 here, and this cloud machine rasterises in software, so that number is a floor. AO cannot stay under 2 ms.",
+        ),
+        ToolAction::Collision => (state.collision, true, ""),
+        ToolAction::Shade => (state.mode != DisplayMode::Lit, true, ""),
+    }
+}
+
+fn run_tool(state: &mut AppState, action: ToolAction) {
+    match action {
+        ToolAction::ModeGenerator => state.tool = Tool::Select,
+        ToolAction::ModeNode => state.tool = Tool::Node,
+        ToolAction::ModeFreehand => state.tool = Tool::Freehand,
+        ToolAction::EditAdd => state.add_branch_level(),
+        ToolAction::EditVisibility => state.tree_visible = !state.tree_visible,
+        ToolAction::EditLod => state.toggles.lod_preview = !state.toggles.lod_preview,
+        ToolAction::Wind => state.toggles.wind_on = !state.toggles.wind_on,
+        ToolAction::Light => state.toggles.light_on = !state.toggles.light_on,
+        ToolAction::Gizmo => state.show.axes = !state.show.axes,
+        ToolAction::Collision => state.collision = !state.collision,
+        ToolAction::Render => {
+            state.mode = if state.mode == DisplayMode::Wireframe {
+                DisplayMode::Lit
+            } else {
+                DisplayMode::Wireframe
+            }
+        }
+        _ => {}
+    }
+}
+
+fn item_width(ui: &egui::Ui, item: &ToolItem) -> f32 {
+    text_width(ui, item.label, 11.0) + 24.0
+}
+
+fn cell_width(ui: &egui::Ui, cell: &ToolCell) -> f32 {
+    let items: f32 = cell
+        .items
+        .iter()
+        .map(|item| item_width(ui, item) + 3.0)
+        .sum();
+    items.max(text_width(ui, cell.label, 11.0)) + 3.0
+}
+
+fn measure_toolbar(ui: &egui::Ui, width: f32) -> f32 {
+    let mut rows = 1;
+    let mut x = 0.0;
+    for cell in TOOL_CELLS {
+        let w = cell_width(ui, cell);
+        if x + w > width - 16.0 && x > 0.0 {
+            rows += 1;
+            x = 0.0;
+        }
+        x += w + 12.0;
+    }
+    rows as f32 * TOOL_ROW + 6.0
+}
+
+fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
+    let theme = state.theme;
+    ui.painter().rect_filled(rect, 0.0, theme.palette.panel_bg);
+    ui.painter().rect_filled(
+        Rect::from_min_size(
+            pos2(rect.left(), rect.bottom() - 1.0),
+            vec2(rect.width(), 1.0),
+        ),
+        0.0,
+        theme.palette.divider,
+    );
+    let mut x = rect.left() + 8.0;
+    let mut y = rect.top() + 4.0;
+    let mut clicked = None;
+    for cell in TOOL_CELLS {
+        let width = cell_width(ui, cell);
+        if x + width > rect.right() - 8.0 && x > rect.left() + 8.0 {
+            x = rect.left() + 8.0;
+            y += TOOL_ROW;
+        }
+        ui.painter().text(
+            pos2(x + 2.0, y + 6.0),
+            Align2::LEFT_TOP,
+            cell.label,
+            FontId::proportional(11.0),
+            theme.palette.text_secondary,
+        );
+        let mut bx = x;
+        for item in cell.items {
+            let w = item_width(ui, item);
+            let hit = Rect::from_min_size(pos2(bx, y + 18.0), vec2(w, 22.0));
+            let (on, enabled, reason) = tool_state(state, item.action);
+            if item.action == ToolAction::Shade {
+                // The shading button opens the display modes.
+                let label = state.mode.short_label();
+                let response =
+                    toggle_response(ui, &theme, hit, item.icon, label, on, enabled, reason);
+                egui::Popup::menu(&response).show(|ui| {
+                    for mode in DisplayMode::ALL {
+                        if ui
+                            .selectable_label(state.mode == mode, mode.label())
+                            .clicked()
+                        {
+                            state.mode = mode;
+                            ui.close();
+                        }
+                    }
+                });
+            } else if matches!(
+                item.action,
+                ToolAction::EditSeason
+                    | ToolAction::SceneObjects
+                    | ToolAction::Show
+                    | ToolAction::Zoom
+            ) {
+                let response =
+                    toggle_response(ui, &theme, hit, item.icon, item.label, on, enabled, reason);
+                egui::Popup::menu(&response).show(|ui| match item.action {
+                    ToolAction::EditSeason => {
+                        for season in Season::ALL {
+                            if ui
+                                .selectable_label(state.season == season, season.label())
+                                .clicked()
+                            {
+                                state.set_season(season);
+                                ui.close();
+                            }
+                        }
+                    }
+                    ToolAction::SceneObjects => {
+                        for object in SceneObject::ALL {
+                            if ui
+                                .selectable_label(state.scene_object == object, object.label())
+                                .clicked()
+                            {
+                                state.scene_object = object;
+                                ui.close();
+                            }
+                        }
+                    }
+                    ToolAction::Show => {
+                        ui.checkbox(&mut state.show.grid, "Grid");
+                        ui.checkbox(&mut state.show.axes, "Axes");
+                        ui.checkbox(&mut state.show.bounds, "Bounds");
+                        ui.checkbox(&mut state.show.stats, "Stats line");
+                    }
+                    ToolAction::Zoom => {
+                        if ui.button("Fit the tree (F)").clicked() {
+                            state.fit_view();
+                            ui.close();
+                        }
+                        if ui.button("1:1 (1)").clicked() {
+                            state.reset_view();
+                            ui.close();
+                        }
+                    }
+                    _ => {}
+                });
+            } else if toggle(ui, &theme, hit, item.icon, item.label, on, enabled, reason) {
+                clicked = Some(item.action);
+            }
+            bx += w + 3.0;
+        }
+        x += width + 12.0;
+    }
+    if let Some(action) = clicked {
+        run_tool(state, action);
+    }
+}
+
+// ---- viewport --------------------------------------------------------------
+
+fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
+    if rect.width() < 8.0 || rect.height() < 8.0 {
+        return;
+    }
+    let theme = state.theme;
+    let response = ui.interact(rect, egui::Id::unique("viewport"), Sense::click_and_drag());
+    let pointer = ui.input(|input| input.pointer.delta());
+
+    // Escape cancels a freehand stroke and the node menu.
+    if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        state.freehand.clear();
+        state.node_menu = None;
+    }
+
+    match state.tool {
+        Tool::Freehand => {
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                state.freehand.clear();
+            }
+            if response.dragged_by(egui::PointerButton::Primary) {
+                if let Some(point) = ui.input(|input| input.pointer.interact_pos()) {
+                    state
+                        .freehand
+                        .push([point.x - rect.left(), point.y - rect.top()]);
+                }
+                ui.ctx().request_repaint();
+            }
+            if response.drag_stopped_by(egui::PointerButton::Primary) {
+                let stroke = std::mem::take(&mut state.freehand);
+                state.apply_freehand(&stroke, [rect.width(), rect.height()]);
+            }
+        }
+        Tool::Node => {
+            if response.clicked() {
+                if let Some(point) = ui.input(|input| input.pointer.interact_pos()) {
+                    state.node_menu = Some([point.x, point.y]);
+                }
+            }
+        }
+        Tool::Select => {
+            if response.dragged_by(egui::PointerButton::Primary) {
+                state.camera.orbit([pointer.x, pointer.y]);
+                ui.ctx().request_repaint();
+            } else if response.dragged_by(egui::PointerButton::Secondary)
+                || response.dragged_by(egui::PointerButton::Middle)
+            {
+                state.camera.pan([pointer.x, pointer.y]);
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+    if response.hovered() {
+        let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+        if scroll != 0.0 {
+            state.camera.zoom(scroll);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    // The view keys work when no text field has the keyboard.
+    if !ui.ctx().egui_wants_keyboard_input() {
+        if ui.input(|input| input.key_pressed(egui::Key::F)) {
+            state.fit_view();
+        }
+        if ui.input(|input| input.key_pressed(egui::Key::Num1)) {
+            state.reset_view();
+        }
+    }
+
+    let pixels = [
+        (rect.width() * ui.ctx().pixels_per_point()).round() as u32,
+        (rect.height() * ui.ctx().pixels_per_point()).round() as u32,
+    ];
+    let started = std::time::Instant::now();
+    let texture = state.viewport.render(
+        &state.render_state,
+        pixels,
+        &state.camera,
+        &state.materials,
+        state.mode,
+        state.toggles.light_on,
+        state.shadow_footprint(),
+        state.tree_visible,
+        state.show.grid,
+    );
+    state.draw_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+    ui.painter()
+        .rect_filled(rect, 0.0, Color32::from_rgb(14, 16, 18));
+    if let Some(texture) = texture {
+        ui.painter().image(
+            texture,
+            rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            theme.palette.white,
+        );
+    }
+
+    if state.show.stats {
+        polygon_box(ui, state, rect);
+    }
+    if state.show.axes {
+        axis_gizmo(ui, state, rect);
+    }
+    if state.show.bounds {
+        bounds_box(ui, state, rect);
+    }
+    if state.scene_object != SceneObject::Tree {
+        object_outline(ui, state, rect);
+    }
+    if !state.freehand.is_empty() {
+        let points: Vec<egui::Pos2> = state
+            .freehand
+            .iter()
+            .map(|point| pos2(rect.left() + point[0], rect.top() + point[1]))
+            .collect();
+        ui.painter().add(egui::Shape::line(
+            points,
+            Stroke::new(2.0, theme.palette.accent),
+        ));
+    }
+    crop_marks(ui, state, rect);
+    if state.show.stats {
+        status_strip(ui, state, rect);
+    }
+    node_menu(ui, state, rect);
+}
+
+/// The small menu a Node-tool click opens.
+fn node_menu(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
+    let Some([x, y]) = state.node_menu else {
+        return;
+    };
+    let theme = state.theme;
+    let mut chosen = None;
+    let mut close = false;
+    egui::Area::new(egui::Id::unique("node_menu"))
+        .fixed_pos(pos2(x, y))
+        .order(egui::Order::Foreground)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("Add a tile here")
+                        .size(10.0)
+                        .color(theme.palette.text_secondary),
+                );
+                for (label, kind) in [
+                    ("Branch level", crate::generator::GraphKind::Branch),
+                    ("Fronds", crate::generator::GraphKind::Fronds),
+                    ("Leaf mesh", crate::generator::GraphKind::LeafMesh),
+                ] {
+                    if ui.button(label).clicked() {
+                        chosen = Some(kind);
+                        close = true;
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if let Some(kind) = chosen {
+        state.add_node_free(kind);
+        state.node_menu = None;
+    } else if close || ui.input(|input| input.pointer.any_click()) {
+        // A click outside the menu closes it.
+        let inside = ui
+            .input(|input| input.pointer.interact_pos())
+            .is_some_and(|point| {
+                Rect::from_min_size(pos2(x, y), vec2(150.0, 96.0)).contains(point)
+            });
+        if close || !inside {
+            state.node_menu = None;
+        }
+    }
+    let _ = rect;
+}
+
+/// The tree bounds as a wire box.
+fn bounds_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    let bounds = state.still_tree.bounds;
+    if !bounds.is_valid() {
+        return;
+    }
+    let aspect = rect.width() / rect.height().max(1.0);
+    let view_proj = state.camera.view_projection(aspect);
+    let corners = [
+        glam::Vec3::new(bounds.min.x, bounds.min.y, bounds.min.z),
+        glam::Vec3::new(bounds.max.x, bounds.min.y, bounds.min.z),
+        glam::Vec3::new(bounds.max.x, bounds.min.y, bounds.max.z),
+        glam::Vec3::new(bounds.min.x, bounds.min.y, bounds.max.z),
+        glam::Vec3::new(bounds.min.x, bounds.max.y, bounds.min.z),
+        glam::Vec3::new(bounds.max.x, bounds.max.y, bounds.min.z),
+        glam::Vec3::new(bounds.max.x, bounds.max.y, bounds.max.z),
+        glam::Vec3::new(bounds.min.x, bounds.max.y, bounds.max.z),
+    ];
+    let project = |point: glam::Vec3| -> Option<egui::Pos2> {
+        let clip = view_proj * point.extend(1.0);
+        if clip.w <= 0.0 {
+            return None;
+        }
+        let ndc = clip.truncate() / clip.w;
+        Some(pos2(
+            rect.left() + (ndc.x * 0.5 + 0.5) * rect.width(),
+            rect.top() + (0.5 - ndc.y * 0.5) * rect.height(),
+        ))
+    };
+    let points: Vec<Option<egui::Pos2>> = corners.iter().map(|corner| project(*corner)).collect();
+    let edges = [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (3, 0),
+        (4, 5),
+        (5, 6),
+        (6, 7),
+        (7, 4),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
+    ];
+    let painter = ui.painter();
+    for (a, b) in edges {
+        if let (Some(from), Some(to)) = (points[a], points[b]) {
+            painter.line_segment(
+                [from, to],
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 200, 255, 160)),
+            );
+        }
+    }
+}
+
+/// A labelled outline around the selected scene object.
+fn object_outline(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    let theme = state.theme;
+    let (area, label) = match state.scene_object {
+        SceneObject::Tree => return,
+        SceneObject::Ground => (
+            Rect::from_min_max(
+                pos2(rect.left() + 8.0, rect.bottom() - 96.0),
+                pos2(rect.right() - 8.0, rect.bottom() - 8.0),
+            ),
+            "Ground",
+        ),
+        SceneObject::Sun => (
+            Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(120.0, 40.0)),
+            "Sun",
+        ),
+        SceneObject::Camera => (rect.shrink(6.0), "Camera"),
+    };
+    ui.painter().rect_stroke(
+        area,
+        2.0,
+        Stroke::new(1.5, theme.palette.accent),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        area.min + vec2(6.0, 4.0),
+        Align2::LEFT_TOP,
+        label,
+        FontId::proportional(10.0),
+        theme.palette.accent,
+    );
+}
+
+fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    let stats: MeshStats = state.stats;
+    let box_rect = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(212.0, 132.0));
+    let painter = ui.painter();
+    painter.rect_filled(box_rect, 4.0, Color32::from_black_alpha(196));
+    painter.rect_stroke(
+        box_rect,
+        4.0,
+        Stroke::new(1.0, Color32::from_white_alpha(36)),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        box_rect.min + vec2(10.0, 8.0),
+        Align2::LEFT_TOP,
+        "POLYGONS - MODEL",
+        FontId::proportional(11.0),
+        Color32::from_rgb(226, 230, 234),
+    );
+    let rows = [
+        ("branches:", stats.branch_tris),
+        ("caps:", stats.cap_tris),
+        ("fronds/fins:", stats.frond_tris),
+        ("leaf meshes:", stats.leaf_tris),
+    ];
+    let mut y = box_rect.top() + 28.0;
+    for (label, value) in rows {
+        painter.text(
+            pos2(box_rect.left() + 10.0, y),
+            Align2::LEFT_TOP,
+            label,
+            FontId::proportional(11.0),
+            Color32::from_rgb(176, 182, 188),
+        );
+        painter.text(
+            pos2(box_rect.right() - 10.0, y),
+            Align2::RIGHT_TOP,
+            format!("{} tris", thousands(value)),
+            FontId::proportional(11.0),
+            Color32::from_rgb(226, 230, 234),
+        );
+        y += 16.0;
+    }
+    painter.text(
+        pos2(box_rect.left() + 10.0, y + 2.0),
+        Align2::LEFT_TOP,
+        "TOTAL:",
+        FontId::new(11.0, theme::semibold()),
+        Color32::from_rgb(240, 244, 248),
+    );
+    painter.text(
+        pos2(box_rect.right() - 10.0, y + 2.0),
+        Align2::RIGHT_TOP,
+        thousands(stats.total()),
+        FontId::new(11.0, theme::semibold()),
+        Color32::from_rgb(240, 244, 248),
+    );
+    painter.text(
+        pos2(box_rect.left() + 10.0, y + 20.0),
+        Align2::LEFT_TOP,
+        "bones:",
+        FontId::proportional(11.0),
+        Color32::from_rgb(176, 182, 188),
+    );
+    painter.text(
+        pos2(box_rect.right() - 10.0, y + 20.0),
+        Align2::RIGHT_TOP,
+        stats.bones.to_string(),
+        FontId::proportional(11.0),
+        Color32::from_rgb(226, 230, 234),
+    );
+    let response = ui.interact(box_rect, egui::Id::unique("polygon_box"), Sense::hover());
+    let label = format!("Polygons total {}", stats.total());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.clone()));
+}
+
+fn axis_gizmo(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    let centre = pos2(rect.right() - 52.0, rect.top() + 52.0);
+    let camera = &state.camera;
+    let eye = camera.eye();
+    let forward = (camera.target - eye).normalize_or_zero();
+    let right = forward.cross(glam::Vec3::Y).normalize_or_zero();
+    let up = right.cross(forward);
+    let project = |v: glam::Vec3| -> Vec2 {
+        let x = v.dot(right);
+        let y = v.dot(up);
+        vec2(x, -y) * 26.0
+    };
+    let painter = ui.painter();
+    painter.circle_filled(centre, 34.0, Color32::from_black_alpha(120));
+    let axes = [
+        (glam::Vec3::X, Color32::from_rgb(226, 96, 96), "X"),
+        (glam::Vec3::Y, Color32::from_rgb(120, 200, 120), "Y"),
+        (glam::Vec3::Z, Color32::from_rgb(110, 150, 230), "Z"),
+    ];
+    for (axis, color, label) in axes {
+        let end = centre + project(axis);
+        painter.line_segment([centre, end], Stroke::new(1.6, color));
+        painter.text(
+            end + project(axis).normalized() * 7.0,
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(10.0),
+            color,
+        );
+    }
+    painter.circle_filled(centre, 2.0, Color32::from_white_alpha(200));
+}
+
+fn crop_marks(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    let bounds = state.shown_tree().bounds;
+    let aspect = rect.width() / rect.height().max(1.0);
+    let vp = state.camera.view_projection(aspect);
+    let project = |point: glam::Vec3| -> Option<f32> {
+        let clip = vp * point.extend(1.0);
+        if clip.w.abs() < 1e-4 {
+            return None;
+        }
+        let ndc = clip.truncate() / clip.w;
+        Some(rect.center().y - ndc.y * rect.height() * 0.5)
+    };
+    let (Some(high), Some(low)) = (
+        project(glam::Vec3::new(
+            bounds.center().x,
+            bounds.max.y,
+            bounds.center().z,
+        )),
+        project(glam::Vec3::new(
+            bounds.center().x,
+            bounds.min.y,
+            bounds.center().z,
+        )),
+    ) else {
+        return;
+    };
+    let painter = ui.painter();
+    let x = rect.left() + 236.0;
+    for (y, label) in [(high, "High"), (low, "Low")] {
+        if y < rect.top() + 4.0 || y > rect.bottom() - 4.0 {
+            continue;
+        }
+        painter.line_segment(
+            [pos2(x, y), pos2(x + 12.0, y)],
+            Stroke::new(1.5, Color32::from_white_alpha(190)),
+        );
+        painter.line_segment(
+            [
+                pos2(x, y),
+                pos2(x, y + if label == "High" { 14.0 } else { -14.0 }),
+            ],
+            Stroke::new(1.5, Color32::from_white_alpha(190)),
+        );
+        painter.text(
+            pos2(x + 14.0, y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(10.0),
+            Color32::from_white_alpha(190),
+        );
+    }
+}
+
+fn status_strip(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    let strip = Rect::from_min_max(
+        pos2(rect.left(), rect.bottom() - STATUS_H),
+        rect.right_bottom(),
+    );
+    ui.painter().rect_filled(strip, 0.0, OVERLAY_BG);
+    // The live viewport stats: the mode, what is drawn, and the frame time.
+    let stats = state.viewport_stats();
+    let stats_rect = Rect::from_min_size(
+        pos2(rect.left() + 10.0, rect.bottom() - STATUS_H - 22.0),
+        vec2(240.0, 18.0),
+    );
+    ui.painter()
+        .rect_filled(stats_rect.expand2(vec2(4.0, 2.0)), 3.0, OVERLAY_BG);
+    ui.painter().text(
+        stats_rect.left_center(),
+        Align2::LEFT_CENTER,
+        stats,
+        FontId::proportional(11.0),
+        Color32::from_rgb(214, 218, 222),
+    );
+    let text = format!(
+        "[{} cpu threads], Last Compute {:.2} ms (draw time {:.2} ms), distance {:.2}",
+        state.threads, state.generation_ms, state.draw_ms, state.camera.distance
+    );
+    ui.painter().text(
+        pos2(strip.left() + 10.0, strip.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(11.0),
+        Color32::from_rgb(214, 218, 222),
+    );
+}
+
+// ---- windows ---------------------------------------------------------------
+
+fn windows(state: &mut AppState, ui: &mut egui::Ui) {
+    let theme = state.theme;
+    let ctx = ui.ctx().clone();
+
+    if state.close_confirm {
+        let mut open = true;
+        egui::Window::new("Close scene?")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(&ctx, |ui| {
+                ui.label("The scene closes and a new empty scene opens. Unsaved changes are lost.");
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Close scene").clicked() {
+                        state.close_scene();
+                        state.close_confirm = false;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        state.close_confirm = false;
+                    }
+                });
+            });
+        if !open {
+            state.close_confirm = false;
+        }
+    }
+
+    if state.wind_wizard {
+        let mut open = true;
+        egui::Window::new("Wind wizard")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(300.0)
+            .open(&mut open)
+            .show(&ctx, |ui| {
+                ui.label(egui::RichText::new("1. Direction").strong());
+                let (dial, _) = ui.allocate_exact_size(vec2(140.0, 140.0), Sense::hover());
+                let center = dial.center();
+                let radius = 52.0;
+                ui.painter()
+                    .circle_stroke(center, radius, Stroke::new(1.0, theme.palette.border));
+                for (index, name) in ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+                    .iter()
+                    .enumerate()
+                {
+                    let angle =
+                        index as f32 * std::f32::consts::FRAC_PI_4 - std::f32::consts::FRAC_PI_2;
+                    let pos = center + egui::vec2(angle.cos(), angle.sin()) * (radius + 12.0);
+                    let hit = Rect::from_center_size(pos, vec2(24.0, 16.0));
+                    let response =
+                        ui.interact(hit, egui::Id::unique(("compass", index)), Sense::click());
+                    let selected = (state.wind.direction_degrees - index as f32 * 45.0).abs() < 1.0;
+                    ui.painter().text(
+                        pos,
+                        Align2::CENTER_CENTER,
+                        *name,
+                        FontId::proportional(10.0),
+                        if selected {
+                            theme.palette.accent
+                        } else {
+                            theme.palette.text_secondary
+                        },
+                    );
+                    if response.clicked() {
+                        state.wind.direction_degrees = index as f32 * 45.0;
+                    }
+                }
+                let angle = state.wind.direction_degrees.to_radians();
+                let tip = center + egui::vec2(angle.sin(), -angle.cos()) * radius;
+                ui.painter()
+                    .line_segment([center, tip], Stroke::new(2.0, theme.palette.accent));
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.direction_degrees,
+                    0.0..=360.0,
+                    "Direction",
+                    "°",
+                    0,
+                );
+
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("2. Strength").strong());
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.strength,
+                    0.0..=1.0,
+                    "Calm to storm",
+                    "",
+                    2,
+                );
+
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("3. Gust").strong());
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.gust_scale,
+                    0.2..=4.0,
+                    "Frequency",
+                    "",
+                    2,
+                );
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.gust_amount,
+                    0.0..=1.0,
+                    "Amplitude",
+                    "",
+                    2,
+                );
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Copy to engine samples").clicked() {
+                        state.copy_wind_samples();
+                    }
+                    if ui.button("Close").clicked() {
+                        state.wind_wizard = false;
+                    }
+                });
+            });
+        if !open {
+            state.wind_wizard = false;
+        }
+    }
+
+    if state.wind_window {
+        let mut open = true;
+        egui::Window::new("Wind settings")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(320.0)
+            .open(&mut open)
+            .show(&ctx, |ui| {
+                theme::slider_f32(ui, &mut state.wind.strength, 0.0..=1.0, "Strength", "", 2);
+                theme::slider_f32(ui, &mut state.wind.speed, 0.05..=3.0, "Speed", "", 2);
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.direction_degrees,
+                    0.0..=360.0,
+                    "Direction",
+                    "°",
+                    1,
+                );
+                theme::slider_f32(ui, &mut state.wind.gust_amount, 0.0..=1.0, "Gust amount", "", 2);
+                theme::slider_f32(ui, &mut state.wind.gust_scale, 0.1..=3.0, "Gust scale", "", 2);
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(
+                        "The same five values the Timeline and the export use. The tree moves at once.",
+                    )
+                    .size(11.0)
+                    .color(theme.palette.text_secondary),
+                );
+            });
+        if !open {
+            state.wind_window = false;
+        }
+    }
+
+    if state.scene_window {
+        let mut open = true;
+        egui::Window::new("Global properties")
+            .collapsible(false)
+            .resizable(true)
+            .default_width(340.0)
+            .default_height(520.0)
+            .open(&mut open)
+            .show(&ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("global_props")
+                    .max_height(460.0)
+                    .show(ui, |ui| {
+                        state.presets_section(ui);
+                        theme::section_header(ui, "Tree");
+                        let theme = state.theme;
+                        let p = &mut state.params;
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("Seed")
+                                    .size(theme.type_scale.body)
+                                    .color(theme.palette.text),
+                            );
+                            ui.add(egui::DragValue::new(&mut p.seed).speed(1.0));
+                        });
+                        egui::CollapsingHeader::new("Trunk")
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.trunk_height,
+                                    2.0..=20.0,
+                                    "Height",
+                                    " m",
+                                    2,
+                                );
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.base_radius,
+                                    0.05..=1.0,
+                                    "Base radius",
+                                    " m",
+                                    2,
+                                );
+                                theme::slider_f32(ui, &mut p.taper, 0.02..=1.0, "Taper", "", 2);
+                                theme::slider_f32(ui, &mut p.curve, -1.0..=1.0, "Curve", "", 2);
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.lean_degrees,
+                                    -45.0..=45.0,
+                                    "Lean",
+                                    "°",
+                                    1,
+                                );
+                                theme::slider_u32(ui, &mut p.stems, 1..=5, "Stems", "");
+                            });
+                        egui::CollapsingHeader::new("Branches")
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                theme::slider_u32(
+                                    ui,
+                                    &mut p.branch_count,
+                                    0..=24,
+                                    "From trunk",
+                                    "",
+                                );
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.branch_start,
+                                    0.05..=0.95,
+                                    "Branch start",
+                                    "",
+                                    2,
+                                );
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.split_angle,
+                                    5.0..=85.0,
+                                    "Split angle",
+                                    "°",
+                                    1,
+                                );
+                                theme::slider_f32(ui, &mut p.spread, 0.0..=1.0, "Spread", "", 2);
+                                theme::slider_u32(
+                                    ui,
+                                    &mut p.children_per_split,
+                                    0..=3,
+                                    "Children per split",
+                                    "",
+                                );
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.length_ratio,
+                                    0.3..=0.9,
+                                    "Length ratio",
+                                    "",
+                                    2,
+                                );
+                                theme::slider_u32(ui, &mut p.levels, 1..=4, "Levels", "");
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.crown_taper,
+                                    0.0..=1.0,
+                                    "Crown taper",
+                                    "",
+                                    2,
+                                );
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.branch_droop,
+                                    0.0..=1.0,
+                                    "Droop",
+                                    "",
+                                    2,
+                                );
+                                theme::slider_f32(ui, &mut p.gnarl, 0.0..=1.0, "Gnarl", "", 2);
+                            });
+                        egui::CollapsingHeader::new("Leaves")
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.leaf_density,
+                                    0.0..=1.0,
+                                    "Density",
+                                    "",
+                                    2,
+                                );
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.leaf_size,
+                                    0.05..=2.0,
+                                    "Card length",
+                                    " m",
+                                    2,
+                                );
+                                theme::slider_f32(
+                                    ui,
+                                    &mut p.leaf_aspect,
+                                    0.05..=1.0,
+                                    "Card width",
+                                    "",
+                                    2,
+                                );
+                            });
+                        egui::CollapsingHeader::new("Mesh quality")
+                            .default_open(false)
+                            .show(ui, |ui| {
+                                theme::slider_u32(
+                                    ui,
+                                    &mut p.radial_segments,
+                                    3..=12,
+                                    "Tube sides",
+                                    "",
+                                );
+                                theme::slider_u32(
+                                    ui,
+                                    &mut p.segments_per_branch,
+                                    2..=8,
+                                    "Segments per branch",
+                                    "",
+                                );
+                            });
+                        theme::section_header(ui, "Growth and levels");
+                        theme::slider_f32(ui, &mut state.growth, 0.0..=1.0, "Growth", "", 2);
+                        theme::slider_u32(
+                            ui,
+                            &mut state.lod_count,
+                            1..=crate::lod::LOD_COUNT,
+                            "LOD count",
+                            "",
+                        );
+                        ui.checkbox(&mut state.billboard_enabled, "Billboard (last level)");
+                        theme::section_header(ui, "Materials");
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("Bark color")
+                                    .size(theme.type_scale.body)
+                                    .color(theme.palette.text),
+                            );
+                            ui.color_edit_button_rgb(&mut state.materials.bark_color);
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("Leaf color")
+                                    .size(theme.type_scale.body)
+                                    .color(theme.palette.text),
+                            );
+                            ui.color_edit_button_rgb(&mut state.materials.leaf_color);
+                        });
+                        state.texture_row(ui, "Bark texture", MaterialSlot::Bark);
+                        state.texture_row(ui, "Leaf texture", MaterialSlot::Leaves);
+                        theme::section_header(ui, "File");
+                        theme::text_field(
+                            ui,
+                            &mut state.file_path,
+                            ui.available_width(),
+                            "grove_tree.json",
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if theme::button(ui, "Save scene", 120.0).clicked() {
+                                state.save_scene_dialog();
+                            }
+                            if theme::button(ui, "Open scene", 120.0).clicked() {
+                                state.open_scene_dialog();
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if theme::button(ui, "Export OBJ", 120.0).clicked() {
+                                state.export_obj();
+                            }
+                            if theme::button(ui, "Export glTF", 120.0).clicked() {
+                                state.export_gltf();
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if theme::button(ui, "Frame tree", 120.0).clicked() {
+                                state.camera.frame(state.params.trunk_height);
+                            }
+                            if theme::button(ui, "Reset view", 120.0).clicked() {
+                                state.camera = crate::camera::OrbitCamera::default();
+                                state.camera.frame(state.params.trunk_height);
+                            }
+                        });
+                    });
+            });
+        if !open {
+            state.scene_window = false;
+        }
+    }
+}
+
+fn thousands(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}

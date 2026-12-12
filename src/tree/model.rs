@@ -1,0 +1,490 @@
+//! Parameters and materials for a Grove tree.
+
+use serde::{Deserialize, Serialize};
+
+/// Version written into every `.grove.json` scene file.
+pub const SCENE_VERSION: u32 = 1;
+
+/// How the leaves are built.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LeafKind {
+    /// One flat card per leaf.
+    #[default]
+    Cards,
+    /// Two cards at right angles, so the leaf has bulk from any side.
+    Crossed,
+    /// A small folded card: three segments with a bend.
+    Mesh,
+}
+
+impl LeafKind {
+    pub const ALL: [LeafKind; 3] = [LeafKind::Cards, LeafKind::Crossed, LeafKind::Mesh];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LeafKind::Cards => "Cards",
+            LeafKind::Crossed => "Crossed",
+            LeafKind::Mesh => "Mesh",
+        }
+    }
+}
+
+/// Add a point on the curve at height `t`. The first point stays at height 0
+/// and the last at height 1. Returns the index of the new point.
+pub fn insert_point(curve: &mut Vec<[f32; 2]>, t: f32) -> Option<usize> {
+    if curve.len() < 2 {
+        return None;
+    }
+    let t = t.clamp(0.0, 1.0);
+    // A point too close to an end would crowd it, so it is not added.
+    if t <= curve[0][0] + 0.04 || t >= curve[curve.len() - 1][0] - 0.04 {
+        return None;
+    }
+    let index = curve.iter().position(|point| point[0] > t)?;
+    if index == 0 || index >= curve.len() {
+        return None;
+    }
+    let value = curve_at(curve, t);
+    curve.insert(index, [t, value]);
+    Some(index)
+}
+
+/// Remove a middle point. The two ends stay, and a curve keeps at least two
+/// points.
+pub fn remove_point(curve: &mut Vec<[f32; 2]>, index: usize) -> bool {
+    if curve.len() <= 2 || index == 0 || index + 1 >= curve.len() {
+        return false;
+    }
+    curve.remove(index);
+    true
+}
+
+/// Move one control point up or down and keep it inside the graph. Returns
+/// true when the value moved.
+pub fn nudge_point(curve: &mut [[f32; 2]], index: usize, delta: f32) -> bool {
+    let Some(point) = curve.get_mut(index) else {
+        return false;
+    };
+    let before = point[1];
+    point[1] = (point[1] + delta).clamp(0.0, 1.0);
+    (point[1] - before).abs() > f32::EPSILON
+}
+
+/// The text a control point shows on hover.
+pub fn point_text(point: [f32; 2]) -> String {
+    format!("height {:.2} · value {:.2}", point[0], point[1])
+}
+
+/// Read a curve of any length at `t`, clamped to 0..1.
+pub fn curve_at(curve: &[[f32; 2]], t: f32) -> f32 {
+    let Some(first) = curve.first() else {
+        return 0.0;
+    };
+    let t = t.clamp(0.0, 1.0);
+    for pair in curve.windows(2) {
+        let [x0, y0] = pair[0];
+        let [x1, y1] = pair[1];
+        if t <= x1 || x1 <= x0 {
+            let span = (x1 - x0).max(1e-4);
+            let f = ((t - x0) / span).clamp(0.0, 1.0);
+            return y0 + (y1 - y0) * f;
+        }
+    }
+    curve.last().map_or(first[1], |point| point[1])
+}
+
+/// Everything the generator needs. Distances are in meters, angles in degrees.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TreeParams {
+    /// Seed for the random shape variation. The same seed makes the same tree.
+    pub seed: u64,
+    /// Height of the trunk, in meters.
+    pub trunk_height: f32,
+    /// Radius of the trunk at the ground, in meters.
+    pub base_radius: f32,
+    /// Radius at the top of the trunk, as a fraction of `base_radius`.
+    pub taper: f32,
+    /// Sideways bend of the trunk. -1 bends one way, 1 the other.
+    pub curve: f32,
+    /// Tilt of the whole trunk away from vertical, in degrees.
+    pub lean_degrees: f32,
+    /// Number of trunks that grow from the ground. More than one makes a clump.
+    pub stems: u32,
+    /// How many branches grow from each trunk.
+    pub branch_count: u32,
+    /// Height fraction of the trunk where branching starts.
+    pub branch_start: f32,
+    /// Angle between a parent and its child branches, in degrees.
+    pub split_angle: f32,
+    /// How far branches spread sideways and how irregular they are. 0 is regular.
+    pub spread: f32,
+    /// How many children each branch splits into.
+    pub children_per_split: u32,
+    /// Length of a child branch as a fraction of its parent.
+    pub length_ratio: f32,
+    /// Number of branch levels above the trunk.
+    pub levels: u32,
+    /// Shorten branches near the top of the crown. 0 keeps all lengths equal.
+    pub crown_taper: f32,
+    /// Bend branches down as they grow out. 0 is straight, 1 is a deep arch.
+    pub branch_droop: f32,
+    /// Extra twists and kinks in the trunk and branches. 0 is smooth.
+    pub gnarl: f32,
+    /// Number of leaf cards on the outer branches. 0 makes a bare tree.
+    pub leaf_density: f32,
+    /// Length of one leaf card, in meters.
+    pub leaf_size: f32,
+    /// Width of a leaf card as a fraction of its length. 1 is square.
+    pub leaf_aspect: f32,
+    /// How the leaf cards are built.
+    #[serde(default)]
+    pub leaf_kind: LeafKind,
+    /// Bend along the trunk: control points (height 0..1, bend 0..1). Any
+    /// number of points from two up. An older three-point curve loads as it is.
+    /// `None` follows `curve` with the classic square bend.
+    #[serde(default)]
+    pub bend_curve: Option<Vec<[f32; 2]>>,
+    /// Trunk taper: control points (height 0..1, radius fraction 0..1).
+    /// `None` follows `taper`.
+    #[serde(default)]
+    pub taper_curve: Option<Vec<[f32; 2]>>,
+    /// A taper curve for each branch level, from the base of the branch to its
+    /// tip. Index 0 is level 1. An empty or `None` entry keeps the classic
+    /// narrowing.
+    #[serde(default)]
+    pub level_curves: Vec<Option<Vec<[f32; 2]>>>,
+    /// A bend curve for each branch level, from the base of the branch to its
+    /// tip. Index 0 is level 1. `None` keeps the branch straight as before.
+    #[serde(default)]
+    pub level_bend_curves: Vec<Option<Vec<[f32; 2]>>>,
+    /// Sides of the bark tubes.
+    pub radial_segments: u32,
+    /// Segments along each branch.
+    pub segments_per_branch: u32,
+    /// Per-level branch settings. `None` means that level uses the shared
+    /// values above, so older scenes and the presets keep their shape.
+    #[serde(default)]
+    pub level_overrides: Vec<Option<LevelParams>>,
+    /// Build the leaf triangles. Off leaves the branches bare.
+    #[serde(default = "default_leaf_mesh")]
+    pub leaf_mesh: bool,
+    /// How the bark tubes are closed at their ends.
+    #[serde(default)]
+    pub cap: CapStyle,
+    /// Screen height fractions where LOD 1, 2 and 3 take over.
+    #[serde(default = "default_lod_switch")]
+    pub lod_switch: [f32; 3],
+    /// Number of billboard planes, 1 to 3.
+    #[serde(default = "default_planes")]
+    pub billboard_planes: u32,
+    /// Whether the tree casts a shadow in the engine.
+    #[serde(default = "default_true")]
+    pub cast_shadow: bool,
+}
+
+fn default_lod_switch() -> [f32; 3] {
+    [0.6, 0.3, 0.12]
+}
+
+fn default_planes() -> u32 {
+    2
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// How a bark tube ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CapStyle {
+    /// Open tube, no cap.
+    None,
+    /// A flat disc at each end.
+    #[default]
+    Flat,
+    /// A short dome over the flat cap.
+    Rounded,
+}
+
+impl CapStyle {
+    pub const ALL: [CapStyle; 3] = [CapStyle::None, CapStyle::Flat, CapStyle::Rounded];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CapStyle::None => "None",
+            CapStyle::Flat => "Flat",
+            CapStyle::Rounded => "Rounded",
+        }
+    }
+}
+
+/// The settings that belong to one branch level.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LevelParams {
+    /// Children each branch of this level splits into.
+    pub count: u32,
+    /// Angle between a parent and its children, in degrees.
+    pub angle: f32,
+    /// Length of a child as a fraction of its parent.
+    pub length: f32,
+    /// Shorten branches near the top of the crown.
+    pub taper: f32,
+}
+
+impl Default for LevelParams {
+    fn default() -> Self {
+        Self {
+            count: 2,
+            angle: 42.0,
+            length: 0.62,
+            taper: 0.2,
+        }
+    }
+}
+
+fn default_leaf_mesh() -> bool {
+    true
+}
+
+impl Default for TreeParams {
+    fn default() -> Self {
+        Self {
+            leaf_kind: LeafKind::Cards,
+            bend_curve: None,
+            taper_curve: None,
+            level_curves: Vec::new(),
+            level_bend_curves: Vec::new(),
+            seed: 2026,
+            trunk_height: 8.0,
+            base_radius: 0.35,
+            taper: 0.18,
+            curve: 0.15,
+            lean_degrees: 2.0,
+            stems: 1,
+            branch_count: 12,
+            branch_start: 0.26,
+            split_angle: 42.0,
+            spread: 0.45,
+            children_per_split: 2,
+            length_ratio: 0.62,
+            levels: 4,
+            crown_taper: 0.2,
+            branch_droop: 0.2,
+            gnarl: 0.25,
+            leaf_density: 0.8,
+            leaf_size: 0.19,
+            leaf_aspect: 0.85,
+            radial_segments: 7,
+            segments_per_branch: 5,
+            level_overrides: Vec::new(),
+            leaf_mesh: true,
+            cap: CapStyle::Flat,
+            lod_switch: [0.6, 0.3, 0.12],
+            billboard_planes: 2,
+            cast_shadow: true,
+        }
+    }
+}
+
+impl TreeParams {
+    /// Keep every value inside the ranges the sliders allow.
+    ///
+    /// This protects the generator from hand-edited scene files as well as from
+    /// values that arrive from a loaded file with a different version.
+    pub fn clamped(&self) -> Self {
+        let mut p = self.clone();
+        p.trunk_height = p.trunk_height.clamp(1.0, 40.0);
+        p.base_radius = p.base_radius.clamp(0.02, 2.0);
+        p.taper = p.taper.clamp(0.02, 1.0);
+        p.curve = p.curve.clamp(-1.0, 1.0);
+        p.lean_degrees = p.lean_degrees.clamp(-45.0, 45.0);
+        p.stems = p.stems.clamp(1, 5);
+        p.branch_count = p.branch_count.min(24);
+        p.branch_start = p.branch_start.clamp(0.05, 0.95);
+        p.split_angle = p.split_angle.clamp(5.0, 85.0);
+        p.spread = p.spread.clamp(0.0, 1.0);
+        p.children_per_split = p.children_per_split.min(3);
+        p.length_ratio = p.length_ratio.clamp(0.3, 0.9);
+        p.levels = p.levels.clamp(0, 4);
+        p.crown_taper = p.crown_taper.clamp(0.0, 1.0);
+        p.branch_droop = p.branch_droop.clamp(0.0, 1.0);
+        p.gnarl = p.gnarl.clamp(0.0, 1.0);
+        p.leaf_density = p.leaf_density.clamp(0.0, 1.0);
+        p.leaf_size = p.leaf_size.clamp(0.05, 2.0);
+        p.leaf_aspect = p.leaf_aspect.clamp(0.05, 1.0);
+        p.radial_segments = p.radial_segments.clamp(3, 12);
+        p.segments_per_branch = p.segments_per_branch.clamp(2, 8);
+        p.level_overrides.truncate(4);
+        p.level_bend_curves.truncate(4);
+        p.level_curves.truncate(4);
+        for level in p.level_overrides.iter_mut().flatten() {
+            level.count = level.count.min(3);
+            level.angle = level.angle.clamp(5.0, 85.0);
+            level.length = level.length.clamp(0.3, 0.9);
+            level.taper = level.taper.clamp(0.0, 1.0);
+        }
+        p
+    }
+
+    /// Children per split at `level`, from the level's own settings or the
+    /// shared ones.
+    pub fn level_count(&self, level: u32) -> u32 {
+        self.level_overrides
+            .get(level.saturating_sub(1) as usize)
+            .and_then(|level| level.as_ref())
+            .map(|level| level.count)
+            .unwrap_or(self.children_per_split)
+    }
+
+    /// Split angle at `level`, in degrees.
+    pub fn level_angle(&self, level: u32) -> f32 {
+        self.level_overrides
+            .get(level.saturating_sub(1) as usize)
+            .and_then(|level| level.as_ref())
+            .map(|level| level.angle)
+            .unwrap_or(self.split_angle)
+    }
+
+    /// Child length ratio at `level`.
+    pub fn level_length(&self, level: u32) -> f32 {
+        self.level_overrides
+            .get(level.saturating_sub(1) as usize)
+            .and_then(|level| level.as_ref())
+            .map(|level| level.length)
+            .unwrap_or(self.length_ratio)
+    }
+
+    /// The bend curve of `level`, when that level has one.
+    pub fn level_bend_curve(&self, level: u32) -> Option<&[[f32; 2]]> {
+        self.level_bend_curves
+            .get(level.saturating_sub(1) as usize)
+            .and_then(|curve| curve.as_deref())
+    }
+
+    /// Crown taper at `level`.
+    pub fn level_taper(&self, level: u32) -> f32 {
+        self.level_overrides
+            .get(level.saturating_sub(1) as usize)
+            .and_then(|level| level.as_ref())
+            .map(|level| level.taper)
+            .unwrap_or(self.crown_taper)
+    }
+
+    /// Change only the seed. `entropy` usually comes from the clock.
+    pub fn randomize_seed(&mut self, entropy: u64) {
+        let candidate = self.seed ^ entropy.rotate_left(17) ^ 0x9E37_79B9_7F4A_7C15;
+        self.seed = if candidate == self.seed {
+            self.seed.wrapping_add(1)
+        } else {
+            candidate
+        };
+    }
+}
+
+/// Wind settings. They do not change the tree shape, only the motion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wind {
+    /// How far the tree moves. 0 leaves it still.
+    pub strength: f32,
+    /// How fast the sway moves.
+    pub speed: f32,
+    /// Direction of the wind on the ground plane, in degrees.
+    pub direction_degrees: f32,
+    /// How much the wind pulses over time. 0 is a steady push.
+    pub gust_amount: f32,
+    /// How quickly the gusts come and go.
+    pub gust_scale: f32,
+}
+
+impl Default for Wind {
+    fn default() -> Self {
+        Self {
+            strength: 0.35,
+            speed: 1.0,
+            direction_degrees: 45.0,
+            gust_amount: 0.35,
+            gust_scale: 1.0,
+        }
+    }
+}
+
+impl Wind {
+    pub fn clamped(&self) -> Self {
+        Self {
+            strength: self.strength.clamp(0.0, 1.0),
+            speed: self.speed.clamp(0.05, 3.0),
+            direction_degrees: self.direction_degrees.rem_euclid(360.0),
+            gust_amount: self.gust_amount.clamp(0.0, 1.0),
+            gust_scale: self.gust_scale.clamp(0.1, 3.0),
+        }
+    }
+
+    /// Unit direction on the ground plane that the wind pushes toward.
+    pub fn direction(&self) -> glam::Vec3 {
+        let radians = self.direction_degrees.to_radians();
+        glam::Vec3::new(radians.cos(), 0.0, radians.sin())
+    }
+}
+
+/// Appearance of the two materials. Colors are in sRGB display space.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Materials {
+    pub bark_color: [f32; 3],
+    pub leaf_color: [f32; 3],
+    /// Optional PNG or JPEG for the bark tubes. Empty means no texture.
+    pub bark_texture: String,
+    /// Optional PNG or JPEG for the leaf cards. Alpha is copied, so a leaf
+    /// sprite with transparency gives a leaf-shaped card.
+    pub leaf_texture: String,
+    /// How many times the bark texture repeats across the bark.
+    #[serde(default = "one")]
+    pub bark_tiling: f32,
+    /// How many times the leaf texture repeats across a card.
+    #[serde(default = "one")]
+    pub leaf_tiling: f32,
+    /// Which cell of the 4x4 leaf atlas the cards use. `None` is the whole
+    /// image, which is what a single leaf sprite wants.
+    #[serde(default)]
+    pub atlas_cell: Option<u32>,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl Default for Materials {
+    fn default() -> Self {
+        Self {
+            bark_color: [0.33, 0.25, 0.19],
+            leaf_color: [0.31, 0.55, 0.22],
+            bark_texture: String::new(),
+            leaf_texture: String::new(),
+            bark_tiling: 1.0,
+            leaf_tiling: 1.0,
+            atlas_cell: None,
+        }
+    }
+}
+
+impl Materials {
+    pub fn linear_bark(&self) -> [f32; 3] {
+        self.bark_color.map(srgb_to_linear)
+    }
+
+    pub fn linear_leaves(&self) -> [f32; 3] {
+        self.leaf_color.map(srgb_to_linear)
+    }
+}
+
+/// Convert one sRGB channel (0..1) to linear light.
+pub fn srgb_to_linear(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}

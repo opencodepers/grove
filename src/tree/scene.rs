@@ -1,0 +1,95 @@
+//! Plain JSON scene files with a version field.
+
+use crate::app::Season;
+use crate::graph::GraphDoc;
+use crate::lod::LOD_COUNT;
+use crate::model::{Materials, SCENE_VERSION, TreeParams, Wind};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SceneFile {
+    pub version: u32,
+    pub params: TreeParams,
+    pub materials: Materials,
+    #[serde(default)]
+    pub wind: Wind,
+    #[serde(default = "default_lod_count")]
+    pub lod_count: u32,
+    /// 0 is a sapling, 1 is the full tree. Older scenes load as 1.
+    #[serde(default = "default_growth")]
+    pub growth: f32,
+    /// The node graph: tiles, links, places and per-node settings. A scene
+    /// without one gets the graph that matches its parameters.
+    #[serde(default)]
+    pub graph: Option<GraphDoc>,
+    /// The season. Older scenes load as Summer.
+    #[serde(default)]
+    pub season: Season,
+}
+
+fn default_lod_count() -> u32 {
+    LOD_COUNT
+}
+
+fn default_growth() -> f32 {
+    1.0
+}
+
+impl SceneFile {
+    pub fn new(
+        params: TreeParams,
+        materials: Materials,
+        wind: Wind,
+        lod_count: u32,
+        growth: f32,
+    ) -> Self {
+        Self {
+            version: SCENE_VERSION,
+            params,
+            materials,
+            wind: wind.clamped(),
+            lod_count: lod_count.clamp(1, LOD_COUNT),
+            growth: growth.clamp(0.0, 1.0),
+            graph: None,
+            season: Season::default(),
+        }
+    }
+
+    pub fn to_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self).map_err(|e| format!("Cannot write JSON: {e}"))
+    }
+
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let scene: Self =
+            serde_json::from_str(text).map_err(|e| format!("Cannot read scene JSON: {e}"))?;
+        if scene.version != SCENE_VERSION {
+            return Err(format!(
+                "Scene version {} is not supported (this build reads version {}).",
+                scene.version, SCENE_VERSION
+            ));
+        }
+        Ok(Self {
+            version: scene.version,
+            params: scene.params.clamped(),
+            materials: scene.materials,
+            wind: scene.wind.clamped(),
+            lod_count: scene.lod_count.clamp(1, LOD_COUNT),
+            growth: scene.growth.clamp(0.0, 1.0),
+            graph: scene.graph,
+            season: scene.season,
+        })
+    }
+}
+
+pub fn load_scene(path: &Path) -> Result<SceneFile, String> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    SceneFile::from_json(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub fn save_scene(path: &Path, scene: &SceneFile) -> Result<(), String> {
+    let json = scene.to_json()?;
+    fs::write(path, json).map_err(|e| format!("Cannot write {}: {e}", path.display()))
+}
