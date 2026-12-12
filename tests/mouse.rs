@@ -6,6 +6,7 @@
 
 use eframe::egui;
 use egui_kittest::Harness;
+use egui_kittest::kittest::NodeT as _;
 use egui_kittest::kittest::Queryable;
 use grove::app::{AppState, UiOptions};
 use grove::gpu;
@@ -169,16 +170,28 @@ fn tab_reaches_a_button_and_enter_presses_it() {
         "the orbit drag did not move the camera"
     );
 
+    // Start the walk at the File menu, so the test does not depend on where
+    // the last click left the focus.
+    harness.root().get_by_label("File").focus();
+    harness.run();
     let mut reached = false;
-    for _ in 0..120 {
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..60 {
         harness.key_press(egui::Key::Tab);
         harness.run();
+        seen.insert(format!("{:?}", harness.ctx.memory(|m| m.focused())));
         if harness.root().get_by_label("Wind").is_focused() {
             reached = true;
             break;
         }
     }
-    assert!(reached, "Tab never focused the Wind toggle");
+    if !reached {
+        panic!(
+            "Tab never focused the Wind toggle; {} distinct stops: {:?}",
+            seen.len(),
+            seen.iter().take(10).collect::<Vec<_>>()
+        );
+    }
 
     let before = harness.state().wind_on();
     harness.key_press(egui::Key::Enter);

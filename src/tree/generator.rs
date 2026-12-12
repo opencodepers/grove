@@ -13,6 +13,7 @@ use crate::lod::{LOD_COUNT, LodSettings};
 use crate::mesh::{Bounds, LeafShape, MeshData, Sway, TreeMesh, safe_normalize};
 use crate::model::{CapStyle, DisplacementBake, TreeParams, Wind};
 use crate::tree::studio::DisplacementTarget;
+use crate::tree::zones::{Forces, Knots, Prune, ZoneCurve, ZoneKind};
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -63,16 +64,135 @@ struct TreeStructure {
     leaf_shape: LeafShape,
     /// The displacements baked into the mesh, in the order they were baked.
     bakes: Vec<DisplacementBake>,
+    /// The forces the build applies to the whole tree.
+    forces: Forces,
+    /// The pruning and the knots of this tree.
+    prune: Prune,
+    knots: Knots,
+    /// The LOD levels each branch level keeps. Index 0 is the trunk.
+    level_lods: [u32; 5],
+    /// The LOD levels that keep the leaf cards.
+    leaf_lods: u32,
 }
 
 impl TreeStructure {
-    fn mesh(&self, lod: &LodSettings) -> TreeMesh {
-        self.mesh_with_stats(lod).0
+    /// The LOD levels a zone keeps. Level 0 is the leaves.
+    fn zone_lods(&self, level: u32) -> u32 {
+        if level == 0 {
+            self.leaf_lods
+        } else {
+            self.level_lods[(level as usize).min(4)]
+        }
+    }
+
+    /// Remove the growth the pruning asks for, and add a knot at the end of
+    /// every branch it removed. The trunk always stays.
+    fn prune_and_knot(&mut self) {
+        if !self.prune.on {
+            return;
+        }
+        let min_height = self.prune.height.max(0.0);
+        let min_radius = self.prune.radius.max(0.0);
+        if min_height <= 0.0 && min_radius <= 0.0 {
+            return;
+        }
+        let mut dropped = vec![false; self.tubes.len()];
+        for (index, tube) in self.tubes.iter().enumerate() {
+            if tube.level == 0 {
+                continue;
+            }
+            let base = tube.spine.first().copied().unwrap_or(Vec3::ZERO);
+            let parent_radius = tube
+                .parent
+                .and_then(|parent| self.tubes.get(parent))
+                .map(|parent| parent.radii.first().copied().unwrap_or(0.0))
+                .unwrap_or(0.0);
+            if base.y < min_height || parent_radius < min_radius {
+                dropped[index] = true;
+            }
+        }
+        // A dropped branch takes its children with it. The tubes are built
+        // parent first, so one pass is enough.
+        for index in 0..self.tubes.len() {
+            if let Some(parent) = self.tubes[index].parent {
+                if dropped[parent] {
+                    dropped[index] = true;
+                }
+            }
+        }
+        let mut stubs: Vec<Tube> = Vec::new();
+        if self.knots.on {
+            let size = self.knots.size.clamp(0.02, 0.6);
+            for (index, tube) in self.tubes.iter().enumerate() {
+                if !dropped[index] {
+                    continue;
+                }
+                let Some(parent) = tube.parent else { continue };
+                if dropped[parent] || tube.spine.len() < 2 {
+                    continue;
+                }
+                let base = tube.spine[0];
+                let along = safe_normalize(tube.spine[1] - base, Vec3::Y);
+                let radius = tube.radii.first().copied().unwrap_or(0.02).max(0.005);
+                stubs.push(Tube {
+                    spine: vec![base, base + along * size],
+                    radii: vec![radius, radius * 0.35],
+                    sides: 4,
+                    level: tube.level,
+                    cap_start: false,
+                    cap_end: true,
+                    uv_scale: tube.uv_scale,
+                    sway: Sway {
+                        start: tube.sway.start,
+                        end: tube.sway.start,
+                        phase_start: tube.sway.phase_start,
+                        phase_end: tube.sway.phase_start,
+                    },
+                    parent: Some(parent),
+                });
+            }
+        }
+        let mut map = vec![usize::MAX; self.tubes.len()];
+        let mut kept: Vec<Tube> = Vec::with_capacity(self.tubes.len());
+        for (index, tube) in self.tubes.drain(..).enumerate() {
+            if dropped[index] {
+                continue;
+            }
+            map[index] = kept.len();
+            kept.push(tube);
+        }
+        for tube in kept.iter_mut() {
+            tube.parent = tube.parent.and_then(|parent| match map.get(parent) {
+                Some(&mapped) if mapped != usize::MAX => Some(mapped),
+                _ => None,
+            });
+        }
+        for mut stub in stubs.drain(..) {
+            stub.parent = stub.parent.and_then(|parent| match map.get(parent) {
+                Some(&mapped) if mapped != usize::MAX => Some(mapped),
+                _ => None,
+            });
+            kept.push(stub);
+        }
+        self.tubes = kept;
+        self.leaves.retain(|card| !dropped[card.parent]);
+        for card in self.leaves.iter_mut() {
+            if let Some(mapped) = map.get(card.parent) {
+                if *mapped != usize::MAX {
+                    card.parent = *mapped;
+                }
+            }
+        }
+    }
+
+    fn mesh(&self, lod: &LodSettings, lod_index: u32) -> TreeMesh {
+        self.mesh_with_stats(lod, lod_index).0
     }
 
     /// The mesh and the triangle counts that built it. The counts are exact,
-    /// because they are taken while the mesh is built.
-    fn mesh_with_stats(&self, lod: &LodSettings) -> (TreeMesh, MeshStats) {
+    /// because they are taken while the mesh is built. `lod_index` is the LOD
+    /// level, so a zone with a low LOD count drops out of the coarser levels.
+    fn mesh_with_stats(&self, lod: &LodSettings, lod_index: u32) -> (TreeMesh, MeshStats) {
         let mut bark = MeshData::default();
         let mut leaves = MeshData::default();
         let mut stats = MeshStats::default();
@@ -100,6 +220,10 @@ impl TreeStructure {
         let max_radius = leaf_radius.max(tube_radius).max(0.01);
 
         for tube in &self.tubes {
+            // A zone keeps its geometry in the first `lods` levels only.
+            if tube.level >= 1 && lod_index >= self.zone_lods(tube.level) {
+                continue;
+            }
             // Dropped levels leave a few limbs that set the height or the
             // crown edge. Without them a high LOD would lose part of the
             // silhouette even though it kept the trunk.
@@ -128,6 +252,9 @@ impl TreeStructure {
         }
 
         for (index, card) in self.leaves.iter().enumerate() {
+            if lod_index >= self.zone_lods(0) {
+                continue;
+            }
             // A card on a branch that this LOD dropped may still stay as sparse
             // foliage, so the crown keeps its outline without its twigs.
             let keep = if card.level <= lod.max_level {
@@ -169,6 +296,13 @@ impl TreeStructure {
                     DisplacementTarget::Leaves => displace(&mut leaves, bake, false),
                 }
             }
+        }
+        if self.forces.any_on() {
+            let height = (bounds.max.y - bounds.min.y).max(0.1);
+            apply_forces(&mut bark, &self.forces, height);
+            apply_forces(&mut leaves, &self.forces, height);
+        }
+        if !self.bakes.is_empty() || self.forces.any_on() {
             bounds = Bounds::from_meshes(&[&bark, &leaves]);
         }
         (
@@ -355,6 +489,44 @@ impl TreeStructure {
     }
 }
 
+/// One point under the three forces. `bend` is a distance in metres, `twist`
+/// an angle in radians and `drop` a distance downwards.
+fn force_point(mut point: Vec3, axis: Vec3, bend: f32, twist: f32, drop: f32) -> Vec3 {
+    if bend.abs() > 1e-5 {
+        point += axis * bend;
+    }
+    if twist.abs() > 1e-5 {
+        point = rotate_axis(point, Vec3::Y, twist);
+    }
+    if drop.abs() > 1e-5 {
+        point.y -= drop;
+    }
+    point
+}
+
+/// Apply the bend, the twist and gravity to a built mesh. The vertices move,
+/// so the triangle count does not change.
+fn apply_forces(mesh: &mut MeshData, forces: &Forces, height: f32) {
+    let axis = forces.bend.axis();
+    for index in 0..mesh.positions.len() {
+        let t = mesh
+            .trunk
+            .get(index)
+            .copied()
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+        let bend = forces.bend.at(t);
+        let twist = forces.twist.at(t).to_radians();
+        let drop = forces.gravity.at(t) * t * t * height * 0.35;
+        let position = Vec3::from_array(mesh.positions[index]);
+        mesh.positions[index] = force_point(position, axis, bend, twist, drop).to_array();
+        if let Some(slot) = mesh.pivots.get_mut(index) {
+            let point = Vec3::from_array(*slot);
+            *slot = force_point(point, axis, bend, twist, drop).to_array();
+        }
+    }
+}
+
 /// Move every vertex one bake reaches, in place. `by_height` makes the trunk
 /// bake lean: the base stays and the top moves. The wind pivots move with the
 /// vertices, so the baked tree still bends about the same points.
@@ -411,7 +583,7 @@ pub fn mesh_stats(params: &TreeParams, growth: f32, level: usize) -> MeshStats {
     let params = params.clamped();
     let structure = build_structure(&params, growth);
     structure
-        .mesh_with_stats(&LodSettings::for_level(level, &params))
+        .mesh_with_stats(&LodSettings::for_level(level, &params), level as u32)
         .1
 }
 
@@ -433,7 +605,7 @@ pub fn generate(params: &TreeParams) -> TreeMesh {
 pub fn generate_grown(params: &TreeParams, growth: f32) -> TreeMesh {
     let params = params.clamped();
     let structure = build_structure(&params, growth);
-    structure.mesh(&LodSettings::full(&params))
+    structure.mesh(&LodSettings::full(&params), 0)
 }
 
 /// Grow the full tree and return up to four levels of detail, LOD0 first.
@@ -447,7 +619,7 @@ pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<
     let structure = build_structure(&params, growth);
     let count = count.clamp(1, LOD_COUNT);
     (0..count)
-        .map(|level| structure.mesh(&LodSettings::for_level(level as usize, &params)))
+        .map(|level| structure.mesh(&LodSettings::for_level(level as usize, &params), level))
         .collect()
 }
 
@@ -597,6 +769,7 @@ pub fn node_graph(params: &TreeParams, growth: f32) -> NodeGraph {
 fn build_structure(params: &TreeParams, growth: f32) -> TreeStructure {
     let mut structure = Builder::new(params).build();
     structure.apply_growth(growth);
+    structure.prune_and_knot();
     structure
 }
 
@@ -693,6 +866,17 @@ impl<'a> Builder<'a> {
             seed: self.params.seed,
             leaf_shape: self.params.leaf_shape(),
             bakes: self.params.displacement_bakes.clone(),
+            forces: self.params.forces.clone(),
+            prune: self.params.prune.clone(),
+            knots: self.params.knots.clone(),
+            level_lods: [
+                4,
+                self.params.zone_lods(ZoneKind::Branches, 1),
+                self.params.zone_lods(ZoneKind::Branches, 2),
+                self.params.zone_lods(ZoneKind::Branches, 3),
+                self.params.zone_lods(ZoneKind::Branches, 4),
+            ],
+            leaf_lods: self.params.zone_lods(ZoneKind::Leaves, 0),
         }
     }
 
@@ -764,7 +948,12 @@ impl<'a> Builder<'a> {
 
     fn trunk(&mut self, offset: Vec3, outward: Vec3, height: f32, extra_lean: f32) {
         let p = self.params;
-        let segments = (height * 2.0).clamp(8.0, 28.0) as u32;
+        // The trunk zone has its own segment count, from coarse to dense.
+        let segments = p
+            .zone(ZoneKind::Trunk, 0)
+            .map_or((height * 2.0).clamp(8.0, 28.0) as u32, |zone| {
+                zone.properties.segments.clamp(2, 30)
+            });
         let lean = p.lean_degrees.to_radians();
         let axis = safe_normalize(
             Vec3::new(lean.sin(), lean.cos(), 0.0) + outward * extra_lean,
@@ -804,7 +993,11 @@ impl<'a> Builder<'a> {
             } else {
                 1.0
             };
-            radii.push((p.base_radius * stem_scale * taper * flare).max(0.003));
+            let radius_mult = p.zone_multiplier(ZoneKind::Trunk, 0, ZoneCurve::Radius, t);
+            let taper_mult = p.zone_multiplier(ZoneKind::Trunk, 0, ZoneCurve::Taper, t);
+            radii.push(
+                (p.base_radius * stem_scale * taper * taper_mult * flare * radius_mult).max(0.003),
+            );
         }
 
         let sides = p.radial_segments;
@@ -853,15 +1046,23 @@ impl<'a> Builder<'a> {
             } else {
                 0.5
             };
-            let along =
-                (branch_start + (0.97 - branch_start) * spread_i + self.rng.range(-0.02, 0.02))
-                    .clamp(0.03, 0.98);
+            // The spacing of the level-1 zone packs the branches along the
+            // trunk; the spacing curve lets them crowd at one end.
+            let spacing = p
+                .zone(ZoneKind::Branches, 1)
+                .map_or(1.0, |zone| zone.properties.spacing)
+                * p.zone_multiplier(ZoneKind::Branches, 1, ZoneCurve::Spacing, spread_i);
+            let along = (branch_start
+                + (0.97 - branch_start) * spread_i * spacing.clamp(0.1, 2.0)
+                + self.rng.range(-0.02, 0.02))
+            .clamp(0.03, 0.98);
             let azimuth = i as f32 * golden_angle + self.rng.range(-0.35, 0.35);
             let outward = Vec3::new(azimuth.cos(), 0.0, azimuth.sin());
             let (center, radius) = sample_polyline(&spine, &radii, along);
 
             let start = center + outward * radius * 0.65;
-            let split = p.level_angle(1).to_radians();
+            let split = p.level_angle(1).to_radians()
+                * p.zone_multiplier(ZoneKind::Branches, 1, ZoneCurve::Angle, along);
             let mut dir = Vec3::Y * split.cos() + outward * split.sin();
             // `spread` widens and roughens the crown.
             let fan = self.rng.range(-0.55, 0.55) * p.spread;
@@ -876,7 +1077,8 @@ impl<'a> Builder<'a> {
                 * p.level_length(1)
                 * (0.68 + 0.32 * (1.0 - along))
                 * crown
-                * self.rng.range(0.9, 1.1);
+                * self.rng.range(0.9, 1.1)
+                * p.zone_multiplier(ZoneKind::Branches, 1, ZoneCurve::Length, along);
             let branch_radius = (radius * 0.55).max(0.006);
             // A branch starts where the trunk is at that height, so the joint
             // does not open when the wind bends both parts.
@@ -937,12 +1139,20 @@ impl<'a> Builder<'a> {
         }
         self.branches_left -= 1;
 
-        let segments = p.segments_per_branch.clamp(2, 8);
-        let sides = if level <= 1 {
-            p.radial_segments.clamp(3, 12)
-        } else {
-            (p.radial_segments / 2).max(3)
-        };
+        // The zone of this level owns its resolution, so the whole tree can be
+        // rebuilt coarse or dense.
+        let zone = p.zone(ZoneKind::Branches, level);
+        let segments = zone
+            .map_or(p.segments_per_branch, |zone| zone.properties.segments)
+            .clamp(2, 8);
+        let sides = zone.map_or(
+            if level <= 1 {
+                p.radial_segments.clamp(3, 12)
+            } else {
+                (p.radial_segments / 2).max(3)
+            },
+            |zone| zone.properties.sides.clamp(3, 12),
+        );
 
         let mut spine = Vec::with_capacity(segments as usize + 1);
         let mut radii = Vec::with_capacity(segments as usize + 1);
@@ -988,7 +1198,9 @@ impl<'a> Builder<'a> {
                 .get(level.saturating_sub(1) as usize)
                 .and_then(|curve| curve.as_ref())
                 .map_or(1.0 - 0.82 * t, |curve| crate::model::curve_at(curve, t));
-            radii.push((radius * narrow).max(0.002));
+            let radius_mult = p.zone_multiplier(ZoneKind::Branches, level, ZoneCurve::Radius, t);
+            let taper_mult = p.zone_multiplier(ZoneKind::Branches, level, ZoneCurve::Taper, t);
+            radii.push((radius * narrow * taper_mult * radius_mult).max(0.002));
         }
 
         // Each branch gets its own phase from its position, so neighbouring
@@ -1053,12 +1265,17 @@ impl<'a> Builder<'a> {
         // Children leave from the outer part of the parent. The numbers of the
         // child level shape them, so level 1 can be long and level 3 upright.
         let child_level = level + 1;
-        let children = p.level_count(child_level);
+        // The child zone's count, spacing, angle and length curves decide how
+        // many children leave this parent and how they sit along it.
+        let child_zone = p.zone(ZoneKind::Branches, child_level);
+        let count_mult = p.zone_multiplier(ZoneKind::Branches, child_level, ZoneCurve::Count, 0.5);
+        let spacing = child_zone.map_or(1.0, |zone| zone.properties.spacing);
+        let children = ((p.level_count(child_level) as f32 * count_mult).round() as u32).min(4);
         for child in 0..children {
             let fraction = if children == 1 {
                 0.7
             } else {
-                0.5 + 0.45 * (child as f32 / (children - 1) as f32)
+                0.5 + 0.45 * spacing.clamp(0.1, 2.0) * (child as f32 / (children - 1) as f32)
             };
             let fraction = (fraction + self.rng.range(-0.05, 0.05)).clamp(0.3, 0.98);
             let index =
@@ -1071,7 +1288,9 @@ impl<'a> Builder<'a> {
             let other = safe_normalize(tangent.cross(side), Vec3::Z);
             let azimuth = TAU * (child as f32 / children as f32) + self.rng.range(0.0, TAU);
             let axis = side * azimuth.cos() + other * azimuth.sin();
-            let angle = p.level_angle(child_level).to_radians() * self.rng.range(0.75, 1.15);
+            let angle = p.level_angle(child_level).to_radians()
+                * self.rng.range(0.75, 1.15)
+                * p.zone_multiplier(ZoneKind::Branches, child_level, ZoneCurve::Angle, fraction);
             let mut dir = rotate_axis(tangent, axis, angle);
 
             let outward = safe_normalize(
@@ -1087,7 +1306,10 @@ impl<'a> Builder<'a> {
                 * 0.18;
             let dir = safe_normalize(dir, tangent);
 
-            let child_length = length * p.level_length(child_level) * self.rng.range(0.85, 1.12);
+            let child_length = length
+                * p.level_length(child_level)
+                * self.rng.range(0.85, 1.12)
+                * p.zone_multiplier(ZoneKind::Branches, child_level, ZoneCurve::Length, fraction);
             let child_radius = (radius_here * 0.62).max(0.004);
             // The child inherits the parent's sway at the joint, then adds its
             // own part further out.

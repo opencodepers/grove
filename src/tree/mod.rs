@@ -10,3 +10,4 @@ pub mod model;
 pub mod presets;
 pub mod scene;
 pub mod studio;
+pub mod zones;

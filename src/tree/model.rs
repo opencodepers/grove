@@ -209,6 +209,18 @@ pub struct TreeParams {
     /// Whether the tree casts a shadow in the engine.
     #[serde(default = "default_true")]
     pub cast_shadow: bool,
+    /// The generation zones: the trunk, each branch level and the leaves.
+    #[serde(default)]
+    pub zones: Vec<crate::tree::zones::Zone>,
+    /// Bend, twist and gravity, applied to the whole tree in the build.
+    #[serde(default)]
+    pub forces: crate::tree::zones::Forces,
+    /// Pruning removes growth below a height or under a radius.
+    #[serde(default)]
+    pub prune: crate::tree::zones::Prune,
+    /// Knots add a stub where a branch was pruned.
+    #[serde(default)]
+    pub knots: crate::tree::zones::Knots,
 }
 
 fn default_lod_switch() -> [f32; 3] {
@@ -331,6 +343,10 @@ impl Default for TreeParams {
             lod_switch: [0.6, 0.3, 0.12],
             billboard_planes: 2,
             cast_shadow: true,
+            zones: Vec::new(),
+            forces: crate::tree::zones::Forces::default(),
+            prune: crate::tree::zones::Prune::default(),
+            knots: crate::tree::zones::Knots::default(),
         }
     }
 }
@@ -361,6 +377,34 @@ impl TreeParams {
         p.leaf_density = p.leaf_density.clamp(0.0, 1.0);
         p.leaf_size = p.leaf_size.clamp(0.05, 2.0);
         p.leaf_aspect = p.leaf_aspect.clamp(0.05, 1.0);
+        p.forces.bend.strength = p.forces.bend.strength.clamp(-4.0, 4.0);
+        p.forces.twist.strength = p.forces.twist.strength.clamp(-90.0, 90.0);
+        p.forces.gravity.strength = p.forces.gravity.strength.clamp(0.0, 2.0);
+        p.prune.height = p.prune.height.clamp(0.0, 30.0);
+        p.prune.radius = p.prune.radius.clamp(0.0, 1.0);
+        p.knots.size = p.knots.size.clamp(0.02, 0.6);
+        for zone in p.zones.iter_mut() {
+            zone.properties.height = zone.properties.height.clamp(1.0, 40.0);
+            zone.properties.radius = zone.properties.radius.clamp(0.02, 2.0);
+            zone.properties.taper = zone.properties.taper.clamp(0.02, 1.0);
+            zone.properties.curve = zone.properties.curve.clamp(-1.0, 1.0);
+            zone.properties.lean = zone.properties.lean.clamp(-45.0, 45.0);
+            zone.properties.count = zone.properties.count.clamp(1, 3);
+            zone.properties.angle = zone.properties.angle.clamp(5.0, 85.0);
+            zone.properties.length = zone.properties.length.clamp(0.3, 0.9);
+            zone.properties.branch_taper = zone.properties.branch_taper.clamp(0.0, 1.0);
+            zone.properties.spacing = zone.properties.spacing.clamp(0.0, 2.0);
+            zone.properties.density = zone.properties.density.clamp(0.0, 1.0);
+            zone.properties.leaf_size = zone.properties.leaf_size.clamp(0.05, 2.0);
+            zone.properties.aspect = zone.properties.aspect.clamp(0.05, 1.0);
+            zone.properties.sides = zone.properties.sides.clamp(3, 12);
+            let segments = zone.segment_range();
+            zone.properties.segments = zone
+                .properties
+                .segments
+                .clamp(*segments.start(), *segments.end());
+            zone.properties.lods = zone.properties.lods.min(4);
+        }
         p.leaf_cards = p.leaf_cards.clamp(1, 4);
         p.leaf_fold_degrees = p.leaf_fold_degrees.clamp(-90.0, 90.0);
         p.leaf_card_width = p.leaf_card_width.clamp(0.1, 4.0);

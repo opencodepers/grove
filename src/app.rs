@@ -438,6 +438,8 @@ pub struct AppState {
     pub(crate) graph_edit: GraphEdit,
     /// The graph document: tiles, links, places and per-node settings.
     pub(crate) graph_doc: GraphDoc,
+    /// The zone the Properties panel edits.
+    pub(crate) selected_zone: usize,
     /// Scene snapshots for undo and redo.
     pub(crate) undo: Vec<(TreeParams, GraphDoc)>,
     pub(crate) redo: Vec<(TreeParams, GraphDoc)>,
@@ -452,6 +454,9 @@ pub struct AppState {
     /// The material the Materials panel edits.
     /// The last viewport draw time, in milliseconds.
     pub(crate) draw_ms: f64,
+    /// How far the Properties panel starts scrolled. The render tool sets it;
+    /// the window leaves it at 0 and the wheel scrolls as usual.
+    pub(crate) properties_scroll: f32,
     /// The number of worker threads this machine reports.
     pub(crate) threads: usize,
     /// The wind settings window and the scene settings window.
@@ -554,6 +559,9 @@ impl AppState {
             selected_preset = Some(preset.id.to_owned());
             status.ok(format!("Loaded preset “{}”.", preset.name));
         }
+        // The zones start at the values the parameters have, so the tree does
+        // not change until a zone is edited.
+        params.seed_zones();
         if let Some(path) = &options.leaf_texture {
             materials.leaf_texture = path.clone();
         }
@@ -658,6 +666,8 @@ impl AppState {
             node_menu: None,
             ground_color: [0.22, 0.24, 0.20],
             ground_size: 24.0,
+            selected_zone: 0,
+            properties_scroll: 0.0,
             sun_angle: 42.0,
             sun_color: [1.0, 0.96, 0.88],
             collision: false,
@@ -1015,7 +1025,175 @@ impl AppState {
         self.rebuild_if_changed();
         self.camera.frame(self.params.trunk_height);
         self.reload_textures();
+        if self.params.zones.is_empty() {
+            self.params.seed_zones();
+        }
+        self.selected_zone = 0;
         Ok(())
+    }
+
+    /// The zones of the current tree.
+    pub fn zone_count(&self) -> usize {
+        self.params.zones.len()
+    }
+
+    pub fn zone(&self, index: usize) -> Option<&crate::tree::zones::Zone> {
+        self.params.zones.get(index)
+    }
+
+    /// The zone the Properties panel shows.
+    pub fn selected_zone(&self) -> Option<&crate::tree::zones::Zone> {
+        self.params.zones.get(self.selected_zone)
+    }
+
+    /// The index of the selected zone.
+    pub fn selected_zone_index(&self) -> usize {
+        self.selected_zone
+    }
+
+    /// Pick the zone the Properties panel edits.
+    pub fn select_zone(&mut self, index: usize) {
+        if index < self.params.zones.len() {
+            self.selected_zone = index;
+        }
+    }
+
+    /// Add a zone and make it the selected one. The tree rebuilds with it.
+    pub fn add_zone(&mut self, kind: crate::tree::zones::ZoneKind) {
+        use crate::tree::zones::{Zone, ZoneKind::Branches};
+        let level = if kind == Branches {
+            self.params
+                .zones
+                .iter()
+                .filter(|zone| zone.kind == Branches)
+                .map(|zone| zone.level)
+                .max()
+                .unwrap_or(0)
+                + 1
+        } else {
+            0
+        };
+        if kind == Branches && level > 4 {
+            self.status
+                .error("The tree holds four branch levels, so no new zone fits.");
+            return;
+        }
+        self.snapshot();
+        let mut zone = Zone {
+            kind,
+            level,
+            ..Zone::default()
+        };
+        zone.name = match kind {
+            Branches => format!("Branches {level}"),
+            other => other.label().to_owned(),
+        };
+        // A new zone starts from the values the tree already has.
+        if let Some(source) = self.params.zone(kind, level.max(1)) {
+            zone.properties = source.properties.clone();
+        }
+        self.params.zones.push(zone);
+        self.selected_zone = self.params.zones.len() - 1;
+        let index = self.selected_zone;
+        self.params.apply_zone(index);
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.log(
+            LogLevel::Info,
+            format!("Added the {} zone.", kind.label().to_lowercase()),
+        );
+    }
+
+    /// Copy the selected zone. Only a branches zone can be copied: the tree has
+    /// one trunk and one leaves zone, so a copy of those would do nothing.
+    pub fn duplicate_zone(&mut self) -> Result<(), String> {
+        use crate::tree::zones::ZoneKind::Branches;
+        let Some(zone) = self.params.zones.get(self.selected_zone).cloned() else {
+            return Err("There is no zone to copy.".to_owned());
+        };
+        if zone.kind != Branches {
+            return Err(
+                "Only a branches zone can be copied: the tree has one trunk and one leaves zone."
+                    .to_owned(),
+            );
+        }
+        let level = self
+            .params
+            .zones
+            .iter()
+            .filter(|zone| zone.kind == Branches)
+            .map(|zone| zone.level)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        if level > 4 {
+            return Err("The tree holds four branch levels, so a copy does not fit.".to_owned());
+        }
+        self.snapshot();
+        let mut copy = zone;
+        copy.level = level;
+        copy.name = format!("Branches {level}");
+        self.params.zones.push(copy);
+        self.selected_zone = self.params.zones.len() - 1;
+        let index = self.selected_zone;
+        self.params.apply_zone(index);
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.status
+            .ok(format!("Copied the zone as Branches {level}."));
+        Ok(())
+    }
+
+    /// Remove the selected zone. The branch levels close the gap.
+    pub fn delete_zone(&mut self) -> Result<(), String> {
+        if self.params.zones.len() <= 1 {
+            return Err("The tree keeps one zone, so the last one stays.".to_owned());
+        }
+        self.snapshot();
+        let removed = self.params.zones.remove(self.selected_zone);
+        self.selected_zone = self.selected_zone.min(self.params.zones.len() - 1);
+        // The branch zones are numbered again from 1, so the levels stay in a
+        // row and the generator finds every one.
+        let branches: Vec<usize> = self
+            .params
+            .zones
+            .iter()
+            .enumerate()
+            .filter(|(_, zone)| zone.kind == crate::tree::zones::ZoneKind::Branches)
+            .map(|(index, _)| index)
+            .collect();
+        for (order, index) in branches.iter().enumerate() {
+            self.params.zones[*index].level = (order + 1) as u32;
+            self.params.zones[*index].name = format!("Branches {}", order + 1);
+        }
+        for index in 0..self.params.zones.len() {
+            self.params.apply_zone(index);
+        }
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.status
+            .ok(format!("Deleted the {} zone.", removed.name));
+        Ok(())
+    }
+
+    /// Write an edited zone back and rebuild the tree with it.
+    pub fn zone_edited(&mut self, index: usize, zone: crate::tree::zones::Zone) {
+        if index >= self.params.zones.len() {
+            return;
+        }
+        self.params.zones[index] = zone;
+        self.params.apply_zone(index);
+        self.built_params = None;
+    }
+
+    /// The exact triangle count of the tree the panel prints.
+    pub fn built_triangles(&self) -> usize {
+        self.stats.total()
+    }
+
+    /// The time the last build took, in milliseconds.
+    pub fn build_ms(&self) -> f64 {
+        self.generation_ms
     }
 
     /// Push the studio values into the materials the renderer reads. The
@@ -1239,6 +1417,8 @@ impl AppState {
         match presets::load_preset_file(&path) {
             Ok(preset) => {
                 preset.apply(&mut self.params, &mut self.materials);
+                self.params.seed_zones();
+                self.selected_zone = 0;
                 self.adopt_leaf_colour();
                 self.growth = 1.0;
                 self.selected_preset = None;
@@ -1389,6 +1569,8 @@ impl AppState {
         };
         self.begin_edit();
         preset.apply(&mut self.params, &mut self.materials);
+        self.params.seed_zones();
+        self.selected_zone = 0;
         self.adopt_leaf_colour();
         self.graph_doc = GraphDoc::from_params(&self.params);
         self.params_changed();

@@ -139,6 +139,29 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             }
             "--ao" => options.ao = true,
             "--back-own" => options.back_own = true,
+            "--gravity" => options.gravity = true,
+            "--settings" => options.settings = true,
+            "--zone" => {
+                index += 1;
+                let value = args.get(index).ok_or("--zone needs a number")?;
+                options.zone = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("{value} is not a zone number"))?;
+            }
+            "--properties" => {
+                index += 1;
+                let value = args.get(index).ok_or("--properties needs a number")?;
+                options.properties_scroll = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("{value} is not a scroll offset"))?;
+            }
+            "--prune" => {
+                index += 1;
+                let value = args.get(index).ok_or("--prune needs a height")?;
+                options.prune_height = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("{value} is not a height"))?;
+            }
             "--rules" => options.demo_rules = true,
             "--spacing" => {
                 index += 1;

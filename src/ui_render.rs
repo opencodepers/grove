@@ -44,6 +44,16 @@ pub struct RenderOptions {
     pub back_spacing: Option<f32>,
     /// Fill the Rules page with two rules, so the review image shows them.
     pub demo_rules: bool,
+    /// The zone the Properties panel shows.
+    pub zone: usize,
+    /// How far the Properties panel starts scrolled.
+    pub properties_scroll: f32,
+    /// Turn gravity on, so the review image shows the droop.
+    pub gravity: bool,
+    /// Turn the pruning on at this height, in metres. 0 keeps it off.
+    pub prune_height: f32,
+    /// Open the node settings under the node graph.
+    pub settings: bool,
 }
 
 impl Default for RenderOptions {
@@ -66,6 +76,11 @@ impl Default for RenderOptions {
             back_own: false,
             back_spacing: None,
             demo_rules: false,
+            zone: 0,
+            properties_scroll: 0.0,
+            gravity: false,
+            prune_height: 0.0,
+            settings: false,
         }
     }
 }
@@ -129,6 +144,20 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.studio.back_spacing = spacing;
         state.sync_materials_from_studio();
     }
+    state.select_zone(options.zone);
+    state.properties_scroll = options.properties_scroll;
+    if options.gravity {
+        state.params_mut().forces.gravity.on = true;
+        state.params_mut().forces.gravity.strength = 0.7;
+        state.params_mut().forces.bend.on = true;
+        state.params_mut().forces.bend.strength = 0.3;
+        state.params_mut().forces.bend.direction = 20.0;
+    }
+    if options.prune_height > 0.0 {
+        state.params_mut().prune.on = true;
+        state.params_mut().prune.height = options.prune_height;
+        state.params_mut().prune.radius = 0.0;
+    }
     if options.demo_rules {
         let mut colour = crate::tree::studio::Rule::default();
         colour.name = "Dry tips".to_owned();
@@ -145,10 +174,12 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.studio.rules = vec![colour, thin];
     }
     state.select_node(Some(1));
-    state.toggle_node_settings();
+    if options.settings {
+        state.toggle_node_settings();
+    }
     // The branch panel is taller than its place, so the images show it
     // scrolled to the level curves.
-    state.settings_scroll = 212.0;
+    state.settings_scroll = options.scroll;
     // The images show a four-point bend curve, so the added points are visible.
     state.params_mut().bend_curve = Some(vec![[0.0, 0.0], [0.32, 0.62], [0.68, 0.78], [1.0, 0.34]]);
 

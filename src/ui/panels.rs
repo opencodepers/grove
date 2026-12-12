@@ -62,7 +62,7 @@ fn node_title(node: &crate::graph::GraphNodeDoc) -> String {
     }
 }
 
-fn slider_row(
+pub(super) fn slider_row(
     ui: &mut egui::Ui,
     label: &str,
     value: &mut f32,
@@ -79,7 +79,7 @@ fn slider_row(
     *changed |= response.changed();
 }
 
-fn count_row(
+pub(super) fn count_row(
     ui: &mut egui::Ui,
     label: &str,
     value: &mut u32,
@@ -360,6 +360,10 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         if gear {
             state.toggle_node_settings();
         }
+
+        // The zones list sits at the top: the trunk, each branch level and the
+        // leaves, with New, Duplicate and Delete.
+        super::zones_panel::zones_strip(ui, &theme, state);
 
         // Control row.
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
@@ -972,7 +976,7 @@ fn object_properties(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
 
 /// What the user did to a curve.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CurveAction {
+pub(super) enum CurveAction {
     Unchanged,
     Changed,
     Reset,
@@ -986,7 +990,7 @@ fn straight_bend() -> Vec<[f32; 2]> {
 /// A curve the user can edit. A click on the graph adds a point, a right-click
 /// on a middle point removes it, and the two ends stay at height 0 and 1.
 /// Arrow keys nudge the selected point by 0.02, or by 0.1 with Shift.
-fn curve_widget(
+pub(super) fn curve_widget(
     ui: &mut egui::Ui,
     theme: &Theme,
     curve: &mut Vec<[f32; 2]>,
@@ -1162,328 +1166,273 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             object_properties(ui, &theme, state);
             return;
         }
-        egui::ScrollArea::vertical()
+        let mut area = egui::ScrollArea::vertical()
             .id_salt("properties_scroll")
             .auto_shrink([false, false])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 3.0;
-                let mut changed = false;
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
+        // The review images ask for a scrolled Properties panel. The window
+        // leaves the offset at 0, so the wheel scrolls as usual.
+        if state.properties_scroll > 0.0 {
+            area = area.vertical_scroll_offset(state.properties_scroll);
+        }
+        area.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            let mut changed = false;
 
-                section_title(ui, &theme, "Actions");
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_space(10.0);
-                    if ui
-                        .button("Global properties…")
-                        .on_hover_text("Open the scene window.")
-                        .clicked()
-                    {
-                        state.scene_window = true;
-                    }
-                    if ui
-                        .button("Export…")
-                        .on_hover_text("Run every row in the Output panel.")
-                        .clicked()
-                    {
-                        state.start_export(crate::export::job::ExportKind::ALL.to_vec());
-                    }
-                    if ui.button("New…").clicked() {
-                        state.new_scene();
-                    }
-                    if ui.button("Open…").clicked() {
-                        state.open_scene_dialog();
-                    }
-                    if ui.button("Randomize").clicked() {
-                        state.randomize();
-                    }
-                });
-
-                section_title(ui, &theme, "Size");
-                changed |= number_row(
-                    ui,
-                    &theme,
-                    state,
-                    "Height",
-                    " m",
-                    0.5,
-                    40.0,
-                    state.params.trunk_height,
-                    |params, value| params.trunk_height = value,
-                );
-                changed |= number_row(
-                    ui,
-                    &theme,
-                    state,
-                    "Radius",
-                    " m",
-                    0.02,
-                    3.0,
-                    state.params.base_radius,
-                    |params, value| params.base_radius = value,
-                );
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new("Seed")
-                            .size(11.0)
-                            .color(theme.palette.text_secondary),
-                    );
-                    let mut seed = state.params.seed as f64;
-                    let response = ui.add(
-                        egui::DragValue::new(&mut seed)
-                            .speed(1.0)
-                            .range(0.0..=999_999.0),
-                    );
-                    if response.changed() {
-                        state.params.seed = seed.round().max(0.0) as u64;
-                        changed = true;
-                    }
-                    if ui.button("Dice").clicked() {
-                        state.params.seed = (state
-                            .params
-                            .seed
-                            .wrapping_mul(1_103_515_245)
-                            .wrapping_add(12_345))
-                            % 1_000_000;
-                        changed = true;
-                    }
-                    ui.label(
-                        egui::RichText::new("0 to 999999")
-                            .size(9.0)
-                            .color(theme.palette.text_disabled),
-                    );
-                });
-
-                section_title(ui, &theme, "Curve");
-                let mut bend = state
-                    .params
-                    .bend_curve
-                    .clone()
-                    .unwrap_or_else(straight_bend);
-                match curve_widget(ui, &theme, &mut bend, "bend") {
-                    CurveAction::Changed => {
-                        state.begin_edit();
-                        state.params.bend_curve = Some(bend);
-                        state.built_params = None;
-                        changed = true;
-                    }
-                    CurveAction::Reset => {
-                        state.begin_edit();
-                        state.params.bend_curve = None;
-                        state.params.curve = 0.0;
-                        state.params.lean_degrees = 0.0;
-                        state.built_params = None;
-                        changed = true;
-                    }
-                    CurveAction::Unchanged => {}
+            section_title(ui, &theme, "Actions");
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(10.0);
+                if ui
+                    .button("Global properties…")
+                    .on_hover_text("Open the scene window.")
+                    .clicked()
+                {
+                    state.scene_window = true;
                 }
-                changed |= number_row(
-                    ui,
-                    &theme,
-                    state,
-                    "Bend",
-                    "°",
-                    -45.0,
-                    45.0,
-                    state.params.lean_degrees,
-                    |params, value| params.lean_degrees = value,
-                );
-                changed |= number_row(
-                    ui,
-                    &theme,
-                    state,
-                    "Shape",
-                    "",
-                    -1.0,
-                    1.0,
-                    state.params.curve,
-                    |params, value| params.curve = value,
-                );
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    if ui
-                        .button(egui::RichText::new("Reset straight").size(10.0))
-                        .on_hover_text("Straighten the trunk and clear the curve.")
-                        .clicked()
-                    {
-                        state.begin_edit();
-                        state.params.lean_degrees = 0.0;
-                        state.params.curve = 0.0;
-                        state.params.bend_curve = None;
-                        state.built_params = None;
-                        changed = true;
-                    }
-                    if ui
-                        .button(egui::RichText::new("Reset taper").size(10.0))
-                        .on_hover_text("Back to the taper from the number.")
-                        .clicked()
-                    {
-                        state.begin_edit();
-                        state.params.taper_curve = None;
-                        state.built_params = None;
-                        changed = true;
-                    }
-                });
-
-                section_title(ui, &theme, "Segments");
-                let taper = state.params.taper.clamp(0.0, 1.0);
-                let mut taper_curve = state.params.taper_curve.clone().unwrap_or_else(|| {
-                    vec![[0.0, 1.0], [0.5, 1.0 - (1.0 - taper) * 0.5], [1.0, taper]]
-                });
-                match curve_widget(ui, &theme, &mut taper_curve, "taper") {
-                    CurveAction::Changed => {
-                        state.begin_edit();
-                        state.params.taper_curve = Some(taper_curve);
-                        state.built_params = None;
-                        changed = true;
-                    }
-                    CurveAction::Reset => {
-                        state.begin_edit();
-                        state.params.taper_curve = None;
-                        state.built_params = None;
-                        changed = true;
-                    }
-                    CurveAction::Unchanged => {}
+                if ui
+                    .button("Export…")
+                    .on_hover_text("Run every row in the Output panel.")
+                    .clicked()
+                {
+                    state.start_export(crate::export::job::ExportKind::ALL.to_vec());
                 }
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new("Radial")
-                            .size(11.0)
-                            .color(theme.palette.text_secondary),
-                    );
-                    for sides in 3..=12u32 {
-                        let selected = state.params.radial_segments == sides;
-                        if ui
-                            .selectable_label(
-                                selected,
-                                egui::RichText::new(sides.to_string()).size(10.0),
-                            )
-                            .clicked()
-                        {
-                            state.params.radial_segments = sides;
-                            changed = true;
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new("Cap")
-                            .size(11.0)
-                            .color(theme.palette.text_secondary),
-                    );
-                    for style in crate::model::CapStyle::ALL {
-                        let selected = state.params.cap == style;
-                        if ui.selectable_label(selected, style.label()).clicked() {
-                            state.params.cap = style;
-                            changed = true;
-                        }
-                    }
-                });
-
-                section_title(ui, &theme, "Resolution");
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new("LOD count")
-                            .size(11.0)
-                            .color(theme.palette.text_secondary),
-                    );
-                    let mut count = state.lod_count;
-                    let response = ui.add(egui::DragValue::new(&mut count).range(1..=4));
-                    if response.changed() {
-                        state.lod_count = count.clamp(1, 4);
-                        changed = true;
-                    }
-                    ui.label(
-                        egui::RichText::new("1 to 4")
-                            .size(9.0)
-                            .color(theme.palette.text_disabled),
-                    );
-                });
-                for (index, name) in ["LOD 1 at", "LOD 2 at", "LOD 3 at"].iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.add_space(10.0);
-                        ui.label(
-                            egui::RichText::new(*name)
-                                .size(11.0)
-                                .color(theme.palette.text_secondary),
-                        );
-                        let mut value = state.params.lod_switch[index];
-                        let response = ui.add(
-                            egui::DragValue::new(&mut value)
-                                .speed(0.01)
-                                .range(0.0..=1.0)
-                                .fixed_decimals(2),
-                        );
-                        if response.changed() {
-                            state.params.lod_switch[index] = value.clamp(0.0, 1.0);
-                            changed = true;
-                        }
-                        ui.label(
-                            egui::RichText::new("screen height, 0 to 1")
-                                .size(9.0)
-                                .color(theme.palette.text_disabled),
-                        );
-                    });
+                if ui.button("New…").clicked() {
+                    state.new_scene();
                 }
-
-                section_title(ui, &theme, "Billboard");
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new("Planes")
-                            .size(11.0)
-                            .color(theme.palette.text_secondary),
-                    );
-                    let mut planes = state.params.billboard_planes;
-                    let response = ui.add(egui::DragValue::new(&mut planes).range(1..=3));
-                    if response.changed() {
-                        state.params.billboard_planes = planes.clamp(1, 3);
-                        changed = true;
-                    }
-                    ui.label(
-                        egui::RichText::new("1 to 3")
-                            .size(9.0)
-                            .color(theme.palette.text_disabled),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    let mut shadow = state.params.cast_shadow;
-                    if ui.checkbox(&mut shadow, "Casts a shadow").changed() {
-                        state.params.cast_shadow = shadow;
-                        changed = true;
-                    }
-                });
-
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    let name = state
-                        .selected_preset_name()
-                        .unwrap_or_else(|| "no preset".to_owned());
-                    if ui.button(format!("Reset to preset ({name})")).clicked() {
-                        state.reset_to_preset();
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    if ui.button("Wind wizard…").clicked() {
-                        state.open_wind_wizard();
-                    }
-                });
-                ui.add_space(8.0);
-
-                if changed {
-                    state.params_changed();
+                if ui.button("Open…").clicked() {
+                    state.open_scene_dialog();
+                }
+                if ui.button("Randomize").clicked() {
+                    state.randomize();
                 }
             });
+
+            // The zone owns the trunk, the branches and the leaves, and
+            // the forces, the pruning and the knots act on the whole tree.
+            super::zones_panel::zone_section(ui, &theme, state);
+            super::zones_panel::forces_and_pruning(ui, &theme, state);
+            super::zones_panel::quality_section(ui, &theme, state);
+
+            section_title(ui, &theme, "Tree");
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Seed")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                let mut seed = state.params.seed as f64;
+                let response = ui.add(
+                    egui::DragValue::new(&mut seed)
+                        .speed(1.0)
+                        .range(0.0..=999_999.0),
+                );
+                if response.changed() {
+                    state.params.seed = seed.round().max(0.0) as u64;
+                    changed = true;
+                }
+                if ui.button("Dice").clicked() {
+                    state.params.seed = (state
+                        .params
+                        .seed
+                        .wrapping_mul(1_103_515_245)
+                        .wrapping_add(12_345))
+                        % 1_000_000;
+                    changed = true;
+                }
+                ui.label(
+                    egui::RichText::new("0 to 999999")
+                        .size(9.0)
+                        .color(theme.palette.text_disabled),
+                );
+            });
+
+            section_title(ui, &theme, "Curve");
+            let mut bend = state
+                .params
+                .bend_curve
+                .clone()
+                .unwrap_or_else(straight_bend);
+            match curve_widget(ui, &theme, &mut bend, "bend") {
+                CurveAction::Changed => {
+                    state.begin_edit();
+                    state.params.bend_curve = Some(bend);
+                    state.built_params = None;
+                    changed = true;
+                }
+                CurveAction::Reset => {
+                    state.begin_edit();
+                    state.params.bend_curve = None;
+                    state.params.curve = 0.0;
+                    state.params.lean_degrees = 0.0;
+                    state.built_params = None;
+                    changed = true;
+                }
+                CurveAction::Unchanged => {}
+            }
+            changed |= number_row(
+                ui,
+                &theme,
+                state,
+                "Bend",
+                "°",
+                -45.0,
+                45.0,
+                state.params.lean_degrees,
+                |params, value| params.lean_degrees = value,
+            );
+            changed |= number_row(
+                ui,
+                &theme,
+                state,
+                "Shape",
+                "",
+                -1.0,
+                1.0,
+                state.params.curve,
+                |params, value| params.curve = value,
+            );
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                if ui
+                    .button(egui::RichText::new("Reset straight").size(10.0))
+                    .on_hover_text("Straighten the trunk and clear the curve.")
+                    .clicked()
+                {
+                    state.begin_edit();
+                    state.params.lean_degrees = 0.0;
+                    state.params.curve = 0.0;
+                    state.params.bend_curve = None;
+                    state.built_params = None;
+                    changed = true;
+                }
+                if ui
+                    .button(egui::RichText::new("Reset taper").size(10.0))
+                    .on_hover_text("Back to the taper from the number.")
+                    .clicked()
+                {
+                    state.begin_edit();
+                    state.params.taper_curve = None;
+                    state.built_params = None;
+                    changed = true;
+                }
+            });
+
+            section_title(ui, &theme, "Segments");
+            let taper = state.params.taper.clamp(0.0, 1.0);
+            let mut taper_curve = state.params.taper_curve.clone().unwrap_or_else(|| {
+                vec![[0.0, 1.0], [0.5, 1.0 - (1.0 - taper) * 0.5], [1.0, taper]]
+            });
+            match curve_widget(ui, &theme, &mut taper_curve, "taper") {
+                CurveAction::Changed => {
+                    state.begin_edit();
+                    state.params.taper_curve = Some(taper_curve);
+                    state.built_params = None;
+                    changed = true;
+                }
+                CurveAction::Reset => {
+                    state.begin_edit();
+                    state.params.taper_curve = None;
+                    state.built_params = None;
+                    changed = true;
+                }
+                CurveAction::Unchanged => {}
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Radial")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                for sides in 3..=12u32 {
+                    let selected = state.params.radial_segments == sides;
+                    if ui
+                        .selectable_label(
+                            selected,
+                            egui::RichText::new(sides.to_string()).size(10.0),
+                        )
+                        .clicked()
+                    {
+                        state.params.radial_segments = sides;
+                        changed = true;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Cap")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                for style in crate::model::CapStyle::ALL {
+                    let selected = state.params.cap == style;
+                    if ui.selectable_label(selected, style.label()).clicked() {
+                        state.params.cap = style;
+                        changed = true;
+                    }
+                }
+            });
+
+            // The LOD count and the last build live in the Resolution
+            // section of the zone block above.
+
+            section_title(ui, &theme, "Billboard");
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Planes")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                let mut planes = state.params.billboard_planes;
+                let response = ui.add(egui::DragValue::new(&mut planes).range(1..=3));
+                if response.changed() {
+                    state.params.billboard_planes = planes.clamp(1, 3);
+                    changed = true;
+                }
+                ui.label(
+                    egui::RichText::new("1 to 3")
+                        .size(9.0)
+                        .color(theme.palette.text_disabled),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                let mut shadow = state.params.cast_shadow;
+                if ui.checkbox(&mut shadow, "Casts a shadow").changed() {
+                    state.params.cast_shadow = shadow;
+                    changed = true;
+                }
+            });
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                let name = state
+                    .selected_preset_name()
+                    .unwrap_or_else(|| "no preset".to_owned());
+                if ui.button(format!("Reset to preset ({name})")).clicked() {
+                    state.reset_to_preset();
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                if ui.button("Wind wizard…").clicked() {
+                    state.open_wind_wizard();
+                }
+            });
+            ui.add_space(8.0);
+
+            if changed {
+                state.params_changed();
+            }
+        });
     });
 }
 
-fn section_title(ui: &mut egui::Ui, theme: &Theme, title: &str) {
+pub(super) fn section_title(ui: &mut egui::Ui, theme: &Theme, title: &str) {
     ui.add_space(5.0);
     ui.horizontal(|ui| {
         ui.add_space(10.0);

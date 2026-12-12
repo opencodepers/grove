@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 86 controls work, 0 is disabled.
+Totals: 114 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -46,6 +46,10 @@ Totals: 86 controls work, 0 is disabled.
 | Generation | Actions | works | Menu: delete, cut, tidy graph, undo and redo. |
 | Generation | Randomize | works | Reseeds the tree. |
 | Generation | Gear | works | Opens the settings of the selected tile. |
+| Generation | Zones list | works | One row per zone: the trunk, each branch level and the leaves. A click selects it. |
+| Generation | Zones New | works | Adds a branch, trunk or leaves zone; the trunk and the leaves exist once. |
+| Generation | Zones Duplicate | works | Copies the selected branches zone as the next level. |
+| Generation | Zones Delete | works | Removes the selected zone and closes the level gap. |
 | Generation | Canvas select | works | Click selects a tile or a link. |
 | Generation | Canvas drag | works | Moves a tile; the tree follows. |
 | Generation | Port drag | works | Links two tiles; a cycle is refused. |
@@ -55,8 +59,32 @@ Totals: 86 controls work, 0 is disabled.
 | Properties | New… | works | Starts a new scene from the current preset. |
 | Properties | Open… | works | Opens a scene file. |
 | Properties | Randomize | works | Reseeds the tree. |
-| Properties | Height | works | Sets the trunk height in metres. |
-| Properties | Radius | works | Sets the base radius in metres. |
+| Properties | Zone name | works | Renames the selected zone; the list and the scene take the name. |
+| Properties | Zone trunk numbers | works | Height, radius, taper, curve and lean of the trunk zone. |
+| Properties | Zone branches numbers | works | Branches, angle, length, taper and spacing of a branches zone. |
+| Properties | Zone leaves numbers | works | Density, size and aspect of the leaves zone. |
+| Properties | Zone sides | works | Sides of the tubes a zone writes. |
+| Properties | Zone segments | works | Segments along a zone, 4 to 30 on the trunk and 2 to 8 elsewhere. |
+| Properties | Zone LODs | works | How many LOD levels keep this zone; 0 drops it from every level. |
+| Properties | Radius curve | works | Multiplies the zone radius along its parent; 0.5 keeps the number. |
+| Properties | Length curve | works | Multiplies the zone branch length along its parent. |
+| Properties | Angle curve | works | Multiplies the zone branch angle along its parent. |
+| Properties | Count curve | works | Multiplies the number of children along the parent. |
+| Properties | Spacing curve | works | Multiplies the spacing of the children along the parent. |
+| Properties | Taper curve | works | Multiplies the taper along the zone. |
+| Properties | Bend force | works | Leans the whole tree along the bend direction. |
+| Properties | Twist force | works | Turns the tree around its own axis, more towards the top. |
+| Properties | Gravity force | works | Droops every branch; the triangle count stays the same. |
+| Properties | Force strength | works | Sets how far a force moves the tree, in metres or degrees. |
+| Properties | Force direction | works | Points the bend and the twist where the tree should lean. |
+| Properties | Force curve by height | works | Weights a force from the root to the crown. |
+| Properties | Prune growth | works | Removes branch growth below the height and the radius. |
+| Properties | Below height | works | Sets the pruning height in metres. |
+| Properties | Under radius | works | Removes branches growing from wood thinner than this. |
+| Properties | Knots | works | Leaves a stub where a pruned branch was. |
+| Properties | Knot size | works | Sets the length of that stub. |
+| Properties | LOD count | works | How many levels of detail each zone is built into. |
+| Properties | LOD 1, 2, 3 at | works | Sets the screen height where each LOD takes over. |
 | Properties | Seed | works | Sets the seed the generator uses. |
 | Properties | Dice | works | Picks a new seed. |
 | Properties | Curve points | works | Drags a bend, taper or straight curve point. |
