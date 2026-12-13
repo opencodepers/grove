@@ -28,7 +28,9 @@ jobs:
         run: cargo fmt --check
 
       - name: Test
-        run: cargo test --all-targets
+        # One test at a time: every UI test opens its own headless wgpu
+        # device on lavapipe, and a dozen at once segfault the runner.
+        run: cargo test --all-targets -- --test-threads=1
 
       - name: Build
         run: cargo build --release
