@@ -363,6 +363,11 @@ pub const FONT_FAMILY_SEMIBOLD: &str = "Source Sans 3 Semibold";
 /// Install the bundled font. Returns false and leaves the system font in place
 /// when the bundled bytes are not a font.
 pub fn install_fonts(ctx: &egui::Context) -> bool {
+    // A character that no installed font can draw must draw an empty box, not
+    // stop the program. The bundled font has no emoji, and a headless Linux
+    // runner has no system emoji font, so a glyph that Windows draws from
+    // Segoe UI Emoji would otherwise abort every test that lays out that text.
+    ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     if !looks_like_font(FONT_REGULAR) || !looks_like_font(FONT_SEMIBOLD) {
         return false;
     }

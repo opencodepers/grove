@@ -32,3 +32,21 @@ jobs:
 
       - name: Build
         run: cargo build --release
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the app
+        run: cargo build --release
+
+      - name: Upload the exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: grove-windows-x64
+          path: target/release/grove.exe
+          if-no-files-found: error
