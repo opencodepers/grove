@@ -35,6 +35,8 @@ fn harness() -> Option<Harness<'static, AppState>> {
     )
     .ok()?;
     let mut harness = Harness::builder()
+        // A glyph only Windows' emoji font draws would stop every test here.
+        .allow_missing_glyphs()
         .with_size(egui::vec2(WIDTH, HEIGHT))
         // The sliders and the seed field draw their name beside them instead of
         // telling AccessKit, so kittest's name check does not apply here.

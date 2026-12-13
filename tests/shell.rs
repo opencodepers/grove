@@ -29,6 +29,8 @@ fn harness(size: (f32, f32)) -> Option<Harness<'static, AppState>> {
     )
     .ok()?;
     let mut harness = Harness::builder()
+        // A glyph only Windows' emoji font draws would stop every test here.
+        .allow_missing_glyphs()
         .with_size(egui::vec2(size.0, size.1))
         .with_accessibility_check(false)
         .with_context_setup(|ctx| {
