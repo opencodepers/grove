@@ -19,8 +19,9 @@ cargo test --all-targets
 cargo fmt --check
 ```
 
-The tests open a headless wgpu device, so they need a Vulkan driver but no
-window. On a machine with no GPU, install the software driver:
+The tests open a headless wgpu device, so they need a graphics driver but no
+window. On Windows, install the MSVC build tools and a driver with Vulkan or
+DirectX 12. On a Linux machine with no GPU, install the software driver:
 
 ```sh
 sudo apt-get install -y libvulkan1 mesa-vulkan-drivers

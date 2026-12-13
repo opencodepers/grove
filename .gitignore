@@ -47,3 +47,7 @@ Thumbs.db
 .vscode/
 *.swp
 *.log
+
+# Review shots: only docs/images/readme/ ships in the repository
+/docs/images/ui/
+*.tmp
