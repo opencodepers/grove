@@ -7,6 +7,9 @@ Where Grove is, what comes next, and what it will not do.
 - Procedural trees from zones and curves, with pruning, forces and knots.
 - Wind posed on the CPU in the app, with matching values for Unity and Unreal.
 - Resolution and levels of detail, billboards, and preset scenes.
+- Forest mode: one tree instanced across a ground area, with a scatter seed,
+  per-tree variation, wind on every tree, LODs and billboards by distance, and
+  a `forest.glb` with one named node per tree.
 - Export to OBJ, glTF, LOD sets and wind samples.
 - A SpeedTree Modeler style interface with Generation, Properties, Materials,
   Output and a Timeline.

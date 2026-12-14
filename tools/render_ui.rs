@@ -49,7 +49,7 @@ fn print_help() {
         "render_ui [light|dark] [output.png] [--preset NAME] [--lod N] [--theme light|dark]\n\
          \x20         [--size WxH] [--texture PATH] [--file PATH] [--page NAME]\n\
          \x20         [--tab NAME] [--menu file] [--ao] [--back-own] [--rules]\n\
-         \x20         [--spacing M] [--wind] [--wind-time SECONDS] [--gust]\n\
+         \x20         [--spacing M] [--wind] [--wind-time SECONDS] [--gust] [--forest]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, dead.\n\
          Pages: Materials, Material Sets, Meshes, Masks, Displacements, Rules.\n\
@@ -64,6 +64,10 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
+            "--forest" => {
+                options.forest = true;
+                index += 1;
+            }
             "--preset" => {
                 index += 1;
                 options.preset = args

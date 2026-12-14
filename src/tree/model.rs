@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Version written into every `.grove.json` scene file.
-pub const SCENE_VERSION: u32 = 1;
+pub const SCENE_VERSION: u32 = 2;
 
 /// How the leaves are built.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

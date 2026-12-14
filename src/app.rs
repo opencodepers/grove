@@ -12,6 +12,7 @@ use crate::presets::{self, Preset, PresetFile};
 use crate::renderer::{DisplayMode, MaterialSlot, Viewport};
 use crate::scene::{self, SceneFile};
 use crate::theme::{self, Theme, ThemeMode};
+use crate::tree::forest::{ForestCamera, ForestParams, ForestScene, LodCounts, SceneMode};
 use crate::tree::studio::RuleChange;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
@@ -493,6 +494,18 @@ pub struct AppState {
     pub(crate) logged_status: String,
     /// Whether the viewport holds the LOD preview mesh.
     pub(crate) built_lod_preview: bool,
+    /// Single tree or Forest. The single tree path does not change when this
+    /// is Forest; each mode keeps its own viewport mesh.
+    pub(crate) scene_mode: SceneMode,
+    /// The Forest mode values. They are saved with the scene.
+    pub(crate) forest: ForestParams,
+    /// The built forest, when Forest mode is on.
+    pub(crate) forest_scene: Option<ForestScene>,
+    /// The forest values the scene was built from.
+    pub(crate) built_forest: Option<ForestParams>,
+    /// The camera distance the levels were picked at, so a zoom re-levels the
+    /// forest without rebuilding it.
+    pub(crate) built_forest_distance: f32,
 }
 
 /// What the billboard was baked from. A change here bakes it again.
@@ -681,10 +694,19 @@ impl AppState {
             close_confirm: false,
             logged_status,
             built_lod_preview: false,
+            scene_mode: SceneMode::SingleTree,
+            forest: ForestParams::default(),
+            forest_scene: None,
+            built_forest: None,
+            built_forest_distance: 0.0,
         })
     }
 
     fn rebuild_if_changed(&mut self) {
+        if self.scene_mode.is_forest() {
+            self.rebuild_forest();
+            return;
+        }
         let tree_stale = self.built_params.as_ref() != Some(&self.params)
             || self.built_lod_count != Some(self.lod_count)
             || self.built_growth != Some(self.growth);
@@ -773,6 +795,10 @@ impl AppState {
     /// The posed mesh keeps its buffers. A frame writes positions only, so the
     /// cost is one read of the baked weights and one write per vertex.
     fn animate(&mut self, ui: &egui::Ui) {
+        if self.scene_mode.is_forest() {
+            self.animate_forest(ui);
+            return;
+        }
         let wind_on = self.toggles.wind_on && self.wind.is_moving() && self.wind.speed > 0.0;
         if wind_on {
             let time = self.timeline.time;
@@ -800,6 +826,151 @@ impl AppState {
             self.tree_posed = false;
             self.viewport
                 .update_vertices(&self.render_state, &self.tree);
+        }
+    }
+
+    /// Build the forest again when the tree, the forest values or the LOD count
+    /// changed, and re-level it when a zoom changed a tree's level.
+    fn rebuild_forest(&mut self) {
+        let stale = self.built_params.as_ref() != Some(&self.params)
+            || self.built_growth != Some(self.growth)
+            || self.built_lod_count != Some(self.lod_count)
+            || self.built_forest.as_ref() != Some(&self.forest);
+        let camera = ForestCamera::new(
+            self.camera.eye(),
+            self.camera.fov_degrees,
+            &self.params,
+            self.lod_count,
+        );
+        if !stale {
+            let moved = (self.camera.distance - self.built_forest_distance).abs()
+                > self.built_forest_distance.max(1.0) * 0.15;
+            if moved {
+                let changed = self
+                    .forest_scene
+                    .as_mut()
+                    .map(|scene| scene.relevel(&camera))
+                    .unwrap_or(false);
+                if changed {
+                    if let Some(scene) = &self.forest_scene {
+                        scene.compose_posed(&mut self.tree);
+                    }
+                    self.tree_posed = false;
+                    self.viewport.upload_tree(&self.render_state, &self.tree);
+                }
+                self.built_forest_distance = self.camera.distance;
+            }
+            return;
+        }
+
+        let started = Instant::now();
+        // The single tree is the source of the forest, so keep it current.
+        self.lods = generator::generate_lods_grown(&self.params, self.lod_count, self.growth);
+        self.still_tree = self.lods.first().cloned().unwrap_or_default();
+        self.stats = generator::mesh_stats(&self.params, self.growth, 0);
+        self.graph = generator::node_graph(&self.params, self.growth);
+        self.pose_cache = crate::wind::PoseCache::default();
+        self.built_params = Some(self.params.clone());
+        self.built_growth = Some(self.growth);
+        self.built_lod_count = Some(self.lod_count);
+        // The billboard of the single tree is shared by every far tree.
+        let billboard = crate::billboard::bake_with(
+            &self.still_tree,
+            &self.materials,
+            self.params.billboard_planes,
+        )
+        .ok();
+        self.built_billboard = None;
+        self.forest_scene = Some(ForestScene::build(
+            &self.params,
+            &self.forest,
+            self.growth,
+            &camera,
+            billboard.as_ref(),
+        ));
+        self.generation_ms = started.elapsed().as_secs_f64() * 1000.0;
+        self.built_forest = Some(self.forest.clone());
+        self.built_forest_distance = self.camera.distance;
+        self.tree_posed = false;
+        if let Some(scene) = &self.forest_scene {
+            scene.compose_posed(&mut self.tree);
+        }
+        self.viewport.upload_tree(&self.render_state, &self.tree);
+    }
+
+    /// Pose every tree in the forest from the same time and show the result.
+    fn animate_forest(&mut self, ui: &egui::Ui) {
+        let wind_on = self.toggles.wind_on && self.wind.is_moving() && self.wind.speed > 0.0;
+        let Some(scene) = &mut self.forest_scene else {
+            return;
+        };
+        let started = Instant::now();
+        if wind_on {
+            let wind = self.wind.clone();
+            let time = self.timeline.time;
+            scene.pose(&wind, time);
+        }
+        scene.compose_posed(&mut self.tree);
+        self.wind_pose_ms = started.elapsed().as_secs_f64() * 1000.0;
+        self.tree_posed = wind_on;
+        self.viewport
+            .update_vertices(&self.render_state, &self.tree);
+        if wind_on && self.timeline.playing {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The mode switch at the top of the Generation column.
+    pub fn scene_mode(&self) -> SceneMode {
+        self.scene_mode
+    }
+
+    /// The Forest mode values.
+    pub fn forest_params(&self) -> &ForestParams {
+        &self.forest
+    }
+
+    /// How many trees are at each level, when Forest mode is on.
+    pub fn forest_counts(&self) -> Option<LodCounts> {
+        self.forest_scene.as_ref().map(|scene| scene.counts)
+    }
+
+    /// The triangles of the whole forest at the levels on screen.
+    pub fn forest_triangles(&self) -> usize {
+        self.forest_scene
+            .as_ref()
+            .map(|scene| scene.triangles)
+            .unwrap_or(0)
+    }
+
+    /// Switch between one tree and a forest. Each mode keeps its own picture,
+    /// so a scene that was a single tree is the same tree when it comes back.
+    pub fn set_scene_mode(&mut self, mode: SceneMode) {
+        if self.scene_mode == mode {
+            return;
+        }
+        self.scene_mode = mode;
+        self.forest_scene = None;
+        self.built_forest = None;
+        self.built_forest_distance = 0.0;
+        self.tree_posed = false;
+        if mode.is_forest() {
+            let area = self.forest.width.max(self.forest.depth).max(2.0);
+            self.camera.target = glam::Vec3::new(0.0, self.params.trunk_height * 0.4, 0.0);
+            // Close enough that the near trees keep their bark; a zoom out
+            // still drops the far ones to billboards, one level at a time.
+            self.camera.distance = (area * 0.8).max(8.0);
+            self.rebuild_if_changed();
+            self.status.ok(format!(
+                "{} mode: {} trees.",
+                mode.label(),
+                self.forest.count
+            ));
+        } else {
+            self.tree = self.shown_tree().clone();
+            self.viewport.upload_tree(&self.render_state, &self.tree);
+            self.camera.frame(self.params.trunk_height);
+            self.status.ok(format!("{} mode.", mode.label()));
         }
     }
 
@@ -1019,6 +1190,8 @@ impl AppState {
         scene.graph = Some(self.graph_doc.clone());
         scene.season = self.season;
         scene.ao = self.show.ao;
+        scene.mode = self.scene_mode;
+        scene.forest = self.forest.clone();
         self.studio.store_active(&self.materials);
         scene.studio = self.studio.clone();
         scene::save_scene(path, &scene)
@@ -1036,6 +1209,11 @@ impl AppState {
         self.season = scene.season;
         self.show.ao = scene.ao;
         self.studio = scene.studio;
+        self.scene_mode = scene.mode;
+        self.forest = scene.forest;
+        self.forest_scene = None;
+        self.built_forest = None;
+        self.built_forest_distance = 0.0;
         self.sync_materials_from_studio();
         // A scene carries its own graph. An older scene gets the graph that
         // matches its parameters.
@@ -2239,6 +2417,12 @@ impl AppState {
             wind: self.wind.clone(),
             cast_shadow: self.params.cast_shadow,
             billboard_planes: self.params.billboard_planes,
+            growth: self.growth,
+            forest: if self.scene_mode.is_forest() {
+                Some(self.forest.clamped())
+            } else {
+                None
+            },
             params: self.params.clone(),
         };
         self.log(

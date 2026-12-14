@@ -60,6 +60,8 @@ pub struct RenderOptions {
     pub wind_time: f32,
     /// A gusty setting, so the pose image shows the tree in a strong wind.
     pub gust: bool,
+    /// Start the image in Forest mode, so the switch and the forest stats show.
+    pub forest: bool,
 }
 
 impl Default for RenderOptions {
@@ -90,6 +92,7 @@ impl Default for RenderOptions {
             wind_panel: false,
             wind_time: 0.0,
             gust: false,
+            forest: false,
         }
     }
 }
@@ -130,6 +133,9 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     // The images show the graph editor at work: a branch tile selected and its
     // settings open.
     state.mode = options.mode;
+    if options.forest {
+        state.set_scene_mode(crate::tree::forest::SceneMode::Forest);
+    }
     if let Some(materials) = &options.materials {
         *state.materials_mut() = materials.clone();
     }

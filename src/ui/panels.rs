@@ -4,6 +4,7 @@ use super::widgets::*;
 use crate::app::{AppState, LogLevel, Panel, SceneObject};
 use crate::generator::GraphKind;
 use crate::theme::{self, Theme};
+use crate::tree::forest::{ForestParams, SceneMode};
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
@@ -344,6 +345,127 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         });
 }
 
+/// The Single tree / Forest switch. It is two preset buttons, so it looks like
+/// every other two-way choice in the app.
+fn mode_switch(ui: &mut egui::Ui, state: &mut AppState) {
+    let mut chosen = None;
+    ui.horizontal(|ui| {
+        let spacing = ui.spacing().item_spacing.x;
+        let width = ((ui.available_width() - spacing) * 0.5).max(70.0);
+        for mode in SceneMode::ALL {
+            if theme::preset_button(ui, mode.label(), state.scene_mode() == mode, width).clicked() {
+                chosen = Some(mode);
+            }
+        }
+    });
+    if let Some(mode) = chosen {
+        state.set_scene_mode(mode);
+    }
+    ui.add_space(2.0);
+}
+
+/// The Forest mode values: count, area, scatter seed, jitter and the per-tree
+/// variation. Every row uses the same slider as the rest of the app.
+fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
+    let mut forest = state.forest.clamped();
+    let mut started = false;
+    let mut changed = false;
+    let theme = state.theme;
+    egui::ScrollArea::vertical()
+        .id_salt("forest_controls")
+        .max_height(area.height().max(80.0))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            count_row(
+                ui,
+                "Trees",
+                &mut forest.count,
+                ForestParams::COUNT,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Width m",
+                &mut forest.width,
+                ForestParams::AREA,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Depth m",
+                &mut forest.depth,
+                ForestParams::AREA,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Jitter",
+                &mut forest.jitter,
+                ForestParams::JITTER,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Scale min",
+                &mut forest.scale_min,
+                ForestParams::SCALE,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Scale max",
+                &mut forest.scale_max,
+                ForestParams::SCALE,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Y turn °",
+                &mut forest.rotation_degrees,
+                ForestParams::ROTATION,
+                &mut started,
+                &mut changed,
+            );
+            count_row(
+                ui,
+                "Seed step",
+                &mut forest.seed_offset,
+                ForestParams::SEED_STEP,
+                &mut started,
+                &mut changed,
+            );
+            ui.horizontal(|ui| {
+                let mut text = forest.seed.to_string();
+                ui.label(
+                    egui::RichText::new("Seed")
+                        .size(theme.type_scale.label)
+                        .color(theme.palette.text_secondary),
+                );
+                if theme::text_field(ui, &mut text, 96.0, "seed").changed()
+                    && let Ok(value) = text.trim().parse::<u64>()
+                {
+                    forest.seed = value;
+                    changed = true;
+                }
+                if theme::button(ui, "New", 56.0).clicked() {
+                    forest.seed = forest.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                    changed = true;
+                }
+            });
+        });
+    ui.add_space(2.0);
+    if changed {
+        state.forest = forest.clamped();
+        state.built_forest = None;
+    }
+}
+
 pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
     panel(ui, rect, &theme, |ui| {
@@ -361,8 +483,22 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             state.toggle_node_settings();
         }
 
-        // The zones list sits at the top: the trunk, each branch level and the
-        // leaves, with New, Duplicate and Delete.
+        // Single tree or Forest, at the very top of the column.
+        mode_switch(ui, state);
+        if state.scene_mode().is_forest() {
+            // Forest mode fills the column with the scatter. The zones and the
+            // node graph belong to the single tree, and Properties still edits
+            // the zone the whole forest follows.
+            let area = Rect::from_min_max(
+                pos2(ui.max_rect().left(), ui.min_rect().bottom()),
+                ui.max_rect().max,
+            );
+            forest_controls(ui, state, area);
+            return;
+        }
+
+        // The zones list sits below the switch: the trunk, each branch level
+        // and the leaves, with New, Duplicate and Delete.
         super::zones_panel::zones_strip(ui, &theme, state);
 
         // Control row.

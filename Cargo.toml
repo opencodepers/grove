@@ -27,6 +27,10 @@ name = "render_billboard"
 path = "tools/render_billboard.rs"
 
 [[bin]]
+name = "render_forest"
+path = "tools/render_forest.rs"
+
+[[bin]]
 name = "render_gpu"
 path = "tools/render_gpu.rs"
 

@@ -2,6 +2,7 @@
 //! billboard. Nothing here knows about the window or the GPU.
 
 pub mod billboard;
+pub mod forest;
 pub mod generator;
 pub mod graph;
 pub mod lod;

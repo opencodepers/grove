@@ -1,0 +1,228 @@
+//! Forest export: one `forest.glb` with a named node per tree, and one OBJ file
+//! with a named object per tree.
+//!
+//! Each tree is its own node, `tree_0001` first, so an engine can pick a single
+//! tree out of the file. The OBJ route is the same as the single tree: one
+//! `.obj` next to one `.mtl`, with the bark and leaf materials.
+
+use crate::export::gltf::{
+    push_indices, push_vec2, push_vec2_values, push_vec3, to_glb, wind_channels,
+};
+use crate::mesh::{MeshData, TreeMesh};
+use crate::model::Materials;
+use crate::tree::forest::{ForestTree, compose};
+use glam::Quat;
+use serde_json::{Value, json};
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+
+/// The node name of tree number `index`, counted from 1. It is nine
+/// characters wide, well inside the 64 a game engine allows.
+pub fn tree_name(index: usize) -> String {
+    format!("tree_{:04}", index + 1)
+}
+
+/// Write every tree as a node of one `.glb`. Returns the bytes written.
+pub fn export_forest_glb(
+    path: &Path,
+    trees: &[ForestTree],
+    materials: &Materials,
+) -> Result<u64, String> {
+    let (document, bin) = build_forest_gltf(trees, materials)?;
+    let bytes = to_glb(&document, &bin)?;
+    fs::write(path, &bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    Ok(bytes.len() as u64)
+}
+
+/// The glTF document and its buffer, one mesh and one node per tree.
+pub fn build_forest_gltf(
+    trees: &[ForestTree],
+    materials: &Materials,
+) -> Result<(Value, Vec<u8>), String> {
+    let mut bin: Vec<u8> = Vec::new();
+    let mut buffer_views: Vec<Value> = Vec::new();
+    let mut accessors: Vec<Value> = Vec::new();
+    let mut meshes: Vec<Value> = Vec::new();
+    let mut nodes: Vec<Value> = Vec::new();
+    let mut roots: Vec<usize> = Vec::new();
+
+    for (index, tree) in trees.iter().enumerate() {
+        let name = tree_name(index);
+        let mut primitives: Vec<Value> = Vec::new();
+        for (data, material_index) in [(&tree.mesh.bark, 0usize), (&tree.mesh.leaves, 1usize)] {
+            if data.is_empty() {
+                continue;
+            }
+            let position = push_vec3(&mut bin, &mut buffer_views, &mut accessors, data, true);
+            let normal = push_vec3(&mut bin, &mut buffer_views, &mut accessors, data, false);
+            let texcoord = push_vec2(&mut bin, &mut buffer_views, &mut accessors, data);
+            let (wind1, wind2, wind3) = wind_channels(data);
+            let wind1 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind1);
+            let wind2 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind2);
+            let wind3 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind3);
+            let indices = push_indices(&mut bin, &mut buffer_views, &mut accessors, &data.indices);
+            primitives.push(json!({
+                "attributes": {
+                    "POSITION": position,
+                    "NORMAL": normal,
+                    "TEXCOORD_0": texcoord,
+                    "TEXCOORD_1": wind1,
+                    "TEXCOORD_2": wind2,
+                    "TEXCOORD_3": wind3,
+                },
+                "indices": indices,
+                "material": material_index,
+                "mode": 4,
+            }));
+        }
+        if primitives.is_empty() {
+            continue;
+        }
+        let mesh_index = meshes.len();
+        meshes.push(json!({ "name": name, "primitives": primitives }));
+        // The turn is about Y, the axis the tree stands on.
+        let quaternion = Quat::from_rotation_y(tree.instance.rotation_degrees.to_radians());
+        let scale = tree.instance.scale;
+        let node_index = nodes.len();
+        nodes.push(json!({
+            "name": name,
+            "mesh": mesh_index,
+            "translation": [tree.instance.position[0], 0.0, tree.instance.position[1]],
+            "rotation": [quaternion.x, quaternion.y, quaternion.z, quaternion.w],
+            "scale": [scale, scale, scale],
+        }));
+        roots.push(node_index);
+    }
+
+    if roots.is_empty() {
+        return Err("The forest holds no tree, so there is nothing to write.".to_owned());
+    }
+
+    let document = json!({
+        "asset": {
+            "version": "2.0",
+            "generator": concat!("Grove ", env!("CARGO_PKG_VERSION")),
+        },
+        "scene": 0,
+        "scenes": [{ "nodes": roots }],
+        "nodes": nodes,
+        "meshes": meshes,
+        "materials": [
+            {
+                "name": "bark",
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": color_factor(materials.linear_bark()),
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": 0.9,
+                },
+                "doubleSided": false,
+            },
+            {
+                "name": "leaves",
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": color_factor(materials.linear_leaves()),
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": 0.75,
+                },
+                "doubleSided": true,
+                "alphaMode": "MASK",
+                "alphaCutoff": 0.5,
+            },
+        ],
+        "accessors": accessors,
+        "bufferViews": buffer_views,
+        "buffers": [{ "byteLength": bin.len() }],
+    });
+    Ok((document, bin))
+}
+
+fn color_factor(color: [f32; 3]) -> Value {
+    json!([
+        color[0].clamp(0.0, 1.0),
+        color[1].clamp(0.0, 1.0),
+        color[2].clamp(0.0, 1.0),
+        1.0
+    ])
+}
+
+/// Write every tree as an object of one `.obj`, plus its `.mtl`. Returns the
+/// bytes of the two files together.
+pub fn export_forest_obj(
+    path: &Path,
+    trees: &[ForestTree],
+    materials: &Materials,
+) -> Result<u64, String> {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("forest");
+    let mtl_name = format!("{stem}.mtl");
+    let mtl_path = path.with_file_name(&mtl_name);
+    let text = forest_obj_text(trees, &mtl_name);
+    fs::write(path, &text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    let mtl = crate::export::obj::mtl_text(materials, None, None);
+    fs::write(&mtl_path, &mtl).map_err(|e| format!("Cannot write {}: {e}", mtl_path.display()))?;
+    Ok((text.len() + mtl.len()) as u64)
+}
+
+/// The OBJ text of a whole forest. Every tree is one `o` block, and its
+/// vertices are already in world space, because OBJ has no node transforms.
+pub fn forest_obj_text(trees: &[ForestTree], mtl_name: &str) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "# Grove forest export");
+    let _ = writeln!(out, "# units: meters, Y up, one object per tree");
+    let _ = writeln!(out, "mtllib {mtl_name}");
+    let mut vertex_offset = 0u32;
+    let mut world = TreeMesh::default();
+    for (index, tree) in trees.iter().enumerate() {
+        compose(
+            std::slice::from_ref(tree),
+            std::slice::from_ref(&tree.mesh),
+            &mut world,
+        );
+        // One object per tree, with the two materials inside it, so every tree
+        // has one name and one block.
+        if world.bark.is_empty() && world.leaves.is_empty() {
+            continue;
+        }
+        let _ = writeln!(out, "o {}", tree_name(index));
+        vertex_offset = write_obj_part(&mut out, "Bark", &world.bark, vertex_offset);
+        vertex_offset = write_obj_part(&mut out, "Leaves", &world.leaves, vertex_offset);
+    }
+    out
+}
+
+fn write_obj_part(out: &mut String, material: &str, data: &MeshData, offset: u32) -> u32 {
+    if data.is_empty() {
+        return offset;
+    }
+    for p in &data.positions {
+        let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
+    }
+    for uv in &data.uvs {
+        let _ = writeln!(out, "vt {:.6} {:.6}", uv[0], 1.0 - uv[1]);
+    }
+    for n in &data.normals {
+        let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", n[0], n[1], n[2]);
+    }
+    let _ = writeln!(out, "usemtl {material}");
+    let _ = writeln!(out, "s 1");
+    for tri in data.indices.chunks_exact(3) {
+        let a = tri[0] + offset + 1;
+        let b = tri[1] + offset + 1;
+        let c = tri[2] + offset + 1;
+        let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
+    }
+    offset + data.vertex_count() as u32
+}
+
+/// The names of every object a forest OBJ holds, in order. The export test
+/// reads this, so a name that breaks the format shows up there.
+pub fn obj_object_names(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("o "))
+        .map(|name| name.trim().to_owned())
+        .collect()
+}

@@ -1086,6 +1086,10 @@ fn object_outline(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
 /// with its parts, a barrier line, then the TOTAL. Every number comes from the
 /// current tree, so a change to the tree moves the numbers.
 fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    if let Some(counts) = state.forest_counts() {
+        forest_polygon_box(ui, state, rect, counts);
+        return;
+    }
     let stats: MeshStats = state.stats;
     // Caps and fronds are bark, so they sit under the branches row and the
     // two part rows add up to the model total.
@@ -1174,6 +1178,124 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     ));
 }
 
+/// The polygon box in Forest mode: the tree count at each level and the
+/// triangles of the whole forest.
+fn forest_polygon_box(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    rect: Rect,
+    counts: crate::tree::forest::LodCounts,
+) {
+    let total = state.forest_triangles();
+    let box_rect = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(212.0, 168.0));
+    let painter = ui.painter();
+    painter.rect_filled(box_rect, 4.0, Color32::from_black_alpha(196));
+    painter.rect_stroke(
+        box_rect,
+        4.0,
+        Stroke::new(1.0, Color32::from_white_alpha(36)),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        pos2(box_rect.left() + 10.0, box_rect.top() + 7.0),
+        Align2::LEFT_TOP,
+        "POLYGONS - FOREST",
+        FontId::proportional(10.5),
+        Color32::from_rgb(176, 182, 188),
+    );
+    let mut y = box_rect.top() + 26.0;
+    painter.text(
+        pos2(box_rect.left() + 10.0, y),
+        Align2::LEFT_TOP,
+        "TREES",
+        FontId::new(11.0, theme::semibold()),
+        Color32::from_rgb(240, 244, 248),
+    );
+    painter.text(
+        pos2(box_rect.right() - 10.0, y),
+        Align2::RIGHT_TOP,
+        thousands(counts.total()),
+        FontId::new(11.0, theme::semibold()),
+        Color32::from_rgb(240, 244, 248),
+    );
+    y += 18.0;
+    for level in 0..4 {
+        let count = counts.level(level);
+        painter.text(
+            pos2(box_rect.left() + 18.0, y),
+            Align2::LEFT_TOP,
+            format!("LOD{level}:"),
+            FontId::proportional(10.5),
+            Color32::from_rgb(176, 182, 188),
+        );
+        painter.text(
+            pos2(box_rect.right() - 10.0, y),
+            Align2::RIGHT_TOP,
+            thousands(count),
+            FontId::proportional(10.5),
+            Color32::from_rgb(226, 230, 234),
+        );
+        y += 16.0;
+    }
+    painter.text(
+        pos2(box_rect.left() + 18.0, y),
+        Align2::LEFT_TOP,
+        "billboards:",
+        FontId::proportional(10.5),
+        Color32::from_rgb(176, 182, 188),
+    );
+    painter.text(
+        pos2(box_rect.right() - 10.0, y),
+        Align2::RIGHT_TOP,
+        thousands(counts.billboards),
+        FontId::proportional(10.5),
+        Color32::from_rgb(226, 230, 234),
+    );
+    y += 16.0;
+    painter.line_segment(
+        [
+            pos2(box_rect.left() + 10.0, y + 3.0),
+            pos2(box_rect.right() - 10.0, y + 3.0),
+        ],
+        Stroke::new(1.0, Color32::from_white_alpha(70)),
+    );
+    y += 10.0;
+    painter.text(
+        pos2(box_rect.left() + 10.0, y),
+        Align2::LEFT_TOP,
+        "TOTAL",
+        FontId::new(11.0, theme::semibold()),
+        Color32::from_rgb(240, 244, 248),
+    );
+    painter.text(
+        pos2(box_rect.right() - 10.0, y),
+        Align2::RIGHT_TOP,
+        format!("{} tris", thousands(total)),
+        FontId::new(11.0, theme::semibold()),
+        Color32::from_rgb(240, 244, 248),
+    );
+    let response = ui.interact(
+        box_rect,
+        egui::Id::unique("forest_polygon_box"),
+        Sense::hover(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Label,
+            true,
+            format!("Forest polygons total {total}"),
+        )
+    });
+    response.on_hover_text(format!(
+        "{} trees at LOD0, {} at LOD1, {} at LOD2, {} at LOD3 and {} billboards.",
+        counts.level(0),
+        counts.level(1),
+        counts.level(2),
+        counts.level(3),
+        counts.billboards
+    ));
+}
+
 fn axis_gizmo(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     let centre = pos2(rect.right() - 52.0, rect.top() + 52.0);
     let camera = &state.camera;
@@ -1208,6 +1330,10 @@ fn axis_gizmo(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
 }
 
 fn crop_marks(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    // The marks measure one tree. A forest has no single high and low point.
+    if state.scene_mode().is_forest() {
+        return;
+    }
     let bounds = state.shown_tree().bounds;
     let aspect = rect.width() / rect.height().max(1.0);
     let vp = state.camera.view_projection(aspect);

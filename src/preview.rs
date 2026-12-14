@@ -17,6 +17,38 @@ struct Triangle {
     lit: bool,
 }
 
+/// One triangle of a frame that has its own camera, such as a forest.
+#[derive(Clone, Copy, Debug)]
+pub struct SoupTriangle {
+    pub points: [Vec3; 3],
+    /// Texture coordinates, for a card that samples an image.
+    pub uvs: Option<[Vec2; 3]>,
+    pub color: [f32; 3],
+    /// Apply the preview light.
+    pub lit: bool,
+}
+
+impl From<SoupTriangle> for Triangle {
+    fn from(triangle: SoupTriangle) -> Self {
+        Self {
+            points: triangle.points,
+            uvs: triangle.uvs,
+            color: triangle.color,
+            lit: triangle.lit,
+        }
+    }
+}
+
+/// A camera placed by the caller, in meters. There is no automatic fit, so a
+/// whole forest and one close tree can be framed the same way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoupCamera {
+    pub eye: Vec3,
+    pub target: Vec3,
+    /// Vertical field of view, in degrees.
+    pub fov_degrees: f32,
+}
+
 /// The three-quarter view used by the preset and wind sheets.
 pub const DEFAULT_AZIMUTH: f32 = 36.53;
 
@@ -220,9 +252,8 @@ fn rasterize(
 ) -> RgbImage {
     let width = width.max(1);
     let height = height.max(1);
-    let mut pixels = background(width, height);
     if triangles.is_empty() {
-        return image_from(pixels, width, height);
+        return image_from(background(width, height), width, height);
     }
 
     let bounds = if framing.is_valid() {
@@ -237,9 +268,22 @@ fn rasterize(
         bounds
     };
     if !bounds.is_valid() {
-        return image_from(pixels, width, height);
+        return image_from(background(width, height), width, height);
     }
     let cam = Framing::new(bounds, width, height, azimuth_degrees, orthographic);
+    fill(&cam, &triangles, texture, width, height)
+}
+
+/// Fill one frame with the placed camera. This is the shared body of every
+/// preview: the auto-framed sheets and the explicit-camera forest frames.
+fn fill(
+    cam: &Framing,
+    triangles: &[Triangle],
+    texture: Option<&RgbaImage>,
+    width: usize,
+    height: usize,
+) -> RgbImage {
+    let mut pixels = background(width, height);
     let eye = cam.eye;
     let forward = cam.forward;
     let right = cam.right;
@@ -252,12 +296,12 @@ fn rasterize(
     let mut depth = vec![f32::NEG_INFINITY; width * height];
     let light = Vec3::new(0.45, 0.82, 0.36).normalize();
 
-    for triangle in &triangles {
+    for triangle in triangles {
         let mut corners = [(0.0f32, 0.0f32, Vec2::ZERO, 0.0f32); 3];
         let mut visible = true;
         for (slot, point) in triangle.points.iter().enumerate() {
             let Some((x, y, depth_value)) =
-                project_with_depth(*point, eye, forward, right, up, focal, orthographic)
+                project_with_depth(*point, eye, forward, right, up, focal, cam.orthographic)
             else {
                 visible = false;
                 break;
@@ -344,6 +388,8 @@ struct Framing {
     far: f32,
     width: usize,
     height: usize,
+    /// An orthographic view keeps meters; the billboard check uses it.
+    orthographic: bool,
 }
 
 impl Framing {
@@ -425,6 +471,7 @@ impl Framing {
             far: (max_dim * 10.0).max(100.0),
             width,
             height,
+            orthographic,
         }
     }
 
@@ -448,6 +495,178 @@ impl Framing {
             Vec4::new(0.0, 0.0, pzw, 0.0),
         );
         projection * view
+    }
+}
+
+impl Framing {
+    /// A camera the caller placed. There is no fit: one meter stays one meter,
+    /// so the same camera frames a forest, a close tree or a ground plane.
+    fn from_camera(camera: &SoupCamera, width: usize, height: usize) -> Self {
+        let width = width.max(1);
+        let height = height.max(1);
+        let eye = camera.eye;
+        let ahead = camera.target - eye;
+        let forward = if ahead.length_squared() > 1e-8 {
+            ahead.normalize()
+        } else {
+            -Vec3::Z
+        };
+        let right = if forward.cross(Vec3::Y).length_squared() > 1e-6 {
+            forward.cross(Vec3::Y).normalize()
+        } else {
+            Vec3::X
+        };
+        let up = right.cross(forward);
+        let focal = (height as f32 * 0.5)
+            / (camera.fov_degrees.clamp(10.0, 100.0) * 0.5)
+                .to_radians()
+                .tan();
+        Self {
+            eye,
+            forward,
+            right,
+            up,
+            focal,
+            scale: 1.0,
+            offset_x: width as f32 * 0.5,
+            offset_y: height as f32 * 0.5,
+            near: 0.05,
+            far: 4000.0,
+            width,
+            height,
+            orthographic: false,
+        }
+    }
+}
+
+/// Fill a frame with a camera the caller placed. This is how a forest is drawn:
+/// every tree is one mesh in one triangle list, so the depth test is shared.
+pub fn render_soup(
+    triangles: &[SoupTriangle],
+    texture: Option<&RgbaImage>,
+    width: usize,
+    height: usize,
+    camera: &SoupCamera,
+) -> RgbImage {
+    let width = width.max(1);
+    let height = height.max(1);
+    let list: Vec<Triangle> = triangles.iter().copied().map(Triangle::from).collect();
+    let cam = Framing::from_camera(camera, width, height);
+    fill(&cam, &list, texture, width, height)
+}
+
+/// Draw the same frame as lines, with the same camera and a z-buffer. This is
+/// the Wireframe view of a render: every triangle edge is one line.
+pub fn render_soup_wire(
+    triangles: &[SoupTriangle],
+    width: usize,
+    height: usize,
+    camera: &SoupCamera,
+) -> RgbImage {
+    let width = width.max(1);
+    let height = height.max(1);
+    let list: Vec<Triangle> = triangles.iter().copied().map(Triangle::from).collect();
+    let cam = Framing::from_camera(camera, width, height);
+    stroke(&cam, &list, width, height)
+}
+
+fn stroke(cam: &Framing, triangles: &[Triangle], width: usize, height: usize) -> RgbImage {
+    let mut pixels = background(width, height);
+    // A darker floor, so a line on the background still reads.
+    for pixel in pixels.chunks_exact_mut(3) {
+        for channel in pixel.iter_mut() {
+            *channel = (*channel as f32 * 0.55) as u8;
+        }
+    }
+    let mut depth = vec![f32::NEG_INFINITY; width * height];
+    let eye = cam.eye;
+    let light = Vec3::new(0.45, 0.82, 0.36).normalize();
+    let (forward, right, up, focal) = (cam.forward, cam.right, cam.up, cam.focal);
+    for triangle in triangles {
+        let mut corners = [(0.0f32, 0.0f32, 0.0f32); 3];
+        let mut visible = true;
+        for (slot, point) in triangle.points.iter().enumerate() {
+            match project_with_depth(*point, eye, forward, right, up, focal, false) {
+                Some((x, y, z)) => {
+                    corners[slot] = (
+                        x * cam.scale + cam.offset_x,
+                        y * cam.scale + cam.offset_y,
+                        z,
+                    )
+                }
+                None => {
+                    visible = false;
+                    break;
+                }
+            }
+        }
+        if !visible {
+            continue;
+        }
+        let normal = (triangle.points[1] - triangle.points[0])
+            .cross(triangle.points[2] - triangle.points[0])
+            .normalize_or_zero();
+        let shade = if triangle.lit {
+            0.45 + 0.55 * normal.dot(light).abs()
+        } else {
+            1.0
+        };
+        let color = [
+            (triangle.color[0] * shade * 1.15).min(1.0),
+            (triangle.color[1] * shade * 1.15).min(1.0),
+            (triangle.color[2] * shade * 1.15).min(1.0),
+        ];
+        for edge in 0..3 {
+            line(
+                &mut pixels,
+                &mut depth,
+                width,
+                height,
+                corners[edge],
+                corners[(edge + 1) % 3],
+                color,
+            );
+        }
+    }
+    image_from(pixels, width, height)
+}
+
+/// One antialias-free line with a depth test. `depth` is 1/z, so it is linear
+/// across the screen and a straight interpolation is exact.
+fn line(
+    pixels: &mut [u8],
+    depth: &mut [f32],
+    width: usize,
+    height: usize,
+    from: (f32, f32, f32),
+    to: (f32, f32, f32),
+    color: [f32; 3],
+) {
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let steps = dx.abs().max(dy.abs()).ceil() as i32;
+    if steps <= 0 {
+        return;
+    }
+    let steps = steps.min(8192);
+    for step in 0..=steps {
+        let t = step as f32 / steps as f32;
+        let x = from.0 + dx * t;
+        let y = from.1 + dy * t;
+        let z = from.2 + (to.2 - from.2) * t;
+        let px = x.floor() as i32;
+        let py = y.floor() as i32;
+        if px < 0 || py < 0 || px >= width as i32 || py >= height as i32 {
+            continue;
+        }
+        let index = py as usize * width + px as usize;
+        if z >= depth[index] {
+            depth[index] = z;
+            let offset = index * 3;
+            pixels[offset] = (color[0] * 255.0).clamp(0.0, 255.0) as u8;
+            pixels[offset + 1] = (color[1] * 255.0).clamp(0.0, 255.0) as u8;
+            pixels[offset + 2] = (color[2] * 255.0).clamp(0.0, 255.0) as u8;
+        }
     }
 }
 

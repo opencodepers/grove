@@ -6,6 +6,7 @@
 
 use eframe::egui;
 use egui_kittest::Harness;
+#[allow(unused_imports)]
 use egui_kittest::kittest::NodeT as _;
 use egui_kittest::kittest::Queryable;
 use grove::app::{AppState, UiOptions};

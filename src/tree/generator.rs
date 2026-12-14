@@ -613,6 +613,16 @@ pub fn generate_lods(params: &TreeParams, count: u32) -> Vec<TreeMesh> {
     generate_lods_grown(params, count, 1.0)
 }
 
+/// Grow one level of the tree. Level 0 is the full tree. A forest builds each
+/// instance at the one level its distance asks for, so it never pays for the
+/// levels it does not show.
+pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMesh {
+    let params = params.clamped();
+    let structure = build_structure(&params, growth);
+    let level = level.min(LOD_COUNT as usize - 1);
+    structure.mesh(&LodSettings::for_level(level, &params), level as u32)
+}
+
 /// The same levels of detail, built from a tree at `growth`.
 pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<TreeMesh> {
     let params = params.clamped();

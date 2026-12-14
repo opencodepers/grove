@@ -4,6 +4,7 @@ use crate::app::Season;
 use crate::graph::GraphDoc;
 use crate::lod::LOD_COUNT;
 use crate::model::{Materials, SCENE_VERSION, TreeParams, Wind};
+use crate::tree::forest::{ForestParams, SceneMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -34,6 +35,13 @@ pub struct SceneFile {
     /// rules. An older scene loads with the defaults.
     #[serde(default)]
     pub studio: crate::tree::studio::Studio,
+    /// Single tree or Forest. A version 1 scene loads as Single tree.
+    #[serde(default)]
+    pub mode: SceneMode,
+    /// The Forest mode values. They are saved with every scene, so switching
+    /// back to Forest gives the same forest again.
+    #[serde(default)]
+    pub forest: ForestParams,
 }
 
 fn default_lod_count() -> u32 {
@@ -63,6 +71,8 @@ impl SceneFile {
             season: Season::default(),
             ao: false,
             studio: crate::tree::studio::Studio::default(),
+            mode: SceneMode::SingleTree,
+            forest: ForestParams::default(),
         }
     }
 
@@ -73,14 +83,16 @@ impl SceneFile {
     pub fn from_json(text: &str) -> Result<Self, String> {
         let scene: Self =
             serde_json::from_str(text).map_err(|e| format!("Cannot read scene JSON: {e}"))?;
-        if scene.version != SCENE_VERSION {
+        // Version 1 scenes are single-tree scenes: the mode and the forest
+        // values keep their defaults, so they load exactly as they did.
+        if scene.version == 0 || scene.version > SCENE_VERSION {
             return Err(format!(
                 "Scene version {} is not supported (this build reads version {}).",
                 scene.version, SCENE_VERSION
             ));
         }
         Ok(Self {
-            version: scene.version,
+            version: SCENE_VERSION,
             params: scene.params.clamped(),
             materials: scene.materials,
             wind: scene.wind.clamped(),
@@ -90,6 +102,8 @@ impl SceneFile {
             season: scene.season,
             ao: scene.ao,
             studio: scene.studio,
+            mode: scene.mode,
+            forest: scene.forest.clamped(),
         })
     }
 }

@@ -79,6 +79,11 @@ pub struct ExportInput {
     pub wind: Wind,
     pub cast_shadow: bool,
     pub billboard_planes: u32,
+    /// The growth the forest is built at.
+    pub growth: f32,
+    /// The forest values when the scene is in Forest mode. The OBJ and glTF
+    /// rows then write `forest.obj` and `forest.glb`, one node per tree.
+    pub forest: Option<crate::tree::forest::ForestParams>,
     pub params: crate::model::TreeParams,
 }
 
@@ -127,11 +132,43 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
     };
     match kind {
         ExportKind::Obj => {
+            if let Some(forest) = &input.forest {
+                // Forest mode: one object per tree, in one file.
+                let trees = crate::tree::forest::ForestScene::build_export(
+                    &input.params,
+                    forest,
+                    input.growth,
+                );
+                let path = input.folder.join("forest.obj");
+                export::export_forest_obj(&path, &trees.trees, &input.materials)?;
+                return Ok(format!(
+                    "{}, {} trees, {}",
+                    path.display(),
+                    trees.len(),
+                    size_note(&path)
+                ));
+            }
             let path = input.folder.join(format!("{}.obj", input.name));
             export::export_obj(&path, &input.tree, &input.materials)?;
             Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))
         }
         ExportKind::Gltf => {
+            if let Some(forest) = &input.forest {
+                let trees = crate::tree::forest::ForestScene::build_export(
+                    &input.params,
+                    forest,
+                    input.growth,
+                );
+                let path = input.folder.join("forest.glb");
+                let bytes = export::export_forest_glb(&path, &trees.trees, &input.materials)?;
+                return Ok(format!(
+                    "{}, {} trees, {} nodes, {:.1} MB",
+                    path.display(),
+                    trees.len(),
+                    trees.len(),
+                    bytes as f64 / (1024.0 * 1024.0)
+                ));
+            }
             let path = input.folder.join(format!("{}.glb", input.name));
             export::export_gltf(&path, &input.tree, &input.materials)?;
             Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))

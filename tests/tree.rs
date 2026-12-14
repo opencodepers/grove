@@ -173,7 +173,7 @@ fn scene_json_round_trip() {
     save_scene(&path, &scene).expect("save scene");
 
     let text = std::fs::read_to_string(&path).expect("read scene");
-    assert!(text.contains("\"version\": 1"), "version field is missing");
+    assert!(text.contains("\"version\": 2"), "version field is missing");
     assert!(text.contains("\"seed\": 55"), "seed is missing");
     assert!(text.contains("\"wind\""), "wind settings are missing");
     assert!(text.contains("\"lod_count\": 3"), "LOD count is missing");
