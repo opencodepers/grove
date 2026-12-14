@@ -506,6 +506,14 @@ pub struct AppState {
     /// The camera distance the levels were picked at, so a zoom re-levels the
     /// forest without rebuilding it.
     pub(crate) built_forest_distance: f32,
+    /// The billboard cards of the forest, in world space. They sample the baked
+    /// image, so they are drawn apart from the bark and the leaves.
+    pub(crate) forest_cards: TreeMesh,
+    /// The level every tree of a forest export is written at, 0 to 2.
+    pub(crate) forest_export_lod: u32,
+    /// Write one tree mesh and instance it in the file, instead of one mesh
+    /// per tree.
+    pub(crate) forest_export_shared: bool,
 }
 
 /// What the billboard was baked from. A change here bakes it again.
@@ -699,6 +707,9 @@ impl AppState {
             forest_scene: None,
             built_forest: None,
             built_forest_distance: 0.0,
+            forest_cards: TreeMesh::default(),
+            forest_export_lod: 0,
+            forest_export_shared: false,
         })
     }
 
@@ -854,9 +865,12 @@ impl AppState {
                 if changed {
                     if let Some(scene) = &self.forest_scene {
                         scene.compose_posed(&mut self.tree);
+                        scene.compose_cards(&mut self.forest_cards);
                     }
                     self.tree_posed = false;
                     self.viewport.upload_tree(&self.render_state, &self.tree);
+                    self.viewport
+                        .upload_cards(&self.render_state, &self.forest_cards);
                 }
                 self.built_forest_distance = self.camera.distance;
             }
@@ -881,6 +895,12 @@ impl AppState {
         )
         .ok();
         self.built_billboard = None;
+        // A far tree draws the baked image on a card of its own, so the card
+        // gets its own material, texture slot and mesh.
+        if let Some(billboard) = &billboard {
+            self.viewport
+                .load_card_texture(&self.render_state, &billboard.texture);
+        }
         self.forest_scene = Some(ForestScene::build(
             &self.params,
             &self.forest,
@@ -894,8 +914,11 @@ impl AppState {
         self.tree_posed = false;
         if let Some(scene) = &self.forest_scene {
             scene.compose_posed(&mut self.tree);
+            scene.compose_cards(&mut self.forest_cards);
         }
         self.viewport.upload_tree(&self.render_state, &self.tree);
+        self.viewport
+            .upload_cards(&self.render_state, &self.forest_cards);
     }
 
     /// Pose every tree in the forest from the same time and show the result.
@@ -911,10 +934,13 @@ impl AppState {
             scene.pose(&wind, time);
         }
         scene.compose_posed(&mut self.tree);
+        scene.compose_cards(&mut self.forest_cards);
         self.wind_pose_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.tree_posed = wind_on;
         self.viewport
             .update_vertices(&self.render_state, &self.tree);
+        self.viewport
+            .update_cards(&self.render_state, &self.forest_cards);
         if wind_on && self.timeline.playing {
             ui.ctx().request_repaint();
         }
@@ -969,6 +995,10 @@ impl AppState {
         } else {
             self.tree = self.shown_tree().clone();
             self.viewport.upload_tree(&self.render_state, &self.tree);
+            // The single tree has no cards, so the forest cards go away.
+            self.forest_cards = TreeMesh::default();
+            self.viewport
+                .upload_cards(&self.render_state, &self.forest_cards);
             self.camera.frame(self.params.trunk_height);
             self.status.ok(format!("{} mode.", mode.label()));
         }
@@ -1214,6 +1244,9 @@ impl AppState {
         self.forest_scene = None;
         self.built_forest = None;
         self.built_forest_distance = 0.0;
+        self.forest_cards = TreeMesh::default();
+        self.viewport
+            .upload_cards(&self.render_state, &self.forest_cards);
         self.sync_materials_from_studio();
         // A scene carries its own graph. An older scene gets the graph that
         // matches its parameters.
@@ -2423,6 +2456,8 @@ impl AppState {
             } else {
                 None
             },
+            forest_lod: self.forest_export_lod.min(2),
+            forest_shared: self.forest_export_shared,
             params: self.params.clone(),
         };
         self.log(

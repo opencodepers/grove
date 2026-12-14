@@ -1,14 +1,19 @@
 //! Forest mode: the scatter, the variation, the scene file, the wind and the
 //! export. Every test builds a small tree, so a debug run stays quick.
 
-use grove::export::forest::{export_forest_glb, export_forest_obj, obj_object_names, tree_name};
+use glam::{Vec2, Vec3};
+use grove::export::forest::{
+    export_forest_glb, export_forest_glb_shared, export_forest_obj, obj_object_names, tree_name,
+};
 use grove::mesh::TreeMesh;
 use grove::model::{Materials, SCENE_VERSION, TreeParams, Wind};
+use grove::preview::{self, SoupCamera, SoupTriangle};
 use grove::scene::SceneFile;
 use grove::tree::forest::{
     self, BILLBOARD_LEVEL, ForestCamera, ForestParams, ForestScene, SceneMode, seed_for,
 };
 use std::collections::BTreeSet;
+use std::path::Path;
 
 /// A small tree, so the tests are fast and still use the real generator.
 fn params() -> TreeParams {
@@ -303,6 +308,179 @@ fn the_distance_picks_the_level_and_the_billboard() {
     let near = camera.level_for(20.0, 8.0);
     let far = camera.level_for(120.0, 8.0);
     assert!(near < far, "a far tree must use a coarser level");
+}
+
+/// The triangles a glb holds, read back from the file.
+fn exported_triangles(path: &Path) -> usize {
+    let (document, buffers, _) = gltf::import(path).expect("load the glb");
+    let mut triangles = 0;
+    for mesh in document.meshes() {
+        for primitive in mesh.primitives() {
+            let reader = primitive.reader(|buffer| Some(&buffers[buffer.index()]));
+            triangles += reader
+                .read_indices()
+                .expect("every primitive has indices")
+                .into_u32()
+                .count()
+                / 3;
+        }
+    }
+    triangles
+}
+
+#[test]
+fn the_instanced_export_has_one_mesh_and_one_node_per_tree() {
+    let scene = ForestScene::build_export(&params(), &forest(5, 12), 1.0);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let shared = dir.path().join("forest_shared.glb");
+    let shared_bytes =
+        export_forest_glb_shared(&shared, &scene.trees, &Materials::default()).expect("export");
+
+    let document = gltf::Gltf::open(&shared).expect("the glb opens").document;
+    assert_eq!(document.meshes().count(), 1, "one shared mesh");
+    assert_eq!(document.nodes().count(), scene.len(), "one node per tree");
+    // Every node reads the same mesh and carries its own place, turn and scale.
+    let mut places = BTreeSet::new();
+    for node in document.nodes() {
+        let mesh = node.mesh().expect("every tree node carries the mesh");
+        assert_eq!(mesh.index(), 0, "every node reads the one mesh");
+        let (translation, _, scale) = node.transform().decomposed();
+        places.insert([
+            (translation[0] * 1000.0).round() as i64,
+            (translation[2] * 1000.0).round() as i64,
+            (scale[0] * 1000.0).round() as i64,
+        ]);
+    }
+    assert_eq!(
+        places.len(),
+        scene.len(),
+        "two trees share a place and a scale"
+    );
+    let instance = scene.trees[0].instance;
+    let node = document.nodes().next().expect("a node");
+    let (translation, _, scale) = node.transform().decomposed();
+    assert!((translation[0] - instance.position[0]).abs() < 1e-4);
+    assert!((translation[2] - instance.position[1]).abs() < 1e-4);
+    assert!((scale[0] - instance.scale).abs() < 1e-4);
+
+    // The shared file holds the mesh once, so it is much smaller.
+    let full = dir.path().join("forest.glb");
+    let full_bytes = export_forest_glb(&full, &scene.trees, &Materials::default()).expect("export");
+    assert!(
+        shared_bytes < full_bytes / 2,
+        "the shared file is {shared_bytes} bytes and the per-tree file {full_bytes}"
+    );
+}
+
+#[test]
+fn the_lod_choice_changes_the_exported_triangle_count() {
+    let tree = params();
+    let forest = forest(4, 5);
+    let lod0 = ForestScene::build_export_at(&tree, &forest, 1.0, 0);
+    let lod1 = ForestScene::build_export_at(&tree, &forest, 1.0, 1);
+    let lod2 = ForestScene::build_export_at(&tree, &forest, 1.0, 2);
+    assert!(
+        lod0.triangles > lod1.triangles && lod1.triangles > lod2.triangles,
+        "LOD0 {} must be above LOD1 {} and LOD1 above LOD2 {}",
+        lod0.triangles,
+        lod1.triangles,
+        lod2.triangles
+    );
+
+    // The files carry the choice, not only the scene.
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut counts = Vec::new();
+    for (name, scene) in [("lod0", &lod0), ("lod2", &lod2)] {
+        let path = dir.path().join(format!("forest_{name}.glb"));
+        export_forest_glb(&path, &scene.trees, &Materials::default()).expect("export");
+        counts.push(exported_triangles(&path));
+    }
+    assert_eq!(counts[0], lod0.triangles, "LOD0 writes its triangles");
+    assert_eq!(counts[1], lod2.triangles, "LOD2 writes its triangles");
+    assert!(counts[1] * 2 < counts[0], "LOD2 must be far smaller");
+}
+
+/// The cards of a far forest, as triangles that sample the baked image.
+fn card_soup(cards: &TreeMesh) -> Vec<SoupTriangle> {
+    let data = &cards.leaves;
+    let mut out = Vec::with_capacity(data.indices.len() / 3);
+    for triangle in data.indices.chunks_exact(3) {
+        let mut points = [Vec3::ZERO; 3];
+        let mut uvs = [Vec2::ZERO; 3];
+        for slot in 0..3 {
+            let index = triangle[slot] as usize;
+            points[slot] = Vec3::from_array(data.positions[index]);
+            uvs[slot] = Vec2::from_array(data.uvs[index]);
+        }
+        out.push(SoupTriangle {
+            points,
+            uvs: Some(uvs),
+            color: [1.0, 1.0, 1.0],
+            lit: false,
+        });
+    }
+    out
+}
+
+#[test]
+fn the_billboard_texture_on_a_viewport_card_is_not_empty() {
+    let tree = params();
+    let base = grove::generator::generate_level(&tree, 0, 1.0);
+    let billboard = grove::billboard::bake(&base, &Materials::default()).expect("bake");
+    // The far camera drops every tree to a card, as the viewport does.
+    let eye = Vec3::new(0.0, 55.0, 215.0);
+    let camera = ForestCamera::new(eye, 30.0, &tree, 4);
+    let scene = ForestScene::build(&tree, &forest(20, 2026), 1.0, &camera, Some(&billboard));
+    assert!(
+        scene.counts.billboards > 0,
+        "the far camera must drop a tree to a card"
+    );
+
+    let mut cards = TreeMesh::default();
+    scene.compose_cards(&mut cards);
+    assert!(
+        !cards.leaves.is_empty(),
+        "the cards are a mesh of their own"
+    );
+    assert_eq!(cards.bark.positions.len(), 0, "a card has no bark");
+    assert_eq!(
+        cards.leaves.uvs.len(),
+        cards.leaves.positions.len(),
+        "every card corner has a texture coordinate"
+    );
+
+    // Frame one card and draw it with the baked image, as the viewport does.
+    let index = scene
+        .trees
+        .iter()
+        .position(|tree| tree.is_billboard())
+        .expect("a billboard tree");
+    let mut one = TreeMesh::default();
+    forest::compose(
+        std::slice::from_ref(&scene.trees[index]),
+        std::slice::from_ref(scene.posed_tree(index).expect("the tree is posed")),
+        &mut one,
+    );
+    let soup = card_soup(&one);
+    let bounds = grove::mesh::Bounds::from_meshes(&[&one.leaves]);
+    let centre = bounds.center();
+    let view = SoupCamera {
+        eye: centre + Vec3::new(0.0, 0.0, bounds.size().y.max(1.0) * 2.5),
+        target: centre,
+        fov_degrees: 40.0,
+    };
+    let image = preview::render_soup(&soup, Some(&billboard.texture), 640, 480, &view);
+    let leaves = image
+        .pixels()
+        .filter(|pixel| {
+            let [r, g, b] = pixel.0;
+            g > 60 && g > r && g > b
+        })
+        .count();
+    assert!(
+        leaves > 200,
+        "the card shows {leaves} leaf pixels, so the image is not drawn"
+    );
 }
 
 #[test]

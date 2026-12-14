@@ -30,7 +30,23 @@ pub fn export_forest_glb(
     materials: &Materials,
 ) -> Result<u64, String> {
     let (document, bin) = build_forest_gltf(trees, materials)?;
-    let bytes = to_glb(&document, &bin)?;
+    write_gltf(path, &document, &bin)
+}
+
+/// Write one tree mesh and one node per tree. Every node points at the same
+/// mesh and carries its own place, turn and scale, so the file is small. Every
+/// tree in the file is the first tree, so the per-tree shape is lost.
+pub fn export_forest_glb_shared(
+    path: &Path,
+    trees: &[ForestTree],
+    materials: &Materials,
+) -> Result<u64, String> {
+    let (document, bin) = build_forest_gltf_shared(trees, materials)?;
+    write_gltf(path, &document, &bin)
+}
+
+fn write_gltf(path: &Path, document: &Value, bin: &[u8]) -> Result<u64, String> {
+    let bytes = to_glb(document, bin)?;
     fs::write(path, &bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     Ok(bytes.len() as u64)
 }
@@ -49,56 +65,130 @@ pub fn build_forest_gltf(
 
     for (index, tree) in trees.iter().enumerate() {
         let name = tree_name(index);
-        let mut primitives: Vec<Value> = Vec::new();
-        for (data, material_index) in [(&tree.mesh.bark, 0usize), (&tree.mesh.leaves, 1usize)] {
-            if data.is_empty() {
-                continue;
-            }
-            let position = push_vec3(&mut bin, &mut buffer_views, &mut accessors, data, true);
-            let normal = push_vec3(&mut bin, &mut buffer_views, &mut accessors, data, false);
-            let texcoord = push_vec2(&mut bin, &mut buffer_views, &mut accessors, data);
-            let (wind1, wind2, wind3) = wind_channels(data);
-            let wind1 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind1);
-            let wind2 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind2);
-            let wind3 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind3);
-            let indices = push_indices(&mut bin, &mut buffer_views, &mut accessors, &data.indices);
-            primitives.push(json!({
-                "attributes": {
-                    "POSITION": position,
-                    "NORMAL": normal,
-                    "TEXCOORD_0": texcoord,
-                    "TEXCOORD_1": wind1,
-                    "TEXCOORD_2": wind2,
-                    "TEXCOORD_3": wind3,
-                },
-                "indices": indices,
-                "material": material_index,
-                "mode": 4,
-            }));
-        }
+        let primitives = tree_primitives(&mut bin, &mut buffer_views, &mut accessors, &tree.mesh);
         if primitives.is_empty() {
             continue;
         }
         let mesh_index = meshes.len();
         meshes.push(json!({ "name": name, "primitives": primitives }));
-        // The turn is about Y, the axis the tree stands on.
-        let quaternion = Quat::from_rotation_y(tree.instance.rotation_degrees.to_radians());
-        let scale = tree.instance.scale;
-        let node_index = nodes.len();
-        nodes.push(json!({
-            "name": name,
-            "mesh": mesh_index,
-            "translation": [tree.instance.position[0], 0.0, tree.instance.position[1]],
-            "rotation": [quaternion.x, quaternion.y, quaternion.z, quaternion.w],
-            "scale": [scale, scale, scale],
-        }));
-        roots.push(node_index);
+        nodes.push(tree_node(tree, &name, mesh_index));
+        roots.push(nodes.len() - 1);
     }
 
     if roots.is_empty() {
         return Err("The forest holds no tree, so there is nothing to write.".to_owned());
     }
 
+    Ok(finish_forest(
+        nodes,
+        roots,
+        meshes,
+        accessors,
+        buffer_views,
+        bin,
+        materials,
+    ))
+}
+
+/// The glTF document and its buffer, one shared mesh and one node per tree.
+/// This is instancing inside one file: the mesh attributes are written once and
+/// every node reads them, with its own transform.
+pub fn build_forest_gltf_shared(
+    trees: &[ForestTree],
+    materials: &Materials,
+) -> Result<(Value, Vec<u8>), String> {
+    let Some(first) = trees.first() else {
+        return Err("The forest holds no tree, so there is nothing to write.".to_owned());
+    };
+    let mut bin: Vec<u8> = Vec::new();
+    let mut buffer_views: Vec<Value> = Vec::new();
+    let mut accessors: Vec<Value> = Vec::new();
+
+    let primitives = tree_primitives(&mut bin, &mut buffer_views, &mut accessors, &first.mesh);
+    if primitives.is_empty() {
+        return Err("The tree holds no triangle, so there is nothing to write.".to_owned());
+    }
+    let meshes = vec![json!({ "name": "tree", "primitives": primitives })];
+    let nodes: Vec<Value> = trees
+        .iter()
+        .enumerate()
+        .map(|(index, tree)| tree_node(tree, &tree_name(index), 0))
+        .collect();
+    let roots: Vec<usize> = (0..nodes.len()).collect();
+    Ok(finish_forest(
+        nodes,
+        roots,
+        meshes,
+        accessors,
+        buffer_views,
+        bin,
+        materials,
+    ))
+}
+
+/// The two primitives of one tree: bark, then leaves. The wind channels and
+/// the indices go in the same buffer as the rest of the file.
+fn tree_primitives(
+    bin: &mut Vec<u8>,
+    buffer_views: &mut Vec<Value>,
+    accessors: &mut Vec<Value>,
+    mesh: &TreeMesh,
+) -> Vec<Value> {
+    let mut primitives: Vec<Value> = Vec::new();
+    for (data, material_index) in [(&mesh.bark, 0usize), (&mesh.leaves, 1usize)] {
+        if data.is_empty() {
+            continue;
+        }
+        let position = push_vec3(bin, buffer_views, accessors, data, true);
+        let normal = push_vec3(bin, buffer_views, accessors, data, false);
+        let texcoord = push_vec2(bin, buffer_views, accessors, data);
+        let (wind1, wind2, wind3) = wind_channels(data);
+        let wind1 = push_vec2_values(bin, buffer_views, accessors, &wind1);
+        let wind2 = push_vec2_values(bin, buffer_views, accessors, &wind2);
+        let wind3 = push_vec2_values(bin, buffer_views, accessors, &wind3);
+        let indices = push_indices(bin, buffer_views, accessors, &data.indices);
+        primitives.push(json!({
+            "attributes": {
+                "POSITION": position,
+                "NORMAL": normal,
+                "TEXCOORD_0": texcoord,
+                "TEXCOORD_1": wind1,
+                "TEXCOORD_2": wind2,
+                "TEXCOORD_3": wind3,
+            },
+            "indices": indices,
+            "material": material_index,
+            "mode": 4,
+        }));
+    }
+    primitives
+}
+
+/// One tree node: its name, its mesh and its place on the ground.
+fn tree_node(tree: &ForestTree, name: &str, mesh_index: usize) -> Value {
+    // The turn is about Y, the axis the tree stands on.
+    let quaternion = Quat::from_rotation_y(tree.instance.rotation_degrees.to_radians());
+    let scale = tree.instance.scale;
+    json!({
+        "name": name,
+        "mesh": mesh_index,
+        "translation": [tree.instance.position[0], 0.0, tree.instance.position[1]],
+        "rotation": [quaternion.x, quaternion.y, quaternion.z, quaternion.w],
+        "scale": [scale, scale, scale],
+    })
+}
+
+/// The whole glTF document, from the parts the two routes build.
+#[allow(clippy::too_many_arguments)]
+fn finish_forest(
+    nodes: Vec<Value>,
+    roots: Vec<usize>,
+    meshes: Vec<Value>,
+    accessors: Vec<Value>,
+    buffer_views: Vec<Value>,
+    bin: Vec<u8>,
+    materials: &Materials,
+) -> (Value, Vec<u8>) {
     let document = json!({
         "asset": {
             "version": "2.0",
@@ -134,7 +224,7 @@ pub fn build_forest_gltf(
         "bufferViews": buffer_views,
         "buffers": [{ "byteLength": bin.len() }],
     });
-    Ok((document, bin))
+    (document, bin)
 }
 
 fn color_factor(color: [f32; 3]) -> Value {

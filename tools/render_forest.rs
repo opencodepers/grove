@@ -121,6 +121,17 @@ fn main() -> Result<(), String> {
             fov: 30.0,
             wire: false,
         },
+        // The same far camera at twice the size, so the billboard cards and the
+        // baked image on them can be checked.
+        Shot {
+            file: "forest_far_lit_2560x1440.png",
+            width: 2560,
+            height: 1440,
+            eye: Vec3::new(0.0, 55.0, 215.0),
+            target: Vec3::new(0.0, 4.0, 0.0),
+            fov: 30.0,
+            wire: false,
+        },
     ];
 
     for shot in &shots {
@@ -248,6 +259,31 @@ fn main() -> Result<(), String> {
         "{}: {:.2} MB with the material library",
         obj.display(),
         obj_bytes as f64 / (1024.0 * 1024.0)
+    );
+
+    // The same forest at LOD1, so the level choice has a size next to LOD0.
+    let lod1 = ForestScene::build_export_at(&tree, &settings, 1.0, 1);
+    let lod1_path = Path::new(EXPORT_DIR).join("forest_lod1.glb");
+    let lod1_bytes = grove::export::export_forest_glb(&lod1_path, &lod1.trees, &materials)?;
+    println!(
+        "{}: {:.2} MB, {} bytes, {} triangles, {} nodes",
+        lod1_path.display(),
+        lod1_bytes as f64 / (1024.0 * 1024.0),
+        lod1_bytes,
+        lod1.triangles,
+        lod1.len()
+    );
+
+    // One tree mesh, one node per tree: the instanced file at LOD0.
+    let shared_path = Path::new(EXPORT_DIR).join("forest_shared.glb");
+    let shared_bytes =
+        grove::export::export_forest_glb_shared(&shared_path, &export.trees, &materials)?;
+    println!(
+        "{}: {:.2} MB, {} bytes, 1 mesh, {} nodes, LOD0",
+        shared_path.display(),
+        shared_bytes as f64 / (1024.0 * 1024.0),
+        shared_bytes,
+        export.len()
     );
     Ok(())
 }

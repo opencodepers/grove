@@ -84,6 +84,11 @@ pub struct ExportInput {
     /// The forest values when the scene is in Forest mode. The OBJ and glTF
     /// rows then write `forest.obj` and `forest.glb`, one node per tree.
     pub forest: Option<crate::tree::forest::ForestParams>,
+    /// The level every tree of a forest export is written at, 0 to 2.
+    pub forest_lod: u32,
+    /// True writes one tree mesh and instances it in the file; false writes
+    /// every tree's own mesh.
+    pub forest_shared: bool,
     pub params: crate::model::TreeParams,
 }
 
@@ -134,17 +139,19 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         ExportKind::Obj => {
             if let Some(forest) = &input.forest {
                 // Forest mode: one object per tree, in one file.
-                let trees = crate::tree::forest::ForestScene::build_export(
+                let trees = crate::tree::forest::ForestScene::build_export_at(
                     &input.params,
                     forest,
                     input.growth,
+                    input.forest_lod as usize,
                 );
                 let path = input.folder.join("forest.obj");
                 export::export_forest_obj(&path, &trees.trees, &input.materials)?;
                 return Ok(format!(
-                    "{}, {} trees, {}",
+                    "{}, {} trees at LOD{}, {}",
                     path.display(),
                     trees.len(),
+                    input.forest_lod,
                     size_note(&path)
                 ));
             }
@@ -154,17 +161,25 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         }
         ExportKind::Gltf => {
             if let Some(forest) = &input.forest {
-                let trees = crate::tree::forest::ForestScene::build_export(
+                let trees = crate::tree::forest::ForestScene::build_export_at(
                     &input.params,
                     forest,
                     input.growth,
+                    input.forest_lod as usize,
                 );
                 let path = input.folder.join("forest.glb");
-                let bytes = export::export_forest_glb(&path, &trees.trees, &input.materials)?;
+                let bytes = if input.forest_shared {
+                    export::export_forest_glb_shared(&path, &trees.trees, &input.materials)?
+                } else {
+                    export::export_forest_glb(&path, &trees.trees, &input.materials)?
+                };
                 return Ok(format!(
-                    "{}, {} trees, {} nodes, {:.1} MB",
+                    "{}, {} trees at LOD{}, {} mesh{}, {} nodes, {:.1} MB",
                     path.display(),
                     trees.len(),
+                    input.forest_lod,
+                    if input.forest_shared { 1 } else { trees.len() },
+                    if input.forest_shared { " (shared)" } else { "" },
                     trees.len(),
                     bytes as f64 / (1024.0 * 1024.0)
                 ));

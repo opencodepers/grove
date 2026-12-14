@@ -17,6 +17,7 @@ hundredths of a second.
 | `forest_close_lit_1280x720.png` | Eye height at the edge of the forest: 7 trees at LOD1, 43 at LOD2, trunks and crowns in detail. |
 | `forest_close_wire_1280x720.png` | The close view as a wireframe: the bark tubes show their rings and the leaf cards their two triangles. |
 | `forest_far_lit_1280x720.png` | 140 m to 240 m away: 34 trees at LOD3 and 16 billboards, 68,021 triangles. The billboards are crossed cards that sample the one baked billboard image. |
+| `forest_far_lit_2560x1440.png` | The same camera at twice the size, so the leaf silhouette and the colour of the billboard cards can be checked. |
 | `forest_wind_t0.0.png` | The wind at 0 s, seen from the wide camera. |
 | `forest_wind_t0.5.png` | The same forest at 0.5 s. Every crown has moved. |
 | `forest_wind_t1.0.png` | The same forest at 1.0 s. |
@@ -37,13 +38,18 @@ hundredths of a second.
   reports 0 floating trees.
 - The billboards are one baked image shared by every far tree, so they show the
   same crown outline. Only the scale and the turn differ.
-- In the app viewport the billboard cards are drawn with the leaf material and
-  not with the baked billboard image, so they look like flat green slabs. The
-  software renders and `forest.glb` keep the baked card UVs.
+- A card is one flat image. Seen from the side it turns away from the eye, so a
+  far tree from a low side view is thin. The viewport draws the card with the
+  same baked image as the software render and `forest.glb`.
 
 ## Numbers for 50 trees
 
 - On screen, at the wide camera: 201,591 triangles, 47 trees at LOD2, 3 at LOD3.
 - Export, every tree at LOD0: 535,284 triangles, 50 nodes.
-- `examples/export/forest.glb`: 39,242,308 bytes (37.42 MB).
+- `examples/export/forest.glb` (LOD0, one mesh per tree): 39,242,308 bytes
+  (37.42 MB).
+- `examples/export/forest_lod1.glb` (LOD1): 31,272,240 bytes (29.82 MB),
+  458,952 triangles.
+- `examples/export/forest_shared.glb` (LOD0, one mesh, 50 nodes): 803,964
+  bytes (0.77 MB).
 - `examples/export/forest.obj` plus its `.mtl`: 78.84 MB.

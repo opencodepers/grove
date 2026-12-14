@@ -11,6 +11,10 @@ name = "grove"
 path = "src/main.rs"
 
 [[bin]]
+name = "bench_forest"
+path = "tools/bench_forest.rs"
+
+[[bin]]
 name = "bench_wind"
 path = "tools/bench_wind.rs"
 

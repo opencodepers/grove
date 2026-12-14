@@ -1888,6 +1888,40 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     .on_hover_text("Every export writes here. The default is examples/export/.");
                 });
 
+                // The forest rows write every tree at one level, and can share
+                // one mesh between the trees. Both choices sit above them.
+                if state.scene_mode().is_forest() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new("Forest LOD")
+                                .size(9.0)
+                                .color(theme.palette.text_secondary),
+                        );
+                        for level in 0..=2u32 {
+                            let selected = state.forest_export_lod == level;
+                            if ui
+                                .selectable_label(
+                                    selected,
+                                    egui::RichText::new(format!("{level}")).size(9.0),
+                                )
+                                .on_hover_text("The level every tree of the file is written at.")
+                                .clicked()
+                            {
+                                state.forest_export_lod = level;
+                            }
+                        }
+                        ui.add_space(6.0);
+                        ui.checkbox(
+                            &mut state.forest_export_shared,
+                            egui::RichText::new("Share one mesh").size(9.0),
+                        )
+                        .on_hover_text(
+                            "Write one tree mesh and place it on every tree node. The file is small, but every tree has the same shape. glTF rows only.",
+                        );
+                    });
+                }
+
                 // One row per export, with its format as text and its own button.
                 for kind in crate::export::job::ExportKind::ALL {
                     ui.horizontal(|ui| {

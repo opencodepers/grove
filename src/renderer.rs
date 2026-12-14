@@ -97,7 +97,8 @@ struct MaterialUniform {
     /// x is the tiling, y the atlas cell (-1 for the whole image), z the
     /// display mode, w is the gloss of the bark or the cutout of the leaves.
     params: [f32; 4],
-    /// x is the Subsurface slot, y the Height slot, z the Two-sided tick.
+    /// x is the Subsurface slot, y the Height slot, z the Two-sided tick, and
+    /// w is 1 when the texture is already shaded, as a baked billboard is.
     extra: [f32; 4],
     /// The back material: rgb is its colour, w is 1 when it is its own colour.
     back: [f32; 4],
@@ -171,10 +172,14 @@ pub struct SceneRenderer {
 
     bark: MaterialGpu,
     leaves: MaterialGpu,
+    /// The billboard cards of a forest. They sample the baked image, so they
+    /// get a material and a mesh of their own.
+    cards: MaterialGpu,
     wire: MaterialGpu,
 
     bark_mesh: Option<GpuMesh>,
     leaf_mesh: Option<GpuMesh>,
+    card_mesh: Option<GpuMesh>,
 
     grid: wgpu::Buffer,
     /// The grid in world space, before the frustum clip of each frame.
@@ -542,6 +547,7 @@ impl SceneRenderer {
 
         let bark = MaterialGpu::new(device, queue, &material_layout, &sampler);
         let leaves = MaterialGpu::new(device, queue, &material_layout, &sampler);
+        let cards = MaterialGpu::new(device, queue, &material_layout, &sampler);
         let wire = MaterialGpu::new(device, queue, &material_layout, &sampler);
 
         Self {
@@ -560,9 +566,11 @@ impl SceneRenderer {
             sampler,
             bark,
             leaves,
+            cards,
             wire,
             bark_mesh: None,
             leaf_mesh: None,
+            card_mesh: None,
             grid,
             grid_lines: grid_data,
         }
@@ -583,6 +591,38 @@ impl SceneRenderer {
         if !bark_ok || !leaf_ok {
             self.upload_tree(device, queue, tree);
         }
+    }
+
+    /// Replace the GPU buffers for the billboard cards of a forest. An empty
+    /// mesh clears them, so the single tree shows no card.
+    pub fn upload_cards(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, cards: &TreeMesh) {
+        self.card_mesh = GpuMesh::new(device, queue, "cards", &cards.leaves);
+    }
+
+    /// Move the cards to their new wind pose, keeping their buffers.
+    pub fn update_cards(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, cards: &TreeMesh) {
+        if !reuse_mesh(&self.card_mesh, queue, &cards.leaves) {
+            self.upload_cards(device, queue, cards);
+        }
+    }
+
+    /// Load the baked billboard image into the card material. The image holds
+    /// its own light, so the shader draws it as it was baked.
+    pub fn load_card_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &image::RgbaImage,
+    ) {
+        let (texture, view) = upload_texture(device, queue, image);
+        self.cards.bind_group = material_bind_group(
+            device,
+            &self.material_layout,
+            &self.sampler,
+            &self.cards.uniform,
+            &view,
+        );
+        self.cards._texture = texture;
     }
 
     /// Load a leaf or bark texture from disk. An empty path clears the slot.
@@ -706,6 +746,20 @@ impl SceneRenderer {
                 },
             }),
         );
+        // A card draws the baked image as it is: white colour, no atlas cell,
+        // no tiling and a cutout at half alpha, so the leaf edge stays clean.
+        queue.write_buffer(
+            &self.cards.uniform,
+            0,
+            bytemuck::bytes_of(&MaterialUniform {
+                color: [1.0, 1.0, 1.0, 1.0],
+                params: [1.0, -1.0, mode.code(), 0.5],
+                // w is 1: the image already holds its light.
+                extra: [0.0, 0.0, 1.0, 1.0],
+                back: [1.0, 1.0, 1.0, 0.0],
+                uv_rect: [0.0, 0.0, 0.0, 0.0],
+            }),
+        );
 
         let clear = match backdrop {
             Backdrop::Transparent => wgpu::Color {
@@ -810,7 +864,10 @@ impl SceneRenderer {
                         pass.set_pipeline(&self.line_pipeline);
                         pass.set_bind_group(0, &self.camera_bind_group, &[]);
                         pass.set_bind_group(1, &self.wire.bind_group, &[]);
-                        for mesh in [&self.bark_mesh, &self.leaf_mesh].into_iter().flatten() {
+                        for mesh in [&self.bark_mesh, &self.leaf_mesh, &self.card_mesh]
+                            .into_iter()
+                            .flatten()
+                        {
                             mesh.draw_lines(&mut pass);
                         }
                     }
@@ -826,6 +883,12 @@ impl SceneRenderer {
                             pass.set_bind_group(0, &self.camera_bind_group, &[]);
                             pass.set_bind_group(1, &self.leaves.bind_group, &[]);
                             leaf_mesh.draw(&mut pass);
+                        }
+                        if let Some(card_mesh) = &self.card_mesh {
+                            pass.set_pipeline(&self.leaf_pipeline);
+                            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                            pass.set_bind_group(1, &self.cards.bind_group, &[]);
+                            card_mesh.draw(&mut pass);
                         }
                     }
                 }
@@ -910,6 +973,22 @@ impl Viewport {
     /// indices. Used for wind poses.
     pub fn update_vertices(&mut self, rs: &RenderState, tree: &TreeMesh) {
         self.renderer.update_vertices(&rs.device, &rs.queue, tree);
+    }
+
+    /// Replace the GPU buffers for the billboard cards of a forest.
+    pub fn upload_cards(&mut self, rs: &RenderState, cards: &TreeMesh) {
+        self.renderer.upload_cards(&rs.device, &rs.queue, cards);
+    }
+
+    /// Move the billboard cards to their new wind pose.
+    pub fn update_cards(&mut self, rs: &RenderState, cards: &TreeMesh) {
+        self.renderer.update_cards(&rs.device, &rs.queue, cards);
+    }
+
+    /// Load the baked billboard image into the card material.
+    pub fn load_card_texture(&mut self, rs: &RenderState, image: &image::RgbaImage) {
+        self.renderer
+            .load_card_texture(&rs.device, &rs.queue, image);
     }
 
     /// Load a leaf or bark texture from disk. An empty path clears the slot.
@@ -1564,6 +1643,10 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         discard;
     }
     if (mode > 0.5 && mode < 1.5) {
+        return vec4<f32>(encode(base), 1.0);
+    }
+    // A baked billboard card already holds its light, so it keeps the texel.
+    if (material.extra.w > 0.5) {
         return vec4<f32>(encode(base), 1.0);
     }
     // The Two-sided tick: off, the back of a card is shaded as a back face.

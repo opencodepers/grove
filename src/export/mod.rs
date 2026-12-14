@@ -9,7 +9,7 @@ pub mod lods;
 pub mod obj;
 
 pub use billboard::export_billboard;
-pub use forest::{export_forest_glb, export_forest_obj};
+pub use forest::{export_forest_glb, export_forest_glb_shared, export_forest_obj};
 pub use gltf::export_gltf;
 pub use lods::{LodManifest, export_lod_set};
 pub use obj::export_obj;

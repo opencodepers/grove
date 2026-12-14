@@ -422,7 +422,19 @@ impl ForestScene {
     /// Build every tree at LOD0, with no billboard. This is what an export
     /// writes, so the file does not depend on the camera.
     pub fn build_export(params: &TreeParams, forest: &ForestParams, growth: f32) -> Self {
+        Self::build_export_at(params, forest, growth, 0)
+    }
+
+    /// Build every tree at the level an export asks for, with no billboard.
+    /// Every tree carries the same level, so the file is one LOD set.
+    pub fn build_export_at(
+        params: &TreeParams,
+        forest: &ForestParams,
+        growth: f32,
+        level: usize,
+    ) -> Self {
         let started = Instant::now();
+        let level = level.min(LOD_COUNT as usize - 1);
         let forest = forest.clamped();
         let trees = instances(&forest)
             .into_iter()
@@ -431,8 +443,8 @@ impl ForestScene {
                 seed_params.seed = instance.tree_seed(params.seed, forest.seed);
                 ForestTree {
                     instance,
-                    level: 0,
-                    mesh: generator::generate_level(&seed_params, 0, growth),
+                    level,
+                    mesh: generator::generate_level(&seed_params, level, growth),
                 }
             })
             .collect();
@@ -584,6 +596,27 @@ impl ForestScene {
     /// to keep the billboard cards apart from the bark and the leaves.
     pub fn posed_tree(&self, index: usize) -> Option<&TreeMesh> {
         self.posed.get(index)
+    }
+
+    /// Copy only the billboard cards into `out`, in world space. The cards
+    /// sample the baked image, so they are a mesh of their own.
+    pub fn compose_cards(&self, out: &mut TreeMesh) {
+        out.bark = MeshData::default();
+        out.leaves.positions.clear();
+        out.leaves.normals.clear();
+        out.leaves.uvs.clear();
+        out.leaves.indices.clear();
+        out.leaves.sway.clear();
+        out.leaves.phase.clear();
+        out.leaves.pivots.clear();
+        out.leaves.trunk.clear();
+        for (tree, mesh) in self.trees.iter().zip(&self.posed) {
+            if !tree.is_billboard() {
+                continue;
+            }
+            append(&mut out.leaves, &mesh.leaves, &tree.instance);
+        }
+        out.bounds = Bounds::from_meshes(&[&out.leaves]);
     }
 
     /// The forest with no wind at all.

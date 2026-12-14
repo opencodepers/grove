@@ -97,6 +97,36 @@ So the wind costs less than 0.4 ms per frame on the oak and less than 0.15 ms on
 the pine, below the 1 ms budget. The clone of the whole mesh, which the preview
 did before, cost 3.65 ms; removing it is the larger part of the gain.
 
+## Forest cook
+
+The cook is `ForestScene::build`: it places every tree, picks the level from the
+camera distance and builds that level. The billboard image is baked once, before
+the timer, because the app bakes it only when the tree changes.
+
+Measured with `cargo run --release --bin bench_forest` on this PC: 11th Gen
+Intel(R) Core(TM) i5-1135G7 at 2.40 GHz, Intel Iris Xe Graphics, 7.8 GB of
+memory, Windows x86-64, Rust 1.99.1. Each row is the median of three runs. The
+tree is the default oak, the area 60 m by 60 m, the scatter seed 2026, and the
+camera is the wide one that `render_forest` uses (eye 10, 22, 74, fov 40).
+
+| Trees | Cook time | The three runs | Triangles on screen | LOD0 | LOD1 | LOD2 | LOD3 | Billboards |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 50 | 46 ms | 47, 46, 46 ms | 201,591 | 0 | 0 | 47 | 3 | 0 |
+| 200 | 173 ms | 171, 173, 220 ms | 793,186 | 0 | 0 | 183 | 17 | 0 |
+| 500 | 525 ms | 542, 503, 525 ms | 1,982,300 | 0 | 4 | 443 | 53 | 0 |
+
+The cook grows with the tree count, at about 1 ms per tree. 500 trees take half
+a second, well inside the 5 s budget, so no one step dominates it. Nearly all of
+the time is the generator building one level of one tree, once for each
+instance; placing an instance and picking its level cost a few microseconds
+each.
+
+A wind frame has a different cost. At 500 trees, `pose` and `compose` took 71 ms
+(median of three), so a moving forest of that size is about 14 frames a second
+with the CPU as the limit. The first frame took 428 ms, because it bakes the
+wind terms once for every tree. The LOD0 export of 50 trees is a cook too: it
+built in 70 ms.
+
 ## Ambient occlusion
 
 The pass is one full-screen draw after the scene. It reads the depth buffer,
