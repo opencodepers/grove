@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 125 controls work, 0 is disabled.
+Totals: 139 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -121,6 +121,20 @@ Totals: 125 controls work, 0 is disabled.
 | Meshes | Cards per leaf | works | Sets how many cards one leaf mesh holds. |
 | Meshes | Fold | works | Bends each leaf card along its middle. |
 | Meshes | Width, Height | works | Sets the card size as a fraction of the leaf size. |
+| Leaf | Shape | works | Picks oval, heart, maple, needle or fan. |
+| Leaf | Form | works | Switches between a flat blade and a folded one. |
+| Leaf | Length | works | Sets the tip-to-base length of a real leaf mesh. |
+| Leaf | Width | works | Sets the width as a fraction of the length. |
+| Leaf | Fold | works | Lifts the two halves along the midrib and switches to Folded. |
+| Leaf | Thickness | works | 0 is a flat surface; a small value makes a closed solid leaf. |
+| Leaf | Stem | works | Sets the stem length as a fraction of the leaf length. |
+| Leaf | Roll | works | Sets the seeded roll half-range. |
+| Leaf | Pitch | works | Sets the seeded pitch half-range. |
+| Leaf | Scale | works | Sets the seeded scale half-range. |
+| Leaf | Tint | works | Sets the seeded colour tint half-range. |
+| Leaf | Placement | works | Uses cards, real meshes or a mix in the crown. |
+| Leaf | Per metre | works | Sets the leaf count per metre of the last branch segments. |
+| Leaf | Offset | works | Moves leaves away from the branch axis, in metres. |
 | Displacements | Bake into mesh | works | Moves the mesh by the slots in a second pass; Undo puts the mesh back. |
 | Rules | Apply rules | works | Runs the rules in order over the tree. |
 | Materials | Whole | works | Uses the whole leaf image. |

@@ -11,7 +11,8 @@
 
 use crate::lod::{LOD_COUNT, LodSettings};
 use crate::mesh::{Bounds, LeafShape, MeshData, Sway, TreeMesh, safe_normalize};
-use crate::model::{CapStyle, DisplacementBake, TreeParams, Wind};
+use crate::model::{CapStyle, DisplacementBake, LeafPlacement, TreeParams, Wind};
+use crate::tree::leaf::{LeafSpec, LeafVariation, append_leaf, basis};
 use crate::tree::studio::DisplacementTarget;
 use crate::tree::zones::{Forces, Knots, Prune, ZoneCurve, ZoneKind};
 use glam::{Vec2, Vec3};
@@ -53,6 +54,13 @@ struct LeafCard {
     keep_key: f32,
     /// The point the branch that carries the card hangs from.
     pivot: Vec3,
+    /// Seeded roll and pitch, in radians.
+    roll: f32,
+    pitch: f32,
+    /// Seeded colour multiplier.
+    tint: [f32; 3],
+    /// True when this leaf is a real mesh, false when it is a card.
+    mesh: bool,
 }
 
 /// The full tree before tessellation. Every LOD is a view of this structure.
@@ -62,6 +70,8 @@ struct TreeStructure {
     seed: u64,
     /// How the leaves are built, carried from the parameters.
     leaf_shape: LeafShape,
+    /// The real leaf mesh, carried from the parameters.
+    leaf_spec: LeafSpec,
     /// The displacements baked into the mesh, in the order they were baked.
     bakes: Vec<DisplacementBake>,
     /// The forces the build applies to the whole tree.
@@ -282,8 +292,14 @@ impl TreeStructure {
                 continue;
             }
             // A card on a branch that this LOD dropped may still stay as sparse
-            // foliage, so the crown keeps its outline without its twigs.
-            let keep = if card.level <= lod.max_level {
+            // foliage, so the crown keeps its outline without its twigs. A leaf
+            // at the crown edge or top always stays, so the silhouette keeps its
+            // width and height on every LOD.
+            let silhouette = radius_of(card.center) >= max_radius * 0.96
+                || card.center.y >= reference.max.y - reference_height * 0.03;
+            let keep = if silhouette {
+                1.0
+            } else if card.level <= lod.max_level {
                 lod.leaf_keep
             } else {
                 lod.leaf_keep * lod.orphan_leaf_keep
@@ -291,19 +307,51 @@ impl TreeStructure {
             if !keep_card(self.seed, card, index, keep) {
                 continue;
             }
-            leaves.push_card(
-                card.center,
-                card.normal,
-                card.length * lod.card_scale,
-                card.width_ratio,
-                card.long_hint,
-                card.angle,
-                card.sway,
-                card.phase,
-                card.pivot,
-                &self.leaf_shape,
-            );
-            stats.leaf_tris += self.leaf_shape.triangles();
+            if card.mesh {
+                let spec = self
+                    .leaf_spec
+                    .with_size(card.length * lod.card_scale, card.width_ratio);
+                let (long, short, normal) = basis(
+                    card.normal,
+                    card.long_hint,
+                    card.angle,
+                    card.roll,
+                    card.pitch,
+                );
+                append_leaf(
+                    &mut leaves,
+                    spec,
+                    card.center,
+                    long,
+                    short,
+                    normal,
+                    card.tint,
+                    card.sway,
+                    card.phase,
+                    card.pivot,
+                );
+                stats.leaf_tris += spec.triangles();
+            } else {
+                let start = leaves.positions.len();
+                leaves.push_card(
+                    card.center,
+                    card.normal,
+                    card.length * lod.card_scale,
+                    card.width_ratio,
+                    card.long_hint,
+                    card.angle,
+                    card.sway,
+                    card.phase,
+                    card.pivot,
+                    &self.leaf_shape,
+                    card.roll,
+                    card.pitch,
+                );
+                for color in &mut leaves.colors[start..] {
+                    *color = card.tint;
+                }
+                stats.leaf_tris += self.leaf_shape.triangles();
+            }
         }
 
         let mut bounds = Bounds::from_meshes(&[&bark, &leaves]);
@@ -937,6 +985,7 @@ impl<'a> Builder<'a> {
             leaves: self.leaves,
             seed: self.params.seed,
             leaf_shape: self.params.leaf_shape(),
+            leaf_spec: self.params.leaf_spec(),
             bakes: self.params.displacement_bakes.clone(),
             forces: self.params.forces.clone(),
             prune: self.params.prune.clone(),
@@ -1428,9 +1477,11 @@ impl<'a> Builder<'a> {
             .and_then(|tube| tube.spine.first().copied())
             .or_else(|| spine.first().copied())
             .unwrap_or(Vec3::ZERO);
-        let count = (p.leaf_density * scale * length * 42.0)
+        let count = (p.leaf_density * scale * length * p.leaf_count_per_meter)
             .round()
             .clamp(0.0, 72.0) as u32;
+        let mesh_triangles = p.leaf_spec().triangles();
+        let card_triangles = p.leaf_shape().triangles();
         for _ in 0..count {
             if !self.budget_left() {
                 return;
@@ -1447,7 +1498,8 @@ impl<'a> Builder<'a> {
                 self.rng.range(-0.35, 0.85),
                 self.rng.range(-1.0, 1.0),
             );
-            let mut position = center + outward * radius * 1.1 + jitter * p.leaf_size * 0.55;
+            let mut position =
+                center + outward * (radius * 1.1 + p.leaf_offset) + jitter * p.leaf_size * 0.55;
             // Keep the lowest cards above the ground plane.
             position.y = position.y.max(0.03);
             // Mix upward and outward faces, then tilt them at random so the
@@ -1459,14 +1511,26 @@ impl<'a> Builder<'a> {
                 Vec3::Y,
             );
             let angle = self.rng.range(-0.5, 0.5);
-            let size = p.leaf_size * self.rng.range(0.75, 1.25);
+            let variation = LeafVariation::from_seed(
+                self.rng.next_u64(),
+                p.leaf_roll_degrees,
+                p.leaf_pitch_degrees,
+                p.leaf_scale_variation,
+                p.leaf_tint_amount,
+            );
+            let size = p.leaf_size * variation.scale;
+            let mesh = match p.leaf_placement {
+                LeafPlacement::Card => false,
+                LeafPlacement::Mesh => true,
+                LeafPlacement::Mixed => self.leaves.len() % 2 == 0,
+            };
             // Leaves are the loosest part: more travel than the twig, and a
             // phase a little away from the branch so they flutter on their own.
             let leaf_sway = (sway_start + (sway_end - sway_start) * along + 0.16).min(1.0);
             let leaf_phase = phase_start
                 + (phase_end - phase_start) * along
                 + (phase_of(position, p.seed ^ 0x51ED_270B_9C4E_6A11) - std::f32::consts::PI) * 0.5;
-            self.triangles += 2;
+            self.triangles += if mesh { mesh_triangles } else { card_triangles };
             self.leaves.push(LeafCard {
                 center: position,
                 normal,
@@ -1480,6 +1544,10 @@ impl<'a> Builder<'a> {
                 parent,
                 keep_key: leaf_key(position, p.seed),
                 pivot,
+                roll: variation.roll,
+                pitch: variation.pitch,
+                tint: variation.tint,
+                mesh,
             });
         }
     }

@@ -1,7 +1,7 @@
 //! The right column's studio pages, built like SpeedTree's material column.
 //!
-//! Materials, Material Sets, Meshes, Masks, Displacements and Rules sit on the
-//! tab strip under the season row. Every value here is saved in the scene: the
+//! Materials, Material Sets, Meshes, Leaf, Masks, Displacements and Rules sit on
+//! the tab strip under the season row. Every value here is saved in the scene: the
 //! pages read and write [`crate::tree::studio::Studio`]. A control that cannot
 //! act on the tree yet is drawn greyed, with a one-line reason on hover.
 //!
@@ -18,7 +18,7 @@ use crate::tree::studio::{
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
-/// Height of the tab strip row. Six tabs wrap onto two rows in a 320 px column.
+/// Height of the tab strip row. Seven tabs wrap onto two rows in a 320 px column.
 const TAB_ROW: f32 = 24.0;
 /// Height of the sub-tab row inside the Materials page.
 const SUB_ROW: f32 = 22.0;
@@ -30,7 +30,12 @@ const SLOT_PICTURE: f32 = 18.0;
 pub(super) fn materials_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
     panel(ui, rect, &theme, |ui| {
-        let (_, close) = header(ui, &theme, "Materials", None, Some(Panel::Materials));
+        let title = if state.studio.page == StudioPage::Leaf {
+            "Leaf"
+        } else {
+            "Materials"
+        };
+        let (_, close) = header(ui, &theme, title, None, Some(Panel::Materials));
         if close {
             state.layout.set_visible(Panel::Materials, false);
         }
@@ -42,6 +47,7 @@ pub(super) fn materials_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rec
             StudioPage::Materials => materials_page(ui, &theme, state, &mut changed),
             StudioPage::MaterialSets => sets_page(ui, &theme, state),
             StudioPage::Meshes => meshes_page(ui, &theme, state),
+            StudioPage::Leaf => leaf_page(ui, &theme, state),
             StudioPage::Masks => masks_page(ui, &theme, state),
             StudioPage::Displacements => displacements_page(ui, &theme, state),
             StudioPage::Rules => rules_page(ui, &theme, state),
@@ -1700,6 +1706,318 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     egui::RichText::new(format!("{} leaf meshes in this tree", leaves))
                         .size(11.0)
                         .color(theme.palette.text_disabled),
+                );
+            });
+            ui.add_space(4.0);
+        });
+}
+
+// ---- Leaf page -------------------------------------------------------------
+
+fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    use crate::model::{LeafForm, LeafPlacement, LeafShapeKind};
+    let atlas = crate::tree::leaf_atlas::LeafAtlas::report_for(&state.materials);
+    egui::ScrollArea::vertical()
+        .id_salt("studio_leaf_scroll")
+        .vertical_scroll_offset(state.studio_scroll)
+        .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.add_space(2.0);
+            let mut changed = false;
+
+            group(ui, theme, "Shape");
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                for kind in LeafShapeKind::ALL {
+                    let selected = state.params.leaf_shape_kind == kind;
+                    if ui
+                        .selectable_label(selected, egui::RichText::new(kind.label()).size(11.0))
+                        .on_hover_text(kind.hint())
+                        .clicked()
+                        && !selected
+                    {
+                        state.params.leaf_shape_kind = kind;
+                        changed = true;
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                for form in LeafForm::ALL {
+                    let selected = state.params.leaf_form == form;
+                    if ui
+                        .selectable_label(selected, egui::RichText::new(form.label()).size(11.0))
+                        .on_hover_text(match form {
+                            LeafForm::Flat => "One flat surface along the midrib.",
+                            LeafForm::Folded => "The two halves lift along the midrib.",
+                        })
+                        .clicked()
+                        && !selected
+                    {
+                        state.params.leaf_form = form;
+                        changed = true;
+                    }
+                }
+            });
+
+            group(ui, theme, "Size");
+            let mut length = state.params.leaf_size;
+            let mut width = state.params.leaf_aspect;
+            for (label, value, range, hint) in [
+                (
+                    "Length",
+                    &mut length,
+                    0.05..=2.0,
+                    "Tip-to-base length of one leaf, in metres.",
+                ),
+                (
+                    "Width",
+                    &mut width,
+                    0.05..=1.0,
+                    "Width as a fraction of the length. 1 is as wide as it is long.",
+                ),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(label)
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    if ui
+                        .add(
+                            egui::DragValue::new(value)
+                                .range(range)
+                                .speed(0.005)
+                                .fixed_decimals(3),
+                        )
+                        .on_hover_text(hint)
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                });
+            }
+            let mut fold = state.params.leaf_fold_degrees;
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Fold")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut fold)
+                            .range(-80.0..=80.0)
+                            .speed(0.5)
+                            .suffix("°"),
+                    )
+                    .on_hover_text(
+                        "Lifts the two halves along the midrib. Changing it switches the form to Folded.",
+                    )
+                    .changed()
+                {
+                    state.params.leaf_form = LeafForm::Folded;
+                    changed = true;
+                }
+            });
+            let mut thickness = state.params.leaf_thickness;
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Thickness")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut thickness)
+                            .range(0.0..=0.02)
+                            .speed(0.0005)
+                            .fixed_decimals(4)
+                            .suffix(" m"),
+                    )
+                    .on_hover_text("0 is a flat surface. A small value makes a closed solid leaf.")
+                    .changed()
+                {
+                    changed = true;
+                }
+            });
+            let mut stem = state.params.leaf_stem;
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Stem")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut stem)
+                            .range(0.0..=1.0)
+                            .speed(0.01)
+                            .fixed_decimals(2),
+                    )
+                    .on_hover_text("Stem length as a fraction of the leaf length. 0 writes no stem.")
+                    .changed()
+                {
+                    changed = true;
+                }
+            });
+
+            group(ui, theme, "Variation");
+            let mut roll = state.params.leaf_roll_degrees;
+            let mut pitch = state.params.leaf_pitch_degrees;
+            let mut scale = state.params.leaf_scale_variation;
+            let mut tint = state.params.leaf_tint_amount;
+            for (label, value, range, hint) in [
+                (
+                    "Roll",
+                    &mut roll,
+                    0.0..=90.0,
+                    "Half-range of the seeded roll around the leaf's long axis.",
+                ),
+                (
+                    "Pitch",
+                    &mut pitch,
+                    0.0..=90.0,
+                    "Half-range of the seeded pitch around the leaf's short axis.",
+                ),
+                (
+                    "Scale",
+                    &mut scale,
+                    0.0..=0.8,
+                    "Half-range of the seeded leaf scale. 0.2 gives 0.8..1.2.",
+                ),
+                (
+                    "Tint",
+                    &mut tint,
+                    0.0..=0.6,
+                    "Half-range of the seeded colour tint.",
+                ),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(label)
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    if ui
+                        .add(
+                            egui::DragValue::new(value)
+                                .range(range)
+                                .speed(0.01)
+                                .fixed_decimals(2),
+                        )
+                        .on_hover_text(hint)
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                });
+            }
+
+            group(ui, theme, "Placement");
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                for placement in LeafPlacement::ALL {
+                    let selected = state.params.leaf_placement == placement;
+                    if ui
+                        .selectable_label(
+                            selected,
+                            egui::RichText::new(placement.label()).size(11.0),
+                        )
+                        .on_hover_text(match placement {
+                            LeafPlacement::Card => "Use the card mesh on every leaf.",
+                            LeafPlacement::Mesh => "Use the real leaf mesh on every leaf.",
+                            LeafPlacement::Mixed => "Mix cards and real meshes in the crown.",
+                        })
+                        .clicked()
+                        && !selected
+                    {
+                        state.params.leaf_placement = placement;
+                        changed = true;
+                    }
+                }
+            });
+            let mut count = state.params.leaf_count_per_meter;
+            let mut offset = state.params.leaf_offset;
+            for (label, value, range, hint) in [
+                (
+                    "Per metre",
+                    &mut count,
+                    0.0..=120.0,
+                    "Leaves per metre of the last branch segments.",
+                ),
+                (
+                    "Offset",
+                    &mut offset,
+                    0.0..=0.5,
+                    "Extra distance from the branch axis, in metres.",
+                ),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(label)
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    if ui
+                        .add(
+                            egui::DragValue::new(value)
+                                .range(range)
+                                .speed(0.1)
+                                .fixed_decimals(2),
+                        )
+                        .on_hover_text(hint)
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                });
+            }
+
+            if changed {
+                state.params.leaf_size = length;
+                state.params.leaf_aspect = width;
+                state.params.leaf_fold_degrees = fold;
+                state.params.leaf_thickness = thickness;
+                state.params.leaf_stem = stem;
+                state.params.leaf_roll_degrees = roll;
+                state.params.leaf_pitch_degrees = pitch;
+                state.params.leaf_scale_variation = scale;
+                state.params.leaf_tint_amount = tint;
+                state.params.leaf_count_per_meter = count;
+                state.params.leaf_offset = offset;
+                state.params_changed();
+            }
+
+            ui.add_space(4.0);
+            group(ui, theme, "Atlas");
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(atlas.label())
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                )
+                .on_hover_text("The leaf textures packed into one atlas. The Output panel reports the same size.");
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} leaf triangles · {} tree triangles",
+                        state.stats.leaf_tris,
+                        state.stats.total()
+                    ))
+                    .size(11.0)
+                    .color(theme.palette.text_disabled),
                 );
             });
             ui.add_space(4.0);

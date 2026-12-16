@@ -25,5 +25,6 @@ pub mod wind_shader;
 // The tree modules keep their old paths, so `grove::generator` and the rest
 // still resolve for the tools and the tests.
 pub use tree::{
-    billboard, forest, forest_report, generator, graph, lod, mesh, model, presets, scene, terrain,
+    billboard, forest, forest_report, generator, graph, leaf, leaf_atlas, lod, mesh, model,
+    presets, scene, terrain,
 };

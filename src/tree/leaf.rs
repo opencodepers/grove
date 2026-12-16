@@ -1,0 +1,482 @@
+//! Real leaf meshes built from a small shape library.
+//!
+//! A leaf is a closed surface when it has thickness, and a single surface when
+//! it is flat. The stem is a small closed box, so a solid leaf is a closed mesh
+//! even with a stem. The same seed gives the same variation.
+
+use crate::mesh::{MeshData, rotate_axis, safe_normalize};
+use crate::model::{LeafForm, LeafShapeKind};
+use glam::Vec3;
+
+/// Everything one leaf mesh needs, in metres and degrees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeafSpec {
+    pub kind: LeafShapeKind,
+    pub form: LeafForm,
+    /// Tip-to-base length, in metres.
+    pub length: f32,
+    /// Widest part of the leaf, in metres.
+    pub width: f32,
+    /// Fold along the midrib, in degrees. Only the Folded form uses it.
+    pub fold_degrees: f32,
+    /// Front-to-back thickness, in metres. 0 writes one surface.
+    pub thickness: f32,
+    /// Stem length as a fraction of the leaf length. 0 writes no stem.
+    pub stem: f32,
+}
+
+impl LeafSpec {
+    /// The same shape at another size. `width_ratio` is width / length.
+    pub fn with_size(self, length: f32, width_ratio: f32) -> Self {
+        Self {
+            length,
+            width: length * width_ratio.clamp(0.01, 1.0),
+            ..self
+        }
+    }
+
+    /// Triangles one leaf mesh writes. The generator and the panel both use
+    /// this, so the counts always match the mesh.
+    pub fn triangles(&self) -> usize {
+        let points = outline(self.kind).len();
+        let solid = self.thickness > 1e-5;
+        let mut count = points.saturating_sub(2);
+        if solid {
+            count *= 2;
+            count += points * 2;
+        }
+        if self.stem > 0.0 {
+            count += 12;
+        }
+        count
+    }
+
+    /// Vertices one leaf mesh writes.
+    pub fn vertices(&self) -> usize {
+        let points = outline(self.kind).len();
+        let solid = self.thickness > 1e-5;
+        let mut count = points;
+        if solid {
+            count += points;
+        }
+        if self.stem > 0.0 {
+            count += 8;
+        }
+        count
+    }
+}
+
+/// A seeded per-leaf variation. Angles are radians; the tint multiplies the
+/// leaf material colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeafVariation {
+    pub roll: f32,
+    pub pitch: f32,
+    pub scale: f32,
+    pub tint: [f32; 3],
+}
+
+impl LeafVariation {
+    /// Draw one variation from `seed`. Every amount is the half-range: a roll
+    /// amount of 30 gives -30..30 degrees, and a scale amount of 0.2 gives
+    /// 0.8..1.2.
+    pub fn from_seed(
+        seed: u64,
+        roll_degrees: f32,
+        pitch_degrees: f32,
+        scale_amount: f32,
+        tint_amount: f32,
+    ) -> Self {
+        let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let roll = range(&mut state, -roll_degrees.abs(), roll_degrees.abs()).to_radians();
+        let pitch = range(&mut state, -pitch_degrees.abs(), pitch_degrees.abs()).to_radians();
+        let scale = 1.0 + range(&mut state, -scale_amount.abs(), scale_amount.abs());
+        let tint = [
+            1.0 + range(&mut state, -tint_amount.abs(), tint_amount.abs()) * 0.8,
+            1.0 + range(&mut state, -tint_amount.abs(), tint_amount.abs()),
+            1.0 + range(&mut state, -tint_amount.abs(), tint_amount.abs()) * 0.6,
+        ];
+        Self {
+            roll,
+            pitch,
+            scale,
+            tint,
+        }
+    }
+}
+
+/// The outline of one shape, in normalized leaf space: x is width (-0.5..0.5)
+/// and y is length (-0.5..0.5). The points run around the leaf once.
+pub fn outline(kind: LeafShapeKind) -> Vec<[f32; 2]> {
+    let right: Vec<[f32; 2]> = match kind {
+        LeafShapeKind::Oval => {
+            let steps = 12;
+            (0..=steps)
+                .map(|index| {
+                    let t = index as f32 / steps as f32;
+                    let x = 0.5 * (std::f32::consts::PI * t).sin().max(0.0).powf(0.85);
+                    [x, -0.5 + t]
+                })
+                .collect()
+        }
+        LeafShapeKind::Heart => vec![
+            [0.0, -0.38],
+            [0.18, -0.48],
+            [0.36, -0.38],
+            [0.48, -0.18],
+            [0.50, 0.04],
+            [0.42, 0.22],
+            [0.26, 0.38],
+            [0.10, 0.48],
+            [0.0, 0.5],
+        ],
+        LeafShapeKind::Maple => vec![
+            [0.0, -0.5],
+            [0.10, -0.34],
+            [0.30, -0.40],
+            [0.24, -0.20],
+            [0.48, -0.12],
+            [0.30, 0.02],
+            [0.44, 0.22],
+            [0.20, 0.18],
+            [0.08, 0.46],
+            [0.0, 0.5],
+        ],
+        LeafShapeKind::Needle => vec![
+            [0.0, -0.5],
+            [0.05, -0.38],
+            [0.07, -0.10],
+            [0.06, 0.20],
+            [0.03, 0.42],
+            [0.0, 0.5],
+        ],
+        LeafShapeKind::Fan => vec![
+            [0.0, -0.5],
+            [0.05, -0.34],
+            [0.18, -0.16],
+            [0.36, 0.02],
+            [0.52, 0.22],
+            [0.48, 0.40],
+            [0.32, 0.34],
+            [0.20, 0.46],
+            [0.08, 0.36],
+            [0.0, 0.5],
+        ],
+    };
+    let mut points = right.clone();
+    for point in right
+        .iter()
+        .rev()
+        .skip(1)
+        .take(right.len().saturating_sub(2))
+    {
+        points.push([-point[0], point[1]]);
+    }
+    points
+}
+
+/// One leaf mesh in local space: x is width, y is length and z is the normal.
+/// The mesh is centred on the leaf, with the stem below the base.
+pub fn leaf_mesh(spec: LeafSpec) -> MeshData {
+    let points = outline(spec.kind);
+    let triangles = triangulate(&points);
+    let solid = spec.thickness > 1e-5;
+    let half_thickness = spec.thickness.max(0.0) * 0.5;
+    let fold = if spec.form == LeafForm::Folded {
+        spec.fold_degrees.clamp(-80.0, 80.0).to_radians() * 0.5
+    } else {
+        0.0
+    };
+    let fold_slope = fold.tan();
+    let mut mesh = MeshData::default();
+    let mut front = Vec::with_capacity(points.len());
+    let mut back = Vec::with_capacity(points.len());
+
+    for point in &points {
+        let x = point[0] * spec.width;
+        let y = point[1] * spec.length;
+        let z = x.abs() * fold_slope;
+        front.push(push_raw(
+            &mut mesh,
+            Vec3::new(x, y, z + half_thickness),
+            [point[0] + 0.5, point[1] + 0.5],
+        ));
+    }
+    if solid {
+        for point in &points {
+            let x = point[0] * spec.width;
+            let y = point[1] * spec.length;
+            let z = x.abs() * fold_slope;
+            back.push(push_raw(
+                &mut mesh,
+                Vec3::new(x, y, z - half_thickness),
+                [point[0] + 0.5, point[1] + 0.5],
+            ));
+        }
+    }
+
+    for triangle in &triangles {
+        mesh.indices.extend_from_slice(&[
+            front[triangle[0]],
+            front[triangle[1]],
+            front[triangle[2]],
+        ]);
+    }
+    if solid {
+        for triangle in &triangles {
+            mesh.indices.extend_from_slice(&[
+                back[triangle[2]],
+                back[triangle[1]],
+                back[triangle[0]],
+            ]);
+        }
+        for index in 0..points.len() {
+            let next = (index + 1) % points.len();
+            mesh.indices.extend_from_slice(&[
+                front[index],
+                back[index],
+                back[next],
+                front[index],
+                back[next],
+                front[next],
+            ]);
+        }
+    }
+    if spec.stem > 0.0 {
+        push_stem(&mut mesh, spec);
+    }
+    compute_normals(&mut mesh);
+    mesh
+}
+
+/// Append one leaf to `target`, with its basis, tint and wind values.
+#[allow(clippy::too_many_arguments)]
+pub fn append_leaf(
+    target: &mut MeshData,
+    spec: LeafSpec,
+    center: Vec3,
+    long: Vec3,
+    short: Vec3,
+    normal: Vec3,
+    tint: [f32; 3],
+    sway: f32,
+    phase: f32,
+    pivot: Vec3,
+) {
+    let local = leaf_mesh(spec);
+    let base = target.positions.len() as u32;
+    for index in 0..local.positions.len() {
+        let point = Vec3::from_array(local.positions[index]);
+        let position = center + short * point.x + long * point.y + normal * point.z;
+        let local_normal = Vec3::from_array(local.normals[index]);
+        let world_normal = short * local_normal.x + long * local_normal.y + normal * local_normal.z;
+        target.positions.push(position.to_array());
+        target
+            .normals
+            .push(safe_normalize(world_normal, normal).to_array());
+        target.uvs.push(local.uvs[index]);
+        let color = local.colors.get(index).copied().unwrap_or([1.0; 3]);
+        target
+            .colors
+            .push([color[0] * tint[0], color[1] * tint[1], color[2] * tint[2]]);
+        target.sway.push(sway);
+        target.phase.push(phase.rem_euclid(std::f32::consts::TAU));
+        target.pivots.push(pivot.to_array());
+        target.trunk.push(0.0);
+    }
+    for index in local.indices {
+        target.indices.push(base + index);
+    }
+}
+
+/// The long, short and normal axes of one leaf after its angle, roll and pitch.
+pub fn basis(
+    normal: Vec3,
+    long_hint: Vec3,
+    angle: f32,
+    roll: f32,
+    pitch: f32,
+) -> (Vec3, Vec3, Vec3) {
+    let normal = safe_normalize(normal, Vec3::Y);
+    let projected = long_hint - normal * long_hint.dot(normal);
+    let hint = if projected.length_squared() > 1e-8 {
+        projected.normalize()
+    } else {
+        perpendicular(normal)
+    };
+    let (sin, cos) = angle.sin_cos();
+    let mut long = hint * cos + normal.cross(hint) * sin;
+    let mut normal = rotate_axis(normal, long, roll);
+    let mut short = normal.cross(long);
+    long = rotate_axis(long, short, pitch);
+    normal = rotate_axis(normal, short, pitch);
+    short = normal.cross(long);
+    (
+        safe_normalize(long, hint),
+        safe_normalize(short, Vec3::X),
+        safe_normalize(normal, Vec3::Y),
+    )
+}
+
+fn push_raw(mesh: &mut MeshData, position: Vec3, uv: [f32; 2]) -> u32 {
+    let index = mesh.positions.len() as u32;
+    mesh.positions.push(position.to_array());
+    mesh.normals.push([0.0, 0.0, 1.0]);
+    mesh.uvs.push(uv);
+    mesh.colors.push([1.0, 1.0, 1.0]);
+    mesh.sway.push(0.0);
+    mesh.phase.push(0.0);
+    mesh.pivots.push([0.0, 0.0, 0.0]);
+    mesh.trunk.push(0.0);
+    index
+}
+
+fn push_stem(mesh: &mut MeshData, spec: LeafSpec) {
+    let half_width = (spec.width * 0.06).max(0.002);
+    let half_depth = (spec.thickness * 0.5).max(0.001);
+    let top = -spec.length * 0.5;
+    let bottom = top - spec.length * spec.stem.max(0.0);
+    let corners = [
+        (-half_width, top, -half_depth),
+        (half_width, top, -half_depth),
+        (half_width, top, half_depth),
+        (-half_width, top, half_depth),
+        (-half_width, bottom, -half_depth),
+        (half_width, bottom, -half_depth),
+        (half_width, bottom, half_depth),
+        (-half_width, bottom, half_depth),
+    ];
+    let base = mesh.positions.len() as u32;
+    for (index, (x, y, z)) in corners.into_iter().enumerate() {
+        let uv = [
+            if index % 2 == 0 { 0.0 } else { 1.0 },
+            if index < 4 { 1.0 } else { 0.0 },
+        ];
+        push_raw(mesh, Vec3::new(x, y, z), uv);
+    }
+    for face in [
+        [0, 1, 2, 0, 2, 3],
+        [4, 6, 5, 4, 7, 6],
+        [0, 4, 5, 0, 5, 1],
+        [1, 5, 6, 1, 6, 2],
+        [2, 6, 7, 2, 7, 3],
+        [3, 7, 4, 3, 4, 0],
+    ] {
+        for index in face {
+            mesh.indices.push(base + index);
+        }
+    }
+}
+
+fn compute_normals(mesh: &mut MeshData) {
+    let mut normals = vec![Vec3::ZERO; mesh.positions.len()];
+    for triangle in mesh.indices.chunks_exact(3) {
+        let a = Vec3::from_array(mesh.positions[triangle[0] as usize]);
+        let b = Vec3::from_array(mesh.positions[triangle[1] as usize]);
+        let c = Vec3::from_array(mesh.positions[triangle[2] as usize]);
+        let normal = (b - a).cross(c - a);
+        if normal.length_squared() <= 1e-12 {
+            continue;
+        }
+        for index in triangle {
+            normals[*index as usize] += normal;
+        }
+    }
+    for (index, normal) in normals.into_iter().enumerate() {
+        mesh.normals[index] = safe_normalize(normal, Vec3::Z).to_array();
+    }
+}
+
+fn triangulate(points: &[[f32; 2]]) -> Vec<[usize; 3]> {
+    let mut indices: Vec<usize> = (0..points.len()).collect();
+    if signed_area(points) < 0.0 {
+        indices.reverse();
+    }
+    let mut triangles = Vec::new();
+    let mut guard = 0;
+    while indices.len() > 3 && guard < points.len() * points.len() {
+        guard += 1;
+        let mut ear = None;
+        for index in 0..indices.len() {
+            let a = indices[(index + indices.len() - 1) % indices.len()];
+            let b = indices[index];
+            let c = indices[(index + 1) % indices.len()];
+            if cross2(points[a], points[b], points[c]) <= 1e-7 {
+                continue;
+            }
+            let mut inside = false;
+            for &other in &indices {
+                if other == a || other == b || other == c {
+                    continue;
+                }
+                if point_in_triangle(points[other], points[a], points[b], points[c]) {
+                    inside = true;
+                    break;
+                }
+            }
+            if !inside {
+                ear = Some((index, a, b, c));
+                break;
+            }
+        }
+        let Some((index, a, b, c)) = ear else {
+            break;
+        };
+        triangles.push([a, b, c]);
+        indices.remove(index);
+    }
+    if indices.len() == 3 {
+        triangles.push([indices[0], indices[1], indices[2]]);
+    }
+    if triangles.is_empty() {
+        for index in 1..points.len().saturating_sub(1) {
+            triangles.push([0, index, index + 1]);
+        }
+    }
+    triangles
+}
+
+fn signed_area(points: &[[f32; 2]]) -> f32 {
+    let mut area = 0.0;
+    for index in 0..points.len() {
+        let next = (index + 1) % points.len();
+        area += points[index][0] * points[next][1] - points[next][0] * points[index][1];
+    }
+    area * 0.5
+}
+
+fn cross2(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+fn point_in_triangle(point: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
+    let ab = cross2(a, b, point);
+    let bc = cross2(b, c, point);
+    let ca = cross2(c, a, point);
+    ab >= -1e-7 && bc >= -1e-7 && ca >= -1e-7
+}
+
+fn perpendicular(normal: Vec3) -> Vec3 {
+    let candidate = if normal.x.abs() < 0.9 {
+        Vec3::X
+    } else {
+        Vec3::Z
+    };
+    safe_normalize(candidate - normal * candidate.dot(normal), Vec3::X)
+}
+
+fn next_unit(state: &mut u64) -> f32 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 40) as f32 / (1u64 << 24) as f32
+}
+
+fn range(state: &mut u64, low: f32, high: f32) -> f32 {
+    if !low.is_finite() || !high.is_finite() || high <= low {
+        return low;
+    }
+    low + (high - low) * next_unit(state)
+}

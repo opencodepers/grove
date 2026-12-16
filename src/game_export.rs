@@ -115,7 +115,10 @@ impl GameExportReport {
     pub fn summary(&self) -> String {
         let mut parts = vec![format!("Saved {}", self.glb_path.display())];
         for lod in &self.lods {
-            parts.push(format!("{} {} tris", lod.name, lod.triangles));
+            parts.push(format!(
+                "{} {} tris ({} leaf)",
+                lod.name, lod.triangles, lod.leaf_triangles
+            ));
         }
         if let Some(triangles) = self.billboard_triangles {
             parts.push(format!("Billboard {triangles} tris"));
@@ -604,11 +607,18 @@ fn push_geometry(
             Part::Billboard => raw_uv,
         });
 
-        colors.push(match part {
+        let tint = data.colors.get(index).copied().unwrap_or([1.0; 3]);
+        let colour = match part {
             Part::Billboard => [1.0, 1.0, 1.0, 1.0],
             Part::Bark => vertex_colour(position, bounds, false),
             Part::Leaves => vertex_colour(position, bounds, true),
-        });
+        };
+        colors.push([
+            (colour[0] * tint[0]).clamp(0.0, 1.0),
+            (colour[1] * tint[1]).clamp(0.0, 1.0),
+            (colour[2] * tint[2]).clamp(0.0, 1.0),
+            1.0,
+        ]);
     }
 
     let position_accessor = buffer.push_vec3(&positions, true);

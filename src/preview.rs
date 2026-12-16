@@ -5,7 +5,7 @@
 //! an animation uses the same view. A second entry point draws a textured,
 //! alpha-tested mesh, which is how the billboard is checked without a GPU.
 
-use crate::mesh::{Bounds, TreeMesh};
+use crate::mesh::{Bounds, MeshData, TreeMesh};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use image::{Rgb, RgbImage, RgbaImage};
 
@@ -94,10 +94,11 @@ pub fn render_tree_view(
                     .map(|p| Vec3::from_array(*p))
                     .unwrap_or(Vec3::ZERO)
             };
+            let tint = triangle_tint(mesh, triangle);
             triangles.push(Triangle {
                 points: [point(triangle[0]), point(triangle[1]), point(triangle[2])],
                 uvs: None,
-                color,
+                color: [color[0] * tint[0], color[1] * tint[1], color[2] * tint[2]],
                 lit: true,
             });
         }
@@ -111,6 +112,23 @@ pub fn render_tree_view(
         azimuth_degrees,
         false,
     )
+}
+
+/// The average colour multiplier of one triangle. A mesh without colours is
+/// white, so older meshes keep their material colour.
+fn triangle_tint(mesh: &MeshData, triangle: &[u32]) -> [f32; 3] {
+    let mut tint = [0.0; 3];
+    for index in triangle {
+        let color = mesh
+            .colors
+            .get(*index as usize)
+            .copied()
+            .unwrap_or([1.0; 3]);
+        for channel in 0..3 {
+            tint[channel] += color[channel] / 3.0;
+        }
+    }
+    tint
 }
 
 /// Render a textured, alpha-tested mesh from the same camera as `render_tree`.
@@ -192,10 +210,11 @@ pub fn render_tree_ortho(
                     .map(|p| Vec3::from_array(*p))
                     .unwrap_or(Vec3::ZERO)
             };
+            let tint = triangle_tint(mesh, triangle);
             triangles.push(Triangle {
                 points: [point(triangle[0]), point(triangle[1]), point(triangle[2])],
                 uvs: None,
-                color,
+                color: [color[0] * tint[0], color[1] * tint[1], color[2] * tint[2]],
                 lit: true,
             });
         }

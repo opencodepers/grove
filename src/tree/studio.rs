@@ -1,6 +1,6 @@
 //! The studio pages of the right column, built like SpeedTree's material tabs.
 //!
-//! Material sets, leaf meshes, masks, displacements and rules live here, and
+//! Material sets, leaf meshes, the Leaf page, masks, displacements and rules live here, and
 //! every value is saved in the scene file. A page that cannot act on the tree
 //! yet says so on the control, and the control is drawn greyed out.
 
@@ -14,16 +14,18 @@ pub enum StudioPage {
     Materials,
     MaterialSets,
     Meshes,
+    Leaf,
     Masks,
     Displacements,
     Rules,
 }
 
 impl StudioPage {
-    pub const ALL: [StudioPage; 6] = [
+    pub const ALL: [StudioPage; 7] = [
         StudioPage::Materials,
         StudioPage::MaterialSets,
         StudioPage::Meshes,
+        StudioPage::Leaf,
         StudioPage::Masks,
         StudioPage::Displacements,
         StudioPage::Rules,
@@ -34,6 +36,7 @@ impl StudioPage {
             StudioPage::Materials => "Materials",
             StudioPage::MaterialSets => "Material Sets",
             StudioPage::Meshes => "Meshes",
+            StudioPage::Leaf => "Leaf",
             StudioPage::Masks => "Masks",
             StudioPage::Displacements => "Displacements",
             StudioPage::Rules => "Rules",

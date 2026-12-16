@@ -6,6 +6,8 @@ pub mod forest;
 pub mod forest_report;
 pub mod generator;
 pub mod graph;
+pub mod leaf;
+pub mod leaf_atlas;
 pub mod lod;
 pub mod mesh;
 pub mod model;

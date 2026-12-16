@@ -38,6 +38,91 @@ impl LeafKind {
     }
 }
 
+/// The silhouette of a real leaf mesh.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LeafShapeKind {
+    #[default]
+    Oval,
+    Heart,
+    Maple,
+    Needle,
+    Fan,
+}
+
+impl LeafShapeKind {
+    pub const ALL: [LeafShapeKind; 5] = [
+        LeafShapeKind::Oval,
+        LeafShapeKind::Heart,
+        LeafShapeKind::Maple,
+        LeafShapeKind::Needle,
+        LeafShapeKind::Fan,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LeafShapeKind::Oval => "Oval",
+            LeafShapeKind::Heart => "Heart",
+            LeafShapeKind::Maple => "Maple",
+            LeafShapeKind::Needle => "Needle",
+            LeafShapeKind::Fan => "Fan",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            LeafShapeKind::Oval => "a smooth oval blade",
+            LeafShapeKind::Heart => "a heart-shaped blade",
+            LeafShapeKind::Maple => "a lobed maple blade",
+            LeafShapeKind::Needle => "a long narrow needle",
+            LeafShapeKind::Fan => "a broad fan blade",
+        }
+    }
+}
+
+/// Whether a leaf is flat or folded along its midrib.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LeafForm {
+    Flat,
+    #[default]
+    Folded,
+}
+
+impl LeafForm {
+    pub const ALL: [LeafForm; 2] = [LeafForm::Flat, LeafForm::Folded];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LeafForm::Flat => "Flat",
+            LeafForm::Folded => "Folded",
+        }
+    }
+}
+
+/// What one leaf in the crown is built from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LeafPlacement {
+    Card,
+    Mesh,
+    #[default]
+    Mixed,
+}
+
+impl LeafPlacement {
+    pub const ALL: [LeafPlacement; 3] = [
+        LeafPlacement::Card,
+        LeafPlacement::Mesh,
+        LeafPlacement::Mixed,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LeafPlacement::Card => "Card",
+            LeafPlacement::Mesh => "Mesh",
+            LeafPlacement::Mixed => "Mixed",
+        }
+    }
+}
+
 /// Add a point on the curve at height `t`. The first point stays at height 0
 /// and the last at height 1. Returns the index of the new point.
 pub fn insert_point(curve: &mut Vec<[f32; 2]>, t: f32) -> Option<usize> {
@@ -164,6 +249,39 @@ pub struct TreeParams {
     /// 0 writes one face.
     #[serde(default)]
     pub leaf_back_spacing: f32,
+    /// The silhouette of a real leaf mesh.
+    #[serde(default)]
+    pub leaf_shape_kind: LeafShapeKind,
+    /// Flat or folded along the midrib.
+    #[serde(default)]
+    pub leaf_form: LeafForm,
+    /// Front-to-back thickness of a real leaf mesh, in metres. 0 is flat.
+    #[serde(default)]
+    pub leaf_thickness: f32,
+    /// Stem length as a fraction of the leaf length. 0 writes no stem.
+    #[serde(default = "default_leaf_stem")]
+    pub leaf_stem: f32,
+    /// Roll variation half-range, in degrees.
+    #[serde(default = "default_leaf_roll")]
+    pub leaf_roll_degrees: f32,
+    /// Pitch variation half-range, in degrees.
+    #[serde(default = "default_leaf_pitch")]
+    pub leaf_pitch_degrees: f32,
+    /// Scale variation half-range. 0.2 gives 0.8..1.2.
+    #[serde(default = "default_leaf_scale")]
+    pub leaf_scale_variation: f32,
+    /// Colour tint variation half-range. 0.15 gives 0.85..1.15.
+    #[serde(default = "default_leaf_tint")]
+    pub leaf_tint_amount: f32,
+    /// What one leaf in the crown is built from.
+    #[serde(default)]
+    pub leaf_placement: LeafPlacement,
+    /// Leaves per metre of the last branch segments.
+    #[serde(default = "default_leaf_count")]
+    pub leaf_count_per_meter: f32,
+    /// Extra distance from the branch axis, in metres.
+    #[serde(default)]
+    pub leaf_offset: f32,
     /// Displacements baked into the mesh, in the order they were baked. The
     /// generator moves the vertices by them after it builds the tree.
     #[serde(default)]
@@ -291,6 +409,30 @@ fn default_leaf_cards() -> u32 {
     1
 }
 
+fn default_leaf_stem() -> f32 {
+    0.15
+}
+
+fn default_leaf_roll() -> f32 {
+    25.0
+}
+
+fn default_leaf_pitch() -> f32 {
+    15.0
+}
+
+fn default_leaf_scale() -> f32 {
+    0.2
+}
+
+fn default_leaf_tint() -> f32 {
+    0.15
+}
+
+fn default_leaf_count() -> f32 {
+    42.0
+}
+
 /// One displacement baked into a mesh: a direction, a strength and what it
 /// moves. The bake is a second pass, so it keeps the tree shape as it was when
 /// the button was pressed.
@@ -310,6 +452,17 @@ impl Default for TreeParams {
             leaf_card_width: 1.0,
             leaf_card_height: 1.0,
             leaf_back_spacing: 0.0,
+            leaf_shape_kind: LeafShapeKind::Oval,
+            leaf_form: LeafForm::Folded,
+            leaf_thickness: 0.0,
+            leaf_stem: 0.15,
+            leaf_roll_degrees: 25.0,
+            leaf_pitch_degrees: 15.0,
+            leaf_scale_variation: 0.2,
+            leaf_tint_amount: 0.15,
+            leaf_placement: LeafPlacement::Mixed,
+            leaf_count_per_meter: 42.0,
+            leaf_offset: 0.0,
             displacement_bakes: Vec::new(),
             bend_curve: None,
             taper_curve: None,
@@ -410,6 +563,14 @@ impl TreeParams {
         p.leaf_card_width = p.leaf_card_width.clamp(0.1, 4.0);
         p.leaf_card_height = p.leaf_card_height.clamp(0.1, 4.0);
         p.leaf_back_spacing = p.leaf_back_spacing.clamp(0.0, 0.2);
+        p.leaf_thickness = p.leaf_thickness.clamp(0.0, 0.02);
+        p.leaf_stem = p.leaf_stem.clamp(0.0, 1.0);
+        p.leaf_roll_degrees = p.leaf_roll_degrees.clamp(0.0, 90.0);
+        p.leaf_pitch_degrees = p.leaf_pitch_degrees.clamp(0.0, 90.0);
+        p.leaf_scale_variation = p.leaf_scale_variation.clamp(0.0, 0.8);
+        p.leaf_tint_amount = p.leaf_tint_amount.clamp(0.0, 0.6);
+        p.leaf_count_per_meter = p.leaf_count_per_meter.clamp(0.0, 120.0);
+        p.leaf_offset = p.leaf_offset.clamp(0.0, 0.5);
         p.radial_segments = p.radial_segments.clamp(3, 12);
         p.segments_per_branch = p.segments_per_branch.clamp(2, 8);
         p.level_overrides.truncate(4);
@@ -436,10 +597,23 @@ impl TreeParams {
         }
     }
 
+    /// The real leaf mesh this tree builds, from the Leaf page.
+    pub fn leaf_spec(&self) -> crate::tree::leaf::LeafSpec {
+        crate::tree::leaf::LeafSpec {
+            kind: self.leaf_shape_kind,
+            form: self.leaf_form,
+            length: self.leaf_size,
+            width: self.leaf_size * self.leaf_aspect,
+            fold_degrees: self.leaf_fold_degrees,
+            thickness: self.leaf_thickness,
+            stem: self.leaf_stem,
+        }
+    }
+
     /// Triangles one leaf mesh of this tree writes. The Meshes page and the
     /// polygon box both read this, so they agree with the mesh.
     pub fn leaf_mesh_triangles(&self) -> usize {
-        self.leaf_shape().triangles()
+        self.leaf_spec().triangles()
     }
 
     /// Children per split at `level`, from the level's own settings or the

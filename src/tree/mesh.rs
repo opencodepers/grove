@@ -9,6 +9,8 @@ pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
+    /// A colour multiplier per vertex. White keeps the material colour.
+    pub colors: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
     /// Wind weight per vertex. 0 is stiff, 1 moves the most.
     pub sway: Vec<f32>,
@@ -113,6 +115,7 @@ impl MeshData {
         self.positions.push(position.to_array());
         self.normals.push(normal.to_array());
         self.uvs.push(uv);
+        self.colors.push([1.0, 1.0, 1.0]);
         self.sway.push(sway);
         // Wrapped into 0..2π so the documented scale is a single turn.
         self.phase.push(phase.rem_euclid(std::f32::consts::TAU));
@@ -153,6 +156,8 @@ impl MeshData {
         phase: f32,
         pivot: Vec3,
         shape: &LeafShape,
+        roll: f32,
+        pitch: f32,
     ) {
         if !length.is_finite() || length <= 0.0 {
             return;
@@ -165,8 +170,12 @@ impl MeshData {
             perpendicular(normal)
         };
         let (sin, cos) = angle.sin_cos();
-        let long = hint * cos + normal.cross(hint) * sin;
-        let short = normal.cross(long);
+        let mut long = hint * cos + normal.cross(hint) * sin;
+        let mut normal = rotate_axis(normal, long, roll);
+        let mut short = normal.cross(long);
+        long = rotate_axis(long, short, pitch);
+        normal = rotate_axis(normal, short, pitch);
+        short = normal.cross(long);
         let half_len = length * 0.5 * shape.height.max(0.1);
         let half_width = length * width_ratio.clamp(0.01, 1.0) * 0.5 * shape.width.max(0.1);
         let fold = shape.fold();
@@ -563,6 +572,16 @@ impl Bounds {
 }
 
 /// Normalize, or return `fallback` when the vector is zero or not finite.
+/// Turn `v` around `axis` by `angle` radians. The axis is normalized first.
+pub(crate) fn rotate_axis(v: Vec3, axis: Vec3, angle: f32) -> Vec3 {
+    if angle.abs() < 1e-8 || axis.length_squared() < 1e-12 {
+        return v;
+    }
+    let axis = axis.normalize();
+    let (sin, cos) = angle.sin_cos();
+    v * cos + axis.cross(v) * sin + axis * axis.dot(v) * (1.0 - cos)
+}
+
 pub fn safe_normalize(v: Vec3, fallback: Vec3) -> Vec3 {
     let length = v.length();
     if length.is_finite() && length > 1e-8 {

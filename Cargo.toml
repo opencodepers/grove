@@ -51,6 +51,10 @@ name = "render_growth"
 path = "tools/render_growth.rs"
 
 [[bin]]
+name = "render_leaf_shots"
+path = "tools/render_leaf_shots.rs"
+
+[[bin]]
 name = "render_lods"
 path = "tools/render_lods.rs"
 

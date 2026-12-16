@@ -6,7 +6,30 @@ use crate::theme::Theme;
 use eframe::egui::{self, FontId};
 
 pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme) {
+    let atlas = crate::tree::leaf_atlas::LeafAtlas::report_for(&state.materials);
     ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(atlas.label())
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        )
+        .on_hover_text("The leaf textures packed into one atlas, before the export.");
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "Tree {} tris · leaves {} tris",
+                state.stats.total(),
+                state.stats.leaf_tris
+            ))
+            .size(11.0)
+            .color(theme.palette.text_muted),
+        )
+        .on_hover_text("The current tree and leaf triangle counts before the export.");
+    });
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         ui.label(

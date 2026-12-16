@@ -29,16 +29,16 @@ impl ForestReport {
     /// One short line with the tree and triangle counts.
     pub fn line(&self) -> String {
         format!(
-            "{} trees at LOD{} · {} triangles",
-            self.trees, self.lod, self.triangles
+            "{} trees at LOD{} · {} triangles · {} leaf",
+            self.trees, self.lod, self.triangles, self.leaf_triangles
         )
     }
 
     /// One compact line for the Forest panel.
     pub fn summary(&self) -> String {
         format!(
-            "{} trees · LOD{} · {} tris",
-            self.trees, self.lod, self.triangles
+            "{} trees · LOD{} · {} tris · {} leaf",
+            self.trees, self.lod, self.triangles, self.leaf_triangles
         )
     }
 }

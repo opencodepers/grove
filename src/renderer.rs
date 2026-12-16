@@ -113,6 +113,7 @@ struct GpuVertex {
     position: [f32; 3],
     normal: [f32; 3],
     uv: [f32; 2],
+    color: [f32; 3],
 }
 
 #[repr(C)]
@@ -322,6 +323,11 @@ impl SceneRenderer {
                     format: wgpu::VertexFormat::Float32x2,
                     offset: 24,
                     shader_location: 2,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 32,
+                    shader_location: 3,
                 },
             ],
         };
@@ -1176,10 +1182,12 @@ impl GpuMesh {
             .iter()
             .zip(&data.normals)
             .zip(&data.uvs)
-            .map(|((p, n), uv)| GpuVertex {
+            .enumerate()
+            .map(|(index, ((p, n), uv))| GpuVertex {
                 position: *p,
                 normal: *n,
                 uv: *uv,
+                color: data.colors.get(index).copied().unwrap_or([1.0; 3]),
             })
             .collect();
         let lines = data.wireframe_indices();
@@ -1224,10 +1232,12 @@ impl GpuMesh {
             .iter()
             .zip(&data.normals)
             .zip(&data.uvs)
-            .map(|((p, n), uv)| GpuVertex {
+            .enumerate()
+            .map(|(index, ((p, n), uv))| GpuVertex {
                 position: *p,
                 normal: *n,
                 uv: *uv,
+                color: data.colors.get(index).copied().unwrap_or([1.0; 3]),
             })
             .collect();
         queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(&vertices));
@@ -1599,6 +1609,7 @@ struct MeshIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) color: vec3<f32>,
 };
 
 struct MeshOut {
@@ -1606,6 +1617,7 @@ struct MeshOut {
     @location(0) normal: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) height: f32,
+    @location(3) color: vec3<f32>,
 };
 
 @vertex
@@ -1615,6 +1627,7 @@ fn mesh_vs(in: MeshIn) -> MeshOut {
     out.normal = in.normal;
     out.uv = in.uv;
     out.height = in.position.y;
+    out.color = in.color;
     return out;
 }
 
@@ -1658,7 +1671,7 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         return vec4<f32>(normalize(in.normal) * 0.5 + vec3<f32>(0.5), 1.0);
     }
     let texel = textureSample(material_texture, material_sampler, surface_uv(in.uv));
-    let base = material.color.rgb * texel.rgb;
+    let base = material.color.rgb * texel.rgb * in.color;
     if (mode > 0.5 && mode < 1.5) {
         return vec4<f32>(encode(base), 1.0);
     }
@@ -1678,9 +1691,9 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     }
     let texel = textureSample(material_texture, material_sampler, surface_uv(in.uv));
     // A back face shows the Back material when it has its own colour.
-    var base = material.color.rgb * texel.rgb;
+    var base = material.color.rgb * texel.rgb * in.color;
     if (!front && material.back.w > 0.5) {
-        base = material.back.rgb * texel.rgb;
+        base = material.back.rgb * texel.rgb * in.color;
     }
     // Alpha Cutout keeps only the solid part of the card; Lit keeps the soft
     // edge, so the two modes give different pixels.
