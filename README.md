@@ -1,5 +1,7 @@
 # Grove
 
+![An oak tree at LOD0 from the game export](docs/shots/export/lod0.png)
+
 ![The Grove window in the dark Ember theme](docs/shots/theme/grove-1920-dark.png)
 
 ![The Grove window in the light Ember theme](docs/shots/theme/grove-1920-light.png)
@@ -17,7 +19,8 @@ The license is MIT, so you can use it and its output in a commercial game.
 Grove builds a tree, shows it in a real GPU viewport, poses wind on it, makes up to four levels of detail and an optional billboard, and exports meshes that you can import into Unity or Unreal.
 The shaders in [`engine/`](engine/) run the same wind maths as the app, on the GPU.
 
-Version 0.3.0. The interface uses the Ember design system, with light and dark themes and a theme switch in the top bar that remembers your choice.
+Version 0.4.0. Game export writes a glTF 2.0 `.glb` with LOD0, LOD1, LOD2 and a billboard, plus a 2x2 atlas PNG beside it.
+The Output panel has the file path, format picker, LOD checkboxes, a drop slider, an Export button and a result line with triangle counts.
 
 ## What is in 0.3.0
 
