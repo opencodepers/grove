@@ -2,6 +2,8 @@
 
 ![An oak tree at LOD0 from the game export](docs/shots/export/lod0.png)
 
+![A hillside of trees in Forest mode](docs/shots/forest/forest_hillside_1600x1000.png)
+
 ![The Grove window in the dark Ember theme](docs/shots/theme/grove-1920-dark.png)
 
 ![The Grove window in the light Ember theme](docs/shots/theme/grove-1920-light.png)
@@ -19,8 +21,8 @@ The license is MIT, so you can use it and its output in a commercial game.
 Grove builds a tree, shows it in a real GPU viewport, poses wind on it, makes up to four levels of detail and an optional billboard, and exports meshes that you can import into Unity or Unreal.
 The shaders in [`engine/`](engine/) run the same wind maths as the app, on the GPU.
 
-Version 0.4.0. Game export writes a glTF 2.0 `.glb` with LOD0, LOD1, LOD2 and a billboard, plus a 2x2 atlas PNG beside it.
-The Output panel has the file path, format picker, LOD checkboxes, a drop slider, an Export button and a result line with triangle counts.
+Version 0.5.0. Forest mode scatters a stand of trees on flat or heightfield ground with count, density, slope and spacing rules.
+One wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
 ## What is in 0.3.0
 
