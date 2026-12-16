@@ -315,11 +315,7 @@ fn bleed_colour(texture: &mut RgbaImage) {
                     sum[1].checked_div(count),
                     sum[2].checked_div(count),
                 ) {
-                    texture.put_pixel(
-                        x as u32,
-                        y as u32,
-                        Rgba([r as u8, g as u8, b as u8, 0]),
-                    );
+                    texture.put_pixel(x as u32, y as u32, Rgba([r as u8, g as u8, b as u8, 0]));
                 }
             }
         }
