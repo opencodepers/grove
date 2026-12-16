@@ -1950,7 +1950,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 (
                     "Per metre",
                     &mut count,
-                    0.0..=120.0,
+                    0.0..=72.0,
                     "Leaves per metre of the last branch segments.",
                 ),
                 (
