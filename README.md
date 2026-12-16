@@ -1,6 +1,8 @@
 # Grove
 
-![The Grove window with the oak scene open](docs/images/readme/hero.png)
+![The Grove window in the dark Ember theme](docs/shots/theme/grove-1920-dark.png)
+
+![The Grove window in the light Ember theme](docs/shots/theme/grove-1920-light.png)
 
 Grove is a free, open source procedural tree and plant generator for game foliage.
 You set numbers and a seed, and Grove grows the tree for you.
@@ -15,7 +17,14 @@ The license is MIT, so you can use it and its output in a commercial game.
 Grove builds a tree, shows it in a real GPU viewport, poses wind on it, makes up to four levels of detail and an optional billboard, and exports meshes that you can import into Unity or Unreal.
 The shaders in [`engine/`](engine/) run the same wind maths as the app, on the GPU.
 
-Version 0.1.0.
+Version 0.3.0. The interface uses the Ember design system, with light and dark themes and a theme switch in the top bar that remembers your choice.
+
+## What is in 0.3.0
+
+- **Ember design system.** Shared tokens for surfaces, lines, text, spacing, radii, type and fonts across the interface.
+- **Light and dark themes.** The whole interface switches between light and dark.
+- **Theme switch in the top bar.** Change the theme from the top bar.
+- **Saved theme choice.** Grove remembers the chosen theme between runs and starts in dark.
 
 ## What Grove does today
 
