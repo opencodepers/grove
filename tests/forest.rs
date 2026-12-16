@@ -178,6 +178,7 @@ fn a_forest_scene_round_trips_through_the_json() {
         scale_max: 1.4,
         rotation_degrees: 180.0,
         seed_offset: 11,
+        ..ForestParams::default()
     };
     let mut scene = SceneFile::new(params(), Materials::default(), Wind::default(), 3, 1.0);
     scene.mode = SceneMode::Forest;

@@ -513,6 +513,10 @@ pub struct AppState {
     /// Single tree or Forest. The single tree path does not change when this
     /// is Forest; each mode keeps its own viewport mesh.
     pub(crate) scene_mode: SceneMode,
+    /// The camera eye the forest levels were picked at, so a move re-levels.
+    pub(crate) built_forest_eye: [f32; 3],
+    /// The field of view the forest levels were picked at.
+    pub(crate) built_forest_fov: f32,
     /// The Forest mode values. They are saved with the scene.
     pub(crate) forest: ForestParams,
     /// The built forest, when Forest mode is on.
@@ -744,13 +748,15 @@ impl AppState {
             logged_status,
             built_lod_preview: false,
             scene_mode: SceneMode::SingleTree,
+            built_forest_eye: [0.0; 3],
+            built_forest_fov: 0.0,
             forest: ForestParams::default(),
             forest_scene: None,
             built_forest: None,
             built_forest_distance: 0.0,
             forest_cards: TreeMesh::default(),
             forest_export_lod: 0,
-            forest_export_shared: false,
+            forest_export_shared: true,
         })
     }
 
@@ -895,8 +901,12 @@ impl AppState {
             self.lod_count,
         );
         if !stale {
-            let moved = (self.camera.distance - self.built_forest_distance).abs()
-                > self.built_forest_distance.max(1.0) * 0.15;
+            let eye = self.camera.eye();
+            let moved = (eye.x - self.built_forest_eye[0]).abs() > 0.05
+                || (eye.y - self.built_forest_eye[1]).abs() > 0.05
+                || (eye.z - self.built_forest_eye[2]).abs() > 0.05
+                || (self.camera.fov_degrees - self.built_forest_fov).abs() > 0.1
+                || (self.camera.distance - self.built_forest_distance).abs() > 0.05;
             if moved {
                 let changed = self
                     .forest_scene
@@ -913,6 +923,8 @@ impl AppState {
                     self.viewport
                         .upload_cards(&self.render_state, &self.forest_cards);
                 }
+                self.built_forest_eye = eye.to_array();
+                self.built_forest_fov = self.camera.fov_degrees;
                 self.built_forest_distance = self.camera.distance;
             }
             return;
@@ -951,6 +963,8 @@ impl AppState {
         ));
         self.generation_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.built_forest = Some(self.forest.clone());
+        self.built_forest_eye = self.camera.eye().to_array();
+        self.built_forest_fov = self.camera.fov_degrees;
         self.built_forest_distance = self.camera.distance;
         self.tree_posed = false;
         if let Some(scene) = &self.forest_scene {
@@ -960,6 +974,8 @@ impl AppState {
         self.viewport.upload_tree(&self.render_state, &self.tree);
         self.viewport
             .upload_cards(&self.render_state, &self.forest_cards);
+        let terrain = self.forest.terrain_wire_lines();
+        self.viewport.upload_terrain(&self.render_state, &terrain);
     }
 
     /// Pose every tree in the forest from the same time and show the result.
@@ -973,6 +989,8 @@ impl AppState {
             let wind = self.wind.clone();
             let time = self.timeline.time;
             scene.pose(&wind, time);
+        } else if self.tree_posed {
+            scene.reset_pose();
         }
         scene.compose_posed(&mut self.tree);
         scene.compose_cards(&mut self.forest_cards);
@@ -997,6 +1015,11 @@ impl AppState {
         &self.forest
     }
 
+    /// Edit the Forest mode values, for the offscreen render options.
+    pub fn forest_mut(&mut self) -> &mut ForestParams {
+        &mut self.forest
+    }
+
     /// How many trees are at each level, when Forest mode is on.
     pub fn forest_counts(&self) -> Option<LodCounts> {
         self.forest_scene.as_ref().map(|scene| scene.counts)
@@ -1019,6 +1042,8 @@ impl AppState {
         self.scene_mode = mode;
         self.forest_scene = None;
         self.built_forest = None;
+        self.built_forest_eye = [0.0; 3];
+        self.built_forest_fov = 0.0;
         self.built_forest_distance = 0.0;
         self.tree_posed = false;
         if mode.is_forest() {
@@ -1027,11 +1052,12 @@ impl AppState {
             // Close enough that the near trees keep their bark; a zoom out
             // still drops the far ones to billboards, one level at a time.
             self.camera.distance = (area * 0.8).max(8.0);
+            self.layout.generation_height = self.layout.generation_height.max(620.0);
             self.rebuild_if_changed();
             self.status.ok(format!(
                 "{} mode: {} trees.",
                 mode.label(),
-                self.forest.count
+                self.forest.resolved_count()
             ));
         } else {
             self.tree = self.shown_tree().clone();
@@ -1040,6 +1066,7 @@ impl AppState {
             self.forest_cards = TreeMesh::default();
             self.viewport
                 .upload_cards(&self.render_state, &self.forest_cards);
+            self.viewport.upload_terrain(&self.render_state, &[]);
             self.camera.frame(self.params.trunk_height);
             self.status.ok(format!("{} mode.", mode.label()));
         }
@@ -1288,6 +1315,7 @@ impl AppState {
         self.forest_cards = TreeMesh::default();
         self.viewport
             .upload_cards(&self.render_state, &self.forest_cards);
+        self.viewport.upload_terrain(&self.render_state, &[]);
         self.sync_materials_from_studio();
         // A scene carries its own graph. An older scene gets the graph that
         // matches its parameters.

@@ -62,6 +62,9 @@ pub struct RenderOptions {
     pub gust: bool,
     /// Start the image in Forest mode, so the switch and the forest stats show.
     pub forest: bool,
+    /// Use heightfield ground and density scatter, so the Forest panel shows
+    /// every group of settings in one image.
+    pub forest_demo: bool,
 }
 
 impl Default for RenderOptions {
@@ -93,6 +96,7 @@ impl Default for RenderOptions {
             wind_time: 0.0,
             gust: false,
             forest: false,
+            forest_demo: false,
         }
     }
 }
@@ -134,6 +138,18 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     // settings open.
     state.mode = options.mode;
     if options.forest {
+        if options.forest_demo {
+            let forest = state.forest_mut();
+            forest.placement = crate::tree::forest::ScatterMode::Density;
+            forest.density = 1.4;
+            forest.width = 110.0;
+            forest.depth = 90.0;
+            forest.spacing = 2.6;
+            forest.ground = crate::tree::terrain::GroundKind::Heightfield;
+            forest.hill_height = 8.0;
+            forest.hill_scale = 46.0;
+            forest.slope_max = 34.0;
+        }
         state.set_scene_mode(crate::tree::forest::SceneMode::Forest);
     }
     if let Some(materials) = &options.materials {

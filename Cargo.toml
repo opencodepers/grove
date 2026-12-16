@@ -35,6 +35,10 @@ name = "render_forest"
 path = "tools/render_forest.rs"
 
 [[bin]]
+name = "render_forest_shots"
+path = "tools/render_forest_shots.rs"
+
+[[bin]]
 name = "render_export_shots"
 path = "tools/render_export_shots.rs"
 

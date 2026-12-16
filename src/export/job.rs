@@ -105,14 +105,22 @@ pub fn start(input: ExportInput, kinds: Vec<ExportKind>) -> ExportJob {
     let flag = running.clone();
     std::thread::spawn(move || {
         for kind in kinds {
-            let _ = tx.send((
-                false,
-                format!(
-                    "{}: writing {} triangles…",
-                    kind.label(),
-                    input.tree.triangle_count()
-                ),
-            ));
+            let what = if let Some(forest) = &input.forest {
+                if matches!(kind, ExportKind::Obj | ExportKind::Gltf) {
+                    let report = crate::tree::forest_report::report_at(
+                        &input.params,
+                        forest,
+                        input.growth,
+                        input.forest_lod as usize,
+                    );
+                    report.line()
+                } else {
+                    format!("{} triangles", input.tree.triangle_count())
+                }
+            } else {
+                format!("{} triangles", input.tree.triangle_count())
+            };
+            let _ = tx.send((false, format!("{}: writing {}â€¦", kind.label(), what)));
             match run(kind, &input) {
                 Ok(note) => {
                     let _ = tx.send((false, format!("{}: done, {note}", kind.label())));

@@ -3,6 +3,7 @@
 
 pub mod billboard;
 pub mod forest;
+pub mod forest_report;
 pub mod generator;
 pub mod graph;
 pub mod lod;
@@ -11,4 +12,5 @@ pub mod model;
 pub mod presets;
 pub mod scene;
 pub mod studio;
+pub mod terrain;
 pub mod zones;

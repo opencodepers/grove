@@ -184,6 +184,9 @@ pub struct SceneRenderer {
     grid: wgpu::Buffer,
     /// The grid in world space, before the frustum clip of each frame.
     grid_lines: Vec<GridVertex>,
+    /// The heightfield wire grid of a forest, when one is shown.
+    terrain: wgpu::Buffer,
+    terrain_lines: Vec<GridVertex>,
 }
 
 /// GPU state for the 3D viewport: the shared scene renderer plus the egui
@@ -544,6 +547,13 @@ impl SceneRenderer {
             bytemuck::cast_slice(&grid_data),
             wgpu::BufferUsages::VERTEX,
         );
+        let terrain = create_buffer(
+            device,
+            queue,
+            "terrain grid",
+            &[],
+            wgpu::BufferUsages::VERTEX,
+        );
 
         let bark = MaterialGpu::new(device, queue, &material_layout, &sampler);
         let leaves = MaterialGpu::new(device, queue, &material_layout, &sampler);
@@ -573,6 +583,8 @@ impl SceneRenderer {
             card_mesh: None,
             grid,
             grid_lines: grid_data,
+            terrain,
+            terrain_lines: Vec::new(),
         }
     }
 
@@ -604,6 +616,30 @@ impl SceneRenderer {
         if !reuse_mesh(&self.card_mesh, queue, &cards.leaves) {
             self.upload_cards(device, queue, cards);
         }
+    }
+
+    /// Replace the heightfield wire grid the forest stands on. An empty slice
+    /// brings the ordinary flat grid back.
+    pub fn upload_terrain(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lines: &[[f32; 3]],
+    ) {
+        self.terrain_lines = lines
+            .iter()
+            .map(|position| GridVertex {
+                position: *position,
+                color: [0.34, 0.50, 0.28, 0.85],
+            })
+            .collect();
+        self.terrain = create_buffer(
+            device,
+            queue,
+            "terrain grid",
+            bytemuck::cast_slice(&self.terrain_lines),
+            wgpu::BufferUsages::VERTEX,
+        );
     }
 
     /// Load the baked billboard image into the card material. The image holds
@@ -814,10 +850,16 @@ impl SceneRenderer {
                 pass.set_pipeline(&self.grid_pipeline);
                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
                 // Clip the grid to the view frustum before drawing. See
-                // `clip_segment` for why the rasterizer needs this.
-                let clipped = clip_grid(&self.grid_lines, view_proj);
-                queue.write_buffer(&self.grid, 0, bytemuck::cast_slice(&clipped));
-                pass.set_vertex_buffer(0, self.grid.slice(..));
+                // `clip_segment` for why the rasterizer needs this. A
+                // heightfield terrain replaces the flat grid when it is set.
+                let (lines, buffer) = if self.terrain_lines.is_empty() {
+                    (&self.grid_lines, &self.grid)
+                } else {
+                    (&self.terrain_lines, &self.terrain)
+                };
+                let clipped = clip_grid(lines, view_proj);
+                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&clipped));
+                pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..clipped.len() as u32, 0..1);
             }
 
@@ -983,6 +1025,11 @@ impl Viewport {
     /// Move the billboard cards to their new wind pose.
     pub fn update_cards(&mut self, rs: &RenderState, cards: &TreeMesh) {
         self.renderer.update_cards(&rs.device, &rs.queue, cards);
+    }
+
+    /// Show a heightfield wire grid for the forest, or the flat grid when empty.
+    pub fn upload_terrain(&mut self, rs: &RenderState, lines: &[[f32; 3]]) {
+        self.renderer.upload_terrain(&rs.device, &rs.queue, lines);
     }
 
     /// Load the baked billboard image into the card material.

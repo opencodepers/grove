@@ -172,7 +172,11 @@ fn tree_node(tree: &ForestTree, name: &str, mesh_index: usize) -> Value {
     json!({
         "name": name,
         "mesh": mesh_index,
-        "translation": [tree.instance.position[0], 0.0, tree.instance.position[1]],
+        "translation": [
+            tree.instance.position[0],
+            tree.instance.ground_height,
+            tree.instance.position[1]
+        ],
         "rotation": [quaternion.x, quaternion.y, quaternion.z, quaternion.w],
         "scale": [scale, scale, scale],
     })

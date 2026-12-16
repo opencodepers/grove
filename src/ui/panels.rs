@@ -4,7 +4,8 @@ use super::widgets::*;
 use crate::app::{AppState, LogLevel, Panel, SceneObject};
 use crate::generator::GraphKind;
 use crate::theme::{self, Theme};
-use crate::tree::forest::{ForestParams, SceneMode};
+use crate::tree::forest::{ForestParams, ScatterMode, SceneMode};
+use crate::tree::terrain::GroundKind;
 use eframe::egui;
 use egui::{Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
@@ -364,26 +365,68 @@ fn mode_switch(ui: &mut egui::Ui, state: &mut AppState) {
     ui.add_space(2.0);
 }
 
-/// The Forest mode values: count, area, scatter seed, jitter and the per-tree
-/// variation. Every row uses the same slider as the rest of the app.
+/// One small section heading inside the Forest panel.
+fn forest_heading(ui: &mut egui::Ui, theme: &Theme, text: &str) {
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new(text)
+            .size(10.0)
+            .strong()
+            .color(theme.palette.text_muted),
+    );
+}
+
+/// The Forest panel values: scatter, ground, slope, spacing, wind and export.
+/// Every row uses the same sliders and buttons as the rest of the app.
 fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
     let mut forest = state.forest.clamped();
+    let mut wind = state.wind.clamped();
     let mut started = false;
     let mut changed = false;
+    let mut wind_changed = false;
     let theme = state.theme;
     egui::ScrollArea::vertical()
         .id_salt("forest_controls")
         .max_height(area.height().max(80.0))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            count_row(
-                ui,
-                "Trees",
-                &mut forest.count,
-                ForestParams::COUNT,
-                &mut started,
-                &mut changed,
-            );
+            ui.spacing_mut().item_spacing.y = 1.0;
+            forest_heading(ui, &theme, "SCATTER");
+            ui.horizontal(|ui| {
+                let spacing = ui.spacing().item_spacing.x;
+                let width = ((ui.available_width() - spacing) * 0.5).max(60.0);
+                for mode in ScatterMode::ALL {
+                    if theme::preset_button(
+                        ui,
+                        mode.label(),
+                        forest.placement == mode,
+                        width,
+                    )
+                    .clicked()
+                    {
+                        forest.placement = mode;
+                        changed = true;
+                    }
+                }
+            });
+            match forest.placement {
+                ScatterMode::Count => count_row(
+                    ui,
+                    "Trees",
+                    &mut forest.count,
+                    ForestParams::COUNT,
+                    &mut started,
+                    &mut changed,
+                ),
+                ScatterMode::Density => slider_row(
+                    ui,
+                    "Density/100mÂ²",
+                    &mut forest.density,
+                    ForestParams::DENSITY,
+                    &mut started,
+                    &mut changed,
+                ),
+            }
             slider_row(
                 ui,
                 "Width m",
@@ -405,6 +448,14 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 "Jitter",
                 &mut forest.jitter,
                 ForestParams::JITTER,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Spacing m",
+                &mut forest.spacing,
+                ForestParams::SPACING,
                 &mut started,
                 &mut changed,
             );
@@ -458,8 +509,165 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     changed = true;
                 }
             });
+
+            forest_heading(ui, &theme, "GROUND");
+            ui.horizontal(|ui| {
+                let spacing = ui.spacing().item_spacing.x;
+                let width = ((ui.available_width() - spacing) * 0.5).max(60.0);
+                for kind in GroundKind::ALL {
+                    if theme::preset_button(ui, kind.label(), forest.ground == kind, width)
+                        .clicked()
+                    {
+                        forest.ground = kind;
+                        changed = true;
+                    }
+                }
+            });
+            if forest.ground.is_heightfield() {
+                slider_row(
+                    ui,
+                    "Hill height m",
+                    &mut forest.hill_height,
+                    ForestParams::HILL_HEIGHT,
+                    &mut started,
+                    &mut changed,
+                );
+                slider_row(
+                    ui,
+                    "Hill size m",
+                    &mut forest.hill_scale,
+                    ForestParams::HILL_SCALE,
+                    &mut started,
+                    &mut changed,
+                );
+            }
+            slider_row(
+                ui,
+                "Slope min Â°",
+                &mut forest.slope_min,
+                ForestParams::SLOPE,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Slope max Â°",
+                &mut forest.slope_max,
+                ForestParams::SLOPE,
+                &mut started,
+                &mut changed,
+            );
+
+            forest_heading(ui, &theme, "WIND");
+            slider_row(
+                ui,
+                "Direction Â°",
+                &mut wind.direction_degrees,
+                0.0..=360.0,
+                &mut started,
+                &mut wind_changed,
+            );
+            slider_row(
+                ui,
+                "Strength",
+                &mut wind.strength,
+                0.0..=1.0,
+                &mut started,
+                &mut wind_changed,
+            );
+            slider_row(
+                ui,
+                "Speed",
+                &mut wind.speed,
+                0.05..=3.0,
+                &mut started,
+                &mut wind_changed,
+            );
+            slider_row(
+                ui,
+                "Gust",
+                &mut wind.gust_amount,
+                0.0..=1.0,
+                &mut started,
+                &mut wind_changed,
+            );
+
+            forest_heading(ui, &theme, "EXPORT");
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("LOD")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                for level in 0..=2u32 {
+                    if ui
+                        .selectable_label(
+                            state.forest_export_lod == level,
+                            egui::RichText::new(format!("{level}")).size(11.0),
+                        )
+                        .on_hover_text("The level every tree of forest.glb is written at.")
+                        .clicked()
+                    {
+                        state.forest_export_lod = level;
+                    }
+                }
+                let mut separate = !state.forest_export_shared;
+                if ui
+                    .checkbox(
+                        &mut separate,
+                        egui::RichText::new("Each tree separate").size(11.0),
+                    )
+                    .on_hover_text(
+                        "Write one mesh per tree instead of one shared mesh placed on every tree node.",
+                    )
+                    .changed()
+                {
+                    state.forest_export_shared = !separate;
+                }
+            });
+            let trees = forest.resolved_count();
+            let lod = state.forest_export_lod.min(2) as usize;
+            let per_tree = state
+                .lods
+                .get(lod)
+                .map(|mesh| mesh.triangle_count())
+                .unwrap_or(0);
+            let total = per_tree.saturating_mul(trees as usize);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Report: {} trees Â· LOD{} Â· about {} tris",
+                        trees, lod, total
+                    ))
+                    .size(11.0)
+                    .color(theme.palette.text_secondary),
+                )
+                .on_hover_text(
+                    "Triangle count before the export. The exact count is logged before forest.glb is written.",
+                );
+            });
+            ui.horizontal(|ui| {
+                let running = state.export_running();
+                let button = egui::Button::new(
+                    egui::RichText::new(if running { "Exportingâ€¦" } else { "Export forest .glb" })
+                        .size(11.0),
+                );
+                if ui
+                    .add_enabled(!running, button)
+                    .on_hover_text(
+                        "Write forest.glb at the chosen LOD. The triangle count goes to the Output log first.",
+                    )
+                    .clicked()
+                {
+                    state.start_export(vec![crate::export::job::ExportKind::Gltf]);
+                }
+            });
         });
     ui.add_space(2.0);
+    if wind_changed {
+        state.wind = wind.clamped();
+    }
     if changed {
         state.forest = forest.clamped();
         state.built_forest = None;
@@ -468,12 +676,17 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
 
 pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
+    let forest_mode = state.scene_mode().is_forest();
     panel(ui, rect, &theme, |ui| {
         let (gear, close) = header(
             ui,
             &theme,
-            "Generation",
-            Some("Per-node settings for the selected tile."),
+            if forest_mode { "Forest" } else { "Generation" },
+            if forest_mode {
+                Some("Scatter, wind and export settings for the whole forest.")
+            } else {
+                Some("Per-node settings for the selected tile.")
+            },
             Some(Panel::Generation),
         );
         if close {

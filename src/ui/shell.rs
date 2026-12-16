@@ -76,11 +76,16 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
         let props_open = state.layout.visible(Panel::Properties);
         let (gen_rect, gen_split, props_rect) = if gen_open && props_open {
             let max = (left_rect.height() - GEN_MIN - SPLIT).max(GEN_MIN);
+            let share = if state.scene_mode().is_forest() {
+                0.72
+            } else {
+                0.45
+            };
             let height = state
                 .layout
                 .generation_height
                 .clamp(GEN_MIN, max.min(GEN_MAX))
-                .min(left_rect.height() * 0.45);
+                .min(left_rect.height() * share);
             (
                 Rect::from_min_max(
                     left_rect.min,

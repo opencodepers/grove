@@ -14,15 +14,17 @@ use crate::generator;
 use crate::lod::{LOD_COUNT, billboard_screen_size};
 use crate::mesh::{Bounds, MeshData, TreeMesh};
 use crate::model::{TreeParams, Wind};
+use crate::tree::terrain::{self, GroundKind, Heightfield};
 use crate::wind::PoseCache;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::time::Instant;
 
 /// Fewest trees a forest can hold.
 pub const MIN_COUNT: u32 = 2;
 /// Most trees a forest can hold.
-pub const MAX_COUNT: u32 = 500;
+pub const MAX_COUNT: u32 = 5000;
 /// The level a tree reaches when the billboard takes over.
 pub const BILLBOARD_LEVEL: usize = 4;
 
@@ -52,11 +54,33 @@ impl SceneMode {
     }
 }
 
+/// How the scatter decides how many trees to place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScatterMode {
+    /// Use the tree count directly.
+    #[default]
+    Count,
+    /// Derive the count from trees per 100 square meters and the area.
+    Density,
+}
+
+impl ScatterMode {
+    pub const ALL: [ScatterMode; 2] = [ScatterMode::Count, ScatterMode::Density];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ScatterMode::Count => "Count",
+            ScatterMode::Density => "Density",
+        }
+    }
+}
+
 /// Everything Forest mode scatters, saved in the scene.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ForestParams {
-    /// Trees to place, 2 to 500.
+    /// Trees to place, 2 to 5000.
     pub count: u32,
     /// Width of the ground area, in meters.
     pub width: f32,
@@ -74,6 +98,22 @@ pub struct ForestParams {
     pub rotation_degrees: f32,
     /// The seed step between two neighbouring trees, 1 to 10000.
     pub seed_offset: u32,
+    /// Flat rectangle ground or heightfield ground.
+    pub ground: GroundKind,
+    /// Height of the hills, in meters.
+    pub hill_height: f32,
+    /// Distance between two hill crests, in meters.
+    pub hill_scale: f32,
+    /// Count directly or derive the count from density.
+    pub placement: ScatterMode,
+    /// Trees per 100 square meters when placement is Density.
+    pub density: f32,
+    /// Smallest ground slope a tree may stand on, in degrees.
+    pub slope_min: f32,
+    /// Largest ground slope a tree may stand on, in degrees.
+    pub slope_max: f32,
+    /// Smallest distance between two tree bases, in meters. 0 turns it off.
+    pub spacing: f32,
 }
 
 impl Default for ForestParams {
@@ -88,6 +128,14 @@ impl Default for ForestParams {
             scale_max: 1.25,
             rotation_degrees: 360.0,
             seed_offset: 97,
+            ground: GroundKind::Flat,
+            hill_height: 6.0,
+            hill_scale: 45.0,
+            placement: ScatterMode::Count,
+            density: 1.4,
+            slope_min: 0.0,
+            slope_max: 90.0,
+            spacing: 1.0,
         }
     }
 }
@@ -105,6 +153,16 @@ impl ForestParams {
     pub const ROTATION: std::ops::RangeInclusive<f32> = 0.0..=360.0;
     /// The range of the seed step.
     pub const SEED_STEP: std::ops::RangeInclusive<u32> = 1..=10_000;
+    /// The range of the hill height, in meters.
+    pub const HILL_HEIGHT: std::ops::RangeInclusive<f32> = 0.0..=30.0;
+    /// The range of the hill wavelength, in meters.
+    pub const HILL_SCALE: std::ops::RangeInclusive<f32> = 5.0..=250.0;
+    /// The range of the density, in trees per 100 square meters.
+    pub const DENSITY: std::ops::RangeInclusive<f32> = 0.1..=100.0;
+    /// The range of a ground slope limit, in degrees.
+    pub const SLOPE: std::ops::RangeInclusive<f32> = 0.0..=90.0;
+    /// The range of the minimum spacing, in meters.
+    pub const SPACING: std::ops::RangeInclusive<f32> = 0.0..=20.0;
 
     /// Keep every value inside the ranges the controls allow.
     pub fn clamped(&self) -> Self {
@@ -115,6 +173,13 @@ impl ForestParams {
             .scale_max
             .clamp(*Self::SCALE.start(), *Self::SCALE.end())
             .max(scale_min);
+        let slope_min = self
+            .slope_min
+            .clamp(*Self::SLOPE.start(), *Self::SLOPE.end());
+        let slope_max = self
+            .slope_max
+            .clamp(*Self::SLOPE.start(), *Self::SLOPE.end())
+            .max(slope_min);
         Self {
             count: self.count.clamp(MIN_COUNT, MAX_COUNT),
             width: self.width.clamp(*Self::AREA.start(), *Self::AREA.end()),
@@ -131,7 +196,68 @@ impl ForestParams {
             seed_offset: self
                 .seed_offset
                 .clamp(*Self::SEED_STEP.start(), *Self::SEED_STEP.end()),
+            ground: self.ground,
+            hill_height: self
+                .hill_height
+                .clamp(*Self::HILL_HEIGHT.start(), *Self::HILL_HEIGHT.end()),
+            hill_scale: self
+                .hill_scale
+                .clamp(*Self::HILL_SCALE.start(), *Self::HILL_SCALE.end()),
+            placement: self.placement,
+            density: self
+                .density
+                .clamp(*Self::DENSITY.start(), *Self::DENSITY.end()),
+            slope_min,
+            slope_max,
+            spacing: self
+                .spacing
+                .clamp(*Self::SPACING.start(), *Self::SPACING.end()),
         }
+    }
+
+    /// The number of trees after Count or Density is applied.
+    pub fn resolved_count(&self) -> u32 {
+        let value = self.clamped();
+        match value.placement {
+            ScatterMode::Count => value.count,
+            ScatterMode::Density => {
+                let trees = value.density * value.width * value.depth / 100.0;
+                trees.round().clamp(MIN_COUNT as f32, MAX_COUNT as f32) as u32
+            }
+        }
+    }
+
+    /// The ground heightfield these values describe.
+    pub fn heightfield(&self) -> Heightfield {
+        let value = self.clamped();
+        Heightfield::new(
+            value.ground,
+            value.hill_height,
+            value.hill_scale,
+            value.seed,
+        )
+    }
+
+    /// Ground height at `x`, `z`, in meters.
+    pub fn height_at(&self, x: f32, z: f32) -> f32 {
+        self.heightfield().height(x, z)
+    }
+
+    /// Ground slope at `x`, `z`, in degrees.
+    pub fn slope_at(&self, x: f32, z: f32) -> f32 {
+        self.heightfield().slope_degrees(x, z)
+    }
+
+    /// The heightfield wire grid for the viewport. Empty on flat ground.
+    pub fn terrain_wire_lines(&self) -> Vec<[f32; 3]> {
+        let value = self.clamped();
+        if !value.ground.is_heightfield() {
+            return Vec::new();
+        }
+        let field = value.heightfield();
+        let columns = (value.width / 2.4).round().clamp(8.0, 64.0) as usize;
+        let rows = (value.depth / 2.4).round().clamp(8.0, 64.0) as usize;
+        terrain::wire_lines(&field, value.width * 0.5, value.depth * 0.5, columns, rows)
     }
 }
 
@@ -140,8 +266,10 @@ impl ForestParams {
 pub struct TreeInstance {
     /// Place in the list, from 0.
     pub index: u32,
-    /// Ground position, `[x, z]` in meters. Y is always 0.
+    /// Ground position, `[x, z]` in meters.
     pub position: [f32; 2],
+    /// Ground height at this position, in meters.
+    pub ground_height: f32,
     /// Turn about Y, in degrees.
     pub rotation_degrees: f32,
     /// Uniform scale of this tree.
@@ -159,7 +287,7 @@ impl TreeInstance {
 
     /// The world position of the tree's base.
     pub fn origin(&self) -> Vec3 {
-        Vec3::new(self.position[0], 0.0, self.position[1])
+        Vec3::new(self.position[0], self.ground_height, self.position[1])
     }
 }
 
@@ -202,49 +330,113 @@ fn mix64(mut value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
-/// Place `count` trees on a jittered grid across the area.
+/// Place trees on a jittered grid across the area, with density, ground
+/// height, slope limits and a minimum spacing rule.
 ///
 /// Only the scatter seed and the index of a tree set its scale, its turn and its
 /// seed offset, so a smaller count keeps the trees that both counts share. The
-/// grid itself follows the count and the area, because the trees spread over
-/// the whole ground.
+/// grid itself follows the resolved count and the area, because the trees spread
+/// over the whole ground. A tree that breaks a slope limit or the spacing rule
+/// tries another spot before it is left out.
 pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
     let forest = forest.clamped();
-    let count = forest.count;
+    let count = forest.resolved_count();
     let aspect = forest.width / forest.depth.max(0.001);
-    let columns = ((count as f32 * aspect).sqrt().round() as u32).clamp(1, count);
+    let columns = ((count as f32 * aspect).sqrt().round() as u32).clamp(1, count.max(1));
     let rows = count.div_ceil(columns);
     let cell_width = forest.width / columns as f32;
     let cell_depth = forest.depth / rows as f32;
     let step = forest.seed_offset as u64;
+    let field = forest.heightfield();
+    let spacing = forest.spacing.max(0.0);
+    let spacing_sq = spacing * spacing;
+    let grid_size = spacing.max(0.001);
+    let mut occupied: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    let mut placed: Vec<TreeInstance> = Vec::with_capacity(count as usize);
 
-    (0..count)
-        .map(|index| {
-            let mut rng = Rng::new(forest.seed ^ mix64(index as u64 + 1));
-            let offset_x = rng.signed();
-            let offset_z = rng.signed();
-            let scale_t = rng.unit();
-            let turn = rng.unit();
-            let column = index % columns;
-            let row = index / columns;
-            let mut x = -forest.width * 0.5
-                + (column as f32 + 0.5) * cell_width
-                + offset_x * cell_width * 0.5 * forest.jitter;
-            let mut z = -forest.depth * 0.5
-                + (row as f32 + 0.5) * cell_depth
-                + offset_z * cell_depth * 0.5 * forest.jitter;
-            // Jitter never leaves the area.
+    for index in 0..count {
+        let mut base = Rng::new(forest.seed ^ mix64(index as u64 + 1));
+        let offset_x = base.signed();
+        let offset_z = base.signed();
+        let scale_t = base.unit();
+        let turn = base.unit();
+        let scale = forest.scale_min + (forest.scale_max - forest.scale_min) * scale_t;
+        let rotation_degrees = turn * forest.rotation_degrees;
+        let seed_offset = index as u64 * step;
+
+        let mut accepted = None;
+        for attempt in 0..64u64 {
+            let mut rng = Rng::new(
+                forest.seed
+                    ^ mix64(index as u64 + 1)
+                    ^ mix64(attempt.wrapping_mul(0x9E37_79B9_7F4A_7C15) + 17),
+            );
+            let (mut x, mut z) = if attempt == 0 {
+                let column = index % columns;
+                let row = index / columns;
+                (
+                    -forest.width * 0.5
+                        + (column as f32 + 0.5) * cell_width
+                        + offset_x * cell_width * 0.5 * forest.jitter,
+                    -forest.depth * 0.5
+                        + (row as f32 + 0.5) * cell_depth
+                        + offset_z * cell_depth * 0.5 * forest.jitter,
+                )
+            } else {
+                (
+                    -forest.width * 0.5 + rng.unit() * forest.width,
+                    -forest.depth * 0.5 + rng.unit() * forest.depth,
+                )
+            };
             x = x.clamp(-forest.width * 0.5, forest.width * 0.5);
             z = z.clamp(-forest.depth * 0.5, forest.depth * 0.5);
-            TreeInstance {
-                index,
-                position: [x, z],
-                rotation_degrees: turn * forest.rotation_degrees,
-                scale: forest.scale_min + (forest.scale_max - forest.scale_min) * scale_t,
-                seed_offset: index as u64 * step,
+            let slope = field.slope_degrees(x, z);
+            if slope < forest.slope_min - 1e-3 || slope > forest.slope_max + 1e-3 {
+                continue;
             }
-        })
-        .collect()
+            if spacing > 0.0 {
+                let cx = (x / grid_size).floor() as i32;
+                let cz = (z / grid_size).floor() as i32;
+                let mut clear = true;
+                'cells: for dx in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(bucket) = occupied.get(&(cx + dx, cz + dz)) {
+                            for &other in bucket {
+                                let point = placed[other].position;
+                                let ddx = x - point[0];
+                                let ddz = z - point[1];
+                                if ddx * ddx + ddz * ddz < spacing_sq - 1e-6 {
+                                    clear = false;
+                                    break 'cells;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !clear {
+                    continue;
+                }
+            }
+            accepted = Some(TreeInstance {
+                index: placed.len() as u32,
+                position: [x, z],
+                ground_height: field.height(x, z),
+                rotation_degrees,
+                scale,
+                seed_offset,
+            });
+            break;
+        }
+        if let Some(tree) = accepted {
+            if spacing > 0.0 {
+                let cx = (tree.position[0] / grid_size).floor() as i32;
+                let cz = (tree.position[1] / grid_size).floor() as i32;
+                occupied.entry((cx, cz)).or_default().push(placed.len());
+            }
+            placed.push(tree);
+        }
+    }
+    placed
 }
 
 /// The camera a forest picks its levels from. The eye is in meters, the field
@@ -583,6 +775,23 @@ impl ForestScene {
                 continue;
             };
             tree.mesh.wind_into(out, cache, wind, time);
+        }
+    }
+
+    /// Return every tree to its still mesh, with no wind pose.
+    pub fn reset_pose(&mut self) {
+        let still = Wind {
+            strength: 0.0,
+            ..Wind::default()
+        };
+        for (index, tree) in self.trees.iter().enumerate() {
+            let Some(out) = self.posed.get_mut(index) else {
+                continue;
+            };
+            let Some(cache) = self.caches.get_mut(index) else {
+                continue;
+            };
+            tree.mesh.wind_into(out, cache, &still, 0.0);
         }
     }
 
