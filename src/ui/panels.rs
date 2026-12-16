@@ -1947,8 +1947,8 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         ui.add_space(8.0);
                         let response = ui.label(
                             egui::RichText::new(format!("{} · {}", kind.label(), kind.format()))
-                                .size(9.0)
-                                .color(theme.palette.text),
+                                .size(11.0)
+                                .color(theme.palette.text_primary),
                         );
                         response.on_hover_text(format!(
                             "{}: {} in {}",
