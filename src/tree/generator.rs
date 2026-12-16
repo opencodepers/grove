@@ -219,7 +219,10 @@ impl TreeStructure {
             .fold(0.0f32, f32::max);
         let max_radius = leaf_radius.max(tube_radius).max(0.01);
 
-        for tube in &self.tubes {
+        // Decide which tubes stay first, so a kept twig also keeps its parent
+        // and no branch floats loose in the air.
+        let mut keep_tube = vec![false; self.tubes.len()];
+        for (index, tube) in self.tubes.iter().enumerate() {
             // A zone keeps its geometry in the first `lods` levels only.
             if tube.level >= 1 && lod_index >= self.zone_lods(tube.level) {
                 continue;
@@ -232,6 +235,29 @@ impl TreeStructure {
                     || radius_of(*point) >= max_radius * 0.96
             });
             if tube.level > lod.max_level && !silhouette {
+                continue;
+            }
+            if tube.level >= 1
+                && lod.branch_keep < 0.999
+                && !silhouette
+                && !keep_branch(self.seed, tube, index, lod.branch_keep)
+            {
+                continue;
+            }
+            keep_tube[index] = true;
+        }
+        for index in (0..self.tubes.len()).rev() {
+            if keep_tube[index] {
+                if let Some(parent) = self.tubes[index].parent {
+                    if parent < keep_tube.len() {
+                        keep_tube[parent] = true;
+                    }
+                }
+            }
+        }
+
+        for (index, tube) in self.tubes.iter().enumerate() {
+            if !keep_tube[index] {
                 continue;
             }
             let sides = tube.sides.min(lod.sides).max(3);
@@ -633,6 +659,22 @@ pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<
         .collect()
 }
 
+/// The three LODs of a game export: LOD0, LOD1 and LOD2.
+///
+/// `drop` runs from 0.0 (no reduction) to 1.0 (the largest reduction).
+pub fn generate_game_lods(params: &TreeParams, growth: f32, drop: f32) -> Vec<TreeMesh> {
+    let params = params.clamped();
+    let structure = build_structure(&params, growth);
+    (0..3)
+        .map(|level| {
+            structure.mesh(
+                &LodSettings::for_game_level(level, &params, drop),
+                level as u32,
+            )
+        })
+        .collect()
+}
+
 /// Grow a tree and pose it in the wind at `time` seconds.
 ///
 /// The result is a pure function of the parameters and the time: there is no
@@ -793,6 +835,26 @@ fn leaf_key(position: Vec3, seed: u64) -> f32 {
         hash ^= hash >> 29;
     }
     (hash >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Deterministic keep/drop test for a branch tube.
+fn keep_branch(seed: u64, tube: &Tube, index: usize, keep: f32) -> bool {
+    if keep >= 0.999 {
+        return true;
+    }
+    if keep <= 0.0 {
+        return false;
+    }
+    let mut hash = seed ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    if let Some(base) = tube.spine.first() {
+        for value in base.to_array() {
+            hash ^= (value * 1000.0).round() as i64 as u64;
+            hash = hash.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            hash ^= hash >> 29;
+        }
+    }
+    let unit = (hash >> 40) as f32 / (1u64 << 24) as f32;
+    unit < keep
 }
 
 /// Deterministic keep/drop test for a leaf card. LOD0 keeps every card.

@@ -9,6 +9,7 @@ pub fn build(ui: &mut egui::Ui, state: &mut AppState) {
     state.show(ui);
 }
 
+pub mod export_panel;
 pub mod panels;
 
 /// Height of the node settings area under the graph. Six rows of 20 px, the

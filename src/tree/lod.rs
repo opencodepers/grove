@@ -12,6 +12,8 @@ pub struct LodSettings {
     pub sides: u32,
     /// Branches above this level are not built.
     pub max_level: u32,
+    /// Fraction of branches beyond the trunk to keep. 1 keeps every branch.
+    pub branch_keep: f32,
     /// Fraction of leaf cards to keep on branches that still exist.
     pub leaf_keep: f32,
     /// Fraction of the normal keep rate for cards on dropped branches.
@@ -26,6 +28,7 @@ impl LodSettings {
         Self {
             sides: params.radial_segments.clamp(3, 12),
             max_level: params.levels.clamp(1, 4),
+            branch_keep: 1.0,
             leaf_keep: 1.0,
             orphan_leaf_keep: 1.0,
             card_scale: 1.0,
@@ -58,8 +61,54 @@ impl LodSettings {
             // Keep the trunk and the first branch level on every LOD, so no
             // level ever loses its trunk or its crown.
             max_level: levels.saturating_sub(drop).max(1),
+            branch_keep: 1.0,
             leaf_keep,
             orphan_leaf_keep: 0.45,
+            card_scale,
+        }
+    }
+
+    /// Settings for a game export LOD, from 0 (full) to 2 (lightest).
+    ///
+    /// `drop` runs from 0.0 to 1.0 and sets how much each level drops. LOD0 is
+    /// always the full tree. LOD1 and LOD2 remove branches and leaf cards by a
+    /// growing amount, and also simplify the tubes of the branches that stay.
+    pub fn for_game_level(level: usize, params: &TreeParams, drop: f32) -> Self {
+        let full = Self::full(params);
+        let drop = if drop.is_finite() {
+            drop.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if level == 0 {
+            return full;
+        }
+        let total_levels = full.max_level.saturating_sub(1);
+        let (depth_drop, branch_keep, leaf_keep, sides_scale, card_scale) = if level == 1 {
+            let depth = (drop * 1.5).ceil() as u32;
+            (
+                depth.min(total_levels),
+                1.0 - 0.45 * drop,
+                1.0 - 0.55 * drop,
+                1.0 - 0.25 * drop,
+                1.0 + 0.08 * drop,
+            )
+        } else {
+            let depth = (drop * 2.5).ceil() as u32;
+            (
+                depth.min(total_levels),
+                1.0 - 0.80 * drop,
+                1.0 - 0.85 * drop,
+                1.0 - 0.55 * drop,
+                1.0 + 0.12 * drop,
+            )
+        };
+        Self {
+            sides: (full.sides as f32 * sides_scale).round() as u32,
+            max_level: full.max_level.saturating_sub(depth_drop).max(1),
+            branch_keep,
+            leaf_keep: leaf_keep.max(0.05),
+            orphan_leaf_keep: 0.4,
             card_scale,
         }
     }

@@ -1,0 +1,138 @@
+//! The game export controls inside the Output panel.
+
+use crate::app::AppState;
+use crate::game_export::GameExportFormat;
+use crate::theme::Theme;
+use eframe::egui::{self, FontId};
+
+pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme) {
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new("Game export")
+                .size(11.0)
+                .strong()
+                .color(theme.palette.text_primary),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(8.0);
+            egui::ComboBox::from_id_salt("game_export_format")
+                .selected_text(egui::RichText::new(state.export_format.label()).size(11.0))
+                .width(136.0)
+                .show_ui(ui, |ui| {
+                    for format in GameExportFormat::ALL {
+                        ui.selectable_value(&mut state.export_format, format, format.label());
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Only glTF 2.0 (.glb) is written now. More formats can be added here.",
+                );
+        });
+    });
+
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new("Path")
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        );
+        let width = (ui.available_width() - 12.0).max(80.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut state.export_path)
+                .desired_width(width)
+                .font(FontId::monospace(11.0)),
+        )
+        .on_hover_text("The .glb file to write. The billboard atlas PNG goes beside it.");
+    });
+
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new("LODs")
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        );
+        ui.checkbox(
+            &mut state.export_lod0,
+            egui::RichText::new("LOD0").size(11.0),
+        )
+        .on_hover_text("Full tree mesh in the .glb.");
+        ui.checkbox(
+            &mut state.export_lod1,
+            egui::RichText::new("LOD1").size(11.0),
+        )
+        .on_hover_text("First reduced mesh in the .glb.");
+        ui.checkbox(
+            &mut state.export_lod2,
+            egui::RichText::new("LOD2").size(11.0),
+        )
+        .on_hover_text("Lightest tree mesh in the .glb.");
+        ui.checkbox(
+            &mut state.export_billboard,
+            egui::RichText::new("Billboard").size(11.0),
+        )
+        .on_hover_text(
+            "Baked 2x2 billboard plane as the last LOD, with the atlas PNG beside the .glb.",
+        );
+    });
+
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new("Drop")
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        );
+        ui.spacing_mut().slider_width = (ui.available_width() - 48.0).clamp(48.0, 150.0);
+        ui.add(egui::Slider::new(&mut state.export_drop, 0.0..=1.0).show_value(false))
+            .on_hover_text(
+                "How much detail the LODs drop. 0% keeps full detail; 100% drops the most.",
+            );
+        ui.label(
+            egui::RichText::new(format!("{:.0}%", state.export_drop * 100.0))
+                .size(11.0)
+                .color(theme.palette.text_muted),
+        );
+    });
+
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        let running = state.game_export_running();
+        let label = if running { "Exporting…" } else { "Export" };
+        let button = egui::Button::new(egui::RichText::new(label).size(11.0));
+        if ui
+            .add_enabled(!running, button)
+            .on_hover_text("Write the .glb with the ticked LODs and the billboard atlas.")
+            .clicked()
+        {
+            state.start_game_export();
+        }
+    });
+
+    let running = state.game_export_running();
+    let (text, color) = if running {
+        let progress = if state.export_progress.is_empty() {
+            "Exporting…".to_owned()
+        } else {
+            state.export_progress.clone()
+        };
+        (progress, theme.palette.status_warning_text)
+    } else if !state.export_result.is_empty() {
+        let color = if state.export_result.starts_with("Export failed") {
+            theme.palette.status_down_text
+        } else {
+            theme.palette.status_up_text
+        };
+        (state.export_result.clone(), color)
+    } else {
+        ("Ready to export.".to_owned(), theme.palette.text_muted)
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(text).size(11.0).color(color));
+    });
+    ui.add_space(4.0);
+}

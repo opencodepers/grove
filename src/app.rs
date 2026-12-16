@@ -396,6 +396,19 @@ pub struct AppState {
     pub export_folder: String,
     /// The export run in flight, if any.
     pub export_run: Option<crate::export::job::ExportJob>,
+    /// The game export panel: file path, format, LOD picks and drop amount.
+    pub export_path: String,
+    pub export_format: crate::game_export::GameExportFormat,
+    pub export_lod0: bool,
+    pub export_lod1: bool,
+    pub export_lod2: bool,
+    pub export_billboard: bool,
+    pub export_drop: f32,
+    /// The current progress line and the last result line of the game export.
+    pub export_progress: String,
+    pub export_result: String,
+    /// The game export running on its worker thread, if any.
+    pub game_export_run: Option<crate::game_export::GameExportJob>,
     pub(crate) viewport: Viewport,
     pub(crate) params: TreeParams,
     pub(crate) materials: Materials,
@@ -571,6 +584,18 @@ impl Status {
     }
 }
 
+fn default_game_export_path(folder: &str, scene_path: &str) -> String {
+    let stem = Path::new(scene_path.trim())
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("tree");
+    format!(
+        "{}.glb",
+        Path::new(folder).join(format!("{stem}_game")).display()
+    )
+}
+
 impl AppState {
     pub fn new(render_state: RenderState, options: UiOptions) -> Result<Self, String> {
         let theme_mode = options.theme;
@@ -626,14 +651,26 @@ impl AppState {
         let mut studio = crate::tree::studio::Studio::default();
 
         studio.store_active(&materials);
+        let export_folder = "examples/export/".to_owned();
+        let export_path = default_game_export_path(&export_folder, &options.file_path);
 
         Ok(Self {
             render_state,
             wind_wizard: false,
             settings_scroll: 0.0,
             studio_scroll: 0.0,
-            export_folder: "examples/export/".to_owned(),
+            export_folder,
             export_run: None,
+            export_path,
+            export_format: crate::game_export::GameExportFormat::Glb,
+            export_lod0: true,
+            export_lod1: true,
+            export_lod2: true,
+            export_billboard: true,
+            export_drop: crate::game_export::DEFAULT_DROP,
+            export_progress: String::new(),
+            export_result: String::new(),
+            game_export_run: None,
             viewport,
             built_params: Some(params.clone()),
             built_growth: Some(growth),
@@ -1714,6 +1751,7 @@ impl AppState {
         }
         theme::set_current(&ctx, self.theme);
         self.poll_exports();
+        self.poll_game_export();
         self.advance_timeline(ui);
         self.rebuild_if_changed();
         self.animate(ui);
@@ -2524,6 +2562,76 @@ impl AppState {
 
     pub fn export_running(&self) -> bool {
         self.export_run.is_some()
+    }
+
+    /// Start the game export panel run on a worker thread.
+    pub fn start_game_export(&mut self) {
+        if self.game_export_running() {
+            return;
+        }
+        let options = crate::game_export::GameExportOptions {
+            path: PathBuf::from(self.export_path.trim()),
+            format: self.export_format,
+            lod0: self.export_lod0,
+            lod1: self.export_lod1,
+            lod2: self.export_lod2,
+            billboard: self.export_billboard,
+            drop: self.export_drop,
+        };
+        self.export_progress = "Starting export…".to_owned();
+        self.export_result.clear();
+        self.log(
+            LogLevel::Info,
+            format!("Game export started: {}.", self.export_path.trim()),
+        );
+        self.game_export_run = Some(crate::game_export::start_job(
+            options,
+            self.params.clone(),
+            self.materials.clone(),
+            self.growth,
+        ));
+    }
+
+    /// Move the game export worker's messages into progress, result and log.
+    pub fn poll_game_export(&mut self) {
+        let (events, finished) = match &self.game_export_run {
+            Some(job) => {
+                let mut events = Vec::new();
+                while let Ok(event) = job.rx.try_recv() {
+                    events.push(event);
+                }
+                let finished = !job.running.load(std::sync::atomic::Ordering::SeqCst);
+                (events, finished)
+            }
+            None => return,
+        };
+        for event in events {
+            match event {
+                crate::game_export::GameExportEvent::Progress(text) => {
+                    self.export_progress = text.clone();
+                    self.log(LogLevel::Info, text);
+                }
+                crate::game_export::GameExportEvent::Done(Ok(report)) => {
+                    let summary = report.summary();
+                    self.export_progress.clear();
+                    self.export_result = summary.clone();
+                    self.log(LogLevel::Info, summary);
+                }
+                crate::game_export::GameExportEvent::Done(Err(error)) => {
+                    self.export_progress.clear();
+                    let text = format!("Export failed: {error}");
+                    self.export_result = text.clone();
+                    self.log(LogLevel::Warning, text);
+                }
+            }
+        }
+        if finished {
+            self.game_export_run = None;
+        }
+    }
+
+    pub fn game_export_running(&self) -> bool {
+        self.game_export_run.is_some()
     }
 
     /// The LOD level for the tree's projected height on screen.

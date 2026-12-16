@@ -1889,6 +1889,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                super::export_panel::game_export_section(ui, state, &theme);
 
                 // Where the files go. It is plain text, so the user can change it.
                 ui.horizontal(|ui| {
