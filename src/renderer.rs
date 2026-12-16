@@ -137,7 +137,7 @@ struct MaterialGpu {
     _texture: wgpu::Texture,
 }
 
-/// GPU state for the 3D viewport.
+// GPU state for the 3D viewport.
 
 /// What the renderer draws behind the tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1003,6 +1003,7 @@ impl Viewport {
     }
 
     /// Draw one frame into the viewport texture. Returns the egui texture to show.
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         rs: &RenderState,

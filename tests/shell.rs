@@ -38,7 +38,7 @@ fn harness(size: (f32, f32)) -> Option<Harness<'static, AppState>> {
             theme::install_fonts(ctx);
             theme::apply(ctx, &theme);
         })
-        .build_ui_state(|ui, state| ui::build(ui, state), state);
+        .build_ui_state(ui::build, state);
     harness.run();
     Some(harness)
 }
@@ -389,11 +389,10 @@ fn adding_and_deleting_each_tile_changes_the_tree() {
             .graph_doc()
             .chain()
             .into_iter()
-            .filter(|index| {
+            .rfind(|index| {
                 harness.state().graph_doc().nodes[*index].kind
                     == grove::generator::GraphKind::Branch
             })
-            .next_back()
             .expect("a branch tile");
         harness.state_mut().select_node(Some(last));
         harness.state_mut().delete_selected_node();
@@ -425,8 +424,7 @@ fn a_link_can_be_made_and_cut_and_the_tree_follows() {
         let last_branch = doc
             .chain()
             .into_iter()
-            .filter(|index| doc.nodes[*index].kind == grove::generator::GraphKind::Branch)
-            .next_back()
+            .rfind(|index| doc.nodes[*index].kind == grove::generator::GraphKind::Branch)
             .expect("a branch tile");
         let parent = doc
             .links
@@ -562,8 +560,7 @@ fn undo_and_redo_restore_the_previous_state() {
         let last = doc
             .chain()
             .into_iter()
-            .filter(|index| doc.nodes[*index].kind == grove::generator::GraphKind::Branch)
-            .next_back()
+            .rfind(|index| doc.nodes[*index].kind == grove::generator::GraphKind::Branch)
             .expect("a branch tile");
         harness.state_mut().select_node(Some(last));
         harness.state_mut().delete_selected_node();
@@ -701,10 +698,10 @@ fn the_wizard_strength_and_direction_reach_the_mesh() {
         harness.state_mut().open_wind_wizard();
         assert!(harness.state().wind_wizard, "the wizard did not open");
         harness.state_mut().wind_mut().strength = 0.0;
-        let still = harness.state().tree().wind_at(&harness.state().wind(), 1.0);
+        let still = harness.state().tree().wind_at(harness.state().wind(), 1.0);
         harness.state_mut().wind_mut().strength = 0.8;
         harness.state_mut().wind_mut().direction_degrees = 90.0;
-        let bent = harness.state().tree().wind_at(&harness.state().wind(), 1.0);
+        let bent = harness.state().tree().wind_at(harness.state().wind(), 1.0);
         assert_ne!(
             still.bark.positions, bent.bark.positions,
             "strength did nothing"
@@ -1127,8 +1124,8 @@ fn the_billboard_uses_the_plane_count() {
     let harness = harness((1600.0, 900.0)).expect("a window");
     let tree = harness.state().tree();
     let materials = grove::model::Materials::default();
-    let one = grove::billboard::bake_with(&tree, &materials, 1).expect("one plane");
-    let three = grove::billboard::bake_with(&tree, &materials, 3).expect("three planes");
+    let one = grove::billboard::bake_with(tree, &materials, 1).expect("one plane");
+    let three = grove::billboard::bake_with(tree, &materials, 3).expect("three planes");
     assert_eq!(one.triangle_count(), 2);
     assert_eq!(three.triangle_count(), 6);
 }
@@ -1379,6 +1376,7 @@ fn the_lod_set_lists_the_collision_file() {
 }
 
 #[test]
+#[allow(clippy::assertions_on_constants)]
 fn the_generation_settings_have_room_for_six_rows() {
     assert!(
         grove::ui::SETTINGS_HEIGHT >= 6.0 * 20.0,

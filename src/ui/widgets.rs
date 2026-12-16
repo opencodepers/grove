@@ -27,22 +27,18 @@ pub(super) const TL_MIN: f32 = 132.0;
 pub(super) const TL_MAX: f32 = 420.0;
 pub(super) const CENTRE_MIN: f32 = 300.0;
 
-/// The dark canvas behind the node graph, in both themes.
-pub(super) const CANVAS_BG: Color32 = Color32::from_rgb(32, 34, 38);
-/// The overlay strip at the bottom of the viewport.
-pub(super) const OVERLAY_BG: Color32 = Color32::from_rgba_premultiplied(18, 20, 22, 220);
-
 // ---- small helpers ---------------------------------------------------------
 
 pub(super) fn panel(ui: &mut egui::Ui, rect: Rect, theme: &Theme, add: impl FnOnce(&mut egui::Ui)) {
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return;
     }
-    ui.painter().rect_filled(rect, 0.0, theme.palette.panel_bg);
+    ui.painter()
+        .rect_filled(rect, 0.0, theme.palette.bg_surface);
     ui.painter().rect_stroke(
         rect,
         0.0,
-        Stroke::new(1.0, theme.palette.divider),
+        Stroke::new(1.0, theme.palette.border_subtle),
         StrokeKind::Inside,
     );
     let mut child = ui.new_child(
@@ -62,9 +58,9 @@ pub(super) fn splitter(ui: &mut egui::Ui, rect: Rect, vertical: bool, label: &st
     let response = ui.interact(rect, egui::Id::unique(label), Sense::drag());
     let active = response.hovered() || response.dragged();
     let color = if active {
-        theme.palette.accent
+        theme.palette.accent_default
     } else {
-        theme.palette.divider
+        theme.palette.border_subtle
     };
     let line = if vertical {
         Rect::from_center_size(rect.center(), vec2(1.0, rect.height()))
@@ -103,8 +99,8 @@ pub(super) fn header(
         pos2(rect.left() + 10.0, rect.center().y),
         Align2::LEFT_CENTER,
         title,
-        FontId::new(13.0, theme::semibold()),
-        theme.palette.text,
+        FontId::new(12.0, theme::semibold()),
+        theme.palette.text_primary,
     );
     let mut gear_clicked = false;
     let mut close_clicked = false;
@@ -114,7 +110,7 @@ pub(super) fn header(
         let hit = Rect::from_min_size(pos2(x, rect.center().y - 12.0), vec2(24.0, 24.0));
         let response = ui.interact(hit, egui::Id::unique(("close", panel)), Sense::click());
         let color = if response.hovered() {
-            theme.palette.text
+            theme.palette.text_primary
         } else {
             theme.palette.text_secondary
         };
@@ -133,7 +129,7 @@ pub(super) fn header(
         let hit = Rect::from_min_size(pos2(x, rect.center().y - 12.0), vec2(24.0, 24.0));
         let response = ui.interact(hit, egui::Id::unique(("gear", title)), Sense::click());
         let color = if response.hovered() {
-            theme.palette.text
+            theme.palette.text_primary
         } else {
             theme.palette.text_secondary
         };
@@ -154,14 +150,18 @@ pub(super) fn header(
             vec2(rect.width(), 1.0),
         ),
         0.0,
-        theme.palette.divider,
+        theme.palette.border_subtle,
     );
     (gear_clicked, close_clicked)
 }
 
 pub(super) fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
     ui.painter()
-        .layout_no_wrap(text.to_owned(), FontId::proportional(size), Color32::WHITE)
+        .layout_no_wrap(
+            text.to_owned(),
+            FontId::proportional(size),
+            theme::IMAGE_TINT,
+        )
         .size()
         .x
 }
@@ -440,6 +440,7 @@ pub(super) fn icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color
 // ---- buttons ---------------------------------------------------------------
 
 /// A small toggle in a toolbar cell. Returns true when it was clicked.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn toggle(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -455,6 +456,7 @@ pub(super) fn toggle(
 }
 
 /// The same button, but the caller keeps the response so it can anchor a menu.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn toggle_response(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -477,31 +479,32 @@ pub(super) fn toggle_response(
     let (bg, border, fg) = if !enabled {
         (
             Color32::TRANSPARENT,
-            theme.palette.divider,
+            theme.palette.border_subtle,
             theme.palette.text_disabled,
         )
     } else if on {
         (
-            theme.palette.selected_bg,
-            theme.palette.accent,
-            theme.palette.text,
+            theme.palette.accent_faint,
+            theme.palette.accent_default,
+            theme.palette.text_primary,
         )
     } else if response.hovered() {
         (
-            theme.palette.divider,
-            theme.palette.border,
-            theme.palette.text,
+            theme.palette.bg_hover,
+            theme.palette.border_strong,
+            theme.palette.text_primary,
         )
     } else {
         (
             Color32::TRANSPARENT,
-            theme.palette.divider,
-            theme.palette.text,
+            theme.palette.border_subtle,
+            theme.palette.text_primary,
         )
     };
-    ui.painter().rect_filled(rect, 4.0, bg);
+    let radius = egui::CornerRadius::same(theme::SHAPE_S);
+    ui.painter().rect_filled(rect, radius, bg);
     ui.painter()
-        .rect_stroke(rect, 4.0, Stroke::new(1.0, border), StrokeKind::Inside);
+        .rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
     icon(
         ui.painter(),
         Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), vec2(11.0, 11.0)),
@@ -524,6 +527,7 @@ pub(super) fn toggle_response(
 }
 
 /// A square icon button, used by the transport and the material row.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn icon_button(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -546,31 +550,32 @@ pub(super) fn icon_button(
     let (bg, border, fg) = if !enabled {
         (
             Color32::TRANSPARENT,
-            theme.palette.divider,
+            theme.palette.border_subtle,
             theme.palette.text_disabled,
         )
     } else if on {
         (
-            theme.palette.selected_bg,
-            theme.palette.accent,
-            theme.palette.text,
+            theme.palette.accent_faint,
+            theme.palette.accent_default,
+            theme.palette.text_primary,
         )
     } else if response.hovered() {
         (
-            theme.palette.divider,
-            theme.palette.border,
-            theme.palette.text,
+            theme.palette.bg_hover,
+            theme.palette.border_strong,
+            theme.palette.text_primary,
         )
     } else {
         (
             Color32::TRANSPARENT,
-            theme.palette.divider,
+            theme.palette.border_subtle,
             theme.palette.text_secondary,
         )
     };
-    ui.painter().rect_filled(rect, 4.0, bg);
+    let radius = egui::CornerRadius::same(theme::SHAPE_S);
+    ui.painter().rect_filled(rect, radius, bg);
     ui.painter()
-        .rect_stroke(rect, 4.0, Stroke::new(1.0, border), StrokeKind::Inside);
+        .rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
     icon(
         ui.painter(),
         Rect::from_center_size(rect.center(), vec2(12.0, 12.0)),

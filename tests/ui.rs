@@ -142,10 +142,14 @@ fn render_with(mode: DisplayMode, materials: Option<Materials>) -> Option<image:
 #[test]
 fn a_colour_change_reaches_the_renderer() {
     let _gpu = gpu_guard();
-    let mut red = Materials::default();
-    red.bark_color = [0.95, 0.10, 0.05];
-    let mut blue = Materials::default();
-    blue.bark_color = [0.05, 0.10, 0.95];
+    let red = Materials {
+        bark_color: [0.95, 0.10, 0.05],
+        ..Default::default()
+    };
+    let blue = Materials {
+        bark_color: [0.05, 0.10, 0.95],
+        ..Default::default()
+    };
     let Some(first) = render_with(DisplayMode::Lit, Some(red)) else {
         return;
     };
@@ -185,10 +189,12 @@ fn a_colour_and_tiling_change_survive_a_save() {
 #[test]
 fn the_obj_export_carries_the_material_colour() {
     let _gpu = gpu_guard();
-    let mut materials = Materials::default();
-    materials.bark_color = [0.9, 0.2, 0.1];
-    materials.leaf_color = [0.1, 0.3, 0.9];
-    materials.bark_tiling = 3.0;
+    let materials = Materials {
+        bark_color: [0.9, 0.2, 0.1],
+        leaf_color: [0.1, 0.3, 0.9],
+        bark_tiling: 3.0,
+        ..Default::default()
+    };
     let mtl = grove::export::obj::mtl_text(&materials, Some("bark.png"), Some("leaf.png"));
     assert!(mtl.contains("Kd 0.90000 0.20000 0.10000"), "{mtl}");
     assert!(mtl.contains("Kd 0.10000 0.30000 0.90000"), "{mtl}");

@@ -141,8 +141,8 @@ fn per_tree_variation_stays_inside_its_ranges() {
             "two trees share a seed"
         );
     }
-    assert_eq!(offsets.len(), 500 as usize);
-    assert_eq!(seeds.len(), 500 as usize);
+    assert_eq!(offsets.len(), 500);
+    assert_eq!(seeds.len(), 500);
 
     // A hand-edited file cannot leave the ranges.
     let wild = ForestParams {

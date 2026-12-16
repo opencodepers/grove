@@ -6,6 +6,7 @@
 
 pub mod app;
 pub mod camera;
+pub mod ember_tokens;
 pub mod export;
 pub mod gpu;
 pub mod preview;

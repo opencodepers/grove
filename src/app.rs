@@ -40,7 +40,7 @@ impl UiOptions {
         Self {
             preset: None,
             lod_count: LOD_COUNT,
-            theme: ThemeMode::Light,
+            theme: ThemeMode::Dark,
             leaf_texture: None,
             file_path: "grove_tree.json".to_owned(),
             wind_strength: Wind::default().strength,
@@ -52,7 +52,7 @@ impl UiOptions {
         Self {
             preset: Some("oak".to_owned()),
             lod_count: 3,
-            theme: ThemeMode::Light,
+            theme: ThemeMode::Dark,
             leaf_texture: Some("assets/textures/leaf.png".to_owned()),
             file_path: "examples/oak_scene.json".to_owned(),
             wind_strength: 0.55,
@@ -427,6 +427,9 @@ pub struct AppState {
     pub(crate) theme: Theme,
     pub(crate) theme_mode: ThemeMode,
     pub(crate) applied_theme: ThemeMode,
+    /// Save theme changes to the user's settings file. The window sets this;
+    /// offscreen renders and tests leave it off.
+    pub(crate) persist_theme: bool,
     /// The built-in preset that was last applied, for its selected state.
     pub(crate) selected_preset: Option<String>,
     /// Panel sizes and which panels are open.
@@ -656,6 +659,7 @@ impl AppState {
             theme,
             theme_mode,
             applied_theme: theme_mode,
+            persist_theme: false,
             selected_preset,
             layout: Layout::default(),
             timeline: Timeline::default(),
@@ -1680,7 +1684,7 @@ impl AppState {
         if !self.user_presets.iter().any(|entry| entry.path == path) {
             self.user_presets.push(UserPreset { path, name });
             self.user_presets
-                .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                .sort_by_cached_key(|entry| entry.name.to_lowercase());
         }
     }
 
@@ -1704,6 +1708,9 @@ impl AppState {
             self.theme = Theme::for_mode(self.theme_mode);
             theme::apply(&ctx, &self.theme);
             self.applied_theme = self.theme_mode;
+            if self.persist_theme {
+                theme::save_mode(self.theme_mode);
+            }
         }
         theme::set_current(&ctx, self.theme);
         self.poll_exports();
@@ -2547,6 +2554,7 @@ impl AppState {
     }
 
     /// The still tree, which exports use.
+    #[allow(clippy::misnamed_getters)]
     pub fn tree(&self) -> &TreeMesh {
         &self.still_tree
     }
@@ -2569,15 +2577,18 @@ pub struct GroveApp {
 
 impl GroveApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
-        let theme = Theme::for_mode(ThemeMode::Light);
+        let mode = theme::load_saved_mode_or_dark();
+        let theme = Theme::for_mode(mode);
         theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, &theme);
         let render_state = cc.wgpu_render_state.clone().ok_or_else(|| {
             "Grove needs the wgpu renderer, but eframe did not create one.".to_owned()
         })?;
-        Ok(Self {
-            state: AppState::new(render_state, UiOptions::app())?,
-        })
+        let mut options = UiOptions::app();
+        options.theme = mode;
+        let mut state = AppState::new(render_state, options)?;
+        state.persist_theme = true;
+        Ok(Self { state })
     }
 }
 
@@ -2616,7 +2627,7 @@ fn scan_user_presets() -> Vec<UserPreset> {
             }
         }
     }
-    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    list.sort_by_cached_key(|entry| entry.name.to_lowercase());
     list
 }
 

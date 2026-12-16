@@ -77,7 +77,7 @@ impl GraphDoc {
         let mut nodes = vec![GraphNodeDoc::new(GraphKind::Trunk, 0)];
         let mut links = Vec::new();
         let mut previous = 0usize;
-        for level in 1..=params.levels.max(0) {
+        for level in 1..=params.levels {
             let mut node = GraphNodeDoc::new(GraphKind::Branch, level);
             node.count = params.level_count(level);
             node.angle = params.level_angle(level);
@@ -282,8 +282,7 @@ impl GraphDoc {
                 let last = self
                     .chain()
                     .into_iter()
-                    .filter(|index| self.nodes[*index].kind == GraphKind::Branch)
-                    .next_back();
+                    .rfind(|index| self.nodes[*index].kind == GraphKind::Branch);
                 if last != Some(index) {
                     return Err("Only the last branch level can be removed.");
                 }

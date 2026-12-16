@@ -140,6 +140,7 @@ impl MeshData {
     /// length, and `long_hint` the preferred direction of the long side before
     /// `angle` rotates it inside the card plane. Palm fronds pass the branch
     /// tangent here so their cards follow the frond.
+    #[allow(clippy::too_many_arguments)]
     pub fn push_card(
         &mut self,
         center: Vec3,
@@ -353,6 +354,7 @@ impl MeshData {
     }
 
     /// Sweep a circle along `spine`. `radii` must have the same length.
+    #[allow(clippy::too_many_arguments)]
     pub fn push_tube(
         &mut self,
         spine: &[Vec3],

@@ -62,7 +62,7 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.spacing_mut().item_spacing.x = 3.0;
         ui.label(
             egui::RichText::new("Season")
-                .size(10.0)
+                .size(11.0)
                 .color(theme.palette.text_secondary),
         );
         ui.add_space(2.0);
@@ -78,7 +78,7 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 tint[2]
             );
             let response = ui
-                .selectable_label(selected, egui::RichText::new(season.label()).size(10.0))
+                .selectable_label(selected, egui::RichText::new(season.label()).size(11.0))
                 .on_hover_text(hint);
             if response.clicked() && !selected {
                 state.set_season(season);
@@ -123,11 +123,11 @@ fn page_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         );
         let selected = state.studio.page == page;
         if selected {
-            ui.painter().rect_filled(tab, 3.0, theme.palette.raised);
+            ui.painter().rect_filled(tab, 3.0, theme.palette.bg_raised);
             ui.painter().rect_stroke(
                 tab,
                 3.0,
-                Stroke::new(1.0, theme.palette.border),
+                Stroke::new(1.0, theme.palette.border_strong),
                 StrokeKind::Inside,
             );
             ui.painter().rect_filled(
@@ -136,18 +136,19 @@ fn page_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     vec2(tab.width() - 6.0, 2.0),
                 ),
                 1.0,
-                theme.palette.accent,
+                theme.palette.accent_default,
             );
         } else if response.hovered() {
-            ui.painter().rect_filled(tab, 3.0, theme.palette.divider);
+            ui.painter()
+                .rect_filled(tab, 3.0, theme.palette.border_subtle);
         }
         ui.painter().text(
             tab.center(),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(10.5),
+            FontId::proportional(11.0),
             if selected {
-                theme.palette.text
+                theme.palette.text_primary
             } else {
                 theme.palette.text_secondary
             },
@@ -161,7 +162,7 @@ fn page_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.painter().rect_filled(
         Rect::from_min_size(pos2(strip.left(), strip.bottom()), vec2(strip.width(), 1.0)),
         0.0,
-        theme.palette.divider,
+        theme.palette.border_subtle,
     );
 }
 
@@ -190,17 +191,18 @@ fn sub_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         let selected = state.studio.tab == tab;
         if selected {
             ui.painter()
-                .rect_filled(hit, 3.0, theme.palette.selected_bg);
+                .rect_filled(hit, 3.0, theme.palette.accent_faint);
         } else if response.hovered() {
-            ui.painter().rect_filled(hit, 3.0, theme.palette.divider);
+            ui.painter()
+                .rect_filled(hit, 3.0, theme.palette.border_subtle);
         }
         ui.painter().text(
             hit.center(),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(10.0),
+            FontId::proportional(11.0),
             if selected {
-                theme.palette.text
+                theme.palette.text_primary
             } else {
                 theme.palette.text_secondary
             },
@@ -217,7 +219,7 @@ fn sub_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             vec2(strip.width(), 1.0),
         ),
         0.0,
-        theme.palette.divider,
+        theme.palette.border_subtle,
     );
 }
 
@@ -237,7 +239,7 @@ fn materials_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, change
         ui.add_space(8.0);
         ui.label(
             egui::RichText::new("Name")
-                .size(10.0)
+                .size(11.0)
                 .color(theme.palette.text_secondary),
         );
         let width = (ui.available_width() - 16.0).max(80.0);
@@ -280,7 +282,7 @@ fn materials_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, change
 /// the name on a plate at the bottom and the triangle count of the set.
 fn draw_preview(ui: &mut egui::Ui, theme: &Theme, state: &AppState, rect: Rect) {
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 4.0, theme.palette.field_bg);
+    painter.rect_filled(rect, 4.0, theme.palette.bg_sunken);
     let bark = state.materials.bark_color;
     let leaves = state.materials.leaf_color;
     let steps = 40;
@@ -305,13 +307,13 @@ fn draw_preview(ui: &mut egui::Ui, theme: &Theme, state: &AppState, rect: Rect) 
                 pos2(rect.right(), y + rect.height() / 10.0 + 0.5),
             ),
             0.0,
-            Color32::from_black_alpha(shade * 4),
+            theme::with_alpha(theme.palette.bg_sunken, shade * 4),
         );
     }
     painter.rect_stroke(
         rect,
         4.0,
-        Stroke::new(1.0, theme.palette.border),
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
 
@@ -325,8 +327,8 @@ fn draw_preview(ui: &mut egui::Ui, theme: &Theme, state: &AppState, rect: Rect) 
     );
     painter.rect_stroke(
         card,
-        3.0,
-        Stroke::new(1.0, Color32::from_white_alpha(120)),
+        theme.spacing.radius_sm,
+        Stroke::new(1.0, theme::with_alpha(theme.palette.text_primary, 140)),
         StrokeKind::Inside,
     );
 
@@ -335,20 +337,40 @@ fn draw_preview(ui: &mut egui::Ui, theme: &Theme, state: &AppState, rect: Rect) 
         pos2(rect.left() + 4.0, rect.bottom() - 22.0),
         vec2(rect.width() - 8.0, 18.0),
     );
-    painter.rect_filled(plate, 3.0, Color32::from_black_alpha(150));
+    painter.rect_filled(
+        plate,
+        theme.spacing.radius_sm,
+        theme::with_alpha(theme.palette.bg_sunken, 190),
+    );
     painter.with_clip_rect(plate).text(
         pos2(plate.left() + 6.0, plate.center().y),
         Align2::LEFT_CENTER,
         &caption,
         FontId::new(11.0, theme::semibold()),
-        Color32::WHITE,
+        theme.palette.text_primary,
     );
-    painter.text(
-        pos2(rect.right() - 8.0, rect.top() + 8.0),
-        Align2::RIGHT_TOP,
-        format!("{} tris", thousands(state.stats.total())),
-        FontId::proportional(10.0),
-        Color32::from_white_alpha(210),
+    let count = format!("{} tris", thousands(state.stats.total()));
+    let galley = painter.layout_no_wrap(
+        count,
+        FontId::proportional(11.0),
+        theme.palette.text_primary,
+    );
+    let count_pill = Rect::from_min_size(
+        pos2(
+            rect.right() - 6.0 - galley.size().x - 10.0,
+            rect.top() + 5.0,
+        ),
+        galley.size() + vec2(10.0, 6.0),
+    );
+    painter.rect_filled(
+        count_pill,
+        theme.spacing.radius_sm,
+        theme::with_alpha(theme.palette.bg_overlay, 210),
+    );
+    painter.with_clip_rect(rect).galley(
+        count_pill.min + vec2(5.0, 3.0),
+        galley,
+        theme.palette.text_primary,
     );
 }
 
@@ -365,16 +387,16 @@ fn texture_picker(ui: &mut egui::Ui, theme: &Theme, label: &str, target: &mut St
         None => "No map".to_owned(),
     };
     let response =
-        ui.add(egui::Button::new(egui::RichText::new(label).size(9.0)).min_size(vec2(0.0, 18.0)));
+        ui.add(egui::Button::new(egui::RichText::new(label).size(11.0)).min_size(vec2(0.0, 18.0)));
     ui.label(
         egui::RichText::new(caption)
-            .size(9.0)
+            .size(11.0)
             .color(theme.palette.text_secondary),
     );
     egui::Popup::menu(&response).show(|ui| {
         ui.label(
             egui::RichText::new(format!("The image {label} uses"))
-                .size(10.0)
+                .size(11.0)
                 .color(theme.palette.text_secondary),
         );
         if ui.button("None").clicked() {
@@ -412,7 +434,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.add_space(8.0);
                 let mut two_sided = state.studio.two_sided;
                 if ui
-                    .checkbox(&mut two_sided, egui::RichText::new("Two-sided").size(10.0))
+                    .checkbox(&mut two_sided, egui::RichText::new("Two-sided").size(11.0))
                     .on_hover_text("The leaf card is lit the same on both faces.")
                     .changed()
                 {
@@ -424,14 +446,14 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Season")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for season in Season::ALL {
                     let selected = state.season == season;
                     if ui
-                        .selectable_label(selected, egui::RichText::new(season.label()).size(10.0))
+                        .selectable_label(selected, egui::RichText::new(season.label()).size(11.0))
                         .clicked()
                         && !selected
                     {
@@ -463,7 +485,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
             ui.painter().rect_stroke(
                 bar_rect,
                 2.0,
-                Stroke::new(1.0, theme.palette.border),
+                Stroke::new(1.0, theme.palette.border_strong),
                 StrokeKind::Inside,
             );
             let amount = state.studio.variations_amount;
@@ -474,7 +496,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ),
                 vec2(2.0, bar_rect.height() + 4.0),
             );
-            ui.painter().rect_filled(amount_rect, 1.0, theme.palette.accent);
+            ui.painter().rect_filled(amount_rect, 1.0, theme.palette.accent_default);
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 if ui
@@ -486,7 +508,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 }
                 ui.label(
                     egui::RichText::new("start")
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_disabled),
                 );
                 if ui
@@ -498,7 +520,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 }
                 ui.label(
                     egui::RichText::new("end")
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_disabled),
                 );
             });
@@ -506,7 +528,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Amount")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 if ui
@@ -530,14 +552,14 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Material")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for option in ["Same as front", "Own colour"] {
                     let selected = state.studio.back_material == option;
                     if ui
-                        .selectable_label(selected, egui::RichText::new(option).size(9.0))
+                        .selectable_label(selected, egui::RichText::new(option).size(11.0))
                         .on_hover_text(
                             "The material the leaf shader draws on the back face of a card.",
                         )
@@ -554,7 +576,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                     ui.add_space(8.0);
                     ui.label(
                         egui::RichText::new("Colour")
-                            .size(10.0)
+                            .size(11.0)
                             .color(theme.palette.text_secondary),
                     );
                     if ui
@@ -570,7 +592,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Spacing")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 let response = ui
@@ -595,7 +617,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Scale")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 if ui
@@ -614,14 +636,14 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Handling")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for handling in ["Fit", "Stretch", "Crop", "Whole"] {
                     let selected = state.studio.atlas_handling == handling;
                     if ui
-                        .selectable_label(selected, egui::RichText::new(handling).size(9.0))
+                        .selectable_label(selected, egui::RichText::new(handling).size(11.0))
                         .clicked()
                         && !selected
                     {
@@ -634,7 +656,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Name")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 let width = (ui.available_width() - 16.0).max(60.0);
@@ -642,7 +664,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                     .add(
                         egui::TextEdit::singleline(&mut state.studio.atlas_name)
                             .desired_width(width)
-                            .font(FontId::proportional(10.0)),
+                            .font(FontId::proportional(11.0)),
                     )
                     .changed()
                 {
@@ -656,14 +678,14 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Max resolution")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for resolution in [512u32, 1024, 2048, 4096] {
                     let selected = state.studio.max_resolution == resolution;
                     if ui
-                        .selectable_label(selected, egui::RichText::new(resolution.to_string()).size(9.0))
+                        .selectable_label(selected, egui::RichText::new(resolution.to_string()).size(11.0))
                         .clicked()
                         && !selected
                     {
@@ -676,7 +698,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("User data")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 let width = (ui.available_width() - 16.0).max(60.0);
@@ -685,7 +707,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                         egui::TextEdit::singleline(&mut state.studio.user_data)
                             .desired_width(width)
                             .hint_text("free text")
-                            .font(FontId::proportional(10.0)),
+                            .font(FontId::proportional(11.0)),
                     )
                     .changed()
                 {
@@ -697,7 +719,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 if ui
-                    .button(egui::RichText::new("Make New Set").size(10.0))
+                    .button(egui::RichText::new("Make New Set").size(11.0))
                     .on_hover_text("Copy the current materials into a new set and make it active.")
                     .clicked()
                 {
@@ -707,7 +729,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                     state.log(LogLevel::Info, format!("New material set “{name}”."));
                 }
                 if ui
-                    .button(egui::RichText::new("Rebuild Maps").size(10.0))
+                    .button(egui::RichText::new("Rebuild Maps").size(11.0))
                     .on_hover_text("Read the map slots again and push them into the shaders.")
                     .clicked()
                 {
@@ -767,15 +789,15 @@ fn map_cell(
         tick,
         2.0,
         if slot.on {
-            theme.palette.accent
+            theme.palette.accent_default
         } else {
-            theme.palette.field_bg
+            theme.palette.bg_sunken
         },
     );
     ui.painter().rect_stroke(
         tick,
         2.0,
-        Stroke::new(1.0, theme.palette.border),
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     if slot.on {
@@ -784,14 +806,14 @@ fn map_cell(
                 pos2(tick.left() + 3.0, tick.center().y),
                 pos2(tick.center().x, tick.bottom() - 3.5),
             ],
-            Stroke::new(1.5, theme.palette.white),
+            Stroke::new(1.5, theme.palette.accent_text),
         );
         ui.painter().line_segment(
             [
                 pos2(tick.center().x, tick.bottom() - 3.5),
                 pos2(tick.right() - 3.0, tick.top() + 4.0),
             ],
-            Stroke::new(1.5, theme.palette.white),
+            Stroke::new(1.5, theme.palette.accent_text),
         );
     }
     let tick_response =
@@ -815,7 +837,7 @@ fn map_cell(
     egui::Popup::menu(&picture_response).show(|ui| {
         ui.label(
             egui::RichText::new(format!("The image of the {} slot", slot.name))
-                .size(10.0)
+                .size(11.0)
                 .color(theme.palette.text_secondary),
         );
         if ui.button("None").clicked() {
@@ -845,9 +867,9 @@ fn map_cell(
         pos2(name_rect.left(), name_rect.center().y),
         Align2::LEFT_CENTER,
         &slot.name,
-        FontId::proportional(9.5),
+        FontId::proportional(11.0),
         if slot.on {
-            theme.palette.text
+            theme.palette.text_primary
         } else {
             theme.palette.text_disabled
         },
@@ -910,7 +932,7 @@ fn cutouts_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed: 
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Threshold")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 if ui
@@ -940,7 +962,7 @@ fn cutouts_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed: 
                         "The leaf shader cuts at {:.2} (Opacity × leaf mask).",
                         state.studio.leaf_cutout()
                     ))
-                    .size(9.5)
+                    .size(11.0)
                     .color(theme.palette.text_secondary),
                 );
             });
@@ -953,7 +975,7 @@ fn cutouts_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed: 
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("The Masks page holds the mask slots and their ticks.")
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_disabled),
                 );
             });
@@ -985,24 +1007,24 @@ fn atlas_cells(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             cell,
             2.0,
             if selected {
-                theme.palette.accent
+                theme.palette.accent_default
             } else {
-                theme.palette.field_bg
+                theme.palette.bg_sunken
             },
         );
         ui.painter().rect_stroke(
             cell,
             2.0,
-            Stroke::new(1.0, theme.palette.border),
+            Stroke::new(1.0, theme.palette.border_strong),
             StrokeKind::Inside,
         );
         ui.painter().text(
             cell.center(),
             Align2::CENTER_CENTER,
             index.to_string(),
-            FontId::proportional(9.0),
+            FontId::proportional(11.0),
             if selected {
-                theme.palette.text
+                theme.palette.text_primary
             } else {
                 theme.palette.text_secondary
             },
@@ -1029,23 +1051,23 @@ fn atlas_cells(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         whole,
         2.0,
         if selected {
-            theme.palette.accent
+            theme.palette.accent_default
         } else {
-            theme.palette.field_bg
+            theme.palette.bg_sunken
         },
     );
     ui.painter().rect_stroke(
         whole,
         2.0,
-        Stroke::new(1.0, theme.palette.border),
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     ui.painter().text(
         whole.center(),
         Align2::CENTER_CENTER,
         "Whole",
-        FontId::proportional(9.5),
-        theme.palette.text,
+        FontId::proportional(11.0),
+        theme.palette.text_primary,
     );
     let response = response.on_hover_text("Use the whole leaf image, not one cell.");
     if response.clicked() {
@@ -1068,17 +1090,13 @@ fn material_meshes_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             group(ui, theme, "Leaf mesh");
             let shape = state.params.leaf_shape();
             let per_mesh = shape.triangles();
-            let leaves = if per_mesh > 0 {
-                state.stats.leaf_tris / per_mesh
-            } else {
-                0
-            };
+            let leaves = state.stats.leaf_tris.checked_div(per_mesh).unwrap_or(0);
             for kind in crate::model::LeafKind::ALL {
                 let selected = state.params.leaf_kind == kind;
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
                     if ui
-                        .selectable_label(selected, egui::RichText::new(kind.label()).size(10.0))
+                        .selectable_label(selected, egui::RichText::new(kind.label()).size(11.0))
                         .on_hover_text("Build every leaf with this mesh.")
                         .clicked()
                         && !selected
@@ -1091,7 +1109,7 @@ fn material_meshes_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                             crate::mesh::LeafShape { kind, ..shape }.triangles(),
                             crate::mesh::LeafShape { kind, ..shape }.triangles() * leaves
                         ))
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                     );
                 });
@@ -1103,7 +1121,7 @@ fn material_meshes_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         "{} leaf meshes · {} leaf triangles",
                         leaves, state.stats.leaf_tris
                     ))
-                    .size(9.0)
+                    .size(11.0)
                     .color(theme.palette.text_disabled),
                 );
             });
@@ -1111,7 +1129,7 @@ fn material_meshes_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("The Meshes page holds the card settings.")
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_disabled),
                 );
             });
@@ -1128,14 +1146,14 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         if ui
-            .button(egui::RichText::new("Add area").size(9.0))
+            .button(egui::RichText::new("Add area").size(11.0))
             .on_hover_text("Add a rectangle over the leaf card.")
             .clicked()
         {
             add = true;
         }
         if ui
-            .button(egui::RichText::new("Apply the area to the cards").size(9.0))
+            .button(egui::RichText::new("Apply the area to the cards").size(11.0))
             .on_hover_text(
                 "Sample the highlighted rectangle of the leaf atlas on the cards. Click a card to highlight its area.",
             )
@@ -1165,7 +1183,7 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         ui.painter().rect_stroke(
                             card,
                             2.0,
-                            Stroke::new(1.5, theme.palette.accent),
+                            Stroke::new(1.5, theme.palette.accent_default),
                             StrokeKind::Outside,
                         );
                     }
@@ -1189,7 +1207,7 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     .add_sized(
                                         [name_width, 18.0],
                                         egui::TextEdit::singleline(&mut area.name)
-                                            .font(FontId::proportional(10.0)),
+                                            .font(FontId::proportional(11.0)),
                                     )
                                     .changed()
                                 {
@@ -1198,7 +1216,7 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 if ui
                                     .add_sized(
                                         [32.0, 18.0],
-                                        egui::Button::new(egui::RichText::new("Use").size(9.0)),
+                                        egui::Button::new(egui::RichText::new("Use").size(11.0)),
                                     )
                                     .on_hover_text(
                                         "Sample this rectangle of the leaf atlas on the cards.",
@@ -1211,7 +1229,7 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     .add_sized(
                                         [20.0, 18.0],
                                         egui::Button::new(
-                                            egui::RichText::new("\u{00d7}").size(9.0),
+                                            egui::RichText::new("\u{00d7}").size(11.0),
                                         ),
                                     )
                                     .on_hover_text("Remove this area.")
@@ -1244,7 +1262,7 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 };
                                 ui.label(
                                     egui::RichText::new(label)
-                                        .size(9.0)
+                                        .size(11.0)
                                         .color(theme.palette.text_disabled),
                                 );
                             });
@@ -1282,11 +1300,11 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
 }
 /// One leaf card with its UV area drawn over it.
 fn draw_uv_card(ui: &mut egui::Ui, theme: &Theme, rect: &[f32; 4], area: Rect) {
-    ui.painter().rect_filled(area, 2.0, theme.palette.field_bg);
+    ui.painter().rect_filled(area, 2.0, theme.palette.bg_sunken);
     ui.painter().rect_stroke(
         area,
         2.0,
-        Stroke::new(1.0, theme.palette.border),
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     let highlight = Rect::from_min_max(
@@ -1300,11 +1318,11 @@ fn draw_uv_card(ui: &mut egui::Ui, theme: &Theme, rect: &[f32; 4], area: Rect) {
         ),
     );
     ui.painter()
-        .rect_filled(highlight, 1.0, theme.palette.selected_bg);
+        .rect_filled(highlight, 1.0, theme.palette.accent_faint);
     ui.painter().rect_stroke(
         highlight,
         1.0,
-        Stroke::new(1.0, theme.palette.accent),
+        Stroke::new(1.0, theme.palette.accent_default),
         StrokeKind::Inside,
     );
 }
@@ -1319,7 +1337,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         if ui
-            .button(egui::RichText::new("New").size(9.0))
+            .button(egui::RichText::new("New").size(11.0))
             .on_hover_text("Add a set that holds the current materials.")
             .clicked()
         {
@@ -1329,7 +1347,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             state.log(LogLevel::Info, format!("New material set “{name}”."));
         }
         if ui
-            .button(egui::RichText::new("Duplicate").size(9.0))
+            .button(egui::RichText::new("Duplicate").size(11.0))
             .on_hover_text("Copy the active set.")
             .clicked()
             && let Some(index) = state.studio.duplicate_active()
@@ -1344,7 +1362,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         }
         let remove = ui.add_enabled(
             can_delete,
-            egui::Button::new(egui::RichText::new("Delete").size(9.0)),
+            egui::Button::new(egui::RichText::new("Delete").size(11.0)),
         );
         let remove = if can_delete {
             remove.on_hover_text("Remove the active set.")
@@ -1369,9 +1387,9 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 let (row, response) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
                 let fill = if active {
-                    theme.palette.selected_bg
+                    theme.palette.accent_faint
                 } else if response.hovered() {
-                    theme.palette.divider
+                    theme.palette.border_subtle
                 } else {
                     Color32::TRANSPARENT
                 };
@@ -1382,9 +1400,9 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     Stroke::new(
                         1.0,
                         if active {
-                            theme.palette.accent
+                            theme.palette.accent_default
                         } else {
-                            theme.palette.divider
+                            theme.palette.border_subtle
                         },
                     ),
                     StrokeKind::Inside,
@@ -1398,8 +1416,8 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     pos2(name_rect.left(), name_rect.center().y),
                     Align2::LEFT_CENTER,
                     &set.name,
-                    FontId::new(11.5, theme::semibold()),
-                    theme.palette.text,
+                    FontId::new(12.0, theme::semibold()),
+                    theme.palette.text_primary,
                 );
                 // The material it holds: the two colours and the leaf map.
                 let bark =
@@ -1413,7 +1431,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.painter().rect_stroke(
                     bark,
                     2.0,
-                    Stroke::new(1.0, theme.palette.border),
+                    Stroke::new(1.0, theme.palette.border_strong),
                     StrokeKind::Inside,
                 );
                 ui.painter()
@@ -1421,7 +1439,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.painter().rect_stroke(
                     leaf,
                     2.0,
-                    Stroke::new(1.0, theme.palette.border),
+                    Stroke::new(1.0, theme.palette.border_strong),
                     StrokeKind::Inside,
                 );
                 let card = file_name(&set.materials.leaf_texture)
@@ -1435,7 +1453,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         pos2(leaf.right() + 6.0, row.center().y + 6.0),
                         Align2::LEFT_CENTER,
                         format!("bark · leaf · {card}"),
-                        FontId::proportional(9.0),
+                        FontId::proportional(11.0),
                         theme.palette.text_secondary,
                     );
                 if active {
@@ -1443,21 +1461,22 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         pos2(row.right() - 58.0, row.top() + 6.0),
                         vec2(52.0, 16.0),
                     );
-                    ui.painter().rect_filled(tag, 2.0, theme.palette.accent);
+                    ui.painter()
+                        .rect_filled(tag, 2.0, theme.palette.accent_default);
                     ui.painter().text(
                         tag.center(),
                         Align2::CENTER_CENTER,
                         "Active",
-                        FontId::proportional(9.0),
-                        theme.palette.white,
+                        FontId::proportional(11.0),
+                        theme.palette.accent_text,
                     );
                 } else if response.hovered() {
                     ui.painter().text(
                         pos2(row.right() - 32.0, row.top() + 14.0),
                         Align2::CENTER_CENTER,
                         "Use",
-                        FontId::proportional(9.0),
-                        theme.palette.accent,
+                        FontId::proportional(11.0),
+                        theme.palette.accent_default,
                     );
                 }
                 if response.clicked() && !active {
@@ -1469,7 +1488,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("A click makes a set active. The Materials page edits it.")
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_disabled),
                 );
             });
@@ -1512,11 +1531,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
 fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     let shape = state.params.leaf_shape();
     let per_mesh = shape.triangles();
-    let leaves = if per_mesh > 0 {
-        state.stats.leaf_tris / per_mesh
-    } else {
-        0
-    };
+    let leaves = state.stats.leaf_tris.checked_div(per_mesh).unwrap_or(0);
     egui::ScrollArea::vertical()
         .id_salt("studio_meshes_scroll")
         .vertical_scroll_offset(state.studio_scroll)
@@ -1536,9 +1551,9 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     row,
                     3.0,
                     if selected {
-                        theme.palette.selected_bg
+                        theme.palette.accent_faint
                     } else if response.hovered() {
-                        theme.palette.divider
+                        theme.palette.border_subtle
                     } else {
                         Color32::TRANSPARENT
                     },
@@ -1549,9 +1564,9 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     Stroke::new(
                         1.0,
                         if selected {
-                            theme.palette.accent
+                            theme.palette.accent_default
                         } else {
-                            theme.palette.divider
+                            theme.palette.border_subtle
                         },
                     ),
                     StrokeKind::Inside,
@@ -1561,7 +1576,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     Align2::LEFT_TOP,
                     kind.label(),
                     FontId::new(11.0, theme::semibold()),
-                    theme.palette.text,
+                    theme.palette.text_primary,
                 );
                 ui.painter().text(
                     pos2(row.left() + 8.0, row.top() + 22.0),
@@ -1571,7 +1586,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         crate::mesh::LeafShape { kind, ..shape }.triangles(),
                         crate::mesh::LeafShape { kind, ..shape }.triangles() * leaves
                     ),
-                    FontId::proportional(9.0),
+                    FontId::proportional(11.0),
                     theme.palette.text_secondary,
                 );
                 if selected {
@@ -1579,8 +1594,8 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         pos2(row.right() - 8.0, row.center().y),
                         Align2::RIGHT_CENTER,
                         "In use",
-                        FontId::proportional(9.0),
-                        theme.palette.text,
+                        FontId::proportional(11.0),
+                        theme.palette.text_primary,
                     );
                 }
                 let response = response.on_hover_text(format!(
@@ -1601,7 +1616,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Cards per leaf")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 if ui
@@ -1619,7 +1634,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Fold")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 if ui
@@ -1655,7 +1670,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     ui.add_space(8.0);
                     ui.label(
                         egui::RichText::new(label)
-                            .size(10.0)
+                            .size(11.0)
                             .color(theme.palette.text_secondary),
                     );
                     if ui
@@ -1683,7 +1698,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(format!("{} leaf meshes in this tree", leaves))
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_disabled),
                 );
             });
@@ -1699,7 +1714,7 @@ fn masks_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         if ui
-            .button(egui::RichText::new("Add mask").size(9.0))
+            .button(egui::RichText::new("Add mask").size(11.0))
             .on_hover_text("Add a mask slot with its picture, its tick and its value.")
             .clicked()
         {
@@ -1725,7 +1740,7 @@ fn masks_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     egui::Popup::menu(&response).show(|ui| {
                         ui.label(
                             egui::RichText::new(format!("The picture of {}", mask.name))
-                                .size(10.0)
+                                .size(11.0)
                                 .color(theme.palette.text_secondary),
                         );
                         if ui.button("None").clicked() {
@@ -1758,7 +1773,7 @@ fn masks_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     .add_sized(
                                         [name_width, 18.0],
                                         egui::TextEdit::singleline(&mut mask.name)
-                                            .font(FontId::proportional(10.0)),
+                                            .font(FontId::proportional(11.0)),
                                     )
                                     .changed()
                                 {
@@ -1771,7 +1786,7 @@ fn masks_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     .add_sized(
                                         [18.0, 18.0],
                                         egui::Button::new(
-                                            egui::RichText::new("\u{00d7}").size(9.0),
+                                            egui::RichText::new("\u{00d7}").size(11.0),
                                         ),
                                     )
                                     .on_hover_text("Remove this mask.")
@@ -1800,7 +1815,7 @@ fn masks_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 }
                                 ui.label(
                                     egui::RichText::new(&mask.acts_on)
-                                        .size(9.0)
+                                        .size(11.0)
                                         .color(theme.palette.text_disabled),
                                 );
                             });
@@ -1837,14 +1852,14 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         if ui
-            .button(egui::RichText::new("Add slot").size(9.0))
+            .button(egui::RichText::new("Add slot").size(11.0))
             .on_hover_text("Add a displacement with its strength and direction.")
             .clicked()
         {
             add = true;
         }
         if ui
-            .button(egui::RichText::new("Bake into mesh").size(9.0))
+            .button(egui::RichText::new("Bake into mesh").size(11.0))
             .on_hover_text(
                 "Move the mesh by every slot that has a strength, in one second pass. The bake is saved with the scene, and Undo puts the mesh back.",
             )
@@ -1877,7 +1892,7 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     .add_sized(
                                         [(side - 24.0).max(60.0), 18.0],
                                         egui::TextEdit::singleline(&mut slot.name)
-                                            .font(FontId::proportional(10.0)),
+                                            .font(FontId::proportional(11.0)),
                                     )
                                     .changed()
                                 {
@@ -1887,7 +1902,7 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     .add_sized(
                                         [18.0, 18.0],
                                         egui::Button::new(
-                                            egui::RichText::new("\u{00d7}").size(9.0),
+                                            egui::RichText::new("\u{00d7}").size(11.0),
                                         ),
                                     )
                                     .on_hover_text("Remove this slot.")
@@ -1900,7 +1915,7 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 ui.spacing_mut().item_spacing.x = 3.0;
                                 ui.label(
                                     egui::RichText::new("Strength")
-                                        .size(9.0)
+                                        .size(11.0)
                                         .color(theme.palette.text_secondary),
                                 );
                                 if ui
@@ -1919,13 +1934,13 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 ui.add_space(4.0);
                                 ui.label(
                                     egui::RichText::new("Direction")
-                                        .size(9.0)
+                                        .size(11.0)
                                         .color(theme.palette.text_secondary),
                                 );
                                 for (axis, letter) in ["X", "Y", "Z"].iter().enumerate() {
                                     ui.label(
                                         egui::RichText::new(*letter)
-                                            .size(9.0)
+                                            .size(11.0)
                                             .color(theme.palette.text_disabled),
                                     );
                                     if ui
@@ -1947,7 +1962,7 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 ui.spacing_mut().item_spacing.x = 3.0;
                                 ui.label(
                                     egui::RichText::new("Acts on")
-                                        .size(9.0)
+                                        .size(11.0)
                                         .color(theme.palette.text_secondary),
                                 );
                                 for target in DisplacementTarget::ALL {
@@ -1955,7 +1970,7 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     let response = ui
                                         .selectable_label(
                                             selected,
-                                            egui::RichText::new(target.label()).size(9.0),
+                                            egui::RichText::new(target.label()).size(11.0),
                                         )
                                         .on_hover_text("What this displacement moves.");
                                     if response.clicked() && !selected {
@@ -1973,7 +1988,7 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         pos2(ui.max_rect().left() + 8.0, line_y),
                         pos2(ui.max_rect().right() - 8.0, line_y),
                     ],
-                    Stroke::new(1.0, theme.palette.divider),
+                    Stroke::new(1.0, theme.palette.border_subtle),
                 );
                 ui.add_space(2.0);
             }
@@ -1982,7 +1997,7 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("Every slot is saved in the scene.")
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_disabled),
                 );
             });
@@ -2013,14 +2028,14 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         if ui
-            .button(egui::RichText::new("Add rule").size(9.0))
+            .button(egui::RichText::new("Add rule").size(11.0))
             .on_hover_text("Add a rule with a condition and a change.")
             .clicked()
         {
             add = true;
         }
         if ui
-            .button(egui::RichText::new("Apply rules").size(9.0))
+            .button(egui::RichText::new("Apply rules").size(11.0))
             .on_hover_text(
                 "Run the rules in order over the whole tree. Each rule that passes its condition changes the leaf colour, the density or the size. An empty list leaves the tree as it is.",
             )
@@ -2042,7 +2057,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     ui.add_space(8.0);
                     ui.label(
                         egui::RichText::new("No rules yet. Add rule makes the first one.")
-                            .size(9.5)
+                            .size(11.0)
                             .color(theme.palette.text_secondary),
                     );
                 });
@@ -2063,7 +2078,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     .add_sized(
                                         [(side - 100.0).max(50.0), 18.0],
                                         egui::TextEdit::singleline(&mut rule.name)
-                                            .font(FontId::proportional(10.0)),
+                                            .font(FontId::proportional(11.0)),
                                     )
                                     .changed()
                                 {
@@ -2073,7 +2088,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     .add_sized(
                                         [18.0, 18.0],
                                         egui::Button::new(
-                                            egui::RichText::new("\u{2191}").size(9.0),
+                                            egui::RichText::new("\u{2191}").size(11.0),
                                         ),
                                     )
                                     .on_hover_text("Move this rule up.")
@@ -2085,7 +2100,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     .add_sized(
                                         [18.0, 18.0],
                                         egui::Button::new(
-                                            egui::RichText::new("\u{2193}").size(9.0),
+                                            egui::RichText::new("\u{2193}").size(11.0),
                                         ),
                                     )
                                     .on_hover_text("Move this rule down.")
@@ -2097,7 +2112,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     .add_sized(
                                         [18.0, 18.0],
                                         egui::Button::new(
-                                            egui::RichText::new("\u{00d7}").size(9.0),
+                                            egui::RichText::new("\u{00d7}").size(11.0),
                                         ),
                                     )
                                     .on_hover_text("Delete this rule.")
@@ -2110,7 +2125,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 ui.spacing_mut().item_spacing.x = 3.0;
                                 ui.label(
                                     egui::RichText::new("If")
-                                        .size(9.0)
+                                        .size(11.0)
                                         .color(theme.palette.text_secondary),
                                 );
                                 for condition in RuleCondition::ALL {
@@ -2118,7 +2133,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     if ui
                                         .selectable_label(
                                             selected,
-                                            egui::RichText::new(condition.label()).size(9.0),
+                                            egui::RichText::new(condition.label()).size(11.0),
                                         )
                                         .clicked()
                                         && !selected
@@ -2149,7 +2164,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 ui.spacing_mut().item_spacing.x = 3.0;
                                 ui.label(
                                     egui::RichText::new("Change")
-                                        .size(9.0)
+                                        .size(11.0)
                                         .color(theme.palette.text_secondary),
                                 );
                                 for change in RuleChange::ALL {
@@ -2157,7 +2172,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     if ui
                                         .selectable_label(
                                             selected,
-                                            egui::RichText::new(change.label()).size(9.0),
+                                            egui::RichText::new(change.label()).size(11.0),
                                         )
                                         .clicked()
                                         && !selected
@@ -2200,7 +2215,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         pos2(ui.max_rect().left() + 8.0, line_y),
                         pos2(ui.max_rect().right() - 8.0, line_y),
                     ],
-                    Stroke::new(1.0, theme.palette.divider),
+                    Stroke::new(1.0, theme.palette.border_subtle),
                 );
                 ui.add_space(2.0);
             }
@@ -2209,7 +2224,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("The order is the order the rules are saved in.")
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_disabled),
                 );
             });
@@ -2246,8 +2261,8 @@ fn group(ui: &mut egui::Ui, theme: &Theme, title: &str) {
         ui.add_space(8.0);
         ui.label(
             egui::RichText::new(title)
-                .font(FontId::new(11.5, theme::semibold()))
-                .color(theme.palette.text),
+                .font(FontId::new(12.0, theme::semibold()))
+                .color(theme.palette.text_primary),
         );
     });
 }
@@ -2255,11 +2270,11 @@ fn group(ui: &mut egui::Ui, theme: &Theme, title: &str) {
 /// A picture of a map slot: the image when it loads, an empty box when the
 /// slot has none.
 fn draw_picture(ui: &mut egui::Ui, theme: &Theme, path: &str, rect: Rect) {
-    ui.painter().rect_filled(rect, 2.0, theme.palette.field_bg);
+    ui.painter().rect_filled(rect, 2.0, theme.palette.bg_sunken);
     ui.painter().rect_stroke(
         rect,
         2.0,
-        Stroke::new(1.0, theme.palette.border),
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     let name = path.trim();
@@ -2272,7 +2287,7 @@ fn draw_picture(ui: &mut egui::Ui, theme: &Theme, path: &str, rect: Rect) {
             texture.id(),
             rect.shrink(1.0),
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-            Color32::WHITE,
+            theme::IMAGE_TINT,
         );
         return;
     }
@@ -2289,7 +2304,7 @@ fn draw_picture(ui: &mut egui::Ui, theme: &Theme, path: &str, rect: Rect) {
         Err(_) => {
             // The file is gone: a flat fill still shows the slot has an image.
             ui.painter()
-                .rect_filled(rect.shrink(1.0), 1.0, theme.palette.selected_bg);
+                .rect_filled(rect.shrink(1.0), 1.0, theme.palette.accent_faint);
         }
     }
 }

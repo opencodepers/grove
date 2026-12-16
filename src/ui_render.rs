@@ -67,7 +67,7 @@ pub struct RenderOptions {
 impl Default for RenderOptions {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::Light,
+            theme: ThemeMode::Dark,
             width: 1440,
             height: 880,
             preset: "oak".to_owned(),
@@ -187,18 +187,21 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.wind_mut().flutter = 1.2;
     }
     if options.demo_rules {
-        let mut colour = crate::tree::studio::Rule::default();
-        colour.name = "Dry tips".to_owned();
-        colour.change = crate::tree::studio::RuleChange::LeafColour;
-        colour.condition = crate::tree::studio::RuleCondition::HeightAbove;
-        colour.threshold = 4.0;
-        colour.amount = 0.7;
-        colour.colour = [0.72, 0.62, 0.20];
-        let mut thin = crate::tree::studio::Rule::default();
-        thin.name = "Thin the crown".to_owned();
-        thin.change = crate::tree::studio::RuleChange::LeafDensity;
-        thin.condition = crate::tree::studio::RuleCondition::Always;
-        thin.amount = 0.6;
+        let colour = crate::tree::studio::Rule {
+            name: "Dry tips".to_owned(),
+            change: crate::tree::studio::RuleChange::LeafColour,
+            condition: crate::tree::studio::RuleCondition::HeightAbove,
+            threshold: 4.0,
+            amount: 0.7,
+            colour: [0.72, 0.62, 0.20],
+        };
+        let thin = crate::tree::studio::Rule {
+            name: "Thin the crown".to_owned(),
+            change: crate::tree::studio::RuleChange::LeafDensity,
+            condition: crate::tree::studio::RuleCondition::Always,
+            amount: 0.6,
+            ..Default::default()
+        };
         state.studio.rules = vec![colour, thin];
     }
     state.select_node(Some(1));

@@ -13,7 +13,7 @@ use super::widgets::*;
 use crate::app::{AppState, Panel, SceneObject, Season, Tool};
 use crate::generator::MeshStats;
 use crate::renderer::{DisplayMode, MaterialSlot};
-use crate::theme;
+use crate::theme::{self, Theme};
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 
@@ -23,7 +23,7 @@ use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Vec2, pos2,
 pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
     let theme = state.theme;
     let full = ui.available_rect_before_wrap();
-    ui.painter().rect_filled(full, 0.0, theme.palette.app_bg);
+    ui.painter().rect_filled(full, 0.0, theme.palette.bg_canvas);
 
     let left_open =
         state.layout.visible(Panel::Generation) || state.layout.visible(Panel::Properties);
@@ -228,14 +228,15 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
 
 fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
-    ui.painter().rect_filled(rect, 0.0, theme.palette.panel_bg);
+    ui.painter()
+        .rect_filled(rect, 0.0, theme.palette.bg_surface);
     ui.painter().rect_filled(
         Rect::from_min_size(
             pos2(rect.left(), rect.bottom() - 1.0),
             vec2(rect.width(), 1.0),
         ),
         0.0,
-        theme.palette.divider,
+        theme.palette.border_subtle,
     );
 
     // The File menu sits at the left of the strip, before the scene tab.
@@ -248,15 +249,15 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         file_rect,
         4.0,
         if file_response.hovered() || state.file_menu_open {
-            theme.palette.divider
+            theme.palette.border_subtle
         } else {
-            theme.palette.raised
+            theme.palette.bg_raised
         },
     );
     ui.painter().rect_stroke(
         file_rect,
         4.0,
-        Stroke::new(1.0, theme.palette.border),
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -264,7 +265,7 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         Align2::CENTER_CENTER,
         "File",
         FontId::proportional(12.0),
-        theme.palette.text,
+        theme.palette.text_primary,
     );
     file_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "File"));
     if file_response.clicked() {
@@ -274,17 +275,32 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         file_menu(ui, state, file_rect);
     }
 
+    // The light/dark switch sits in the top bar, left of the Window menu.
+    let menu_rect = Rect::from_min_size(
+        pos2(rect.right() - 96.0, rect.top() + 6.0),
+        vec2(90.0, rect.height() - 12.0),
+    );
+    let switch_rect = Rect::from_min_size(
+        pos2(menu_rect.left() - 8.0 - 112.0, rect.top() + 6.0),
+        vec2(112.0, rect.height() - 12.0),
+    );
+    theme_switch(ui, state, switch_rect, &theme);
+
     let name = state.scene_name();
-    let tab_width = (text_width(ui, &name, 12.0) + 56.0).clamp(120.0, 260.0);
+    let tab_left = file_rect.right() + 6.0;
+    let max_tab = (switch_rect.left() - 6.0 - tab_left).max(96.0);
+    let tab_width = (text_width(ui, &name, 12.0) + 56.0)
+        .clamp(120.0, 260.0)
+        .min(max_tab);
     let tab = Rect::from_min_size(
-        pos2(file_rect.right() + 6.0, rect.top() + 4.0),
+        pos2(tab_left, rect.top() + 4.0),
         vec2(tab_width, rect.height() - 8.0),
     );
-    ui.painter().rect_filled(tab, 4.0, theme.palette.raised);
+    ui.painter().rect_filled(tab, 4.0, theme.palette.bg_raised);
     ui.painter().rect_stroke(
         tab,
         4.0,
-        Stroke::new(1.0, theme.palette.border),
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -292,7 +308,7 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         Align2::LEFT_CENTER,
         &name,
         FontId::proportional(12.0),
-        theme.palette.text,
+        theme.palette.text_primary,
     );
     let close = Rect::from_center_size(pos2(tab.right() - 14.0, tab.center().y), vec2(18.0, 18.0));
     let response = ui.interact(close, egui::Id::unique("close_scene"), Sense::click());
@@ -301,7 +317,7 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         Rect::from_center_size(close.center(), vec2(9.0, 9.0)),
         Icon::Close,
         if response.hovered() {
-            theme.palette.text
+            theme.palette.text_primary
         } else {
             theme.palette.text_secondary
         },
@@ -312,24 +328,20 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     }
 
     // The Window menu restores any hidden panel.
-    let menu_rect = Rect::from_min_size(
-        pos2(rect.right() - 96.0, rect.top() + 6.0),
-        vec2(90.0, rect.height() - 12.0),
-    );
     let response = ui.interact(menu_rect, egui::Id::unique("window_menu"), Sense::click());
     ui.painter().rect_filled(
         menu_rect,
         4.0,
         if response.hovered() {
-            theme.palette.divider
+            theme.palette.bg_hover
         } else {
-            theme.palette.raised
+            theme.palette.bg_raised
         },
     );
     ui.painter().rect_stroke(
         menu_rect,
         4.0,
-        Stroke::new(1.0, theme.palette.border),
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -337,7 +349,7 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         Align2::LEFT_CENTER,
         "Window",
         FontId::proportional(12.0),
-        theme.palette.text,
+        theme.palette.text_primary,
     );
     icon(
         ui.painter(),
@@ -359,26 +371,69 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                 state.layout.set_visible(panel, open);
             }
         }
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("Theme");
-            for mode in [
-                crate::theme::ThemeMode::Light,
-                crate::theme::ThemeMode::Dark,
-            ] {
-                let name = match mode {
-                    crate::theme::ThemeMode::Light => "Light theme",
-                    crate::theme::ThemeMode::Dark => "Dark theme",
-                };
-                if ui
-                    .selectable_label(state.theme_mode == mode, name)
-                    .clicked()
-                {
-                    state.theme_mode = mode;
-                }
-            }
-        });
     });
+}
+
+/// The light/dark switch in the top bar: two segments with the Ember states.
+fn theme_switch(ui: &mut egui::Ui, state: &mut AppState, rect: Rect, theme: &Theme) {
+    let radius = egui::CornerRadius::same(theme::SHAPE_S);
+    ui.painter()
+        .rect_filled(rect, radius, theme.palette.bg_sunken);
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, theme.palette.border_subtle),
+        StrokeKind::Inside,
+    );
+    let half = (rect.width() - 4.0) / 2.0;
+    for (index, mode) in [
+        crate::theme::ThemeMode::Light,
+        crate::theme::ThemeMode::Dark,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cell = Rect::from_min_size(
+            pos2(rect.left() + 2.0 + index as f32 * half, rect.top() + 2.0),
+            vec2(half, rect.height() - 4.0),
+        );
+        let id = egui::Id::unique(("theme_mode", mode.label()));
+        let response = ui.interact(cell, id, Sense::click());
+        let selected = state.theme_mode == mode;
+        if selected {
+            ui.painter()
+                .rect_filled(cell, radius, theme.palette.bg_overlay);
+            ui.painter().rect_stroke(
+                cell,
+                radius,
+                Stroke::new(1.0, theme.palette.border_strong),
+                StrokeKind::Inside,
+            );
+        } else if response.hovered() {
+            ui.painter()
+                .rect_filled(cell, radius, theme.palette.bg_hover);
+        }
+        ui.painter().text(
+            cell.center(),
+            Align2::CENTER_CENTER,
+            mode.label(),
+            theme::medium(theme::FONT_CAPTION),
+            if selected {
+                theme.palette.text_primary
+            } else {
+                theme.palette.text_secondary
+            },
+        );
+        let label = match mode {
+            crate::theme::ThemeMode::Light => "Light theme",
+            crate::theme::ThemeMode::Dark => "Dark theme",
+        };
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
+        if response.clicked() && !selected {
+            state.theme_mode = mode;
+        }
+    }
 }
 
 /// The File menu. An item is real only when its target is in the build; the
@@ -394,10 +449,10 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
         .order(egui::Order::Foreground)
         .show(ui.ctx(), |ui| {
             egui::Frame::new()
-                .fill(theme.palette.raised)
-                .stroke(Stroke::new(1.0, theme.palette.border))
-                .corner_radius(4.0)
-                .inner_margin(egui::Margin::same(6))
+                .fill(theme.palette.bg_overlay)
+                .stroke(Stroke::new(1.0, theme.palette.border_strong))
+                .corner_radius(egui::CornerRadius::same(theme::SHAPE_M))
+                .inner_margin(egui::Margin::same(4))
                 .show(ui, |ui| {
                 ui.set_min_width(180.0);
                 let samples = ui
@@ -446,7 +501,7 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
                 let _ = ui
                     .label(
                         egui::RichText::new("The greyed rows have no local target.")
-                            .size(9.0)
+                            .size(11.0)
                             .color(theme.palette.text_disabled),
                     )
                     .on_hover_text(
@@ -704,14 +759,15 @@ fn measure_toolbar(ui: &egui::Ui, width: f32) -> f32 {
 
 fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
-    ui.painter().rect_filled(rect, 0.0, theme.palette.panel_bg);
+    ui.painter()
+        .rect_filled(rect, 0.0, theme.palette.bg_surface);
     ui.painter().rect_filled(
         Rect::from_min_size(
             pos2(rect.left(), rect.bottom() - 1.0),
             vec2(rect.width(), 1.0),
         ),
         0.0,
-        theme.palette.divider,
+        theme.palette.border_subtle,
     );
     let mut x = rect.left() + 8.0;
     let mut y = rect.top() + 4.0;
@@ -903,14 +959,13 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     );
     state.draw_ms = started.elapsed().as_secs_f64() * 1000.0;
 
-    ui.painter()
-        .rect_filled(rect, 0.0, Color32::from_rgb(14, 16, 18));
+    ui.painter().rect_filled(rect, 0.0, theme.palette.bg_sunken);
     if let Some(texture) = texture {
         ui.painter().image(
             texture,
             rect,
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-            theme.palette.white,
+            theme::IMAGE_TINT,
         );
     }
 
@@ -934,7 +989,7 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             .collect();
         ui.painter().add(egui::Shape::line(
             points,
-            Stroke::new(2.0, theme.palette.accent),
+            Stroke::new(2.0, theme.palette.accent_default),
         ));
     }
     crop_marks(ui, state, rect);
@@ -959,7 +1014,7 @@ fn node_menu(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.label(
                     egui::RichText::new("Add a tile here")
-                        .size(10.0)
+                        .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
                 for (label, kind) in [
@@ -996,6 +1051,7 @@ fn node_menu(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
 
 /// The tree bounds as a wire box.
 fn bounds_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    let theme = state.theme;
     let bounds = state.still_tree.bounds;
     if !bounds.is_valid() {
         return;
@@ -1043,7 +1099,7 @@ fn bounds_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         if let (Some(from), Some(to)) = (points[a], points[b]) {
             painter.line_segment(
                 [from, to],
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 200, 255, 160)),
+                Stroke::new(1.0, theme::with_alpha(viewport_ink(&theme), 160)),
             );
         }
     }
@@ -1070,16 +1126,25 @@ fn object_outline(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     ui.painter().rect_stroke(
         area,
         2.0,
-        Stroke::new(1.5, theme.palette.accent),
+        Stroke::new(1.5, theme.palette.accent_default),
         StrokeKind::Inside,
     );
     ui.painter().text(
         area.min + vec2(6.0, 4.0),
         Align2::LEFT_TOP,
         label,
-        FontId::proportional(10.0),
-        theme.palette.accent,
+        FontId::proportional(11.0),
+        theme.palette.accent_default,
     );
+}
+
+/// Ink for marks drawn straight over the dark viewport background.
+fn viewport_ink(theme: &Theme) -> Color32 {
+    if theme.mode.is_dark() {
+        theme.palette.text_primary
+    } else {
+        theme.palette.bg_overlay
+    }
 }
 
 /// The polygon box of the viewport, in the SpeedTree shape: the MODEL group
@@ -1090,6 +1155,7 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         forest_polygon_box(ui, state, rect, counts);
         return;
     }
+    let theme = state.theme;
     let stats: MeshStats = state.stats;
     // Caps and fronds are bark, so they sit under the branches row and the
     // two part rows add up to the model total.
@@ -1098,19 +1164,23 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     let total = stats.total();
     let box_rect = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(212.0, 120.0));
     let painter = ui.painter();
-    painter.rect_filled(box_rect, 4.0, Color32::from_black_alpha(196));
+    painter.rect_filled(
+        box_rect,
+        theme.spacing.radius_sm,
+        theme::with_alpha(theme.palette.bg_overlay, 235),
+    );
     painter.rect_stroke(
         box_rect,
-        4.0,
-        Stroke::new(1.0, Color32::from_white_alpha(36)),
+        theme.spacing.radius_sm,
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     painter.text(
         pos2(box_rect.left() + 10.0, box_rect.top() + 7.0),
         Align2::LEFT_TOP,
         "POLYGONS - MODEL",
-        FontId::proportional(10.5),
-        Color32::from_rgb(176, 182, 188),
+        FontId::proportional(11.0),
+        theme.palette.text_muted,
     );
     let mut y = box_rect.top() + 26.0;
     // MODEL: the whole mesh of the level the viewport shows.
@@ -1118,15 +1188,15 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         pos2(box_rect.left() + 10.0, y),
         Align2::LEFT_TOP,
         "MODEL",
-        FontId::new(11.0, theme::semibold()),
-        Color32::from_rgb(240, 244, 248),
+        FontId::new(12.0, theme::semibold()),
+        theme.palette.text_primary,
     );
     painter.text(
         pos2(box_rect.right() - 10.0, y),
         Align2::RIGHT_TOP,
         format!("{} tris", thousands(total)),
-        FontId::new(11.0, theme::semibold()),
-        Color32::from_rgb(240, 244, 248),
+        FontId::new(12.0, theme::semibold()),
+        theme.palette.text_primary,
     );
     y += 18.0;
     for (label, value) in [("branches:", branches), ("leaf meshes:", leaves)] {
@@ -1134,15 +1204,15 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
             pos2(box_rect.left() + 18.0, y),
             Align2::LEFT_TOP,
             label,
-            FontId::proportional(10.5),
-            Color32::from_rgb(176, 182, 188),
+            FontId::proportional(11.0),
+            theme.palette.text_secondary,
         );
         painter.text(
             pos2(box_rect.right() - 10.0, y),
             Align2::RIGHT_TOP,
             thousands(value),
-            FontId::proportional(10.5),
-            Color32::from_rgb(226, 230, 234),
+            FontId::proportional(11.0),
+            theme.palette.text_primary,
         );
         y += 16.0;
     }
@@ -1152,22 +1222,22 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
             pos2(box_rect.left() + 10.0, y + 3.0),
             pos2(box_rect.right() - 10.0, y + 3.0),
         ],
-        Stroke::new(1.0, Color32::from_white_alpha(70)),
+        Stroke::new(1.0, theme.palette.border_subtle),
     );
     y += 10.0;
     painter.text(
         pos2(box_rect.left() + 10.0, y),
         Align2::LEFT_TOP,
         "TOTAL",
-        FontId::new(11.0, theme::semibold()),
-        Color32::from_rgb(240, 244, 248),
+        FontId::new(12.0, theme::semibold()),
+        theme.palette.text_primary,
     );
     painter.text(
         pos2(box_rect.right() - 10.0, y),
         Align2::RIGHT_TOP,
         format!("{} tris", thousands(total)),
-        FontId::new(11.0, theme::semibold()),
-        Color32::from_rgb(240, 244, 248),
+        FontId::new(12.0, theme::semibold()),
+        theme.palette.text_primary,
     );
     let response = ui.interact(box_rect, egui::Id::unique("polygon_box"), Sense::hover());
     let label = format!("Polygons total {}", total);
@@ -1187,36 +1257,41 @@ fn forest_polygon_box(
     counts: crate::tree::forest::LodCounts,
 ) {
     let total = state.forest_triangles();
+    let theme = state.theme;
     let box_rect = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(212.0, 168.0));
     let painter = ui.painter();
-    painter.rect_filled(box_rect, 4.0, Color32::from_black_alpha(196));
+    painter.rect_filled(
+        box_rect,
+        theme.spacing.radius_sm,
+        theme::with_alpha(theme.palette.bg_overlay, 235),
+    );
     painter.rect_stroke(
         box_rect,
-        4.0,
-        Stroke::new(1.0, Color32::from_white_alpha(36)),
+        theme.spacing.radius_sm,
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     painter.text(
         pos2(box_rect.left() + 10.0, box_rect.top() + 7.0),
         Align2::LEFT_TOP,
         "POLYGONS - FOREST",
-        FontId::proportional(10.5),
-        Color32::from_rgb(176, 182, 188),
+        FontId::proportional(11.0),
+        theme.palette.text_muted,
     );
     let mut y = box_rect.top() + 26.0;
     painter.text(
         pos2(box_rect.left() + 10.0, y),
         Align2::LEFT_TOP,
         "TREES",
-        FontId::new(11.0, theme::semibold()),
-        Color32::from_rgb(240, 244, 248),
+        FontId::new(12.0, theme::semibold()),
+        theme.palette.text_primary,
     );
     painter.text(
         pos2(box_rect.right() - 10.0, y),
         Align2::RIGHT_TOP,
         thousands(counts.total()),
-        FontId::new(11.0, theme::semibold()),
-        Color32::from_rgb(240, 244, 248),
+        FontId::new(12.0, theme::semibold()),
+        theme.palette.text_primary,
     );
     y += 18.0;
     for level in 0..4 {
@@ -1225,15 +1300,15 @@ fn forest_polygon_box(
             pos2(box_rect.left() + 18.0, y),
             Align2::LEFT_TOP,
             format!("LOD{level}:"),
-            FontId::proportional(10.5),
-            Color32::from_rgb(176, 182, 188),
+            FontId::proportional(11.0),
+            theme.palette.text_secondary,
         );
         painter.text(
             pos2(box_rect.right() - 10.0, y),
             Align2::RIGHT_TOP,
             thousands(count),
-            FontId::proportional(10.5),
-            Color32::from_rgb(226, 230, 234),
+            FontId::proportional(11.0),
+            theme.palette.text_primary,
         );
         y += 16.0;
     }
@@ -1241,15 +1316,15 @@ fn forest_polygon_box(
         pos2(box_rect.left() + 18.0, y),
         Align2::LEFT_TOP,
         "billboards:",
-        FontId::proportional(10.5),
-        Color32::from_rgb(176, 182, 188),
+        FontId::proportional(11.0),
+        theme.palette.text_secondary,
     );
     painter.text(
         pos2(box_rect.right() - 10.0, y),
         Align2::RIGHT_TOP,
         thousands(counts.billboards),
-        FontId::proportional(10.5),
-        Color32::from_rgb(226, 230, 234),
+        FontId::proportional(11.0),
+        theme.palette.text_primary,
     );
     y += 16.0;
     painter.line_segment(
@@ -1257,22 +1332,22 @@ fn forest_polygon_box(
             pos2(box_rect.left() + 10.0, y + 3.0),
             pos2(box_rect.right() - 10.0, y + 3.0),
         ],
-        Stroke::new(1.0, Color32::from_white_alpha(70)),
+        Stroke::new(1.0, theme.palette.border_subtle),
     );
     y += 10.0;
     painter.text(
         pos2(box_rect.left() + 10.0, y),
         Align2::LEFT_TOP,
         "TOTAL",
-        FontId::new(11.0, theme::semibold()),
-        Color32::from_rgb(240, 244, 248),
+        FontId::new(12.0, theme::semibold()),
+        theme.palette.text_primary,
     );
     painter.text(
         pos2(box_rect.right() - 10.0, y),
         Align2::RIGHT_TOP,
         format!("{} tris", thousands(total)),
-        FontId::new(11.0, theme::semibold()),
-        Color32::from_rgb(240, 244, 248),
+        FontId::new(12.0, theme::semibold()),
+        theme.palette.text_primary,
     );
     let response = ui.interact(
         box_rect,
@@ -1308,12 +1383,17 @@ fn axis_gizmo(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         let y = v.dot(up);
         vec2(x, -y) * 26.0
     };
+    let theme = state.theme;
     let painter = ui.painter();
-    painter.circle_filled(centre, 34.0, Color32::from_black_alpha(120));
+    painter.circle_filled(
+        centre,
+        34.0,
+        theme::with_alpha(theme.palette.bg_overlay, 210),
+    );
     let axes = [
-        (glam::Vec3::X, Color32::from_rgb(226, 96, 96), "X"),
-        (glam::Vec3::Y, Color32::from_rgb(120, 200, 120), "Y"),
-        (glam::Vec3::Z, Color32::from_rgb(110, 150, 230), "Z"),
+        (glam::Vec3::X, theme.palette.status_down_text, "X"),
+        (glam::Vec3::Y, theme.palette.status_up_text, "Y"),
+        (glam::Vec3::Z, theme.palette.status_info_text, "Z"),
     ];
     for (axis, color, label) in axes {
         let end = centre + project(axis);
@@ -1322,11 +1402,11 @@ fn axis_gizmo(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
             end + project(axis).normalized() * 7.0,
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(10.0),
+            FontId::proportional(11.0),
             color,
         );
     }
-    painter.circle_filled(centre, 2.0, Color32::from_white_alpha(200));
+    painter.circle_filled(centre, 2.0, theme.palette.text_primary);
 }
 
 fn crop_marks(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
@@ -1359,53 +1439,57 @@ fn crop_marks(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     ) else {
         return;
     };
+    let theme = state.theme;
+    let ink = theme::with_alpha(viewport_ink(&theme), 220);
     let painter = ui.painter();
     let x = rect.left() + 236.0;
     for (y, label) in [(high, "High"), (low, "Low")] {
         if y < rect.top() + 4.0 || y > rect.bottom() - 4.0 {
             continue;
         }
-        painter.line_segment(
-            [pos2(x, y), pos2(x + 12.0, y)],
-            Stroke::new(1.5, Color32::from_white_alpha(190)),
-        );
+        painter.line_segment([pos2(x, y), pos2(x + 12.0, y)], Stroke::new(1.5, ink));
         painter.line_segment(
             [
                 pos2(x, y),
                 pos2(x, y + if label == "High" { 14.0 } else { -14.0 }),
             ],
-            Stroke::new(1.5, Color32::from_white_alpha(190)),
+            Stroke::new(1.5, ink),
         );
         painter.text(
             pos2(x + 14.0, y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(10.0),
-            Color32::from_white_alpha(190),
+            FontId::proportional(11.0),
+            ink,
         );
     }
 }
 
 fn status_strip(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    let theme = state.theme;
+    let overlay = theme::with_alpha(theme.palette.bg_overlay, 235);
     let strip = Rect::from_min_max(
         pos2(rect.left(), rect.bottom() - STATUS_H),
         rect.right_bottom(),
     );
-    ui.painter().rect_filled(strip, 0.0, OVERLAY_BG);
+    ui.painter().rect_filled(strip, 0.0, overlay);
     // The live viewport stats: the mode, what is drawn, and the frame time.
     let stats = state.viewport_stats();
     let stats_rect = Rect::from_min_size(
         pos2(rect.left() + 10.0, rect.bottom() - STATUS_H - 22.0),
         vec2(240.0, 18.0),
     );
-    ui.painter()
-        .rect_filled(stats_rect.expand2(vec2(4.0, 2.0)), 3.0, OVERLAY_BG);
+    ui.painter().rect_filled(
+        stats_rect.expand2(vec2(4.0, 2.0)),
+        theme.spacing.radius_sm,
+        overlay,
+    );
     ui.painter().text(
         stats_rect.left_center(),
         Align2::LEFT_CENTER,
         stats,
         FontId::proportional(11.0),
-        Color32::from_rgb(214, 218, 222),
+        theme.palette.text_primary,
     );
     let text = format!(
         "[{} cpu threads], Last Compute {:.2} ms (draw time {:.2} ms), distance {:.2}",
@@ -1416,7 +1500,7 @@ fn status_strip(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         Align2::LEFT_CENTER,
         text,
         FontId::proportional(11.0),
-        Color32::from_rgb(214, 218, 222),
+        theme.palette.text_primary,
     );
 }
 
@@ -1462,8 +1546,11 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                 let (dial, _) = ui.allocate_exact_size(vec2(140.0, 140.0), Sense::hover());
                 let center = dial.center();
                 let radius = 52.0;
-                ui.painter()
-                    .circle_stroke(center, radius, Stroke::new(1.0, theme.palette.border));
+                ui.painter().circle_stroke(
+                    center,
+                    radius,
+                    Stroke::new(1.0, theme.palette.border_strong),
+                );
                 for (index, name) in ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
                     .iter()
                     .enumerate()
@@ -1479,9 +1566,9 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                         pos,
                         Align2::CENTER_CENTER,
                         *name,
-                        FontId::proportional(10.0),
+                        FontId::proportional(11.0),
                         if selected {
-                            theme.palette.accent
+                            theme.palette.accent_default
                         } else {
                             theme.palette.text_secondary
                         },
@@ -1492,8 +1579,10 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                 }
                 let angle = state.wind.direction_degrees.to_radians();
                 let tip = center + egui::vec2(angle.sin(), -angle.cos()) * radius;
-                ui.painter()
-                    .line_segment([center, tip], Stroke::new(2.0, theme.palette.accent));
+                ui.painter().line_segment(
+                    [center, tip],
+                    Stroke::new(2.0, theme.palette.accent_default),
+                );
                 theme::slider_f32(
                     ui,
                     &mut state.wind.direction_degrees,
@@ -1558,10 +1647,10 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
             // A solid panel, so the tree behind it never shows through.
             .frame(
                 egui::Frame::new()
-                    .fill(theme.palette.panel_bg)
-                    .stroke(Stroke::new(1.0, theme.palette.border))
+                    .fill(theme.palette.bg_overlay)
+                    .stroke(Stroke::new(1.0, theme.palette.border_strong))
                     .inner_margin(egui::Margin::same(8))
-                    .corner_radius(4.0),
+                    .corner_radius(egui::CornerRadius::same(theme::SHAPE_M)),
             )
             .open(&mut open)
             .show(&ctx, |ui| {
@@ -1673,7 +1762,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                             ui.label(
                                 egui::RichText::new("Seed")
                                     .size(theme.type_scale.body)
-                                    .color(theme.palette.text),
+                                    .color(theme.palette.text_primary),
                             );
                             ui.add(egui::DragValue::new(&mut p.seed).speed(1.0));
                         });
@@ -1830,7 +1919,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                             ui.label(
                                 egui::RichText::new("Bark color")
                                     .size(theme.type_scale.body)
-                                    .color(theme.palette.text),
+                                    .color(theme.palette.text_primary),
                             );
                             ui.color_edit_button_rgb(&mut state.materials.bark_color);
                         });
@@ -1838,7 +1927,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                             ui.label(
                                 egui::RichText::new("Leaf color")
                                     .size(theme.type_scale.body)
-                                    .color(theme.palette.text),
+                                    .color(theme.palette.text_primary),
                             );
                             ui.color_edit_button_rgb(&mut state.materials.leaf_color);
                         });

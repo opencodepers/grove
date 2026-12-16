@@ -890,6 +890,7 @@ impl<'a> Builder<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn push_tube(
         &mut self,
         spine: &[Vec3],

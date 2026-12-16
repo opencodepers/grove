@@ -334,6 +334,7 @@ pub(crate) fn push_vec2_values(
 
 /// The three wind UV sets of one mesh, in the documented layout:
 /// UV1 = (sway, phase), UV2 = (pivot.x, pivot.z), UV3 = (pivot.y, trunk).
+#[allow(clippy::type_complexity)]
 pub fn wind_channels(data: &MeshData) -> (Vec<[f32; 2]>, Vec<[f32; 2]>, Vec<[f32; 2]>) {
     let count = data.positions.len();
     let mut uv1 = Vec::with_capacity(count);

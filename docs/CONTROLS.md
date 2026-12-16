@@ -16,8 +16,8 @@ Totals: 125 controls work, 0 is disabled.
 | Window | Show Materials | works | Hides or shows the Materials panel. |
 | Window | Show Output | works | Hides or shows the Output panel. |
 | Window | Show Timeline | works | Hides or shows the Timeline panel. |
-| Window | Light theme | works | Switches the whole window to the light theme. |
-| Window | Dark theme | works | Switches the whole window to the dark theme. |
+| Top bar | Light theme | works | Switches the whole window to the light theme. |
+| Top bar | Dark theme | works | Switches the whole window to the dark theme. |
 | Window | Close scene | works | Closes the scene tab, after a confirm. |
 | Toolbar | Generator | works | Select tool: click, drag and link on the node canvas. |
 | Toolbar | Node | works | Adds a node where you click the canvas. |

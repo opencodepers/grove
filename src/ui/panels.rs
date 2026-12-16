@@ -6,7 +6,7 @@ use crate::generator::GraphKind;
 use crate::theme::{self, Theme};
 use crate::tree::forest::{ForestParams, SceneMode};
 use eframe::egui;
-use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use egui::{Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 // ---- Generation panel ------------------------------------------------------
 
@@ -22,15 +22,15 @@ fn menu_button(
     let response = ui.interact(rect, egui::Id::unique(("menu", label)), Sense::click());
     let (fill, border, text) = if response.hovered() {
         (
-            theme.palette.selected_bg,
-            theme.palette.accent,
-            theme.palette.text,
+            theme.palette.accent_faint,
+            theme.palette.accent_default,
+            theme.palette.text_primary,
         )
     } else {
         (
-            theme.palette.raised,
-            theme.palette.border,
-            theme.palette.text,
+            theme.palette.bg_raised,
+            theme.palette.border_strong,
+            theme.palette.text_primary,
         )
     };
     ui.painter().rect_filled(rect, 4.0, fill);
@@ -96,11 +96,11 @@ pub(super) fn count_row(
 /// The settings of the selected tile, inside the Generation panel.
 fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
-    ui.painter().rect_filled(rect, 0.0, theme.palette.raised);
+    ui.painter().rect_filled(rect, 0.0, theme.palette.bg_raised);
     ui.painter().rect_stroke(
         rect,
         0.0,
-        Stroke::new(1.0, theme.palette.divider),
+        Stroke::new(1.0, theme.palette.border_subtle),
         StrokeKind::Inside,
     );
     let mut child = ui.new_child(
@@ -115,7 +115,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         .vertical_scroll_offset(scroll)
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-        .show(&mut child, |mut child| {
+        .show(&mut child, |child| {
             let Some(index) = state.selected_node() else {
                 child.label(
                     egui::RichText::new("Select a tile to edit it.")
@@ -141,7 +141,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     let mut radius = state.params.base_radius;
                     let mut taper = state.params.taper;
                     slider_row(
-                        &mut child,
+                        child,
                         "Height",
                         &mut height,
                         1.0..=20.0,
@@ -149,7 +149,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                         &mut changed,
                     );
                     slider_row(
-                        &mut child,
+                        child,
                         "Radius",
                         &mut radius,
                         0.05..=1.0,
@@ -157,7 +157,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                         &mut changed,
                     );
                     slider_row(
-                        &mut child,
+                        child,
                         "Taper",
                         &mut taper,
                         0.02..=1.0,
@@ -202,7 +202,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     let mut length = if edited.custom { edited.length } else { shared.2 };
                     let was = changed;
                     count_row(
-                        &mut child,
+                        child,
                         "Branches",
                         &mut count,
                         1..=3,
@@ -214,7 +214,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     }
                     let was = changed;
                     slider_row(
-                        &mut child,
+                        child,
                         "Angle",
                         &mut angle,
                         5.0..=85.0,
@@ -226,7 +226,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     }
                     let was = changed;
                     slider_row(
-                        &mut child,
+                        child,
                         "Length",
                         &mut length,
                         0.3..=0.9,
@@ -242,7 +242,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                         edited.length = length;
                     }
                     slider_row(
-                        &mut child,
+                        child,
                         "Taper",
                         &mut edited.taper,
                         0.0..=1.0,
@@ -261,7 +261,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     });
                     child.label(
                         egui::RichText::new("Taper curve")
-                            .size(9.0)
+                            .size(11.0)
                             .color(theme.palette.text_secondary),
                     );
                     match curve_widget(child, &theme, &mut taper_curve, "level taper") {
@@ -281,7 +281,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     }
                     child.label(
                         egui::RichText::new("Bend curve")
-                            .size(9.0)
+                            .size(11.0)
                             .color(theme.palette.text_secondary),
                     );
                     let mut bend = edited.bend_curve.clone().unwrap_or_else(straight_bend);
@@ -308,7 +308,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                 }
                 GraphKind::Fronds => {
                     slider_row(
-                        &mut child,
+                        child,
                         "Density",
                         &mut edited.density,
                         0.0..=1.0,
@@ -316,7 +316,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                         &mut changed,
                     );
                     slider_row(
-                        &mut child,
+                        child,
                         "Size",
                         &mut edited.size,
                         0.05..=1.0,
@@ -741,8 +741,9 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     if rect.width() < 4.0 || rect.height() < 4.0 {
         return;
     }
+    let theme = state.theme;
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, CANVAS_BG);
+    painter.rect_filled(rect, 0.0, theme.palette.bg_sunken);
 
     let response = ui.interact(
         rect,
@@ -770,7 +771,11 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         while x < rect.right() {
             let mut y = origin.y.rem_euclid(step) + rect.top() - step;
             while y < rect.bottom() {
-                painter.circle_filled(pos2(x, y), 1.0, Color32::from_white_alpha(28));
+                painter.circle_filled(
+                    pos2(x, y),
+                    1.0,
+                    theme::with_alpha(theme.palette.text_primary, 28),
+                );
                 y += step;
             }
             x += step;
@@ -918,9 +923,9 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         let mid = (start.x + end.x) * 0.5;
         let selected = state.selected_link == Some(index);
         let stroke = if selected {
-            Stroke::new(2.0, Color32::from_rgb(120, 190, 240))
+            Stroke::new(2.0, theme.palette.accent_default)
         } else {
-            Stroke::new(1.2, Color32::from_white_alpha(90))
+            Stroke::new(1.2, theme::with_alpha(theme.palette.text_primary, 90))
         };
         painter.line_segment([start, pos2(mid, start.y)], stroke);
         painter.line_segment([pos2(mid, start.y), pos2(mid, end.y)], stroke);
@@ -931,7 +936,7 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                 end + vec2(-5.0, -3.5) * zoom,
                 end + vec2(-5.0, 3.5) * zoom,
             ],
-            Color32::from_white_alpha(120),
+            theme::with_alpha(theme.palette.text_primary, 120),
             Stroke::NONE,
         ));
     }
@@ -941,7 +946,7 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         if let Some(rect) = rects.get(from) {
             painter.line_segment(
                 [out_port(*rect), point],
-                Stroke::new(1.5, Color32::from_rgb(120, 190, 240)),
+                Stroke::new(1.5, theme.palette.accent_default),
             );
         }
     }
@@ -949,30 +954,25 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let chain = state.graph_doc.chain();
     for (index, node) in state.graph_doc.nodes.iter().enumerate() {
         let tile_rect = rects[index];
-        let (fill, accent) = match node.kind {
-            GraphKind::Trunk => (
-                Color32::from_rgb(58, 46, 34),
-                Color32::from_rgb(196, 150, 96),
-            ),
-            GraphKind::Branch => (
-                Color32::from_rgb(40, 52, 44),
-                Color32::from_rgb(120, 190, 140),
-            ),
-            GraphKind::Fronds => (
-                Color32::from_rgb(36, 50, 58),
-                Color32::from_rgb(110, 180, 220),
-            ),
-            GraphKind::LeafMesh => (
-                Color32::from_rgb(48, 42, 58),
-                Color32::from_rgb(170, 150, 220),
-            ),
+        let accent = match node.kind {
+            GraphKind::Trunk => theme.palette.status_warning_text,
+            GraphKind::Branch => theme.palette.status_up_text,
+            GraphKind::Fronds => theme.palette.status_info_text,
+            GraphKind::LeafMesh => theme.palette.accent_default,
         };
         let linked = chain.contains(&index);
-        painter.rect_filled(tile_rect, 4.0, fill);
+        painter.rect_filled(tile_rect, theme.spacing.radius_sm, theme.palette.bg_raised);
         painter.rect_stroke(
             tile_rect,
-            4.0,
-            Stroke::new(if linked { 1.0 } else { 1.5 }, accent),
+            theme.spacing.radius_sm,
+            Stroke::new(
+                1.0,
+                if linked {
+                    accent
+                } else {
+                    theme.palette.border_strong
+                },
+            ),
             StrokeKind::Inside,
         );
         painter.rect_filled(
@@ -985,7 +985,7 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             Align2::LEFT_TOP,
             node_title(node),
             FontId::proportional(12.0 * zoom),
-            Color32::from_rgb(236, 238, 240),
+            theme.palette.text_primary,
         );
         let detail = match node.kind {
             GraphKind::Trunk => "1 trunk".to_owned(),
@@ -998,23 +998,19 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             Align2::LEFT_TOP,
             detail,
             FontId::proportional(11.0 * zoom),
-            Color32::from_rgb(168, 174, 180),
+            theme.palette.text_secondary,
         );
         if state.graph_edit.selected == Some(index) {
             painter.rect_stroke(
                 tile_rect.expand(2.0),
-                6.0,
-                Stroke::new(2.0, Color32::WHITE),
+                theme.spacing.radius_md,
+                Stroke::new(2.0, theme.palette.focus),
                 StrokeKind::Outside,
             );
         }
         // Ports: an input on the left, an output on the right.
         if node.kind != GraphKind::Trunk {
-            painter.circle_filled(
-                in_port(tile_rect),
-                4.0 * zoom,
-                Color32::from_rgb(200, 205, 210),
-            );
+            painter.circle_filled(in_port(tile_rect), 4.0 * zoom, theme.palette.text_muted);
         }
         if node.kind != GraphKind::LeafMesh {
             painter.circle_filled(out_port(tile_rect), 4.0 * zoom, accent);
@@ -1027,27 +1023,47 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let galley = painter.layout_no_wrap(
         count,
         FontId::proportional(11.0),
-        Color32::from_rgb(170, 176, 182),
+        theme.palette.text_secondary,
     );
     let pill = Rect::from_min_size(
         rect.right_bottom() + vec2(-10.0, -8.0) - galley.size() - vec2(12.0, 6.0),
         galley.size() + vec2(12.0, 6.0),
     );
-    painter.rect_filled(pill, 3.0, Color32::from_rgba_unmultiplied(18, 20, 22, 220));
-    painter.galley(pill.min + vec2(6.0, 3.0), galley, Color32::WHITE);
-
-    // What the canvas does, bottom left, clipped so it never runs under the pill.
-    let hint = Rect::from_min_max(
-        pos2(rect.left(), rect.bottom() - 20.0),
-        pos2(pill.left() - 6.0, rect.bottom()),
+    painter.rect_filled(
+        pill,
+        theme.spacing.radius_sm,
+        theme::with_alpha(theme.palette.bg_overlay, 230),
     );
-    if hint.width() > 60.0 {
-        painter.with_clip_rect(hint).text(
-            pos2(hint.left() + 10.0, hint.bottom() - 8.0),
-            Align2::LEFT_BOTTOM,
-            "Drag a port to link. Delete cuts.",
-            FontId::proportional(10.0),
-            Color32::from_white_alpha(130),
+    painter.galley(
+        pill.min + vec2(6.0, 3.0),
+        galley,
+        theme.palette.text_primary,
+    );
+
+    // What the canvas does, bottom left, on a pill so a tile under it stays
+    // readable.
+    let hint_galley = painter.layout_no_wrap(
+        "Drag a port to link. Delete cuts.".to_owned(),
+        FontId::proportional(11.0),
+        theme.palette.text_secondary,
+    );
+    let hint_pill = Rect::from_min_size(
+        pos2(
+            rect.left() + 10.0,
+            rect.bottom() - 8.0 - hint_galley.size().y - 4.0,
+        ),
+        hint_galley.size() + vec2(12.0, 4.0),
+    );
+    if hint_pill.right() <= pill.left() - 6.0 && rect.height() > 40.0 {
+        painter.rect_filled(
+            hint_pill,
+            theme.spacing.radius_sm,
+            theme::with_alpha(theme.palette.bg_overlay, 230),
+        );
+        painter.galley(
+            hint_pill.min + vec2(6.0, 2.0),
+            hint_galley,
+            theme.palette.text_secondary,
         );
     }
 }
@@ -1154,11 +1170,11 @@ pub(super) fn curve_widget(
         vec2(width, 58.0),
     );
     let painter = ui.painter();
-    painter.rect_filled(rect, 3.0, theme.palette.field_bg);
+    painter.rect_filled(rect, theme.spacing.radius_sm, theme.palette.bg_sunken);
     painter.rect_stroke(
         rect,
         3.0,
-        Stroke::new(1.0, theme.palette.border),
+        Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     painter.line_segment(
@@ -1166,7 +1182,7 @@ pub(super) fn curve_widget(
             pos2(rect.left(), rect.center().y),
             pos2(rect.right(), rect.center().y),
         ],
-        Stroke::new(1.0, theme.palette.divider),
+        Stroke::new(1.0, theme.palette.border_subtle),
     );
     let to_screen = |point: [f32; 2]| {
         pos2(
@@ -1181,7 +1197,7 @@ pub(super) fn curve_widget(
     }
     painter.add(egui::Shape::line(
         line,
-        Stroke::new(1.5, theme.palette.accent),
+        Stroke::new(1.5, theme.palette.accent_default),
     ));
 
     let selected_id = egui::Id::unique(("curve_selected", label));
@@ -1230,9 +1246,9 @@ pub(super) fn curve_widget(
             handle,
             if index == selected { 5.0 } else { 4.0 },
             if index == selected {
-                theme.palette.accent
+                theme.palette.accent_default
             } else {
-                theme.palette.text
+                theme.palette.text_primary
             },
         );
     }
@@ -1276,7 +1292,7 @@ pub(super) fn curve_widget(
     ui.horizontal(|ui| {
         ui.add_space(10.0);
         if ui
-            .button(egui::RichText::new("Reset curve").size(9.0))
+            .button(egui::RichText::new("Reset curve").size(11.0))
             .on_hover_text("Back to the straight default for this curve.")
             .clicked()
         {
@@ -1284,7 +1300,7 @@ pub(super) fn curve_widget(
         }
         ui.label(
             egui::RichText::new(format!("{} points", curve.len()))
-                .size(9.0)
+                .size(11.0)
                 .color(theme.palette.text_disabled),
         );
     });
@@ -1378,7 +1394,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                 }
                 ui.label(
                     egui::RichText::new("0 to 999999")
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_disabled),
                 );
             });
@@ -1431,7 +1447,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 if ui
-                    .button(egui::RichText::new("Reset straight").size(10.0))
+                    .button(egui::RichText::new("Reset straight").size(11.0))
                     .on_hover_text("Straighten the trunk and clear the curve.")
                     .clicked()
                 {
@@ -1443,7 +1459,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                     changed = true;
                 }
                 if ui
-                    .button(egui::RichText::new("Reset taper").size(10.0))
+                    .button(egui::RichText::new("Reset taper").size(11.0))
                     .on_hover_text("Back to the taper from the number.")
                     .clicked()
                 {
@@ -1486,7 +1502,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                     if ui
                         .selectable_label(
                             selected,
-                            egui::RichText::new(sides.to_string()).size(10.0),
+                            egui::RichText::new(sides.to_string()).size(11.0),
                         )
                         .clicked()
                     {
@@ -1530,7 +1546,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                 }
                 ui.label(
                     egui::RichText::new("1 to 3")
-                        .size(9.0)
+                        .size(11.0)
                         .color(theme.palette.text_disabled),
                 );
             });
@@ -1575,13 +1591,14 @@ pub(super) fn section_title(ui: &mut egui::Ui, theme: &Theme, title: &str) {
         ui.label(
             egui::RichText::new(title)
                 .font(FontId::new(12.0, theme::semibold()))
-                .color(theme.palette.text),
+                .color(theme.palette.text_primary),
         );
     });
 }
 
 /// A labelled number with its unit and its limit. The value clamps and the
 /// clamp is written to the Output log.
+#[allow(clippy::too_many_arguments)]
 fn number_row(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -1615,7 +1632,7 @@ fn number_row(
         }
         ui.label(
             egui::RichText::new(format!("{min} to {max}{unit}"))
-                .size(9.0)
+                .size(11.0)
                 .color(theme.palette.text_disabled),
         );
     });
@@ -1692,21 +1709,22 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
         );
         let end = state.timeline.end.max(0.01);
         let fraction = (state.timeline.time / end).clamp(0.0, 1.0);
-        ui.painter().rect_filled(track, 3.0, theme.palette.field_bg);
+        ui.painter()
+            .rect_filled(track, 3.0, theme.palette.bg_sunken);
         ui.painter().rect_filled(
             Rect::from_min_size(
                 track.left_top(),
                 vec2(track.width() * fraction, track.height()),
             ),
             3.0,
-            theme.palette.selected_bg,
+            theme.palette.accent_faint,
         );
         let mut second = 0.0;
         while second <= end {
             let x = track.left() + track.width() * (second / end);
             ui.painter().line_segment(
                 [pos2(x, track.top() + 2.0), pos2(x, track.bottom() - 2.0)],
-                Stroke::new(1.0, theme.palette.divider),
+                Stroke::new(1.0, theme.palette.border_subtle),
             );
             second += 1.0;
         }
@@ -1716,7 +1734,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                 pos2(head_x, track.top() - 2.0),
                 pos2(head_x, track.bottom() + 2.0),
             ],
-            Stroke::new(2.0, theme.palette.accent),
+            Stroke::new(2.0, theme.palette.accent_default),
         );
         if (response.dragged() || response.clicked())
             && let Some(pointer) = response.interact_pointer_pos()
@@ -1733,7 +1751,8 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             pos2(curve_row.left() + 10.0, curve_row.top()),
             vec2((curve_row.width() - 20.0).max(20.0), 20.0),
         );
-        ui.painter().rect_filled(curve, 3.0, theme.palette.field_bg);
+        ui.painter()
+            .rect_filled(curve, 3.0, theme.palette.bg_sunken);
         let steps = 96;
         let mut peak = 1e-4f32;
         let mut values = Vec::with_capacity(steps + 1);
@@ -1754,7 +1773,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             .collect();
         ui.painter().add(egui::Shape::line(
             points,
-            Stroke::new(1.2, theme.palette.accent),
+            Stroke::new(1.2, theme.palette.accent_default),
         ));
         let curve_head = curve.left() + curve.width() * fraction;
         ui.painter().line_segment(
@@ -1785,7 +1804,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                     state.timeline.time,
                     state.timeline.frame()
                 ))
-                .size(10.0)
+                .size(11.0)
                 .color(theme.palette.text_secondary),
             );
             ui.add_space(10.0);
@@ -1876,14 +1895,14 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     ui.add_space(8.0);
                     ui.label(
                         egui::RichText::new("Folder")
-                            .size(10.0)
+                            .size(11.0)
                             .color(theme.palette.text_secondary),
                     );
                     let width = (ui.available_width() - 24.0).max(80.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut state.export_folder)
                             .desired_width(width)
-                            .font(FontId::monospace(10.0)),
+                            .font(FontId::monospace(11.0)),
                     )
                     .on_hover_text("Every export writes here. The default is examples/export/.");
                 });
@@ -1895,7 +1914,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         ui.add_space(8.0);
                         ui.label(
                             egui::RichText::new("Forest LOD")
-                                .size(9.0)
+                                .size(11.0)
                                 .color(theme.palette.text_secondary),
                         );
                         for level in 0..=2u32 {
@@ -1903,7 +1922,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                             if ui
                                 .selectable_label(
                                     selected,
-                                    egui::RichText::new(format!("{level}")).size(9.0),
+                                    egui::RichText::new(format!("{level}")).size(11.0),
                                 )
                                 .on_hover_text("The level every tree of the file is written at.")
                                 .clicked()
@@ -1914,7 +1933,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         ui.add_space(6.0);
                         ui.checkbox(
                             &mut state.forest_export_shared,
-                            egui::RichText::new("Share one mesh").size(9.0),
+                            egui::RichText::new("Share one mesh").size(11.0),
                         )
                         .on_hover_text(
                             "Write one tree mesh and place it on every tree node. The file is small, but every tree has the same shape. glTF rows only.",
@@ -1939,7 +1958,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         ));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.add_space(8.0);
-                            let button = egui::Button::new(egui::RichText::new("Run").size(9.0));
+                            let button = egui::Button::new(egui::RichText::new("Run").size(11.0));
                             if ui
                                 .add_enabled(!state.export_running(), button)
                                 .on_hover_text(format!("Write {}", kind.pattern()))
@@ -1953,18 +1972,18 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
 
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    let all = egui::Button::new(egui::RichText::new("Export all").size(9.0));
+                    let all = egui::Button::new(egui::RichText::new("Export all").size(11.0));
                     if ui.add_enabled(!state.export_running(), all).clicked() {
                         state.start_export(crate::export::job::ExportKind::ALL.to_vec());
                     }
                     if ui
-                        .add(egui::Button::new(egui::RichText::new("Clear").size(9.0)))
+                        .add(egui::Button::new(egui::RichText::new("Clear").size(11.0)))
                         .clicked()
                     {
                         state.clear_log();
                     }
                     if ui
-                        .add(egui::Button::new(egui::RichText::new("Copy").size(9.0)))
+                        .add(egui::Button::new(egui::RichText::new("Copy").size(11.0)))
                         .on_hover_text("Copy the whole log to the clipboard.")
                         .clicked()
                     {
@@ -1979,8 +1998,8 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     if state.export_running() {
                         ui.label(
                             egui::RichText::new("working…")
-                                .size(9.0)
-                                .color(theme.palette.notice),
+                                .size(11.0)
+                                .color(theme.palette.status_warning_text),
                         );
                     }
                 });
@@ -1992,14 +2011,14 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     for line in &state.log {
                         let color = match line.level {
                             LogLevel::Info => theme.palette.text_secondary,
-                            LogLevel::Warning => theme.palette.notice,
-                            LogLevel::Error => theme.palette.error,
+                            LogLevel::Warning => theme.palette.status_warning_text,
+                            LogLevel::Error => theme.palette.status_down_text,
                         };
                         ui.horizontal_wrapped(|ui| {
                             ui.add_space(8.0);
                             ui.label(
                                 egui::RichText::new(&line.text)
-                                    .font(FontId::monospace(10.0))
+                                    .font(FontId::monospace(11.0))
                                     .color(color),
                             );
                         });

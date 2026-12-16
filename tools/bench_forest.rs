@@ -48,8 +48,8 @@ fn main() -> Result<(), String> {
             let scene = ForestScene::build(&params, &forest, 1.0, &camera, Some(&billboard));
             runs.push(started.elapsed().as_secs_f64() * 1000.0);
             triangles = scene.triangles;
-            for level in 0..4 {
-                levels[level] = scene.counts.level(level);
+            for (level, slot) in levels.iter_mut().enumerate().take(4) {
+                *slot = scene.counts.level(level);
             }
             levels[4] = scene.counts.billboards;
         }

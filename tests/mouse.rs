@@ -26,7 +26,7 @@ fn harness() -> Option<Harness<'static, AppState>> {
         UiOptions {
             preset: Some("oak".to_owned()),
             lod_count: 3,
-            theme: ThemeMode::Light,
+            theme: ThemeMode::Dark,
             leaf_texture: Some("assets/textures/leaf.png".to_owned()),
             file_path: "grove_test_scene.json".to_owned(),
             // Wind on would ask for a repaint every frame, so `run` would never
@@ -43,11 +43,11 @@ fn harness() -> Option<Harness<'static, AppState>> {
         // telling AccessKit, so kittest's name check does not apply here.
         .with_accessibility_check(false)
         .with_context_setup(|ctx| {
-            let theme = Theme::for_mode(ThemeMode::Light);
+            let theme = Theme::for_mode(ThemeMode::Dark);
             theme::install_fonts(ctx);
             theme::apply(ctx, &theme);
         })
-        .build_ui_state(|ui, state| ui::build(ui, state), state);
+        .build_ui_state(ui::build, state);
     harness.run();
     Some(harness)
 }
@@ -82,17 +82,13 @@ fn clicking_the_theme_switch_changes_the_theme() {
     let Some(mut harness) = harness() else {
         return;
     };
-    assert_eq!(harness.state().theme_mode(), ThemeMode::Light);
-    harness.root().get_by_label("Window").click();
-    harness.run();
-    harness.root().get_by_label("Dark theme").click();
-    harness.run();
     assert_eq!(harness.state().theme_mode(), ThemeMode::Dark);
-    harness.root().get_by_label("Window").click();
-    harness.run();
     harness.root().get_by_label("Light theme").click();
     harness.run();
     assert_eq!(harness.state().theme_mode(), ThemeMode::Light);
+    harness.root().get_by_label("Dark theme").click();
+    harness.run();
+    assert_eq!(harness.state().theme_mode(), ThemeMode::Dark);
 }
 
 #[test]
