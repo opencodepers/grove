@@ -21,7 +21,7 @@ The license is MIT, so you can use it and its output in a commercial game.
 Grove builds a tree, shows it in a real GPU viewport, poses wind on it, makes up to four levels of detail and an optional billboard, and exports meshes that you can import into Unity or Unreal.
 The shaders in [`engine/`](engine/) run the same wind maths as the app, on the GPU.
 
-Version 0.5.0. Forest mode scatters a stand of trees on flat or heightfield ground with count, density, slope and spacing rules.
+Version 0.5.1. Leaves are real 3D meshes with seeded variation, a leaf atlas, placement controls and a Leaf panel.
 One wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
 ## What is in 0.3.0
