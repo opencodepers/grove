@@ -5,8 +5,10 @@
 //! cards are double sided. The bark and leaf images are embedded in the same
 //! buffer as the mesh data, so the file needs no external textures.
 
+use crate::export::wind_bake::{self, ANIMATION_NAME, WindBake};
 use crate::mesh::{MeshData, TreeMesh};
-use crate::model::Materials;
+use crate::model::{Materials, Wind};
+use glam::Vec3;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -29,6 +31,31 @@ pub fn export_gltf_named(
     materials: &Materials,
     node_name: &str,
 ) -> Result<(), String> {
+    export_gltf_named_with(path, mesh, materials, node_name, None)
+}
+
+/// Write glTF with the wind clip baked in. With `bake.enabled` false this is
+/// the same static export as [`export_gltf`].
+pub fn export_gltf_with(
+    path: &Path,
+    mesh: &TreeMesh,
+    materials: &Materials,
+    wind: &Wind,
+    bake: &WindBake,
+) -> Result<(), String> {
+    if !bake.enabled {
+        return export_gltf(path, mesh, materials);
+    }
+    export_gltf_named_with(path, mesh, materials, "LOD0", Some((wind, bake)))
+}
+
+fn export_gltf_named_with(
+    path: &Path,
+    mesh: &TreeMesh,
+    materials: &Materials,
+    node_name: &str,
+    baked: Option<(&Wind, &WindBake)>,
+) -> Result<(), String> {
     let is_gltf = path
         .extension()
         .and_then(|e| e.to_str())
@@ -41,7 +68,7 @@ pub fn export_gltf_named(
             .filter(|s| !s.is_empty())
             .unwrap_or("grove");
         let bin_name = format!("{stem}.bin");
-        let (document, bin) = build_gltf(mesh, materials, Some(&bin_name), node_name)?;
+        let (document, bin) = build_gltf_impl(mesh, materials, Some(&bin_name), node_name, baked)?;
         let text = serde_json::to_string_pretty(&document)
             .map_err(|e| format!("Cannot write glTF JSON: {e}"))?;
         let bin_path = path.with_file_name(&bin_name);
@@ -49,7 +76,7 @@ pub fn export_gltf_named(
             .map_err(|e| format!("Cannot write {}: {e}", bin_path.display()))?;
         fs::write(path, text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     } else {
-        let (document, bin) = build_gltf(mesh, materials, None, node_name)?;
+        let (document, bin) = build_gltf_impl(mesh, materials, None, node_name, baked)?;
         let bytes = to_glb(&document, &bin)?;
         fs::write(path, bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     }
@@ -63,6 +90,38 @@ pub fn build_gltf(
     buffer_uri: Option<&str>,
     node_name: &str,
 ) -> Result<(Value, Vec<u8>), String> {
+    build_gltf_impl(mesh, materials, buffer_uri, node_name, None)
+}
+
+/// Build the glTF document with the wind clip baked in.
+pub fn build_gltf_baked(
+    mesh: &TreeMesh,
+    materials: &Materials,
+    buffer_uri: Option<&str>,
+    node_name: &str,
+    wind: &Wind,
+    bake: &WindBake,
+) -> Result<(Value, Vec<u8>), String> {
+    let baked = if bake.enabled {
+        Some((wind, bake))
+    } else {
+        None
+    };
+    build_gltf_impl(mesh, materials, buffer_uri, node_name, baked)
+}
+
+fn build_gltf_impl(
+    mesh: &TreeMesh,
+    materials: &Materials,
+    buffer_uri: Option<&str>,
+    node_name: &str,
+    baked: Option<(&Wind, &WindBake)>,
+) -> Result<(Value, Vec<u8>), String> {
+    let clip = match baked {
+        Some((wind, bake)) => Some(wind_bake::bake_clip(mesh, wind, bake)?),
+        None => None,
+    };
+    let is_baked = clip.is_some();
     let mut bin: Vec<u8> = Vec::new();
     let mut buffer_views: Vec<Value> = Vec::new();
     let mut accessors: Vec<Value> = Vec::new();
@@ -70,9 +129,9 @@ pub fn build_gltf(
     let mut child_nodes: Vec<Value> = Vec::new();
     let mut children: Vec<usize> = Vec::new();
 
-    for (name, data, material_index) in [
-        ("bark", &mesh.bark, 0usize),
-        ("leaves", &mesh.leaves, 1usize),
+    for (name, data, material_index, joints) in [
+        ("bark", &mesh.bark, 0usize, &mesh.skeleton.bark_joints),
+        ("leaves", &mesh.leaves, 1usize, &mesh.skeleton.leaves_joints),
     ] {
         if data.is_empty() {
             continue;
@@ -85,15 +144,34 @@ pub fn build_gltf(
         let wind2 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind2);
         let wind3 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind3);
         let indices = push_indices(&mut bin, &mut buffer_views, &mut accessors, &data.indices);
+        let mut attributes = json!({
+            "POSITION": position,
+            "NORMAL": normal,
+            "TEXCOORD_0": texcoord,
+            "TEXCOORD_1": wind1,
+            "TEXCOORD_2": wind2,
+            "TEXCOORD_3": wind3,
+        });
+        if is_baked {
+            let joint_accessor = push_joints(
+                &mut bin,
+                &mut buffer_views,
+                &mut accessors,
+                data.positions.len(),
+                joints,
+                mesh.skeleton.bones.len(),
+            );
+            let weight_accessor = push_weights(
+                &mut bin,
+                &mut buffer_views,
+                &mut accessors,
+                data.positions.len(),
+            );
+            attributes["JOINTS_0"] = json!(joint_accessor);
+            attributes["WEIGHTS_0"] = json!(weight_accessor);
+        }
         let primitive = json!({
-            "attributes": {
-                "POSITION": position,
-                "NORMAL": normal,
-                "TEXCOORD_0": texcoord,
-                "TEXCOORD_1": wind1,
-                "TEXCOORD_2": wind2,
-                "TEXCOORD_3": wind3,
-            },
+            "attributes": attributes,
             "indices": indices,
             "material": material_index,
             "mode": 4,
@@ -102,7 +180,11 @@ pub fn build_gltf(
         meshes.push(json!({ "name": name, "primitives": [primitive] }));
         let node_index = 1 + child_nodes.len();
         children.push(node_index);
-        child_nodes.push(json!({ "name": name, "mesh": mesh_index }));
+        let mut node = json!({ "name": name, "mesh": mesh_index });
+        if is_baked {
+            node["skin"] = json!(0);
+        }
+        child_nodes.push(node);
     }
 
     // Embed the two optional images in the same buffer.
@@ -156,12 +238,142 @@ pub fn build_gltf(
         });
     }
 
+    let mut root_children = children.clone();
+    let mut joint_nodes: Vec<Value> = Vec::new();
+    let mut skins: Vec<Value> = Vec::new();
+    let mut animations: Vec<Value> = Vec::new();
+    if let Some(clip) = &clip {
+        let bones = &mesh.skeleton.bones;
+        let joint_base = 1 + child_nodes.len();
+        let mut bone_children: Vec<Vec<usize>> = vec![Vec::new(); bones.len()];
+        for (index, bone) in bones.iter().enumerate() {
+            if let Some(parent) = bone.parent {
+                if parent < bones.len() {
+                    bone_children[parent].push(joint_base + index);
+                }
+            }
+        }
+        for (index, bone) in bones.iter().enumerate() {
+            let head = Vec3::from_array(bone.head);
+            let local = bone
+                .parent
+                .and_then(|parent| bones.get(parent))
+                .map(|parent| head - Vec3::from_array(parent.head))
+                .unwrap_or(head);
+            let mut node = json!({
+                "name": format!("bone_{:03}", index),
+                "translation": local.to_array(),
+            });
+            if !bone_children[index].is_empty() {
+                node["children"] = json!(bone_children[index]);
+            }
+            joint_nodes.push(node);
+            if bone.parent.is_none_or(|parent| parent >= bones.len()) {
+                root_children.push(joint_base + index);
+            }
+        }
+
+        // Inverse bind matrices: bind rotations are identity and each bone
+        // origin is its head, so the inverse is a translation by -head.
+        let mut bind_bytes = Vec::with_capacity(bones.len() * 64);
+        for bone in bones {
+            let head = Vec3::from_array(bone.head);
+            let matrix: [f32; 16] = [
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -head.x, -head.y,
+                -head.z, 1.0,
+            ];
+            for value in matrix {
+                bind_bytes.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let bind_view = add_view(&mut bin, &mut buffer_views, &bind_bytes, None);
+        accessors.push(json!({
+            "bufferView": bind_view,
+            "componentType": COMPONENT_FLOAT,
+            "count": bones.len(),
+            "type": "MAT4",
+        }));
+        let bind_accessor = accessors.len() - 1;
+        let joint_indices: Vec<usize> = (joint_base..joint_base + bones.len()).collect();
+        let root_joint = bones
+            .iter()
+            .position(|bone| bone.parent.is_none_or(|parent| parent >= bones.len()))
+            .unwrap_or(0);
+        skins.push(json!({
+            "name": ANIMATION_NAME,
+            "joints": joint_indices,
+            "inverseBindMatrices": bind_accessor,
+            "skeleton": joint_base + root_joint,
+        }));
+
+        // One shared input accessor for time, one output accessor per bone.
+        let mut time_bytes = Vec::with_capacity(clip.times.len() * 4);
+        for time in &clip.times {
+            time_bytes.extend_from_slice(&time.to_le_bytes());
+        }
+        let time_view = add_view(&mut bin, &mut buffer_views, &time_bytes, None);
+        let first_time = clip.times.first().copied().unwrap_or(0.0);
+        let last_time = clip.times.last().copied().unwrap_or(0.0);
+        accessors.push(json!({
+            "bufferView": time_view,
+            "componentType": COMPONENT_FLOAT,
+            "count": clip.times.len(),
+            "type": "SCALAR",
+            "min": [first_time],
+            "max": [last_time],
+        }));
+        let time_accessor = accessors.len() - 1;
+        let key_count = clip.times.len();
+        let mut rotation_bytes = Vec::with_capacity(bones.len() * key_count * 16);
+        for keys in &clip.rotations {
+            for quat in keys {
+                for value in quat {
+                    rotation_bytes.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        let rotation_view = add_view(&mut bin, &mut buffer_views, &rotation_bytes, None);
+        let rotation_base = accessors.len();
+        for bone in 0..bones.len() {
+            accessors.push(json!({
+                "bufferView": rotation_view,
+                "byteOffset": bone * key_count * 16,
+                "componentType": COMPONENT_FLOAT,
+                "count": key_count,
+                "type": "VEC4",
+            }));
+        }
+        let samplers: Vec<Value> = (0..bones.len())
+            .map(|bone| {
+                json!({
+                    "input": time_accessor,
+                    "output": rotation_base + bone,
+                    "interpolation": "LINEAR",
+                })
+            })
+            .collect();
+        let channels: Vec<Value> = (0..bones.len())
+            .map(|bone| {
+                json!({
+                    "sampler": bone,
+                    "target": { "node": joint_base + bone, "path": "rotation" },
+                })
+            })
+            .collect();
+        animations.push(json!({
+            "name": ANIMATION_NAME,
+            "samplers": samplers,
+            "channels": channels,
+        }));
+    }
+
     let mut root_node = json!({ "name": node_name });
-    if !children.is_empty() {
-        root_node["children"] = json!(children);
+    if !root_children.is_empty() {
+        root_node["children"] = json!(root_children);
     }
     let mut nodes = vec![root_node];
     nodes.extend(child_nodes);
+    nodes.extend(joint_nodes);
 
     let mut root = json!({
         "asset": {
@@ -192,6 +404,10 @@ pub fn build_gltf(
         "textures": textures,
         "samplers": samplers,
     });
+    if !skins.is_empty() {
+        root["skins"] = json!(skins);
+        root["animations"] = json!(animations);
+    }
 
     let mut buffer = json!({ "byteLength": bin.len() });
     if let Some(uri) = buffer_uri {
@@ -350,6 +566,63 @@ pub fn wind_channels(data: &MeshData) -> (Vec<[f32; 2]>, Vec<[f32; 2]>, Vec<[f32
         uv3.push([pivot[1], data.trunk.get(index).copied().unwrap_or(0.0)]);
     }
     (uv1, uv2, uv3)
+}
+
+/// JOINTS_0 as one bone index per vertex and zero for the other three slots.
+fn push_joints(
+    bin: &mut Vec<u8>,
+    buffer_views: &mut Vec<Value>,
+    accessors: &mut Vec<Value>,
+    vertex_count: usize,
+    joints: &[u32],
+    bone_count: usize,
+) -> usize {
+    let joint = |index: usize| joints.get(index).copied().unwrap_or(0);
+    let (bytes, component_type, type_name) = if bone_count <= 256 {
+        let mut bytes = Vec::with_capacity(vertex_count * 4);
+        for index in 0..vertex_count {
+            bytes.extend_from_slice(&[joint(index).min(255) as u8, 0, 0, 0]);
+        }
+        (bytes, 5121u32, "VEC4")
+    } else {
+        let mut bytes = Vec::with_capacity(vertex_count * 8);
+        for index in 0..vertex_count {
+            bytes.extend_from_slice(&(joint(index) as u16).to_le_bytes());
+            bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        }
+        (bytes, 5123u32, "VEC4")
+    };
+    let view = add_view(bin, buffer_views, &bytes, Some(TARGET_ARRAY));
+    accessors.push(json!({
+        "bufferView": view,
+        "componentType": component_type,
+        "count": vertex_count,
+        "type": type_name,
+    }));
+    accessors.len() - 1
+}
+
+/// WEIGHTS_0 as one full weight per vertex, on the vertex's single bone.
+fn push_weights(
+    bin: &mut Vec<u8>,
+    buffer_views: &mut Vec<Value>,
+    accessors: &mut Vec<Value>,
+    vertex_count: usize,
+) -> usize {
+    let mut bytes = Vec::with_capacity(vertex_count * 16);
+    for _ in 0..vertex_count {
+        for value in [1.0f32, 0.0, 0.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    let view = add_view(bin, buffer_views, &bytes, Some(TARGET_ARRAY));
+    accessors.push(json!({
+        "bufferView": view,
+        "componentType": COMPONENT_FLOAT,
+        "count": vertex_count,
+        "type": "VEC4",
+    }));
+    accessors.len() - 1
 }
 
 pub(crate) fn push_indices(

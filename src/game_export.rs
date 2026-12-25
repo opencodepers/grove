@@ -516,6 +516,7 @@ pub fn billboard_plane(bounds: &Bounds, atlas: &ImpostorAtlas) -> TreeMesh {
         bark: MeshData::default(),
         leaves,
         bounds: plane_bounds,
+        skeleton: Default::default(),
     }
 }
 

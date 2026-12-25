@@ -407,6 +407,10 @@ pub struct AppState {
     pub export_lod2: bool,
     pub export_billboard: bool,
     pub export_drop: f32,
+    /// glTF wind bake: on or off, clip length in seconds and frames per second.
+    pub export_wind_bake: bool,
+    pub export_wind_seconds: f32,
+    pub export_wind_fps: u32,
     /// The current progress line and the last result line of the game export.
     pub export_progress: String,
     pub export_result: String,
@@ -685,6 +689,9 @@ impl AppState {
             export_lod2: true,
             export_billboard: true,
             export_drop: crate::game_export::DEFAULT_DROP,
+            export_wind_bake: false,
+            export_wind_seconds: crate::export::wind_bake::WindBake::default().seconds,
+            export_wind_fps: crate::export::wind_bake::WindBake::default().fps,
             export_progress: String::new(),
             export_result: String::new(),
             game_export_run: None,
@@ -1768,10 +1775,22 @@ impl AppState {
             Some("gltf") => "gltf",
             _ => "glb",
         };
+        let bake = crate::export::wind_bake::WindBake {
+            enabled: self.export_wind_bake,
+            seconds: self.export_wind_seconds,
+            fps: self.export_wind_fps,
+        }
+        .clamped();
         #[cfg(not(target_arch = "wasm32"))]
         {
             let path = self.export_path(extension);
-            match export::export_gltf(&path, &self.still_tree, &self.materials) {
+            match export::export_gltf_with(
+                &path,
+                &self.still_tree,
+                &self.materials,
+                &self.wind,
+                &bake,
+            ) {
                 Ok(()) => self.status.ok(format!("Exported {}", path.display())),
                 Err(error) => self.status.error(error),
             }
@@ -1784,11 +1803,13 @@ impl AppState {
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("grove_tree")
                 .to_owned();
-            match crate::web_export::export_gltf(
+            match crate::web_export::export_gltf_with(
                 &name,
                 extension,
                 &self.still_tree,
                 &self.materials,
+                &self.wind,
+                &bake,
             ) {
                 Ok(file) => {
                     let line = format!("glTF: downloaded {file}.");
@@ -2664,6 +2685,12 @@ impl AppState {
             billboard: self.billboard.clone(),
             materials: self.materials.clone(),
             wind: self.wind.clone(),
+            wind_bake: crate::export::wind_bake::WindBake {
+                enabled: self.export_wind_bake,
+                seconds: self.export_wind_seconds,
+                fps: self.export_wind_fps,
+            }
+            .clamped(),
             cast_shadow: self.params.cast_shadow,
             billboard_planes: self.params.billboard_planes,
             growth: self.growth,

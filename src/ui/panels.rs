@@ -2172,6 +2172,37 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     .on_hover_text("Every export writes here. The default is examples/export/.");
                 });
 
+                // glTF wind bake: on or off, clip length and frame rate. Off
+                // writes the same static .glb as before.
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.checkbox(
+                        &mut state.export_wind_bake,
+                        egui::RichText::new("Wind bake (glTF)").size(11.0),
+                    )
+                    .on_hover_text(
+                        "Bake the Grove wind as a looping 'wind' animation on a bone chain in the glTF row. Off writes the static .glb.",
+                    );
+                    ui.add_space(4.0);
+                    ui.add_enabled(
+                        state.export_wind_bake,
+                        egui::DragValue::new(&mut state.export_wind_seconds)
+                            .speed(0.1)
+                            .range(0.5..=10.0)
+                            .fixed_decimals(1)
+                            .suffix(" s"),
+                    )
+                    .on_hover_text("Length of the wind clip in seconds.");
+                    ui.add_enabled(
+                        state.export_wind_bake,
+                        egui::DragValue::new(&mut state.export_wind_fps)
+                            .speed(1)
+                            .range(5..=60)
+                            .suffix(" fps"),
+                    )
+                    .on_hover_text("Keys per second in the wind clip.");
+                });
+
                 // The forest rows write every tree at one level, and can share
                 // one mesh between the trees. Both choices sit above them.
                 if state.scene_mode().is_forest() {

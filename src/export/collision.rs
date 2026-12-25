@@ -114,6 +114,7 @@ pub fn to_mesh(hulls: &[Hull]) -> TreeMesh {
         bark: data,
         leaves: MeshData::default(),
         bounds,
+        skeleton: Default::default(),
     }
 }
 

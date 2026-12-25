@@ -92,6 +92,11 @@ path = "tools/render_wind.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_wind_bake"
+path = "tools/render_wind_bake.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "wind_samples"
 path = "tools/wind_samples.rs"
 required-features = ["desktop"]

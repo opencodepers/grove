@@ -236,6 +236,7 @@ fn normal_closeup(width: u32, height: u32) -> Result<(), String> {
         bark: MeshData::default(),
         leaves,
         bounds,
+        skeleton: Default::default(),
     };
     let materials = Materials {
         leaf_texture: "assets/textures/leaf.png".to_owned(),

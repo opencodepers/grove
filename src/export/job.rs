@@ -77,6 +77,8 @@ pub struct ExportInput {
     pub billboard: Option<Billboard>,
     pub materials: Materials,
     pub wind: Wind,
+    /// The glTF wind bake settings. Off writes the static glTF as before.
+    pub wind_bake: crate::export::wind_bake::WindBake,
     pub cast_shadow: bool,
     pub billboard_planes: u32,
     /// The growth the forest is built at.
@@ -169,6 +171,12 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         }
         ExportKind::Gltf => {
             if let Some(forest) = &input.forest {
+                if input.wind_bake.enabled {
+                    return Err(
+                        "wind bake works on the single tree glTF row, not the forest export"
+                            .to_owned(),
+                    );
+                }
                 let trees = crate::tree::forest::ForestScene::build_export_at(
                     &input.params,
                     forest,
@@ -193,7 +201,13 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 ));
             }
             let path = input.folder.join(format!("{}.glb", input.name));
-            export::export_gltf(&path, &input.tree, &input.materials)?;
+            export::export_gltf_with(
+                &path,
+                &input.tree,
+                &input.materials,
+                &input.wind,
+                &input.wind_bake,
+            )?;
             Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))
         }
         ExportKind::Lods => {

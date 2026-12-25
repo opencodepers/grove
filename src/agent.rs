@@ -58,6 +58,8 @@ pub fn usage() -> String {
         "  grove render tree.json --out oak.png --size 1280x800 --mode lit",
         "  grove import-lods lod.json --engine unity --out GroveLodGroup.cs",
         "         engines: unity, unreal",
+        "  grove export tree.json --format glb --out oak.glb --wind-bake on --wind-seconds 4 --wind-fps 30",
+        "         glTF wind bake options: --wind-bake on|off, --wind-seconds, --wind-fps",
     ]
     .join("\n")
 }
@@ -204,14 +206,36 @@ fn cmd_set(args: &[String]) -> Result<(), String> {
 
 fn cmd_export(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(&args[1..])?;
-    parsed.reject_unknown(&["format", "out"])?;
+    parsed.reject_unknown(&["format", "out", "wind-bake", "wind-seconds", "wind-fps"])?;
     let Some(path) = parsed.positionals.first() else {
         return Err("export needs a scene file, for example: grove export tree.json --format glb --out oak.glb".to_owned());
     };
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
+    let mut bake = crate::export::wind_bake::WindBake::default();
+    if let Some(value) = parsed.option("wind-bake") {
+        bake.enabled = match value.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" => true,
+            "off" | "false" | "0" => false,
+            other => {
+                return Err(format!("Cannot read --wind-bake '{other}'. Use on or off."));
+            }
+        };
+    }
+    if let Some(value) = parsed.option("wind-seconds") {
+        bake.seconds = value
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| format!("Cannot read --wind-seconds '{value}' as a number."))?;
+    }
+    if let Some(value) = parsed.option("wind-fps") {
+        bake.fps = value
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| format!("Cannot read --wind-fps '{value}' as a whole number."))?;
+    }
     let scene = scene::load_scene(Path::new(path))?;
-    let summary = export_scene(&scene, format, &out)?;
+    let summary = export_scene_with(&scene, format, &out, &bake)?;
     println!("{summary}");
     Ok(())
 }
@@ -492,7 +516,25 @@ pub fn tree_for(scene: &SceneFile) -> crate::mesh::TreeMesh {
 /// Export a scene with the same writers the window uses. Returns one plain
 /// result line.
 pub fn export_scene(scene: &SceneFile, format: &str, out: &Path) -> Result<String, String> {
+    export_scene_with(
+        scene,
+        format,
+        out,
+        &crate::export::wind_bake::WindBake::default(),
+    )
+}
+
+/// Export a scene with the optional wind bake for glTF.
+pub fn export_scene_with(
+    scene: &SceneFile,
+    format: &str,
+    out: &Path,
+    bake: &crate::export::wind_bake::WindBake,
+) -> Result<String, String> {
     let format = format.trim().to_ascii_lowercase();
+    if bake.enabled && !matches!(format.as_str(), "glb" | "gltf") {
+        return Err("Wind bake works only with glTF exports (--format glb or gltf).".to_owned());
+    }
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty());
     match format.as_str() {
         "glb" | "gltf" => {
@@ -501,7 +543,7 @@ pub fn export_scene(scene: &SceneFile, format: &str, out: &Path) -> Result<Strin
                     .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
             }
             let tree = tree_for(scene);
-            export::export_gltf(out, &tree, &scene.materials)?;
+            export::export_gltf_with(out, &tree, &scene.materials, &scene.wind, bake)?;
             let bytes = file_size(out);
             Ok(format!(
                 "Exported {} as glTF ({} triangles, {} bytes).",

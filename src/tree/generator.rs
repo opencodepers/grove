@@ -10,7 +10,7 @@
 //! the levels differ in tessellation and density, not in shape.
 
 use crate::lod::{LOD_COUNT, LodSettings};
-use crate::mesh::{Bounds, LeafShape, MeshData, Sway, TreeMesh, safe_normalize};
+use crate::mesh::{Bone, Bounds, LeafShape, MeshData, Skeleton, Sway, TreeMesh, safe_normalize};
 use crate::model::{CapStyle, DisplacementBake, LeafPlacement, TreeParams, Wind};
 use crate::tree::leaf::{LeafSpec, LeafVariation, append_leaf, basis};
 use crate::tree::studio::DisplacementTarget;
@@ -266,6 +266,9 @@ impl TreeStructure {
             }
         }
 
+        // One bone per kept bark tube, and the joint index of every vertex.
+        let mut skeleton = Skeleton::default();
+        let mut tube_bones = vec![usize::MAX; self.tubes.len()];
         for (index, tube) in self.tubes.iter().enumerate() {
             if !keep_tube[index] {
                 continue;
@@ -276,6 +279,7 @@ impl TreeStructure {
             let caps = tube.cap_start as usize + tube.cap_end as usize;
             stats.cap_tris += caps * sides as usize;
             stats.bones += 1;
+            let first = bark.positions.len();
             bark.push_tube(
                 &tube.spine,
                 &tube.radii,
@@ -285,6 +289,26 @@ impl TreeStructure {
                 tube.uv_scale,
                 tube.sway,
             );
+            if bark.positions.len() > first {
+                let parent = tube
+                    .parent
+                    .and_then(|parent| tube_bones.get(parent).copied())
+                    .filter(|bone| *bone != usize::MAX);
+                let bone = skeleton.bones.len();
+                skeleton.bones.push(Bone {
+                    head: tube.spine[0].to_array(),
+                    tail: tube.spine[tube.spine.len() - 1].to_array(),
+                    parent,
+                    sway_start: tube.sway.start,
+                    sway_end: tube.sway.end,
+                    phase_start: tube.sway.phase_start,
+                    phase_end: tube.sway.phase_end,
+                });
+                skeleton
+                    .bark_joints
+                    .resize(bark.positions.len(), bone as u32);
+                tube_bones[index] = bone;
+            }
         }
 
         for (index, card) in self.leaves.iter().enumerate() {
@@ -309,6 +333,7 @@ impl TreeStructure {
             if !keep_card(self.seed, card, index, keep) {
                 continue;
             }
+            let start = leaves.positions.len();
             if card.mesh {
                 let spec = self
                     .leaf_spec
@@ -320,7 +345,6 @@ impl TreeStructure {
                     card.roll,
                     card.pitch,
                 );
-                let start = leaves.positions.len();
                 append_leaf(
                     &mut leaves,
                     spec,
@@ -336,7 +360,6 @@ impl TreeStructure {
                 bake_cell_uv(&mut leaves.uvs[start..], cell);
                 stats.leaf_tris += spec.triangles();
             } else {
-                let start = leaves.positions.len();
                 leaves.push_card(
                     card.center,
                     card.normal,
@@ -356,6 +379,20 @@ impl TreeStructure {
                 }
                 bake_cell_uv(&mut leaves.uvs[start..], cell);
                 stats.leaf_tris += self.leaf_shape.triangles();
+            }
+            if !skeleton.bones.is_empty() && leaves.positions.len() > start {
+                let mut parent = Some(card.parent);
+                let mut bone = 0u32;
+                while let Some(tube_index) = parent {
+                    if let Some(&mapped) = tube_bones.get(tube_index) {
+                        if mapped != usize::MAX {
+                            bone = mapped as u32;
+                            break;
+                        }
+                    }
+                    parent = self.tubes.get(tube_index).and_then(|tube| tube.parent);
+                }
+                skeleton.leaves_joints.resize(leaves.positions.len(), bone);
             }
         }
 
@@ -382,6 +419,8 @@ impl TreeStructure {
             apply_forces(&mut leaves, &self.forces, height);
         }
         if !self.bakes.is_empty() || self.forces.any_on() {
+            let height = (bounds.max.y - bounds.min.y).max(0.1);
+            transform_skeleton(&mut skeleton, &bounds, &self.bakes, &self.forces, height);
             bounds = Bounds::from_meshes(&[&bark, &leaves]);
         }
         (
@@ -389,6 +428,7 @@ impl TreeStructure {
                 bark,
                 leaves,
                 bounds,
+                skeleton,
             },
             stats,
         )
@@ -603,6 +643,61 @@ fn apply_forces(mesh: &mut MeshData, forces: &Forces, height: f32) {
             let point = Vec3::from_array(*slot);
             *slot = force_point(point, axis, bend, twist, drop).to_array();
         }
+    }
+}
+
+/// Move the wind bones with the same displacement bakes and forces that move
+/// the mesh, so the bind pose stays on the vertices.
+fn transform_skeleton(
+    skeleton: &mut Skeleton,
+    bounds: &Bounds,
+    bakes: &[DisplacementBake],
+    forces: &Forces,
+    height: f32,
+) {
+    let min = bounds.min.y;
+    let span = (bounds.max.y - min).max(1e-4);
+    let trunk_at = |point: Vec3| ((point.y - min) / span).clamp(0.0, 1.0);
+    for bone in &mut skeleton.bones {
+        let mut head = Vec3::from_array(bone.head);
+        let mut tail = Vec3::from_array(bone.tail);
+        for bake in bakes {
+            if bake.strength.abs() < 1e-6 {
+                continue;
+            }
+            let direction = Vec3::from_array(bake.direction);
+            if !direction.is_finite() || direction.length_squared() < 1e-8 {
+                continue;
+            }
+            let direction = direction.normalize();
+            let by_height = bake.target == DisplacementTarget::Trunk;
+            if !by_height && bake.target != DisplacementTarget::Branches {
+                continue;
+            }
+            let (head_weight, tail_weight) = if by_height {
+                (trunk_at(head), trunk_at(tail))
+            } else {
+                (bone.sway_start, bone.sway_end)
+            };
+            if head_weight > 0.0 {
+                head += direction * (bake.strength * head_weight);
+            }
+            if tail_weight > 0.0 {
+                tail += direction * (bake.strength * tail_weight);
+            }
+        }
+        if forces.any_on() {
+            let axis = forces.bend.axis();
+            for point in [&mut head, &mut tail] {
+                let t = trunk_at(*point).clamp(0.0, 1.0);
+                let bend = forces.bend.at(t);
+                let twist = forces.twist.at(t).to_radians();
+                let drop = forces.gravity.at(t) * t * t * height * 0.35;
+                *point = force_point(*point, axis, bend, twist, drop);
+            }
+        }
+        bone.head = head.to_array();
+        bone.tail = tail.to_array();
     }
 }
 

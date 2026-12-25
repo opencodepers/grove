@@ -80,16 +80,40 @@ pub fn export_gltf(
     tree: &TreeMesh,
     materials: &Materials,
 ) -> Result<String, String> {
-    if extension.eq_ignore_ascii_case("gltf") {
+    export_gltf_with(
+        name,
+        extension,
+        tree,
+        materials,
+        &crate::model::Wind::default(),
+        &Default::default(),
+    )
+}
+
+/// The same, with the optional wind bake.
+pub fn export_gltf_with(
+    name: &str,
+    extension: &str,
+    tree: &TreeMesh,
+    materials: &Materials,
+    wind: &crate::model::Wind,
+    bake: &crate::export::wind_bake::WindBake,
+) -> Result<String, String> {
+    let (document, bin) = if extension.eq_ignore_ascii_case("gltf") {
         let bin_name = format!("{name}.bin");
-        let (document, bin) = export::gltf::build_gltf(tree, materials, Some(&bin_name), "LOD0")?;
+        let (document, bin) =
+            export::gltf::build_gltf_baked(tree, materials, Some(&bin_name), "LOD0", wind, bake)?;
         let text = serde_json::to_string_pretty(&document)
             .map_err(|e| format!("Cannot write glTF JSON: {e}"))?;
         download(&format!("{name}.gltf"), "model/gltf+json", text.as_bytes())?;
         download(&bin_name, "application/octet-stream", &bin)?;
         return Ok(format!("{name}.gltf, {bin_name}"));
+    } else {
+        export::gltf::build_gltf_baked(tree, materials, None, "LOD0", wind, bake)?
+    };
+    if extension.eq_ignore_ascii_case("gltf") {
+        return Ok(format!("{name}.gltf"));
     }
-    let (document, bin) = export::gltf::build_gltf(tree, materials, None, "LOD0")?;
     let bytes = export::gltf::to_glb(&document, &bin)?;
     let file = format!("{name}.glb");
     download(&file, "model/gltf-binary", &bytes)?;
@@ -137,6 +161,12 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         }
         ExportKind::Gltf => {
             if let Some(forest) = &input.forest {
+                if input.wind_bake.enabled {
+                    return Err(
+                        "wind bake works on the single tree glTF row, not the forest export"
+                            .to_owned(),
+                    );
+                }
                 let trees = crate::tree::forest::ForestScene::build_export_at(
                     &input.params,
                     forest,
@@ -152,7 +182,14 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 download("forest.glb", "model/gltf-binary", &bytes)?;
                 return Ok(downloaded("glTF", &["forest.glb".to_owned()]));
             }
-            let file = export_gltf(name, "glb", &input.tree, &input.materials)?;
+            let file = export_gltf_with(
+                name,
+                "glb",
+                &input.tree,
+                &input.materials,
+                &input.wind,
+                &input.wind_bake,
+            )?;
             Ok(downloaded("glTF", &[file]))
         }
         ExportKind::Lods => {

@@ -635,6 +635,7 @@ fn lit_leaf_render_with_the_normal_map_differs_from_flat() {
         bark: MeshData::default(),
         leaves: tree.leaves.clone(),
         bounds,
+        skeleton: Default::default(),
     };
     let base = Materials {
         leaf_texture: leaf_path.to_string_lossy().into_owned(),

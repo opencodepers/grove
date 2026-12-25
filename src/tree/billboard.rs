@@ -226,6 +226,7 @@ fn crossed_quads(bounds: &Bounds, planes: u32) -> TreeMesh {
             bark: MeshData::default(),
             leaves,
             bounds,
+            skeleton: Default::default(),
         };
     }
     // Quad 1 lies in the X-Y plane at the center depth and faces +Z.
@@ -257,6 +258,7 @@ fn crossed_quads(bounds: &Bounds, planes: u32) -> TreeMesh {
         bark: MeshData::default(),
         leaves,
         bounds,
+        skeleton: Default::default(),
     }
 }
 

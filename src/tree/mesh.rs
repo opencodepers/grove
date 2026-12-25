@@ -490,12 +490,37 @@ impl MeshData {
     }
 }
 
+/// One bone of the wind skeleton. A bone follows one bark tube from its base
+/// to its tip, and its parent is the tube it grows from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bone {
+    pub head: [f32; 3],
+    pub tail: [f32; 3],
+    pub parent: Option<usize>,
+    pub sway_start: f32,
+    pub sway_end: f32,
+    pub phase_start: f32,
+    pub phase_end: f32,
+}
+
+/// The wind skeleton and the bone each vertex belongs to. The arrays match
+/// the vertices of `TreeMesh::bark` and `TreeMesh::leaves` in order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Skeleton {
+    pub bones: Vec<Bone>,
+    pub bark_joints: Vec<u32>,
+    pub leaves_joints: Vec<u32>,
+}
+
 /// The generated tree: bark tubes plus leaf cards.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TreeMesh {
     pub bark: MeshData,
     pub leaves: MeshData,
     pub bounds: Bounds,
+    /// The wind bones and per-vertex bone indices. Empty for meshes that are
+    /// not generated trees, such as billboards and collision proxies.
+    pub skeleton: Skeleton,
 }
 
 impl TreeMesh {
