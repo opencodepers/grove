@@ -344,11 +344,17 @@ The full table, the methods and the software-rendering baseline are in [`docs/PE
 
 ## Roadmap
 
-- Move the wind to a vertex shader in the app, so the CPU does not re-upload the tree each frame.
-- Bake a wind cycle into glTF animations.
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items are:
+
+- A complete interface redesign focused on usability, clarity and workflow, keeping advanced controls accessible without overwhelming new users.
 - A Unity and Unreal importer that reads `lod.json` and builds the LOD group.
-- More views in the billboard, so the last level looks right from every direction.
-- More plant forms, and sculpting on the generated trunk.
+- Bake a wind cycle into glTF animations, so an engine can play it with no code.
+- More billboard views, so the last level looks right from every direction.
+- More plant forms: palms, ferns, grasses, bushes and other vegetation.
+- A reusable species system for creating, editing and saving procedural vegetation definitions.
+- A variation engine with seeded random generation, adjustable variation ranges and unique individual plants.
+- Improved forest generation with multiple species, per-species settings, density controls, clustering and natural variation.
+- Reusable generation presets and species configurations.
 
 ## Limits
 

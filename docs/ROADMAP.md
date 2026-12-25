@@ -2,35 +2,100 @@
 
 Where Grove is, what comes next, and what it will not do.
 
+Grove aims to be a powerful, free and open-source procedural vegetation creation tool. From individual plants to entire ecosystems, Grove should make it possible to create diverse, detailed and natural environments with complete control over how vegetation is generated, grows and interacts with its surroundings.
+
 ## Done
 
 - Procedural trees from zones and curves, with pruning, forces and knots.
 - Wind posed on the CPU in the app, with matching values for Unity and Unreal.
 - Resolution and levels of detail, billboards, and preset scenes.
-- Forest mode: one tree instanced across a ground area, with a scatter seed,
-  per-tree variation, wind on every tree, LODs and billboards by distance, and
-  a `forest.glb` with one named node per tree.
+- Forest mode: one tree instanced across a ground area, with a scatter seed, per-tree variation, wind on every tree, LODs and billboards by distance, and a `forest.glb` with one named node per tree.
 - Export to OBJ, glTF, LOD sets and wind samples.
-- A SpeedTree Modeler style interface with Generation, Properties, Materials,
-  Output and a Timeline.
+- A SpeedTree Modeler-style interface with Generation, Properties, Materials, Output and a Timeline.
 
 ## Next
 
+- A complete interface redesign focused on usability, clarity and workflow, keeping advanced controls accessible without overwhelming new users.
 - A Unity and Unreal importer that reads `lod.json` and builds the LOD group.
 - Bake a wind cycle into glTF animations, so an engine can play it with no code.
 - More billboard views, so the last level looks right from every direction.
-- More plant forms: palm, fern, grass clumps.
+- More plant forms: palms, ferns, grasses, bushes and other vegetation.
+- A reusable species system for creating, editing and saving procedural vegetation definitions.
+- A variation engine with seeded random generation, adjustable variation ranges and unique individual plants.
+- Improved forest generation with multiple species, per-species settings, density controls, clustering and natural variation.
+- Reusable generation presets and species configurations.
 
 ## Later
 
-- Wind on the GPU in the app, so the tree is not re-uploaded each frame.
-- Sculpting on the generated trunk and branches.
+### Species and procedural generation
+
+- Advanced species creation with control over branching behaviour, trunk structure, roots, leaves, growth characteristics and appearance.
+- Procedural generation of complete plant families, including trees, shrubs, grasses, flowers and ground vegetation.
+- Genetic variation between individual plants, allowing populations to share species characteristics without producing identical copies.
+- Advanced random generation with controllable seeds, variation parameters, mutations and reproducible results.
+- Individual plant generation and selection, allowing users to save, edit and reuse particularly interesting variations.
+- Growth stages, allowing vegetation to be generated at different ages and stages of development.
+
+### Environmental and adaptive growth
+
+- Environment-aware procedural growth, allowing vegetation to respond to surrounding geometry and environmental conditions.
+- Obstacle-aware roots and branches that redirect their growth around nearby objects.
+- Dynamic environmental updates when surrounding objects are moved, added or removed.
+- Procedural root systems with configurable branching, spreading, depth and obstacle avoidance.
+- Light-aware growth, allowing branches and foliage to respond to available sunlight.
+- Terrain-aware growth influenced by elevation, slope and surface conditions.
+- Environmental influences including moisture, temperature, soil conditions and available space.
+- Incremental growth updates, regenerating affected areas without rebuilding entire plants unnecessarily.
+
+### Ecosystems and forest generation
+
+- Multi-species ecosystem generation, combining different procedural species into complete environments.
+- Species-specific environmental preferences and distribution rules.
+- Natural population distribution based on terrain, elevation, slope, moisture and environmental conditions.
+- Vegetation competition for sunlight, space and resources.
+- Natural forest structures, including clearings, understory, canopy layers and clustered populations.
+- Advanced vegetation density, boundaries, exclusion areas and distribution masks.
+- Procedural ground ecosystems containing grasses, flowers, moss, ferns, bushes and other vegetation.
+- Reproducible ecosystem generation using saved seeds and species configurations.
+
+### Vegetation editing and interaction
+
+- Vegetation painting tools for placing, removing and distributing individual species.
+- Interactive editing of generated forests and ecosystems.
+- Brush-based control over density, scale, rotation and species distribution.
+- Selective regeneration and replacement of individual plants or areas.
+- Sculpting on generated trunks and branches.
+- Interactive growth controls and adjustable environmental conditions.
+
+### Materials and appearance
+
 - A texture atlas baker for bark and leaves.
-- A command line mode: build a tree from a scene file and export, with no window.
+- Advanced bark and leaf material controls.
+- Leaf translucency and subsurface appearance.
+- Procedural material variation between individual plants.
+- Seasonal systems with spring, summer, autumn and winter appearances.
+- Seasonal changes to foliage, colour and vegetation density.
+
+### Animation and performance
+
+- Wind on the GPU in the app, so the tree is not re-uploaded each frame.
+- Advanced wind behaviour with gusts, turbulence and different responses across branches and leaves.
+- Optimised rendering data and vegetation instancing for large environments.
+- Efficient LOD generation and billboard improvements for large forests.
+- Performance-conscious incremental geometry regeneration.
+- Bakeable growth and environmental animation data for external engines.
+
+### Automation and extensibility
+
+- A command line mode: build trees, plants and ecosystems from scene files and export, with no window.
+- Batch generation of species and vegetation populations.
+- Reusable scene configurations and procedural generation presets.
+- Extensible generation systems for future vegetation types and procedural behaviours.
 
 ## Not planned
 
 - A renderer. Grove builds foliage; the engine renders it.
 - A paid tier, an account, or a cloud. MIT licence, local files only.
-- Importing SpeedTree `.spm` files. The format is proprietary and this is a
-  separate tool, not a converter.
+- Importing SpeedTree `.spm` files. The format is proprietary and this is a separate tool, not a converter.
+- A replacement for a full 3D modelling application.
+- A game engine or terrain editor. Grove creates vegetation for other applications.
