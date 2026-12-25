@@ -14,12 +14,12 @@ use crate::generator;
 use crate::lod::{LOD_COUNT, billboard_screen_size};
 use crate::mesh::{Bounds, MeshData, TreeMesh};
 use crate::model::{TreeParams, Wind};
+use crate::time::Instant;
 use crate::tree::terrain::{self, GroundKind, Heightfield};
 use crate::wind::PoseCache;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::time::Instant;
 
 /// Fewest trees a forest can hold.
 pub const MIN_COUNT: u32 = 2;

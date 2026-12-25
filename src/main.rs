@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(not(target_arch = "wasm32"))]
 use grove::app::GroveApp;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     // The command line and the MCP server run with no window.
     if let Some(code) = grove::agent::run_if_requested() {
@@ -25,4 +27,16 @@ fn main() -> eframe::Result {
                 .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })
         }),
     )
+}
+
+// Required by Rust, but the browser entry point is `grove_start` below.
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+// wasm-bindgen calls this when the page loads `grove.js`. It mounts the Grove
+// app on the `#grove-canvas` element.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start, js_name = "grove_start")]
+pub fn grove_start() -> Result<(), wasm_bindgen::JsValue> {
+    grove::web::run()
 }

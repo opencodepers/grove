@@ -352,7 +352,11 @@ fn sample_leaf_image() -> RgbaImage {
             let dy = y as f32 - 31.5;
             if dx * dx / (30.0 * 30.0) + dy * dy / (31.0 * 31.0) <= 1.0 {
                 // Strong stripes give the normal map clear slopes.
-                let level = if (x / 4 + y / 4) % 2 == 0 { 60u8 } else { 230u8 };
+                let level = if (x / 4 + y / 4) % 2 == 0 {
+                    60u8
+                } else {
+                    230u8
+                };
                 image.put_pixel(x, y, Rgba([level / 2, level, level / 3, 255]));
             }
         }
@@ -374,19 +378,28 @@ fn the_leaf_atlas_has_four_cells_and_two_maps() {
     // The four cells cover four separate UV ranges that do not overlap.
     let ranges: Vec<[f32; 4]> = (0..4)
         .map(|cell| {
-            let corners = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]
-                .map(|uv| atlas.cell_uv(cell, uv));
+            let corners =
+                [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|uv| atlas.cell_uv(cell, uv));
             let u0 = corners.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min);
-            let u1 = corners.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max);
+            let u1 = corners
+                .iter()
+                .map(|c| c[0])
+                .fold(f32::NEG_INFINITY, f32::max);
             let v0 = corners.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min);
-            let v1 = corners.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max);
+            let v1 = corners
+                .iter()
+                .map(|c| c[1])
+                .fold(f32::NEG_INFINITY, f32::max);
             [u0, v0, u1, v1]
         })
         .collect();
     for (index, range) in ranges.iter().enumerate() {
         assert!(range[0] >= 0.0 && range[1] >= 0.0 && range[2] <= 1.0 && range[3] <= 1.0);
         let area = (range[2] - range[0]) * (range[3] - range[1]);
-        assert!((area - 0.25).abs() < 1e-5, "cell {index} covers {area} of the atlas");
+        assert!(
+            (area - 0.25).abs() < 1e-5,
+            "cell {index} covers {area} of the atlas"
+        );
     }
     for a in 0..4 {
         for b in a + 1..4 {
@@ -394,7 +407,11 @@ fn the_leaf_atlas_has_four_cells_and_two_maps() {
                 || ranges[b][2] <= ranges[a][0] + 1e-6
                 || ranges[a][3] <= ranges[b][1] + 1e-6
                 || ranges[b][3] <= ranges[a][1] + 1e-6;
-            assert!(apart, "cells {a} and {b} overlap: {:?} {:?}", ranges[a], ranges[b]);
+            assert!(
+                apart,
+                "cells {a} and {b} overlap: {:?} {:?}",
+                ranges[a], ranges[b]
+            );
         }
     }
     // Four separate cell pictures: the cells differ in colour.
@@ -437,7 +454,12 @@ fn every_leaf_card_bakes_its_own_atlas_cell() {
         let tree = generate(&params);
         assert!(!tree.leaves.uvs.is_empty(), "{placement:?}: no leaf UVs");
         let mut seen = [false; 4];
-        let mut boxes = [[f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY]; 4];
+        let mut boxes = [[
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ]; 4];
         for uv in &tree.leaves.uvs {
             assert!(
                 (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]),
@@ -453,7 +475,11 @@ fn every_leaf_card_bakes_its_own_atlas_cell() {
             b[2] = b[2].max(uv[0]);
             b[3] = b[3].max(uv[1]);
         }
-        assert_eq!(seen, [true, true, true, true], "{placement:?}: not every cell is used");
+        assert_eq!(
+            seen,
+            [true, true, true, true],
+            "{placement:?}: not every cell is used"
+        );
         for (cell, b) in boxes.iter().enumerate() {
             let column = (cell % 2) as f32;
             let row = (cell / 2) as f32;
@@ -476,7 +502,10 @@ fn every_leaf_card_bakes_its_own_atlas_cell() {
 #[test]
 fn obj_and_gltf_exports_point_at_the_leaf_atlas() {
     let leaf = "assets/textures/leaf.png";
-    assert!(Path::new(leaf).exists(), "the leaf texture asset is missing");
+    assert!(
+        Path::new(leaf).exists(),
+        "the leaf texture asset is missing"
+    );
     let atlas = LeafAtlas::from_path(leaf).expect("the leaf atlas");
     assert_eq!((atlas.width, atlas.height), (128, 128));
     let params = TreeParams {
@@ -552,8 +581,15 @@ fn obj_and_gltf_exports_point_at_the_leaf_atlas() {
         .source()
         .index();
     let image = &images[image_index];
-    assert_eq!((image.width, image.height), (128, 128), "the embedded leaf image is the atlas");
-    assert!(leaves.normal_texture().is_some(), "the glTF has no leaf normal map");
+    assert_eq!(
+        (image.width, image.height),
+        (128, 128),
+        "the embedded leaf image is the atlas"
+    );
+    assert!(
+        leaves.normal_texture().is_some(),
+        "the glTF has no leaf normal map"
+    );
     assert!(
         pbr.metallic_roughness_texture().is_some(),
         "the glTF has no leaf roughness map"
@@ -583,7 +619,9 @@ fn lit_leaf_render_with_the_normal_map_differs_from_flat() {
     let _gpu = GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = tempfile::tempdir().expect("temp dir");
     let leaf_path = dir.path().join("leaf.png");
-    sample_leaf_image().save(&leaf_path).expect("save the leaf image");
+    sample_leaf_image()
+        .save(&leaf_path)
+        .expect("save the leaf image");
     let params = TreeParams {
         seed: 51,
         leaf_density: 0.9,
@@ -612,7 +650,8 @@ fn lit_leaf_render_with_the_normal_map_differs_from_flat() {
         ..base.clone()
     };
     let size = [360u32, 280u32];
-    let view_proj = grove::preview::view_projection(bounds, 360, 280, grove::preview::DEFAULT_AZIMUTH);
+    let view_proj =
+        grove::preview::view_projection(bounds, 360, 280, grove::preview::DEFAULT_AZIMUTH);
     let render = |materials: &Materials| match grove::gpu::render(
         &leaves_only,
         materials,

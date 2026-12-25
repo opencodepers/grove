@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Grove</title>
+  <meta name="theme-color" content="#08090b">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #08090b; }
+    #grove-canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+    #grove-loading {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      color: #d8dde6; font: 500 15px/1.4 system-ui, sans-serif; pointer-events: none;
+    }
+    #grove-project {
+      position: fixed; right: 12px; bottom: 8px; z-index: 2;
+      font: 400 11px/1.4 system-ui, sans-serif; letter-spacing: 0.01em;
+      opacity: 0.72;
+    }
+    #grove-project a {
+      color: #9aa3b2; text-decoration: none; border-bottom: 1px solid rgba(154, 163, 178, 0.35);
+      padding-bottom: 1px;
+    }
+    #grove-project a:hover { color: #d8dde6; border-bottom-color: rgba(216, 221, 230, 0.6); }
+  </style>
+</head>
+<body>
+  <canvas id="grove-canvas" tabindex="0"></canvas>
+  <div id="grove-loading">Loading Grove…</div>
+  <div id="grove-project"><a href="https://opencodepers.github.io/projects/grove.html" target="_blank" rel="noopener">About Grove</a></div>
+  <script type="module">
+    import init from './grove.js';
+    const loading = document.getElementById('grove-loading');
+    init().then(() => loading.remove()).catch((error) => {
+      console.error(error);
+      loading.textContent = 'Grove failed to start: ' + error;
+    });
+  </script>
+</body>
+</html>

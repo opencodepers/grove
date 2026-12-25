@@ -4,22 +4,32 @@
 //! the window in [`app`] and the interface in [`ui`]. The render tools are in
 //! `tools/`.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod agent;
 pub mod app;
+pub mod assets;
 pub mod camera;
 pub mod ember_tokens;
 pub mod export;
 pub mod game_export;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod gpu;
 pub mod impostor;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 pub mod preview;
 pub mod renderer;
 pub mod text;
 pub mod theme;
+pub mod time;
 pub mod tree;
 pub mod ui;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ui_render;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
+#[cfg(target_arch = "wasm32")]
+pub mod web_export;
 pub mod wind;
 pub mod wind_samples;
 pub mod wind_shader;

@@ -535,7 +535,7 @@ fn save_atlas(image: &RgbaImage, path: &Path) -> Result<(), String> {
 }
 
 fn read_texture(path: &str) -> Result<(Vec<u8>, &'static str), String> {
-    let bytes = fs::read(path).map_err(|e| format!("Cannot read texture {path}: {e}"))?;
+    let bytes = crate::assets::read_bytes(path)?;
     let extension = Path::new(path)
         .extension()
         .and_then(|ext| ext.to_str())

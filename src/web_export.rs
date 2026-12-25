@@ -1,0 +1,260 @@
+//! Browser exports: build the same files with the app's writers, then hand
+//! them to the browser as downloads.
+
+use crate::billboard::Billboard;
+use crate::export;
+use crate::export::job::{ExportInput, ExportKind};
+use crate::export::lods::{LOD_MANIFEST_VERSION, LodEntry, LodManifest};
+use crate::mesh::TreeMesh;
+use crate::model::Materials;
+use image::RgbaImage;
+use std::io::Cursor;
+
+/// Encode an image as PNG bytes.
+fn png_bytes(image: &RgbaImage) -> Result<Vec<u8>, String> {
+    let mut cursor = Cursor::new(Vec::new());
+    image
+        .write_to(&mut cursor, image::ImageFormat::Png)
+        .map_err(|e| format!("Cannot encode PNG: {e}"))?;
+    Ok(cursor.into_inner())
+}
+
+fn download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
+    crate::web::download(name, mime, bytes)
+}
+
+/// Download `<name>.obj`, its `.mtl` and the textures it names. Returns the
+/// list of downloaded files.
+pub fn export_obj(name: &str, tree: &TreeMesh, materials: &Materials) -> Result<String, String> {
+    let mtl_name = format!("{name}.mtl");
+    let mut files: Vec<String> = Vec::new();
+
+    let bark_map = if materials.bark_texture.trim().is_empty() {
+        None
+    } else {
+        let bytes = crate::assets::read_bytes(materials.bark_texture.trim())?;
+        let extension = std::path::Path::new(materials.bark_texture.trim())
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_else(|| "png".to_owned());
+        let extension = if extension == "jpeg" {
+            "jpg"
+        } else {
+            &extension
+        };
+        let file = format!("{name}_bark.{extension}");
+        let mime = if extension == "jpg" {
+            "image/jpeg"
+        } else {
+            "image/png"
+        };
+        download(&file, mime, &bytes)?;
+        files.push(file.clone());
+        Some(file)
+    };
+
+    let leaf_map = if materials.leaf_texture.trim().is_empty() {
+        None
+    } else {
+        let atlas = crate::tree::leaf_atlas::LeafAtlas::from_path(materials.leaf_texture.trim())?;
+        let file = format!("{name}_leaves.png");
+        download(&file, "image/png", &png_bytes(&atlas.image)?)?;
+        files.push(file.clone());
+        Some(file)
+    };
+
+    let obj = export::obj::obj_text(tree, &mtl_name);
+    download(&format!("{name}.obj"), "text/plain", obj.as_bytes())?;
+    files.push(format!("{name}.obj"));
+    let mtl = export::obj::mtl_text(materials, bark_map.as_deref(), leaf_map.as_deref());
+    download(&mtl_name, "text/plain", mtl.as_bytes())?;
+    files.push(mtl_name);
+    Ok(files.join(", "))
+}
+
+/// Download one glTF file (`<name>.glb` or `<name>.gltf` plus `.bin`).
+pub fn export_gltf(
+    name: &str,
+    extension: &str,
+    tree: &TreeMesh,
+    materials: &Materials,
+) -> Result<String, String> {
+    if extension.eq_ignore_ascii_case("gltf") {
+        let bin_name = format!("{name}.bin");
+        let (document, bin) = export::gltf::build_gltf(tree, materials, Some(&bin_name), "LOD0")?;
+        let text = serde_json::to_string_pretty(&document)
+            .map_err(|e| format!("Cannot write glTF JSON: {e}"))?;
+        download(&format!("{name}.gltf"), "model/gltf+json", text.as_bytes())?;
+        download(&bin_name, "application/octet-stream", &bin)?;
+        return Ok(format!("{name}.gltf, {bin_name}"));
+    }
+    let (document, bin) = export::gltf::build_gltf(tree, materials, None, "LOD0")?;
+    let bytes = export::gltf::to_glb(&document, &bin)?;
+    let file = format!("{name}.glb");
+    download(&file, "model/gltf-binary", &bytes)?;
+    Ok(file)
+}
+
+fn bake_billboard(input: &ExportInput) -> Result<Billboard, String> {
+    match &input.billboard {
+        Some(billboard) => Ok(billboard.clone()),
+        None => crate::billboard::bake_with(
+            &input.tree,
+            &input.materials,
+            input.billboard_planes.clamp(1, 3),
+        ),
+    }
+}
+
+fn downloaded(label: &str, files: &[String]) -> String {
+    format!("{label}: downloaded {}.", files.join(", "))
+}
+
+fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
+    let name = &input.name;
+    match kind {
+        ExportKind::Obj => {
+            if let Some(forest) = &input.forest {
+                let trees = crate::tree::forest::ForestScene::build_export_at(
+                    &input.params,
+                    forest,
+                    input.growth,
+                    input.forest_lod as usize,
+                );
+                let mtl_name = "forest.mtl";
+                let text = export::forest::forest_obj_text(&trees.trees, mtl_name);
+                let mtl = export::obj::mtl_text(&input.materials, None, None);
+                download("forest.obj", "text/plain", text.as_bytes())?;
+                download(mtl_name, "text/plain", mtl.as_bytes())?;
+                return Ok(downloaded(
+                    "OBJ",
+                    &["forest.obj".to_owned(), mtl_name.to_owned()],
+                ));
+            }
+            let files = export_obj(name, &input.tree, &input.materials)?;
+            Ok(format!("OBJ: downloaded {files}."))
+        }
+        ExportKind::Gltf => {
+            if let Some(forest) = &input.forest {
+                let trees = crate::tree::forest::ForestScene::build_export_at(
+                    &input.params,
+                    forest,
+                    input.growth,
+                    input.forest_lod as usize,
+                );
+                let (document, bin) = if input.forest_shared {
+                    export::forest::build_forest_gltf_shared(&trees.trees, &input.materials)?
+                } else {
+                    export::forest::build_forest_gltf(&trees.trees, &input.materials)?
+                };
+                let bytes = export::gltf::to_glb(&document, &bin)?;
+                download("forest.glb", "model/gltf-binary", &bytes)?;
+                return Ok(downloaded("glTF", &["forest.glb".to_owned()]));
+            }
+            let file = export_gltf(name, "glb", &input.tree, &input.materials)?;
+            Ok(downloaded("glTF", &[file]))
+        }
+        ExportKind::Lods => {
+            let mut files: Vec<String> = Vec::new();
+            let mut entries: Vec<LodEntry> = Vec::new();
+            let sizes = crate::lod::screen_sizes(input.lods.len() as u32);
+            for (level, tree) in input.lods.iter().enumerate() {
+                let node = format!("LOD{level}");
+                let (document, bin) =
+                    export::gltf::build_gltf(tree, &input.materials, None, &node)?;
+                let bytes = export::gltf::to_glb(&document, &bin)?;
+                let file = format!("{name}_LOD{level}.glb");
+                download(&file, "model/gltf-binary", &bytes)?;
+                entries.push(LodEntry {
+                    file: file.clone(),
+                    triangles: tree.triangle_count(),
+                    screen_size: sizes.get(level).copied().unwrap_or(0.0),
+                    kind: None,
+                });
+                files.push(file);
+            }
+            if let Some(billboard) = &input.billboard {
+                let bytes = export::billboard::billboard_glb_bytes(billboard)?;
+                let file = format!("{name}_billboard.glb");
+                download(&file, "model/gltf-binary", &bytes)?;
+                entries.push(LodEntry {
+                    file: file.clone(),
+                    triangles: billboard.triangle_count(),
+                    screen_size: crate::lod::billboard_screen_size(input.lods.len() as u32),
+                    kind: Some("billboard".to_owned()),
+                });
+                files.push(file);
+            }
+            let collision = format!("{name}_collision.glb");
+            let hulls = export::collision::build(&input.tree, &input.params);
+            let mesh = export::collision::to_mesh(&hulls);
+            let (document, bin) =
+                export::gltf::build_gltf(&mesh, &input.materials, None, "Collision")?;
+            let bytes = export::gltf::to_glb(&document, &bin)?;
+            download(&collision, "model/gltf-binary", &bytes)?;
+            files.push(collision.clone());
+            let manifest = LodManifest {
+                version: LOD_MANIFEST_VERSION,
+                lods: entries,
+                collision: Some(collision),
+            };
+            let json = serde_json::to_string_pretty(&manifest)
+                .map_err(|e| format!("Cannot write the LOD manifest: {e}"))?;
+            download("lod.json", "application/json", json.as_bytes())?;
+            files.push("lod.json".to_owned());
+            Ok(format!(
+                "LOD set: downloaded {} files ({} levels, {}-{} collision boxes, shadow {}).",
+                files.len(),
+                manifest.lods.len(),
+                hulls.len(),
+                hulls.len(),
+                if input.cast_shadow { "on" } else { "off" }
+            ))
+        }
+        ExportKind::Billboard => {
+            let billboard = bake_billboard(input)?;
+            let bytes = export::billboard::billboard_glb_bytes(&billboard)?;
+            let file = format!("{name}_billboard.glb");
+            download(&file, "model/gltf-binary", &bytes)?;
+            Ok(downloaded("Billboard", &[file]))
+        }
+        ExportKind::Collision => {
+            let hulls = export::collision::build(&input.tree, &input.params);
+            let mesh = export::collision::to_mesh(&hulls);
+            let (document, bin) =
+                export::gltf::build_gltf(&mesh, &input.materials, None, "Collision")?;
+            let bytes = export::gltf::to_glb(&document, &bin)?;
+            let file = format!("{name}_collision.glb");
+            download(&file, "model/gltf-binary", &bytes)?;
+            Ok(format!(
+                "Collision: downloaded {file} ({} tapered boxes, shadow {}).",
+                hulls.len(),
+                if input.cast_shadow { "on" } else { "off" }
+            ))
+        }
+        ExportKind::WindSamples => {
+            let set = crate::wind_samples::build_with(&input.wind);
+            let json = crate::wind_samples::to_json(&set)?;
+            download("wind_samples.json", "application/json", json.as_bytes())?;
+            Ok(format!(
+                "Wind samples: downloaded wind_samples.json ({} samples).",
+                set.samples.len()
+            ))
+        }
+    }
+}
+
+/// Run the export rows in the browser, all at once, and return the log lines.
+pub fn run_export(input: &ExportInput, kinds: Vec<ExportKind>) -> Vec<(bool, String)> {
+    let mut lines = Vec::new();
+    for kind in kinds {
+        let _ = &input.folder;
+        lines.push((false, format!("{}: preparing…", kind.label())));
+        match run_kind(kind, input) {
+            Ok(note) => lines.push((false, note)),
+            Err(error) => lines.push((true, format!("{}: failed, {error}", kind.label()))),
+        }
+    }
+    lines
+}

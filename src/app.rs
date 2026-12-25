@@ -2,23 +2,26 @@
 
 use crate::billboard::{self, Billboard};
 use crate::camera::OrbitCamera;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::export;
 use crate::generator::{self, GraphKind, MeshStats, NodeGraph};
 use crate::graph::GraphDoc;
 use crate::lod::LOD_COUNT;
 use crate::mesh::TreeMesh;
 use crate::model::{DisplacementBake, Materials, TreeParams, Wind};
-use crate::presets::{self, Preset, PresetFile};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::presets::PresetFile;
+use crate::presets::{self, Preset};
 use crate::renderer::{DisplayMode, MaterialSlot, Viewport};
 use crate::scene::{self, SceneFile};
 use crate::theme::{self, Theme, ThemeMode};
+use crate::time::Instant;
 use crate::tree::forest::{ForestCamera, ForestParams, ForestScene, LodCounts, SceneMode};
 use crate::tree::studio::RuleChange;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 /// Folder scanned for the user's own preset files.
 const PRESETS_DIR: &str = "grove_presets";
@@ -409,6 +412,9 @@ pub struct AppState {
     pub export_result: String,
     /// The game export running on its worker thread, if any.
     pub game_export_run: Option<crate::game_export::GameExportJob>,
+    /// The material slot that asked the browser file picker for a texture.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_texture_slot: Option<MaterialSlot>,
     pub(crate) viewport: Viewport,
     pub(crate) params: TreeParams,
     pub(crate) materials: Materials,
@@ -606,6 +612,12 @@ impl AppState {
         let theme = Theme::for_mode(theme_mode);
         let mut params = TreeParams::default();
         let mut materials = Materials::default();
+        // In the browser the built-in leaf image is embedded in the wasm, so
+        // the leaf atlas is always available.
+        #[cfg(target_arch = "wasm32")]
+        {
+            materials.leaf_texture = "assets/textures/leaf.png".to_owned();
+        }
         let mut selected_preset = None;
         let mut status = Status::idle();
 
@@ -645,6 +657,7 @@ impl AppState {
 
         let mut camera = OrbitCamera::default();
         camera.frame(still_tree.bounds.size().y);
+        #[cfg(not(target_arch = "wasm32"))]
         let _ = std::fs::create_dir_all(presets_dir());
         let user_presets = scan_user_presets();
         let graph = generator::node_graph(&params, growth);
@@ -675,6 +688,8 @@ impl AppState {
             export_progress: String::new(),
             export_result: String::new(),
             game_export_run: None,
+            #[cfg(target_arch = "wasm32")]
+            pending_texture_slot: None,
             viewport,
             built_params: Some(params.clone()),
             built_growth: Some(growth),
@@ -721,9 +736,18 @@ impl AppState {
             draw_ms: 0.0,
             wind_pose_ms: 0.0,
             pose_cache: crate::wind::PoseCache::default(),
-            threads: std::thread::available_parallelism()
-                .map(|count| count.get())
-                .unwrap_or(1),
+            threads: {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    std::thread::available_parallelism()
+                        .map(|count| count.get())
+                        .unwrap_or(1)
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    1
+                }
+            },
             wind_window: false,
             scene_window: false,
             tool: Tool::Select,
@@ -863,7 +887,7 @@ impl AppState {
             let wind = self.wind.clone();
             let level = self.lod_for_projected_height();
             let lod_preview = self.toggles.lod_preview;
-            let started = std::time::Instant::now();
+            let started = Instant::now();
             {
                 let source = if lod_preview {
                     &self.lods[level.min(self.lods.len().saturating_sub(1))]
@@ -1198,6 +1222,7 @@ impl AppState {
         );
         ui.horizontal(|ui| {
             theme::text_field(ui, &mut path, 112.0, "none");
+            #[cfg(not(target_arch = "wasm32"))]
             if theme::button(ui, "…", 32.0)
                 .on_hover_text("Choose an image")
                 .clicked()
@@ -1205,6 +1230,14 @@ impl AppState {
             {
                 path = chosen.display().to_string();
                 load = true;
+            }
+            #[cfg(target_arch = "wasm32")]
+            if theme::button(ui, "…", 32.0)
+                .on_hover_text("Choose an image from your computer")
+                .clicked()
+            {
+                self.pending_texture_slot = Some(slot);
+                crate::web::pick_texture_file();
             }
             if theme::button(ui, "Load", 56.0).clicked() {
                 load = true;
@@ -1260,24 +1293,56 @@ impl AppState {
     }
 
     fn save_scene(&mut self) {
-        let path = self.export_path("json");
-        match self.save_scene_to(&path) {
-            Ok(()) => self.status.ok(format!("Saved {}", path.display())),
-            Err(error) => self.status.error(error),
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = self.export_path("json");
+            match self.save_scene_to(&path) {
+                Ok(()) => self.status.ok(format!("Saved {}", path.display())),
+                Err(error) => self.status.error(error),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let scene = self.scene_document();
+            match scene.to_json().and_then(|json| {
+                crate::web::download("grove_tree.json", "application/json", json.as_bytes())
+                    .map(|()| json.len())
+            }) {
+                Ok(_) => {
+                    let line = "Saved scene: downloaded grove_tree.json.".to_owned();
+                    self.status.ok(line.clone());
+                    self.log(LogLevel::Info, line);
+                }
+                Err(error) => self.status.error(error),
+            }
         }
     }
 
     fn open_scene(&mut self) {
-        let path = self.export_path("json");
-        match self.open_scene_from(&path) {
-            Ok(()) => self.status.ok(format!("Opened {}", path.display())),
-            Err(error) => self.status.error(error),
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = self.export_path("json");
+            match self.open_scene_from(&path) {
+                Ok(()) => self.status.ok(format!("Opened {}", path.display())),
+                Err(error) => self.status.error(error),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web::pick_scene_file();
+            self.status.ok("Choose a scene file in the browser picker.");
         }
     }
 
     /// Write the scene to `path`. The file dialog is the caller's problem, so
     /// this works with no window.
     pub fn save_scene_to(&mut self, path: &Path) -> Result<(), String> {
+        let scene = self.scene_document();
+        scene::save_scene(path, &scene)
+    }
+
+    /// Build the scene file that Save scene writes.
+    fn scene_document(&mut self) -> SceneFile {
         let mut scene = SceneFile::new(
             self.params.clone(),
             self.materials.clone(),
@@ -1292,13 +1357,22 @@ impl AppState {
         scene.forest = self.forest.clone();
         self.studio.store_active(&self.materials);
         scene.studio = self.studio.clone();
-        scene::save_scene(path, &scene)
+        scene
     }
 
     /// Read the scene at `path` and show it. The file dialog is the caller's
     /// problem, so this works with no window.
     pub fn open_scene_from(&mut self, path: &Path) -> Result<(), String> {
-        let scene = scene::load_scene(path)?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        self.open_scene_text(&path.display().to_string(), &text)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Read a scene from JSON text and show it. The browser file picker uses
+    /// this, and the desktop path reader goes through it too.
+    pub fn open_scene_text(&mut self, _label: &str, text: &str) -> Result<(), String> {
+        let scene = SceneFile::from_json(text)?;
         self.params = scene.params;
         self.materials = scene.materials;
         self.wind = scene.wind;
@@ -1658,10 +1732,30 @@ impl AppState {
     }
 
     pub(crate) fn export_obj(&mut self) {
-        let path = self.export_path("obj");
-        match export::export_obj(&path, &self.still_tree, &self.materials) {
-            Ok(()) => self.status.ok(format!("Exported {}", path.display())),
-            Err(error) => self.status.error(error),
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = self.export_path("obj");
+            match export::export_obj(&path, &self.still_tree, &self.materials) {
+                Ok(()) => self.status.ok(format!("Exported {}", path.display())),
+                Err(error) => self.status.error(error),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let path = self.export_path("obj");
+            let name = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("grove_tree")
+                .to_owned();
+            match crate::web_export::export_obj(&name, &self.still_tree, &self.materials) {
+                Ok(files) => {
+                    let line = format!("OBJ: downloaded {files}.");
+                    self.status.ok(line.clone());
+                    self.log(LogLevel::Info, line);
+                }
+                Err(error) => self.status.error(error),
+            }
         }
     }
 
@@ -1674,13 +1768,58 @@ impl AppState {
             Some("gltf") => "gltf",
             _ => "glb",
         };
-        let path = self.export_path(extension);
-        match export::export_gltf(&path, &self.still_tree, &self.materials) {
-            Ok(()) => self.status.ok(format!("Exported {}", path.display())),
-            Err(error) => self.status.error(error),
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = self.export_path(extension);
+            match export::export_gltf(&path, &self.still_tree, &self.materials) {
+                Ok(()) => self.status.ok(format!("Exported {}", path.display())),
+                Err(error) => self.status.error(error),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let path = self.export_path(extension);
+            let name = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("grove_tree")
+                .to_owned();
+            match crate::web_export::export_gltf(
+                &name,
+                extension,
+                &self.still_tree,
+                &self.materials,
+            ) {
+                Ok(file) => {
+                    let line = format!("glTF: downloaded {file}.");
+                    self.status.ok(line.clone());
+                    self.log(LogLevel::Info, line);
+                }
+                Err(error) => self.status.error(error),
+            }
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn save_preset_dialog(&mut self) {
+        self.status.ok(
+            "Preset files are saved from the desktop app. Use Save scene to download this tree.",
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_preset_to(&mut self, path: PathBuf) {
+        self.save_preset_file_to(path);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn open_preset_dialog(&mut self) {
+        self.status.ok(
+            "Preset files are opened from the desktop app. Use Open scene to pick a scene file.",
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn save_preset_dialog(&mut self) {
         let mut dialog = rfd::FileDialog::new()
             .add_filter("Grove preset", &["json"])
@@ -1695,6 +1834,7 @@ impl AppState {
         self.save_preset_to(path);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn open_preset_dialog(&mut self) {
         let Some(path) = dialog_open(&self.file_path, "Grove preset", &["json"]) else {
             return;
@@ -1702,7 +1842,8 @@ impl AppState {
         self.open_preset_from(path);
     }
 
-    fn save_preset_to(&mut self, path: PathBuf) {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_preset_file_to(&mut self, path: PathBuf) {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1780,6 +1921,8 @@ impl AppState {
         theme::set_current(&ctx, self.theme);
         self.poll_exports();
         self.poll_game_export();
+        #[cfg(target_arch = "wasm32")]
+        self.poll_web_picks();
         self.advance_timeline(ui);
         self.rebuild_if_changed();
         self.animate(ui);
@@ -2533,15 +2676,69 @@ impl AppState {
             forest_shared: self.forest_export_shared,
             params: self.params.clone(),
         };
-        self.log(
-            LogLevel::Info,
-            format!(
-                "Export started: {} rows to {}.",
-                kinds.len(),
-                self.export_folder.trim()
-            ),
-        );
-        self.export_run = Some(crate::export::job::start(input, kinds));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = &input.folder;
+            let lines = crate::web_export::run_export(&input, kinds);
+            for (error, text) in lines {
+                let level = if error {
+                    LogLevel::Warning
+                } else {
+                    LogLevel::Info
+                };
+                self.log(level, text);
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.log(
+                LogLevel::Info,
+                format!(
+                    "Export started: {} rows to {}.",
+                    kinds.len(),
+                    self.export_folder.trim()
+                ),
+            );
+            self.export_run = Some(crate::export::job::start(input, kinds));
+        }
+    }
+
+    /// Read files the browser picker returned: load scenes and textures.
+    #[cfg(target_arch = "wasm32")]
+    fn poll_web_picks(&mut self) {
+        for picked in crate::web::take_picked() {
+            match picked {
+                crate::web::Picked::Scene { name, text } => {
+                    match self.open_scene_text(&name, &text) {
+                        Ok(()) => {
+                            let line = format!("Opened {name} from the browser picker.");
+                            self.status.ok(line.clone());
+                            self.log(LogLevel::Info, line);
+                        }
+                        Err(error) => {
+                            let line = format!("Cannot open {name}: {error}");
+                            self.status.error(line.clone());
+                            self.log(LogLevel::Warning, line);
+                        }
+                    }
+                }
+                crate::web::Picked::Texture { name, bytes } => {
+                    let Some(slot) = self.pending_texture_slot.take() else {
+                        continue;
+                    };
+                    let path = crate::assets::register_picked(&name, bytes);
+                    match slot {
+                        MaterialSlot::Bark => self.materials.bark_texture = path,
+                        MaterialSlot::Leaves => self.materials.leaf_texture = path,
+                    }
+                    self.load_texture(slot);
+                    if self.billboard_enabled {
+                        self.built_billboard = None;
+                    }
+                }
+            }
+        }
     }
 
     /// Move the worker's lines into the log. Called once per frame.
@@ -2597,27 +2794,37 @@ impl AppState {
         if self.game_export_running() {
             return;
         }
-        let options = crate::game_export::GameExportOptions {
-            path: PathBuf::from(self.export_path.trim()),
-            format: self.export_format,
-            lod0: self.export_lod0,
-            lod1: self.export_lod1,
-            lod2: self.export_lod2,
-            billboard: self.export_billboard,
-            drop: self.export_drop,
-        };
-        self.export_progress = "Starting export…".to_owned();
-        self.export_result.clear();
-        self.log(
-            LogLevel::Info,
-            format!("Game export started: {}.", self.export_path.trim()),
-        );
-        self.game_export_run = Some(crate::game_export::start_job(
-            options,
-            self.params.clone(),
-            self.materials.clone(),
-            self.growth,
-        ));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let line = "Game export is desktop only. Use the Output rows to download OBJ, glTF, LOD set or Billboard.";
+            self.export_result = line.to_owned();
+            self.log(LogLevel::Info, line);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let options = crate::game_export::GameExportOptions {
+                path: PathBuf::from(self.export_path.trim()),
+                format: self.export_format,
+                lod0: self.export_lod0,
+                lod1: self.export_lod1,
+                lod2: self.export_lod2,
+                billboard: self.export_billboard,
+                drop: self.export_drop,
+            };
+            self.export_progress = "Starting export…".to_owned();
+            self.export_result.clear();
+            self.log(
+                LogLevel::Info,
+                format!("Game export started: {}.", self.export_path.trim()),
+            );
+            self.game_export_run = Some(crate::game_export::start_job(
+                options,
+                self.params.clone(),
+                self.materials.clone(),
+                self.growth,
+            ));
+        }
     }
 
     /// Move the game export worker's messages into progress, result and log.
@@ -2722,8 +2929,17 @@ impl GroveApp {
         })?;
         let mut options = UiOptions::app();
         options.theme = mode;
+        #[cfg(target_arch = "wasm32")]
+        {
+            options.leaf_texture = Some("assets/textures/leaf.png".to_owned());
+            options.file_path = "grove_tree.json".to_owned();
+        }
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut state = AppState::new(render_state, options)?;
-        state.persist_theme = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            state.persist_theme = true;
+        }
         Ok(Self { state })
     }
 }
@@ -2734,6 +2950,7 @@ impl eframe::App for GroveApp {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn dialog_open(current: &str, filter: &str, extensions: &[&str]) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new().add_filter(filter, extensions);
     if let Some(directory) = Path::new(current).parent().filter(|p| p.is_dir()) {
@@ -2742,10 +2959,17 @@ fn dialog_open(current: &str, filter: &str, extensions: &[&str]) -> Option<PathB
     dialog.pick_file()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn presets_dir() -> PathBuf {
     PathBuf::from(PRESETS_DIR)
 }
 
+#[cfg(target_arch = "wasm32")]
+fn scan_user_presets() -> Vec<UserPreset> {
+    Vec::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn scan_user_presets() -> Vec<UserPreset> {
     let mut list = Vec::new();
     if let Ok(entries) = std::fs::read_dir(presets_dir()) {
@@ -2767,6 +2991,15 @@ fn scan_user_presets() -> Vec<UserPreset> {
     list
 }
 
+#[cfg(target_arch = "wasm32")]
+fn fresh_entropy() -> u64 {
+    // Date.now is milliseconds, so mix in sub-second bits from Math.random.
+    let millis = js_sys::Date::now() as u64;
+    let random = (js_sys::Math::random() * (u32::MAX as f64)) as u64;
+    millis.rotate_left(21) ^ random.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn fresh_entropy() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -2778,6 +3011,13 @@ fn fresh_entropy() -> u64 {
 
 /// Open a file or a folder in the system viewer. The File menu uses this, so
 /// a menu item is real only when its target is in the build.
+#[cfg(target_arch = "wasm32")]
+pub fn open_local(path: &Path) -> Result<(), String> {
+    let _ = path;
+    Err("Opening local folders is not available in the browser build.".to_owned())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn open_local(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("{} is not in this build.", path.display()));

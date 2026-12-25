@@ -949,7 +949,7 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         (rect.width() * ui.ctx().pixels_per_point()).round() as u32,
         (rect.height() * ui.ctx().pixels_per_point()).round() as u32,
     ];
-    let started = std::time::Instant::now();
+    let started = crate::time::Instant::now();
     let texture = state.viewport.render(
         &state.render_state,
         pixels,

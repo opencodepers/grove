@@ -6,13 +6,11 @@
 use crate::billboard;
 use crate::export;
 use crate::generator;
-use crate::model::{
-    LeafForm, LeafKind, LeafPlacement, LeafShapeKind, Materials, TreeParams, Wind,
-};
+use crate::lod::LOD_COUNT;
+use crate::model::{LeafForm, LeafKind, LeafPlacement, LeafShapeKind, Materials, TreeParams, Wind};
 use crate::presets;
 use crate::preview;
 use crate::scene::{self, SceneFile};
-use crate::lod::LOD_COUNT;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -155,7 +153,10 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(&args[1..])?;
     parsed.reject_unknown(&["preset", "seed", "out"])?;
     if !parsed.positionals.is_empty() {
-        return Err("new takes options only, for example: grove new --preset oak --seed 42 --out tree.json".to_owned());
+        return Err(
+            "new takes options only, for example: grove new --preset oak --seed 42 --out tree.json"
+                .to_owned(),
+        );
     }
     let preset = parsed.require("preset")?;
     let seed = match parsed.option("seed") {
@@ -182,13 +183,19 @@ fn cmd_set(args: &[String]) -> Result<(), String> {
     };
     let assignments = &parsed.positionals[1..];
     if assignments.is_empty() {
-        return Err("set needs at least one key=value pair, for example trunk.height=12.".to_owned());
+        return Err(
+            "set needs at least one key=value pair, for example trunk.height=12.".to_owned(),
+        );
     }
     let path = PathBuf::from(path);
     let mut scene = scene::load_scene(&path)?;
     let changed = set_assignments(&mut scene, assignments)?;
     scene::save_scene(&path, &scene)?;
-    println!("Set {} in {} and saved.", changed.join(", "), path.display());
+    println!(
+        "Set {} in {} and saved.",
+        changed.join(", "),
+        path.display()
+    );
     Ok(())
 }
 
@@ -244,7 +251,10 @@ pub fn new_scene(preset_id: &str, seed: Option<u64>) -> Result<SceneFile, String
 
 /// Save a scene, creating the folder that holds it when needed.
 pub fn save_to(path: &Path, scene: &SceneFile) -> Result<(), String> {
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
     }
@@ -258,7 +268,10 @@ fn scene_preset_name(id: &str) -> String {
 }
 
 /// Apply `key=value` pairs and return the display names that changed.
-pub fn set_assignments(scene: &mut SceneFile, assignments: &[String]) -> Result<Vec<String>, String> {
+pub fn set_assignments(
+    scene: &mut SceneFile,
+    assignments: &[String],
+) -> Result<Vec<String>, String> {
     let mut params = scene.params.clone();
     let mut changed = Vec::with_capacity(assignments.len());
     for assignment in assignments {
@@ -292,7 +305,9 @@ pub fn set_param(params: &mut TreeParams, key: &str, value: &str) -> Result<Stri
         match value.to_ascii_lowercase().as_str() {
             "true" | "on" | "1" | "yes" => Ok(true),
             "false" | "off" | "0" | "no" => Ok(false),
-            _ => Err(format!("Cannot set {name}: '{value}' is not true or false.")),
+            _ => Err(format!(
+                "Cannot set {name}: '{value}' is not true or false."
+            )),
         }
     };
     match field.as_str() {
@@ -384,7 +399,11 @@ pub fn set_param(params: &mut TreeParams, key: &str, value: &str) -> Result<Stri
     }
     // Keep the value inside the slider ranges.
     let clamped = params.clamped();
-    let display = if value.is_empty() { field.to_owned() } else { format!("{key}={value}") };
+    let display = if value.is_empty() {
+        field.to_owned()
+    } else {
+        format!("{key}={value}")
+    };
     *params = clamped;
     Ok(display)
 }
@@ -563,16 +582,16 @@ fn file_size(path: &Path) -> u64 {
 pub fn parse_size(text: &str) -> Result<(u32, u32), String> {
     let lower = text.trim().to_ascii_lowercase();
     let Some((width, height)) = lower.split_once('x') else {
-        return Err(format!("Cannot read size '{text}'. Use WIDTHxHEIGHT, for example 1280x800."));
+        return Err(format!(
+            "Cannot read size '{text}'. Use WIDTHxHEIGHT, for example 1280x800."
+        ));
     };
-    let width: u32 = width
-        .trim()
-        .parse()
-        .map_err(|_| format!("Cannot read size '{text}'. Use WIDTHxHEIGHT, for example 1280x800."))?;
-    let height: u32 = height
-        .trim()
-        .parse()
-        .map_err(|_| format!("Cannot read size '{text}'. Use WIDTHxHEIGHT, for example 1280x800."))?;
+    let width: u32 = width.trim().parse().map_err(|_| {
+        format!("Cannot read size '{text}'. Use WIDTHxHEIGHT, for example 1280x800.")
+    })?;
+    let height: u32 = height.trim().parse().map_err(|_| {
+        format!("Cannot read size '{text}'. Use WIDTHxHEIGHT, for example 1280x800.")
+    })?;
     if width < 16 || height < 16 || width > 8192 || height > 8192 {
         return Err(format!(
             "Size {width}x{height} is out of range. Use 16 to 8192 for each side."
@@ -596,10 +615,7 @@ pub fn render_scene(
     mode: &str,
 ) -> Result<String, String> {
     if !mode.trim().eq_ignore_ascii_case("lit") {
-        return Err(format!(
-            "Unknown render mode '{}'. Use lit.",
-            mode.trim()
-        ));
+        return Err(format!("Unknown render mode '{}'. Use lit.", mode.trim()));
     }
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         fs::create_dir_all(parent)

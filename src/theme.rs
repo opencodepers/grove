@@ -639,13 +639,24 @@ pub fn save_mode_to(path: &Path, mode: ThemeMode) -> Result<(), String> {
     std::fs::write(path, text).map_err(|error| format!("Cannot write {}: {error}", path.display()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_saved_mode_or_dark() -> ThemeMode {
     load_saved_mode(&settings_path()).unwrap_or_default()
 }
 
+/// The browser keeps the dark default and does not write local settings.
+#[cfg(target_arch = "wasm32")]
+pub fn load_saved_mode_or_dark() -> ThemeMode {
+    ThemeMode::default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save_mode(mode: ThemeMode) {
     let _ = save_mode_to(&settings_path(), mode);
 }
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_mode(_mode: ThemeMode) {}
 
 // ---- chrome helpers --------------------------------------------------------
 

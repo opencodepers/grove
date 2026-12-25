@@ -1597,12 +1597,8 @@ fn a_level_bend_curve_survives_save_and_load() {
 // tree the window shows.
 fn leaf_frame(harness: &Harness<'_, AppState>) -> Option<Vec<u8>> {
     let tree = harness.state().tree();
-    let view_proj = grove::preview::view_projection(
-        tree.bounds,
-        240,
-        180,
-        grove::preview::DEFAULT_AZIMUTH,
-    );
+    let view_proj =
+        grove::preview::view_projection(tree.bounds, 240, 180, grove::preview::DEFAULT_AZIMUTH);
     match grove::gpu::render(
         tree,
         harness.state().materials(),
@@ -1662,7 +1658,10 @@ fn every_leaf_panel_control_changes_the_render() {
         "the Spread control did not change the spread"
     );
     let after = leaf_frame(&harness).expect("a GPU frame");
-    assert_ne!(before, after, "the Spread control did not change the render");
+    assert_ne!(
+        before, after,
+        "the Spread control did not change the render"
+    );
 
     // Size.
     let before = after;
@@ -1692,7 +1691,10 @@ fn every_leaf_panel_control_changes_the_render() {
         "the Colour control did not change the leaf colour"
     );
     let after = leaf_frame(&harness).expect("a GPU frame");
-    assert_ne!(before, after, "the Colour control did not change the render");
+    assert_ne!(
+        before, after,
+        "the Colour control did not change the render"
+    );
 
     // Tiling.
     let before = after;
@@ -1702,7 +1704,10 @@ fn every_leaf_panel_control_changes_the_render() {
         "the Tiling control did not change the leaf tiling"
     );
     let after = leaf_frame(&harness).expect("a GPU frame");
-    assert_ne!(before, after, "the Tiling control did not change the render");
+    assert_ne!(
+        before, after,
+        "the Tiling control did not change the render"
+    );
 
     // Cell pick.
     let before = after;
@@ -1714,5 +1719,8 @@ fn every_leaf_panel_control_changes_the_render() {
         "the Cell pick control did not pick cell 2"
     );
     let after = leaf_frame(&harness).expect("a GPU frame");
-    assert_ne!(before, after, "the Cell pick control did not change the render");
+    assert_ne!(
+        before, after,
+        "the Cell pick control did not change the render"
+    );
 }

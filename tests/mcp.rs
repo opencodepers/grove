@@ -110,7 +110,10 @@ fn mcp_initialize_lists_tools_and_calls_new_export_render() {
         "load_scene",
         "save_scene",
     ] {
-        assert!(names.contains(&expected), "missing tool {expected}: {names:?}");
+        assert!(
+            names.contains(&expected),
+            "missing tool {expected}: {names:?}"
+        );
     }
 
     let scene_path = dir.path().join("tree.json");

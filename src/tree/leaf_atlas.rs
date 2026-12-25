@@ -128,8 +128,7 @@ impl LeafAtlas {
         let images: Vec<RgbaImage> = paths
             .iter()
             .filter(|path| !path.trim().is_empty())
-            .filter_map(|path| image::open(path).ok())
-            .map(|image| image.to_rgba8())
+            .filter_map(|path| crate::assets::read_rgba(path).ok())
             .collect();
         Self::pack(&images)
     }
@@ -144,9 +143,8 @@ impl LeafAtlas {
 
     /// Load one leaf image and build its 2x2 atlas.
     pub fn from_path(path: &str) -> Result<Self, String> {
-        let image = image::open(path)
-            .map_err(|e| format!("Cannot load leaf image {path}: {e}"))?
-            .to_rgba8();
+        let image = crate::assets::read_rgba(path)
+            .map_err(|e| format!("Cannot load leaf image {path}: {e}"))?;
         Ok(Self::from_source(image))
     }
 
@@ -179,7 +177,12 @@ impl LeafAtlas {
         let cell_height = self.height / self.rows.max(1);
         let column = index % self.columns.max(1);
         let row = (index / self.columns.max(1)) % self.rows.max(1);
-        [column * cell_width, row * cell_height, cell_width, cell_height]
+        [
+            column * cell_width,
+            row * cell_height,
+            cell_width,
+            cell_height,
+        ]
     }
 
     /// Map a local UV in 0..1 into the cell `index`.
@@ -220,7 +223,9 @@ fn cell_variants(image: &RgbaImage) -> Vec<RgbaImage> {
             let mut variant = image.clone();
             for pixel in variant.pixels_mut() {
                 for channel in 0..3 {
-                    pixel[channel] = (pixel[channel] as f32 * scale[channel]).round().clamp(0.0, 255.0) as u8;
+                    pixel[channel] = (pixel[channel] as f32 * scale[channel])
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                 }
             }
             variant
@@ -262,7 +267,11 @@ pub fn default_leaf_image() -> RgbaImage {
 /// Build the normal map from the brightness of every cell. Brightness slopes
 /// become the red and green channels, and blue points out of the leaf.
 fn normal_map(image: &RgbaImage, columns: u32, rows: u32, cell: u32) -> RgbaImage {
-    let mut map = RgbaImage::from_pixel(image.width().max(1), image.height().max(1), Rgba([128, 128, 255, 255]));
+    let mut map = RgbaImage::from_pixel(
+        image.width().max(1),
+        image.height().max(1),
+        Rgba([128, 128, 255, 255]),
+    );
     if cell == 0 || image.width() == 0 || image.height() == 0 {
         return map;
     }
@@ -276,7 +285,8 @@ fn normal_map(image: &RgbaImage, columns: u32, rows: u32, cell: u32) -> RgbaImag
         if pixel[3] == 0 {
             return 0.0;
         }
-        let l = (0.299 * pixel[0] as f32 + 0.587 * pixel[1] as f32 + 0.114 * pixel[2] as f32) / 255.0;
+        let l =
+            (0.299 * pixel[0] as f32 + 0.587 * pixel[1] as f32 + 0.114 * pixel[2] as f32) / 255.0;
         l
     };
     let strength = 2.4f32;
@@ -317,7 +327,11 @@ fn normal_map(image: &RgbaImage, columns: u32, rows: u32, cell: u32) -> RgbaImag
 /// Build the roughness map from alpha and colour. Opaque, brighter leaves are
 /// waxy and smooth; dark or see-through pixels are rough.
 fn roughness_map(image: &RgbaImage, columns: u32, rows: u32, cell: u32) -> RgbaImage {
-    let mut map = RgbaImage::from_pixel(image.width().max(1), image.height().max(1), Rgba([255, 255, 255, 255]));
+    let mut map = RgbaImage::from_pixel(
+        image.width().max(1),
+        image.height().max(1),
+        Rgba([255, 255, 255, 255]),
+    );
     if cell == 0 || image.width() == 0 || image.height() == 0 {
         return map;
     }
@@ -334,9 +348,12 @@ fn roughness_map(image: &RgbaImage, columns: u32, rows: u32, cell: u32) -> RgbaI
                     }
                     let pixel = image.get_pixel(px, py);
                     let alpha = pixel[3] as f32 / 255.0;
-                    let brightness =
-                        (0.299 * pixel[0] as f32 + 0.587 * pixel[1] as f32 + 0.114 * pixel[2] as f32) / 255.0;
-                    let value = (0.32 + 0.48 * (1.0 - brightness) + 0.35 * (1.0 - alpha)).clamp(0.0, 1.0);
+                    let brightness = (0.299 * pixel[0] as f32
+                        + 0.587 * pixel[1] as f32
+                        + 0.114 * pixel[2] as f32)
+                        / 255.0;
+                    let value =
+                        (0.32 + 0.48 * (1.0 - brightness) + 0.35 * (1.0 - alpha)).clamp(0.0, 1.0);
                     let byte = (value * 255.0).round() as u8;
                     map.put_pixel(px, py, Rgba([byte, byte, byte, 255]));
                 }

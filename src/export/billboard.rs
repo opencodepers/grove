@@ -11,6 +11,12 @@ use std::path::Path;
 
 /// Write a self-contained `.glb` with the quads, the material and the image.
 pub fn export_billboard(path: &Path, billboard: &Billboard) -> Result<(), String> {
+    let bytes = billboard_glb_bytes(billboard)?;
+    fs::write(path, bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))
+}
+
+/// Build the billboard `.glb` bytes without writing a file.
+pub fn billboard_glb_bytes(billboard: &Billboard) -> Result<Vec<u8>, String> {
     let mut bin: Vec<u8> = Vec::new();
     let mut buffer_views = Vec::new();
     let mut accessors = Vec::new();
@@ -104,6 +110,5 @@ pub fn export_billboard(path: &Path, billboard: &Billboard) -> Result<(), String
         "buffers": [{ "byteLength": bin.len() }],
     });
 
-    let bytes = to_glb(&document, &bin)?;
-    fs::write(path, bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))
+    to_glb(&document, &bin)
 }

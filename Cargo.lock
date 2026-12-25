@@ -1011,6 +1011,7 @@ dependencies = [
  "glam",
  "gltf",
  "image",
+ "js-sys",
  "naga",
  "pollster",
  "rfd",
@@ -1018,6 +1019,9 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tobj",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

@@ -127,9 +127,8 @@ fn page_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             egui::Id::unique(("studio_page", label)),
             Sense::click(),
         );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned())
-        });
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
         let selected = state.studio.page == page;
         if selected {
             ui.painter().rect_filled(tab, 3.0, theme.palette.bg_raised);
@@ -2714,9 +2713,8 @@ fn draw_picture(ui: &mut egui::Ui, theme: &Theme, path: &str, rect: Rect) {
         );
         return;
     }
-    match image::open(name) {
-        Ok(image) => {
-            let rgba = image.to_rgba8();
+    match crate::assets::read_rgba(name) {
+        Ok(rgba) => {
             let size = [rgba.width() as usize, rgba.height() as usize];
             let colour = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
             let texture = ui
@@ -2733,6 +2731,13 @@ fn draw_picture(ui: &mut egui::Ui, theme: &Theme, path: &str, rect: Rect) {
 }
 
 /// The images in `assets/` that a map slot can use.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn asset_textures() -> Vec<String> {
+    vec!["assets/textures/leaf.png".to_owned()]
+}
+
+/// The images in `assets/` that a map slot can use.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn asset_textures() -> Vec<String> {
     fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {

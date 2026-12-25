@@ -31,18 +31,18 @@ fn make_scene(dir: &Path, preset: &str, seed: &str) -> std::path::PathBuf {
         "--out",
         path.to_str().expect("path"),
     ]);
-    assert!(
-        output.status.success(),
-        "new failed: {}",
-        stderr(&output)
-    );
+    assert!(output.status.success(), "new failed: {}", stderr(&output));
     path
 }
 
 #[test]
 fn presets_lists_the_six_presets() {
     let output = grove(&["presets"]);
-    assert!(output.status.success(), "presets failed: {}", stderr(&output));
+    assert!(
+        output.status.success(),
+        "presets failed: {}",
+        stderr(&output)
+    );
     let text = stdout(&output);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 6, "expected six preset lines, got:\n{text}");
@@ -115,7 +115,11 @@ fn export_writes_glb_obj_lod_and_billboard() {
         "--out",
         glb.to_str().expect("path"),
     ]);
-    assert!(output.status.success(), "glb export failed: {}", stderr(&output));
+    assert!(
+        output.status.success(),
+        "glb export failed: {}",
+        stderr(&output)
+    );
     assert!(std::fs::read(&glb).expect("read glb").starts_with(b"glTF"));
 
     let obj = dir.path().join("oak.obj");
@@ -127,7 +131,11 @@ fn export_writes_glb_obj_lod_and_billboard() {
         "--out",
         obj.to_str().expect("path"),
     ]);
-    assert!(output.status.success(), "obj export failed: {}", stderr(&output));
+    assert!(
+        output.status.success(),
+        "obj export failed: {}",
+        stderr(&output)
+    );
     assert!(obj.exists());
     assert!(dir.path().join("oak.mtl").exists());
 
@@ -140,7 +148,11 @@ fn export_writes_glb_obj_lod_and_billboard() {
         "--out",
         lod_dir.to_str().expect("path"),
     ]);
-    assert!(output.status.success(), "lod export failed: {}", stderr(&output));
+    assert!(
+        output.status.success(),
+        "lod export failed: {}",
+        stderr(&output)
+    );
     assert!(lod_dir.join("lod.json").exists());
     assert!(lod_dir.join("lods_LOD0.glb").exists());
 
@@ -180,7 +192,11 @@ fn render_writes_a_preview_png() {
         "--mode",
         "lit",
     ]);
-    assert!(output.status.success(), "render failed: {}", stderr(&output));
+    assert!(
+        output.status.success(),
+        "render failed: {}",
+        stderr(&output)
+    );
     assert!(stdout(&output).contains("Rendered 320x200 lit preview"));
     let image = image::open(&png).expect("open the rendered PNG");
     assert_eq!(image.width(), 320);
@@ -199,7 +215,11 @@ fn a_bad_command_exits_non_zero_with_one_clear_line() {
     ]);
     assert!(!output.status.success(), "bad preset must fail");
     let error = stderr(&output);
-    assert_eq!(error.lines().count(), 1, "error must be one line: {error:?}");
+    assert_eq!(
+        error.lines().count(),
+        1,
+        "error must be one line: {error:?}"
+    );
     assert!(error.starts_with("Error: "), "error line: {error:?}");
     assert!(error.contains("not-a-tree"), "error line: {error:?}");
 }

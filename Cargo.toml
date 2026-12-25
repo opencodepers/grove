@@ -6,6 +6,12 @@ rust-version = "1.85"
 license = "MIT"
 description = "Grove - a free procedural tree and plant generator"
 
+[features]
+# The desktop helper binaries in `tools/` need this feature. The browser build
+# uses `--no-default-features`, so only the app library and `grove` are built.
+default = ["desktop"]
+desktop = []
+
 [[bin]]
 name = "grove"
 path = "src/main.rs"
@@ -13,66 +19,82 @@ path = "src/main.rs"
 [[bin]]
 name = "bench_forest"
 path = "tools/bench_forest.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "bench_wind"
 path = "tools/bench_wind.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "measure"
 path = "tools/measure.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "make_examples"
 path = "tools/make_examples.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_billboard"
 path = "tools/render_billboard.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_forest"
 path = "tools/render_forest.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_forest_shots"
 path = "tools/render_forest_shots.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_export_shots"
 path = "tools/render_export_shots.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_gpu"
 path = "tools/render_gpu.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_growth"
 path = "tools/render_growth.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_leaf_shots"
 path = "tools/render_leaf_shots.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_lods"
 path = "tools/render_lods.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_presets"
 path = "tools/render_presets.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_ui"
 path = "tools/render_ui.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "render_wind"
 path = "tools/render_wind.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "wind_samples"
 path = "tools/wind_samples.rs"
+required-features = ["desktop"]
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = [
@@ -86,8 +108,32 @@ glam = "0.30"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = "0.18"
 pollster = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3.107", features = [
+    "Blob",
+    "BlobPropertyBag",
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "File",
+    "FileList",
+    "HtmlAnchorElement",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "HtmlInputElement",
+    "Url",
+    "Window",
+] }
 
 [dev-dependencies]
 gltf = "1.4"

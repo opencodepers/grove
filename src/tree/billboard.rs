@@ -304,9 +304,9 @@ fn load_leaf_texture(materials: &Materials) -> Result<Option<RgbaImage>, String>
     if path.is_empty() {
         return Ok(None);
     }
-    let image = image::open(path)
+    let image = crate::assets::read_rgba(path)
         .map_err(|e| format!("Cannot read leaf texture {path} for the billboard: {e}"))?;
-    Ok(Some(image.to_rgba8()))
+    Ok(Some(image))
 }
 
 fn sample(texture: &RgbaImage, uv: Vec2) -> [u8; 4] {

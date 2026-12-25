@@ -46,7 +46,11 @@ impl Server {
         let message: Value = match serde_json::from_str(line) {
             Ok(value) => value,
             Err(error) => {
-                return Some(error_response(Value::Null, -32700, &format!("Parse error: {error}")));
+                return Some(error_response(
+                    Value::Null,
+                    -32700,
+                    &format!("Parse error: {error}"),
+                ));
             }
         };
         let id = message.get("id").cloned();
@@ -75,7 +79,10 @@ impl Server {
             "tools/list" => json!({ "tools": tool_list() }),
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-                let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let args = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
                 match self.call_tool(name, &args) {
                     Ok(text) => json!({
                         "content": [{ "type": "text", "text": text }],
@@ -105,10 +112,7 @@ impl Server {
                 let preset = require_str(args, "preset")?;
                 let seed = optional_u64(args, "seed")?;
                 let scene = agent::new_scene(&preset, seed)?;
-                let mut text = format!(
-                    "Created {} tree with seed {}.",
-                    preset, scene.params.seed
-                );
+                let mut text = format!("Created {} tree with seed {}.", preset, scene.params.seed);
                 if let Some(out) = optional_str(args, "out") {
                     let path = PathBuf::from(out);
                     agent::save_to(&path, &scene)?;
@@ -126,7 +130,9 @@ impl Server {
                     Some(Value::String(text)) => text.clone(),
                     Some(Value::Number(number)) => number.to_string(),
                     Some(Value::Bool(flag)) => flag.to_string(),
-                    Some(_) => return Err("The value must be a number, true/false or text.".to_owned()),
+                    Some(_) => {
+                        return Err("The value must be a number, true/false or text.".to_owned());
+                    }
                     None => return Err("Missing argument: value.".to_owned()),
                 };
                 let path = optional_str(args, "path").map(PathBuf::from);
@@ -139,7 +145,9 @@ impl Server {
                     }
                     None => self.scene.as_mut(),
                 }
-                .ok_or_else(|| "No tree in memory. Call new_tree or load_scene first.".to_owned())?;
+                .ok_or_else(|| {
+                    "No tree in memory. Call new_tree or load_scene first.".to_owned()
+                })?;
                 let changed = agent::set_param(&mut target.params, &key, &value)?;
                 target.params = target.params.clamped();
                 if let Some(path) = &path {
@@ -153,10 +161,9 @@ impl Server {
                 let text = if let Some(path) = optional_str(args, "path") {
                     agent::params_text(&scene::load_scene(Path::new(&path))?)?
                 } else {
-                    let scene = self
-                        .scene
-                        .as_ref()
-                        .ok_or_else(|| "No tree in memory. Call new_tree or load_scene first.".to_owned())?;
+                    let scene = self.scene.as_ref().ok_or_else(|| {
+                        "No tree in memory. Call new_tree or load_scene first.".to_owned()
+                    })?;
                     agent::params_text(scene)?
                 };
                 Ok(text)
@@ -190,10 +197,9 @@ impl Server {
                 Ok(text)
             }
             "save_scene" => {
-                let scene = self
-                    .scene
-                    .as_ref()
-                    .ok_or_else(|| "No tree in memory. Call new_tree or load_scene first.".to_owned())?;
+                let scene = self.scene.as_ref().ok_or_else(|| {
+                    "No tree in memory. Call new_tree or load_scene first.".to_owned()
+                })?;
                 let out = match optional_str(args, "out").or_else(|| optional_str(args, "path")) {
                     Some(text) => PathBuf::from(text),
                     None => self

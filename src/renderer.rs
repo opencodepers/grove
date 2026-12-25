@@ -527,7 +527,13 @@ impl SceneRenderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("ao_fs"),
+                // WebGL2 GLSL cannot load a depth texture in a shader, so the
+                // browser build uses a no-op AO pass and keeps the scene lit.
+                entry_point: Some(if cfg!(target_arch = "wasm32") {
+                    "ao_off_fs"
+                } else {
+                    "ao_fs"
+                }),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: COLOR_FORMAT,
@@ -1216,9 +1222,15 @@ impl MaterialGpu {
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
     ) {
-        let view = self.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let normal_view = self.normal.create_view(&wgpu::TextureViewDescriptor::default());
-        let rough_view = self.rough.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = self
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let normal_view = self
+            .normal
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let rough_view = self
+            .rough
+            .create_view(&wgpu::TextureViewDescriptor::default());
         self.bind_group = material_bind_group(
             device,
             layout,
@@ -2009,5 +2021,11 @@ fn sky_fs(in: SkyOut) -> @location(0) vec4<f32> {
     let bottom = vec3<f32>(0.15, 0.16, 0.17);
     let top = vec3<f32>(0.045, 0.06, 0.08);
     return vec4<f32>(mix(bottom, top, clamp(in.uv.y, 0.0, 1.0)), 1.0);
+}
+
+// The multiply pass needs a return of 1 so it leaves the colour untouched.
+@fragment
+fn ao_off_fs() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
 }
 "#;

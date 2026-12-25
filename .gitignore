@@ -51,3 +51,6 @@ Thumbs.db
 # Review shots: only docs/images/readme/ ships in the repository
 /docs/images/ui/
 *.tmp
+
+# Browser build output
+/dist-web/

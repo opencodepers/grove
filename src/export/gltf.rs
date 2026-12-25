@@ -202,7 +202,7 @@ pub fn build_gltf(
 }
 
 fn read_texture(path: &str) -> Result<(Vec<u8>, &'static str), String> {
-    let bytes = fs::read(path).map_err(|e| format!("Cannot read texture {path}: {e}"))?;
+    let bytes = crate::assets::read_bytes(path)?;
     let extension = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
