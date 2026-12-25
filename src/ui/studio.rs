@@ -19,9 +19,9 @@ use eframe::egui;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 /// Height of the tab strip row. Seven tabs wrap onto two rows in a 320 px column.
-const TAB_ROW: f32 = 24.0;
+const TAB_ROW: f32 = 28.0;
 /// Height of the sub-tab row inside the Materials page.
-const SUB_ROW: f32 = 22.0;
+const SUB_ROW: f32 = 26.0;
 /// The map slot picture, in pixels.
 const SLOT_PICTURE: f32 = 18.0;
 
@@ -63,13 +63,15 @@ pub(super) fn materials_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rec
 /// The season at the top of the column. It changes the leaf tint and the leaf
 /// density through the same call the Season toolbar button uses.
 fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    ui.add_space(3.0);
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
-        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing.x = 5.0;
         ui.label(
             egui::RichText::new("Season")
                 .size(11.0)
-                .color(theme.palette.text_secondary),
+                .font(FontId::new(11.0, theme::semibold()))
+                .color(theme.palette.text_muted),
         );
         ui.add_space(2.0);
         for season in Season::ALL {
@@ -91,7 +93,7 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             }
         }
     });
-    ui.add_space(2.0);
+    ui.add_space(4.0);
 }
 
 // ---- tab strips ------------------------------------------------------------
@@ -107,8 +109,8 @@ fn page_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     let mut x = 0.0;
     let mut y = 0.0;
     for (page, label) in labels {
-        let tab_width = text_width(ui, label, 10.5) + 16.0;
-        if x + tab_width > width - 10.0 && x > 0.0 {
+        let tab_width = text_width(ui, label, 10.5) + 20.0;
+        if x + tab_width > width - 20.0 && x > 0.0 {
             y += TAB_ROW;
             x = 0.0;
         }
@@ -119,8 +121,8 @@ fn page_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     let (strip, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     for (page, label, x, y, tab_width) in places {
         let tab = Rect::from_min_size(
-            pos2(strip.left() + 8.0 + x, strip.top() + y),
-            vec2(tab_width, TAB_ROW - 2.0),
+            pos2(strip.left() + 10.0 + x, strip.top() + y + 2.0),
+            vec2(tab_width, TAB_ROW - 4.0),
         );
         let response = ui.interact(
             tab,
@@ -131,30 +133,37 @@ fn page_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
         let selected = state.studio.page == page;
         if selected {
-            ui.painter().rect_filled(tab, 3.0, theme.palette.bg_raised);
+            ui.painter()
+                .rect_filled(tab, 5.0, theme.palette.accent_faint);
             ui.painter().rect_stroke(
                 tab,
-                3.0,
-                Stroke::new(1.0, theme.palette.border_strong),
+                5.0,
+                Stroke::new(1.0, theme::with_alpha(theme.palette.border_strong, 200)),
                 StrokeKind::Inside,
             );
             ui.painter().rect_filled(
                 Rect::from_min_size(
-                    pos2(tab.left() + 3.0, tab.bottom() - 2.0),
-                    vec2(tab.width() - 6.0, 2.0),
+                    pos2(tab.left() + 5.0, tab.bottom() - 2.0),
+                    vec2(tab.width() - 10.0, 2.0),
                 ),
                 1.0,
                 theme.palette.accent_default,
             );
         } else if response.hovered() {
-            ui.painter()
-                .rect_filled(tab, 3.0, theme.palette.border_subtle);
+            ui.painter().rect_filled(tab, 5.0, theme.palette.bg_hover);
         }
         ui.painter().text(
             tab.center(),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(11.0),
+            FontId::new(
+                11.0,
+                if selected {
+                    theme::semibold()
+                } else {
+                    egui::FontFamily::Proportional
+                },
+            ),
             if selected {
                 theme.palette.text_primary
             } else {
@@ -181,14 +190,14 @@ fn sub_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     let mut x = 0.0;
     for tab in MaterialTab::ALL {
         let label = tab.label();
-        let tab_width = text_width(ui, label, 10.0) + 14.0;
+        let tab_width = text_width(ui, label, 10.0) + 18.0;
         places.push((tab, label, x, tab_width));
-        x += tab_width + 3.0;
+        x += tab_width + 4.0;
     }
-    let (strip, _) = ui.allocate_exact_size(vec2(width, SUB_ROW + 2.0), Sense::hover());
+    let (strip, _) = ui.allocate_exact_size(vec2(width, SUB_ROW + 4.0), Sense::hover());
     for (tab, label, x, tab_width) in places {
         let hit = Rect::from_min_size(
-            pos2(strip.left() + 8.0 + x, strip.top() + 1.0),
+            pos2(strip.left() + 10.0 + x, strip.top() + 2.0),
             vec2(tab_width, SUB_ROW),
         );
         let response = ui.interact(
@@ -199,16 +208,28 @@ fn sub_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         let selected = state.studio.tab == tab;
         if selected {
             ui.painter()
-                .rect_filled(hit, 3.0, theme.palette.accent_faint);
+                .rect_filled(hit, 5.0, theme.palette.accent_faint);
+            ui.painter().rect_stroke(
+                hit,
+                5.0,
+                Stroke::new(1.0, theme::with_alpha(theme.palette.border_strong, 200)),
+                StrokeKind::Inside,
+            );
         } else if response.hovered() {
-            ui.painter()
-                .rect_filled(hit, 3.0, theme.palette.border_subtle);
+            ui.painter().rect_filled(hit, 5.0, theme.palette.bg_hover);
         }
         ui.painter().text(
             hit.center(),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(11.0),
+            FontId::new(
+                11.0,
+                if selected {
+                    theme::semibold()
+                } else {
+                    egui::FontFamily::Proportional
+                },
+            ),
             if selected {
                 theme.palette.text_primary
             } else {
@@ -234,23 +255,25 @@ fn sub_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
 // ---- Materials page --------------------------------------------------------
 
 fn materials_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed: &mut bool) {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::hover());
+    ui.add_space(4.0);
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 92.0), Sense::hover());
     let preview = Rect::from_min_size(
-        pos2(row.left() + 8.0, row.top() + 4.0),
-        vec2((row.width() - 16.0).max(60.0), 76.0),
+        pos2(row.left() + 10.0, row.top() + 4.0),
+        vec2((row.width() - 20.0).max(60.0), 84.0),
     );
     draw_preview(ui, theme, state, preview);
 
     // The material name: the name of the active set, edited in place.
     let mut name = state.studio.active_name();
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.label(
             egui::RichText::new("Name")
                 .size(11.0)
                 .color(theme.palette.text_secondary),
         );
-        let width = (ui.available_width() - 16.0).max(80.0);
+        let width = (ui.available_width() - 12.0).max(80.0);
         let response = ui
             .add(
                 egui::TextEdit::singleline(&mut name)
@@ -266,9 +289,10 @@ fn materials_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, change
     });
 
     // The two textures the tree draws with, always in reach.
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add_space(10.0);
         if texture_picker(ui, theme, "Bark", &mut state.materials.bark_texture) {
             state.reload_textures();
         }
@@ -276,6 +300,7 @@ fn materials_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, change
             state.reload_textures();
         }
     });
+    ui.add_space(2.0);
 
     sub_tabs(ui, theme, state);
     match state.studio.tab {
@@ -290,7 +315,7 @@ fn materials_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, change
 /// the name on a plate at the bottom and the triangle count of the set.
 fn draw_preview(ui: &mut egui::Ui, theme: &Theme, state: &AppState, rect: Rect) {
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 4.0, theme.palette.bg_sunken);
+    painter.rect_filled(rect, 8.0, theme.palette.bg_sunken);
     let bark = state.materials.bark_color;
     let leaves = state.materials.leaf_color;
     let steps = 40;
@@ -320,7 +345,7 @@ fn draw_preview(ui: &mut egui::Ui, theme: &Theme, state: &AppState, rect: Rect) 
     }
     painter.rect_stroke(
         rect,
-        4.0,
+        8.0,
         Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
@@ -342,13 +367,13 @@ fn draw_preview(ui: &mut egui::Ui, theme: &Theme, state: &AppState, rect: Rect) 
 
     let caption = state.studio.active_name();
     let plate = Rect::from_min_size(
-        pos2(rect.left() + 4.0, rect.bottom() - 22.0),
-        vec2(rect.width() - 8.0, 18.0),
+        pos2(rect.left() + 6.0, rect.bottom() - 26.0),
+        vec2(rect.width() - 12.0, 20.0),
     );
     painter.rect_filled(
         plate,
-        theme.spacing.radius_sm,
-        theme::with_alpha(theme.palette.bg_sunken, 190),
+        egui::CornerRadius::same(theme::SHAPE_S),
+        theme::with_alpha(theme.palette.bg_sunken, 205),
     );
     painter.with_clip_rect(plate).text(
         pos2(plate.left() + 6.0, plate.center().y),
@@ -365,15 +390,15 @@ fn draw_preview(ui: &mut egui::Ui, theme: &Theme, state: &AppState, rect: Rect) 
     );
     let count_pill = Rect::from_min_size(
         pos2(
-            rect.right() - 6.0 - galley.size().x - 10.0,
-            rect.top() + 5.0,
+            rect.right() - 8.0 - galley.size().x - 10.0,
+            rect.top() + 7.0,
         ),
         galley.size() + vec2(10.0, 6.0),
     );
     painter.rect_filled(
         count_pill,
-        theme.spacing.radius_sm,
-        theme::with_alpha(theme.palette.bg_overlay, 210),
+        egui::CornerRadius::same(theme::SHAPE_S),
+        theme::with_alpha(theme.palette.bg_overlay, 225),
     );
     painter.with_clip_rect(rect).galley(
         count_pill.min + vec2(5.0, 3.0),
@@ -394,8 +419,14 @@ fn texture_picker(ui: &mut egui::Ui, theme: &Theme, label: &str, target: &mut St
         Some(name) => name,
         None => "No map".to_owned(),
     };
-    let response =
-        ui.add(egui::Button::new(egui::RichText::new(label).size(11.0)).min_size(vec2(0.0, 18.0)));
+    let response = ui.add(
+        egui::Button::new(
+            egui::RichText::new(label)
+                .size(11.0)
+                .font(FontId::new(11.0, theme::semibold())),
+        )
+        .min_size(vec2(0.0, 24.0)),
+    );
     ui.label(
         egui::RichText::new(caption)
             .size(11.0)
@@ -433,13 +464,13 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            ui.add_space(2.0);
+            ui.spacing_mut().item_spacing.y = 5.0;
+            ui.add_space(4.0);
 
             // Main.
             group(ui, theme, "Main");
             ui.horizontal(|ui| {
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 let mut two_sided = state.studio.two_sided;
                 if ui
                     .checkbox(&mut two_sided, egui::RichText::new("Two-sided").size(11.0))
@@ -2678,15 +2709,25 @@ fn leaf_field(
 
 /// A group heading inside a page.
 fn group(ui: &mut egui::Ui, theme: &Theme, title: &str) {
-    ui.add_space(5.0);
+    ui.add_space(9.0);
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.label(
             egui::RichText::new(title)
                 .font(FontId::new(12.0, theme::semibold()))
                 .color(theme.palette.text_primary),
         );
     });
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(
+        Rect::from_min_max(
+            pos2(line.left() + 10.0, line.top()),
+            pos2(line.right() - 10.0, line.bottom()),
+        ),
+        0.0,
+        theme.palette.border_subtle,
+    );
+    ui.add_space(3.0);
 }
 
 /// A picture of a map slot: the image when it loads, an empty box when the

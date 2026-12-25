@@ -34,20 +34,20 @@ fn menu_button(
             theme.palette.text_primary,
         )
     };
-    ui.painter().rect_filled(rect, 4.0, fill);
+    ui.painter().rect_filled(rect, 6.0, fill);
     ui.painter()
-        .rect_stroke(rect, 4.0, Stroke::new(1.0, border), StrokeKind::Inside);
+        .rect_stroke(rect, 6.0, Stroke::new(1.0, border), StrokeKind::Inside);
     icon(
         ui.painter(),
-        Rect::from_center_size(pos2(rect.left() + 13.0, rect.center().y), vec2(12.0, 12.0)),
+        Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(12.0, 12.0)),
         icon_kind,
         text,
     );
     ui.painter().text(
-        pos2(rect.left() + 23.0, rect.center().y),
+        pos2(rect.left() + 26.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(12.0),
+        FontId::new(12.0, theme::semibold()),
         text,
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
@@ -362,7 +362,7 @@ fn mode_switch(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(mode) = chosen {
         state.set_scene_mode(mode);
     }
-    ui.add_space(2.0);
+    ui.add_space(6.0);
 }
 
 /// One small section heading inside the Forest panel.
@@ -715,24 +715,24 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         super::zones_panel::zones_strip(ui, &theme, state);
 
         // Control row.
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-        let mut x = row.left() + 8.0;
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+        let mut x = row.left() + 10.0;
         let add = Rect::from_min_size(
-            pos2(x, row.center().y - 12.0),
-            vec2(text_width(ui, "+ Add", 12.0) + 30.0, 24.0),
+            pos2(x, row.center().y - 13.0),
+            vec2(text_width(ui, "+ Add", 12.0) + 34.0, 26.0),
         );
-        x += add.width() + 6.0;
+        x += add.width() + 7.0;
         let actions = Rect::from_min_size(
-            pos2(x, row.center().y - 12.0),
-            vec2(text_width(ui, "Actions", 12.0) + 30.0, 24.0),
+            pos2(x, row.center().y - 13.0),
+            vec2(text_width(ui, "Actions", 12.0) + 34.0, 26.0),
         );
-        x += actions.width() + 6.0;
+        x += actions.width() + 7.0;
         let randomize = Rect::from_min_size(
-            pos2(x, row.center().y - 12.0),
-            vec2(text_width(ui, "Randomize", 12.0) + 30.0, 24.0),
+            pos2(x, row.center().y - 13.0),
+            vec2(text_width(ui, "Randomize", 12.0) + 34.0, 26.0),
         );
-        x += randomize.width() + 6.0;
-        let settings = Rect::from_min_size(pos2(x, row.center().y - 12.0), vec2(28.0, 24.0));
+        x += randomize.width() + 7.0;
+        let settings = Rect::from_min_size(pos2(x, row.center().y - 13.0), vec2(30.0, 26.0));
 
         menu_button(ui, &theme, add, Icon::Plus, "+ Add", |ui| {
             if ui.button("Branch level").clicked() {
@@ -828,9 +828,9 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             // Six rows plus the title and the scrollbar. The room comes from
             // the empty space under the graph, so the panel keeps its height.
             let settings_rect = Rect::from_min_max(
-                pos2(ui.max_rect().left() + 1.0, canvas_top),
+                pos2(ui.max_rect().left() + 8.0, canvas_top),
                 pos2(
-                    ui.max_rect().right() - 1.0,
+                    ui.max_rect().right() - 8.0,
                     canvas_top + crate::ui::SETTINGS_HEIGHT,
                 ),
             );
@@ -839,7 +839,10 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         }
 
         // The canvas fills the rest of the panel.
-        let canvas = Rect::from_min_max(pos2(ui.max_rect().left(), canvas_top), ui.max_rect().max);
+        let canvas = Rect::from_min_max(
+            pos2(ui.max_rect().left() + 8.0, canvas_top),
+            pos2(ui.max_rect().right() - 8.0, ui.max_rect().bottom() - 8.0),
+        );
         node_canvas(ui, state, canvas);
     });
 }
@@ -905,7 +908,7 @@ fn fit_graph_canvas(state: &mut AppState, rect: Rect) {
         // at 1280x720 where the canvas is about a hundred pixels tall.
         let fit = ((rect.width() - margin * 2.0) / span.x)
             .min((rect.height() - margin * 2.0) / span.y)
-            .clamp(0.22, 1.2);
+            .clamp(0.12, 1.2);
         if fit < state.node_view.zoom {
             state.node_view.zoom = fit;
             let layout = tile_layout(state, state.node_view.zoom);
@@ -956,7 +959,13 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     }
     let theme = state.theme;
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, theme.palette.bg_sunken);
+    painter.rect_filled(rect, 6.0, theme.palette.bg_sunken);
+    painter.rect_stroke(
+        rect,
+        6.0,
+        Stroke::new(1.0, theme.palette.border_subtle),
+        StrokeKind::Inside,
+    );
 
     let response = ui.interact(
         rect,
@@ -1136,9 +1145,9 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         let mid = (start.x + end.x) * 0.5;
         let selected = state.selected_link == Some(index);
         let stroke = if selected {
-            Stroke::new(2.0, theme.palette.accent_default)
+            Stroke::new(2.2, theme.palette.accent_default)
         } else {
-            Stroke::new(1.2, theme::with_alpha(theme.palette.text_primary, 90))
+            Stroke::new(1.4, theme.palette.border_strong)
         };
         painter.line_segment([start, pos2(mid, start.y)], stroke);
         painter.line_segment([pos2(mid, start.y), pos2(mid, end.y)], stroke);
@@ -1149,7 +1158,7 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                 end + vec2(-5.0, -3.5) * zoom,
                 end + vec2(-5.0, 3.5) * zoom,
             ],
-            theme::with_alpha(theme.palette.text_primary, 120),
+            theme.palette.text_secondary,
             Stroke::NONE,
         ));
     }
@@ -1174,14 +1183,18 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             GraphKind::LeafMesh => theme.palette.accent_default,
         };
         let linked = chain.contains(&index);
-        painter.rect_filled(tile_rect, theme.spacing.radius_sm, theme.palette.bg_raised);
+        painter.rect_filled(
+            tile_rect,
+            egui::CornerRadius::same(6),
+            theme.palette.bg_raised,
+        );
         painter.rect_stroke(
             tile_rect,
-            theme.spacing.radius_sm,
+            egui::CornerRadius::same(6),
             Stroke::new(
                 1.0,
                 if linked {
-                    accent
+                    theme::with_alpha(accent, 180)
                 } else {
                     theme.palette.border_strong
                 },
@@ -1190,14 +1203,19 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         );
         painter.rect_filled(
             Rect::from_min_size(tile_rect.min, vec2(3.0 * zoom, tile.y)),
-            0.0,
+            egui::CornerRadius {
+                nw: 6,
+                sw: 6,
+                ne: 0,
+                se: 0,
+            },
             accent,
         );
         painter.text(
-            tile_rect.min + vec2(10.0, 8.0) * zoom,
+            tile_rect.min + vec2(11.0, 8.0) * zoom,
             Align2::LEFT_TOP,
             node_title(node),
-            FontId::proportional(12.0 * zoom),
+            FontId::new(12.0 * zoom, theme::semibold()),
             theme.palette.text_primary,
         );
         let detail = match node.kind {
@@ -1207,7 +1225,7 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             GraphKind::LeafMesh => "Cards".to_owned(),
         };
         painter.text(
-            tile_rect.min + vec2(10.0, 26.0) * zoom,
+            tile_rect.min + vec2(11.0, 26.0) * zoom,
             Align2::LEFT_TOP,
             detail,
             FontId::proportional(11.0 * zoom),
@@ -1216,8 +1234,8 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         if state.graph_edit.selected == Some(index) {
             painter.rect_stroke(
                 tile_rect.expand(2.0),
-                theme.spacing.radius_md,
-                Stroke::new(2.0, theme.palette.focus),
+                egui::CornerRadius::same(8),
+                Stroke::new(2.0, theme.palette.accent_default),
                 StrokeKind::Outside,
             );
         }
@@ -1244,8 +1262,14 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     );
     painter.rect_filled(
         pill,
-        theme.spacing.radius_sm,
-        theme::with_alpha(theme.palette.bg_overlay, 230),
+        egui::CornerRadius::same(6),
+        theme::with_alpha(theme.palette.bg_overlay, 240),
+    );
+    painter.rect_stroke(
+        pill,
+        egui::CornerRadius::same(6),
+        Stroke::new(1.0, theme.palette.border_subtle),
+        StrokeKind::Inside,
     );
     painter.galley(
         pill.min + vec2(6.0, 3.0),
@@ -1270,8 +1294,14 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     if hint_pill.right() <= pill.left() - 6.0 && rect.height() > 40.0 {
         painter.rect_filled(
             hint_pill,
-            theme.spacing.radius_sm,
-            theme::with_alpha(theme.palette.bg_overlay, 230),
+            egui::CornerRadius::same(6),
+            theme::with_alpha(theme.palette.bg_overlay, 240),
+        );
+        painter.rect_stroke(
+            hint_pill,
+            egui::CornerRadius::same(6),
+            Stroke::new(1.0, theme.palette.border_subtle),
+            StrokeKind::Inside,
         );
         painter.galley(
             hint_pill.min + vec2(6.0, 2.0),
@@ -1541,11 +1571,12 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             area = area.vertical_scroll_offset(state.properties_scroll);
         }
         area.show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.spacing_mut().item_spacing.y = 5.0;
             let mut changed = false;
 
             section_title(ui, &theme, "Actions");
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 ui.add_space(10.0);
                 if ui
                     .button("Global properties…")
@@ -1581,13 +1612,18 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             section_title(ui, &theme, "Tree");
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new("Seed")
-                        .size(11.0)
-                        .color(theme.palette.text_secondary),
+                ui.add_sized(
+                    [76.0, 20.0],
+                    egui::Label::new(
+                        egui::RichText::new("Seed")
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    )
+                    .halign(egui::Align::LEFT),
                 );
                 let mut seed = state.params.seed as f64;
-                let response = ui.add(
+                let response = ui.add_sized(
+                    [84.0, 24.0],
                     egui::DragValue::new(&mut seed)
                         .speed(1.0)
                         .range(0.0..=999_999.0),
@@ -1798,7 +1834,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
 }
 
 pub(super) fn section_title(ui: &mut egui::Ui, theme: &Theme, title: &str) {
-    ui.add_space(5.0);
+    ui.add_space(9.0);
     ui.horizontal(|ui| {
         ui.add_space(10.0);
         ui.label(
@@ -1807,6 +1843,16 @@ pub(super) fn section_title(ui: &mut egui::Ui, theme: &Theme, title: &str) {
                 .color(theme.palette.text_primary),
         );
     });
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(
+        Rect::from_min_max(
+            pos2(line.left() + 10.0, line.top()),
+            pos2(line.right() - 10.0, line.bottom()),
+        ),
+        0.0,
+        theme.palette.border_subtle,
+    );
+    ui.add_space(3.0);
 }
 
 /// A labelled number with its unit and its limit. The value clamps and the
@@ -1826,13 +1872,18 @@ fn number_row(
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.add_space(10.0);
-        ui.label(
-            egui::RichText::new(label)
-                .size(11.0)
-                .color(theme.palette.text_secondary),
+        ui.add_sized(
+            [76.0, 20.0],
+            egui::Label::new(
+                egui::RichText::new(label)
+                    .size(11.0)
+                    .color(theme.palette.text_secondary),
+            )
+            .halign(egui::Align::LEFT),
         );
         let mut current = value;
-        let response = ui.add(
+        let response = ui.add_sized(
+            [84.0, 24.0],
             egui::DragValue::new(&mut current)
                 .speed(0.02)
                 .range(min..=max)
@@ -1846,7 +1897,7 @@ fn number_row(
         ui.label(
             egui::RichText::new(format!("{min} to {max}{unit}"))
                 .size(11.0)
-                .color(theme.palette.text_disabled),
+                .color(theme.palette.text_muted),
         );
     });
     changed
@@ -1860,10 +1911,10 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             state.layout.set_visible(Panel::Timeline, false);
         }
 
-        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.spacing_mut().item_spacing.y = 2.0;
         // Transport row.
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-        let mut x = row.left() + 10.0;
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+        let mut x = row.left() + 12.0;
         let transport: [(&str, Icon, bool, &str); 6] = [
             ("Go to start", Icon::SkipStart, true, ""),
             ("Previous frame", Icon::StepBack, true, ""),
@@ -1886,7 +1937,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             ("Loop", Icon::Loop, true, ""),
         ];
         for (label, icon_kind, enabled, reason) in transport {
-            let hit = Rect::from_min_size(pos2(x, row.center().y - 11.0), vec2(24.0, 22.0));
+            let hit = Rect::from_min_size(pos2(x, row.center().y - 12.0), vec2(26.0, 24.0));
             let on = label == "Loop" && state.timeline.looping;
             if icon_button(ui, &theme, hit, icon_kind, label, on, enabled, reason) {
                 match label {
@@ -1904,16 +1955,16 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                     _ => {}
                 }
             }
-            x += 28.0;
+            x += 30.0;
         }
 
         // The clip track: the wind clip runs from 0 to End. Drag to scrub.
         ui.add_space(2.0);
         let (track_row, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
+            ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
         let track = Rect::from_min_size(
-            pos2(track_row.left() + 10.0, track_row.top() + 2.0),
-            vec2((track_row.width() - 20.0).max(20.0), 14.0),
+            pos2(track_row.left() + 12.0, track_row.top() + 2.0),
+            vec2((track_row.width() - 24.0).max(20.0), 14.0),
         );
         let response = ui.interact(
             track,
@@ -1961,8 +2012,8 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
         let (curve_row, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
         let curve = Rect::from_min_size(
-            pos2(curve_row.left() + 10.0, curve_row.top()),
-            vec2((curve_row.width() - 20.0).max(20.0), 20.0),
+            pos2(curve_row.left() + 12.0, curve_row.top()),
+            vec2((curve_row.width() - 24.0).max(20.0), 20.0),
         );
         ui.painter()
             .rect_filled(curve, 3.0, theme.palette.bg_sunken);
@@ -1998,9 +2049,9 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
         );
 
         // Current, End and FPS.
-        ui.add_space(2.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             ui.label(
                 egui::RichText::new("Current")
                     .size(11.0)
@@ -2046,7 +2097,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
 
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             theme::slider_f32(
                 ui,
                 &mut state.wind.strength,
@@ -2057,7 +2108,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             );
         });
         ui.horizontal(|ui| {
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             theme::slider_f32(
                 ui,
                 &mut state.timeline.growth_speed,
@@ -2067,7 +2118,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                 2,
             );
             ui.add_space(8.0);
-            if theme::button(ui, "Wind panel…", 96.0)
+            if theme::button(ui, "Wind panel…", 100.0)
                 .on_hover_text(
                     "Strength, direction, speed, gusts, trunk sway, leaf flutter and pause.",
                 )
@@ -2101,18 +2152,18 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.spacing_mut().item_spacing.y = 5.0;
                 super::export_panel::game_export_section(ui, state, &theme);
 
                 // Where the files go. It is plain text, so the user can change it.
                 ui.horizontal(|ui| {
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new("Folder")
                             .size(11.0)
                             .color(theme.palette.text_secondary),
                     );
-                    let width = (ui.available_width() - 24.0).max(80.0);
+                    let width = (ui.available_width() - 26.0).max(80.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut state.export_folder)
                             .desired_width(width)
@@ -2158,7 +2209,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                 // One row per export, with its format as text and its own button.
                 for kind in crate::export::job::ExportKind::ALL {
                     ui.horizontal(|ui| {
-                        ui.add_space(8.0);
+                        ui.add_space(10.0);
                         let response = ui.label(
                             egui::RichText::new(format!("{} · {}", kind.label(), kind.format()))
                                 .size(11.0)
@@ -2171,8 +2222,13 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                             kind.pattern()
                         ));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add_space(8.0);
-                            let button = egui::Button::new(egui::RichText::new("Run").size(11.0));
+                            ui.add_space(10.0);
+                            let button = egui::Button::new(
+                                egui::RichText::new("Run")
+                                    .size(11.0)
+                                    .font(theme::medium(11.0)),
+                            )
+                            .min_size(vec2(48.0, 24.0));
                             if ui
                                 .add_enabled(!state.export_running(), button)
                                 .on_hover_text(format!("Write {}", kind.pattern()))
@@ -2184,20 +2240,41 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     });
                 }
 
+                ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    let all = egui::Button::new(egui::RichText::new("Export all").size(11.0));
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.add_space(10.0);
+                    let all = egui::Button::new(
+                        egui::RichText::new("Export all")
+                            .size(11.0)
+                            .font(theme::medium(11.0)),
+                    )
+                    .min_size(vec2(84.0, 24.0));
                     if ui.add_enabled(!state.export_running(), all).clicked() {
                         state.start_export(crate::export::job::ExportKind::ALL.to_vec());
                     }
                     if ui
-                        .add(egui::Button::new(egui::RichText::new("Clear").size(11.0)))
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Clear")
+                                    .size(11.0)
+                                    .font(theme::medium(11.0)),
+                            )
+                            .min_size(vec2(54.0, 24.0)),
+                        )
                         .clicked()
                     {
                         state.clear_log();
                     }
                     if ui
-                        .add(egui::Button::new(egui::RichText::new("Copy").size(11.0)))
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Copy")
+                                    .size(11.0)
+                                    .font(theme::medium(11.0)),
+                            )
+                            .min_size(vec2(54.0, 24.0)),
+                        )
                         .on_hover_text("Copy the whole log to the clipboard.")
                         .clicked()
                     {
@@ -2218,26 +2295,34 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     }
                 });
 
-                ui.add_space(2.0);
+                ui.add_space(4.0);
                 // The log keeps at least three lines of room.
-                ui.vertical(|ui| {
-                    ui.set_min_height(36.0);
-                    for line in &state.log {
-                        let color = match line.level {
-                            LogLevel::Info => theme.palette.text_secondary,
-                            LogLevel::Warning => theme.palette.status_warning_text,
-                            LogLevel::Error => theme.palette.status_down_text,
-                        };
-                        ui.horizontal_wrapped(|ui| {
-                            ui.add_space(8.0);
-                            ui.label(
-                                egui::RichText::new(&line.text)
-                                    .font(FontId::monospace(11.0))
-                                    .color(color),
-                            );
+                egui::Frame::new()
+                    .fill(theme.palette.bg_sunken)
+                    .stroke(Stroke::new(1.0, theme.palette.border_subtle))
+                    .corner_radius(egui::CornerRadius::same(theme::SHAPE_M))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.set_min_height(36.0);
+                            for line in &state.log {
+                                let color = match line.level {
+                                    LogLevel::Info => theme.palette.text_secondary,
+                                    LogLevel::Warning => theme.palette.status_warning_text,
+                                    LogLevel::Error => theme.palette.status_down_text,
+                                };
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(&line.text)
+                                            .font(FontId::monospace(11.0))
+                                            .color(color),
+                                    );
+                                });
+                            }
                         });
-                    }
-                });
+                    });
             });
     });
 }

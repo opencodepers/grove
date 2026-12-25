@@ -117,11 +117,11 @@ pub struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         Self {
-            left_width: 316.0,
-            right_width: 450.0,
-            generation_height: 360.0,
-            materials_height: 640.0,
-            timeline_height: 200.0,
+            left_width: 300.0,
+            right_width: 420.0,
+            generation_height: 400.0,
+            materials_height: 590.0,
+            timeline_height: 210.0,
             visible: [true; 5],
         }
     }

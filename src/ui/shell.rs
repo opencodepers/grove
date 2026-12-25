@@ -173,12 +173,12 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
         let mat_open = state.layout.visible(Panel::Materials);
         let out_open = state.layout.visible(Panel::Output);
         let (mat_rect, mat_split, out_rect) = if mat_open && out_open {
-            let max = (right_rect.height() - 254.0 - SPLIT).max(MAT_MIN);
+            let max = (right_rect.height() - 300.0 - SPLIT).max(MAT_MIN);
             let height = state
                 .layout
                 .materials_height
                 .clamp(MAT_MIN, max.min(MAT_MAX))
-                .min(right_rect.height() - 254.0);
+                .min(right_rect.height() - 300.0);
             (
                 Rect::from_min_max(
                     right_rect.min,
@@ -245,31 +245,36 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     );
 
     // The File menu sits at the left of the strip, before the scene tab.
-    let file_rect = Rect::from_min_size(
-        pos2(rect.left() + 6.0, rect.top() + 6.0),
-        vec2(48.0, rect.height() - 12.0),
-    );
+    let file_rect =
+        Rect::from_min_size(pos2(rect.left() + 10.0, rect.top() + 7.0), vec2(52.0, 28.0));
     let file_response = ui.interact(file_rect, egui::Id::unique("file_menu"), Sense::click());
     ui.painter().rect_filled(
         file_rect,
-        4.0,
+        6.0,
         if file_response.hovered() || state.file_menu_open {
-            theme.palette.border_subtle
+            theme.palette.bg_hover
         } else {
             theme.palette.bg_raised
         },
     );
     ui.painter().rect_stroke(
         file_rect,
-        4.0,
-        Stroke::new(1.0, theme.palette.border_strong),
+        6.0,
+        Stroke::new(
+            1.0,
+            if file_response.hovered() || state.file_menu_open {
+                theme.palette.border_strong
+            } else {
+                theme.palette.border_subtle
+            },
+        ),
         StrokeKind::Inside,
     );
     ui.painter().text(
         file_rect.center(),
         Align2::CENTER_CENTER,
         "File",
-        FontId::proportional(12.0),
+        FontId::new(12.0, theme::semibold()),
         theme.palette.text_primary,
     );
     file_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "File"));
@@ -282,41 +287,53 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
 
     // The light/dark switch sits in the top bar, left of the Window menu.
     let menu_rect = Rect::from_min_size(
-        pos2(rect.right() - 96.0, rect.top() + 6.0),
-        vec2(90.0, rect.height() - 12.0),
+        pos2(rect.right() - 100.0, rect.top() + 7.0),
+        vec2(90.0, 28.0),
     );
     let switch_rect = Rect::from_min_size(
-        pos2(menu_rect.left() - 8.0 - 112.0, rect.top() + 6.0),
-        vec2(112.0, rect.height() - 12.0),
+        pos2(menu_rect.left() - 10.0 - 118.0, rect.top() + 7.0),
+        vec2(118.0, 28.0),
     );
     theme_switch(ui, state, switch_rect, &theme);
 
     let name = state.scene_name();
-    let tab_left = file_rect.right() + 6.0;
-    let max_tab = (switch_rect.left() - 6.0 - tab_left).max(96.0);
-    let tab_width = (text_width(ui, &name, 12.0) + 56.0)
-        .clamp(120.0, 260.0)
+    let tab_left = file_rect.right() + 10.0;
+    let max_tab = (switch_rect.left() - 10.0 - tab_left).max(96.0);
+    let tab_width = (text_width(ui, &name, 12.0) + 62.0)
+        .clamp(132.0, 272.0)
         .min(max_tab);
-    let tab = Rect::from_min_size(
-        pos2(tab_left, rect.top() + 4.0),
-        vec2(tab_width, rect.height() - 8.0),
-    );
-    ui.painter().rect_filled(tab, 4.0, theme.palette.bg_raised);
+    let tab = Rect::from_min_size(pos2(tab_left, rect.top() + 6.0), vec2(tab_width, 30.0));
+    ui.painter().rect_filled(tab, 6.0, theme.palette.bg_overlay);
     ui.painter().rect_stroke(
         tab,
-        4.0,
+        6.0,
         Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
+    ui.painter().rect_filled(
+        Rect::from_min_size(
+            pos2(tab.left() + 8.0, tab.bottom() - 3.0),
+            vec2((tab.width() - 16.0).max(0.0), 2.0),
+        ),
+        1.0,
+        theme.palette.accent_default,
+    );
     ui.painter().text(
-        pos2(tab.left() + 10.0, tab.center().y),
+        pos2(tab.left() + 12.0, tab.center().y - 1.0),
         Align2::LEFT_CENTER,
         &name,
-        FontId::proportional(12.0),
+        FontId::new(12.0, theme::semibold()),
         theme.palette.text_primary,
     );
-    let close = Rect::from_center_size(pos2(tab.right() - 14.0, tab.center().y), vec2(18.0, 18.0));
+    let close = Rect::from_center_size(
+        pos2(tab.right() - 15.0, tab.center().y - 1.0),
+        vec2(22.0, 22.0),
+    );
     let response = ui.interact(close, egui::Id::unique("close_scene"), Sense::click());
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(close, egui::CornerRadius::same(4), theme.palette.bg_hover);
+    }
     icon(
         ui.painter(),
         Rect::from_center_size(close.center(), vec2(9.0, 9.0)),
@@ -336,7 +353,7 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let response = ui.interact(menu_rect, egui::Id::unique("window_menu"), Sense::click());
     ui.painter().rect_filled(
         menu_rect,
-        4.0,
+        6.0,
         if response.hovered() {
             theme.palette.bg_hover
         } else {
@@ -345,15 +362,22 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     );
     ui.painter().rect_stroke(
         menu_rect,
-        4.0,
-        Stroke::new(1.0, theme.palette.border_strong),
+        6.0,
+        Stroke::new(
+            1.0,
+            if response.hovered() {
+                theme.palette.border_strong
+            } else {
+                theme.palette.border_subtle
+            },
+        ),
         StrokeKind::Inside,
     );
     ui.painter().text(
-        pos2(menu_rect.left() + 10.0, menu_rect.center().y),
+        pos2(menu_rect.left() + 12.0, menu_rect.center().y),
         Align2::LEFT_CENTER,
         "Window",
-        FontId::proportional(12.0),
+        FontId::new(12.0, theme::semibold()),
         theme.palette.text_primary,
     );
     icon(
@@ -381,7 +405,7 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
 
 /// The light/dark switch in the top bar: two segments with the Ember states.
 fn theme_switch(ui: &mut egui::Ui, state: &mut AppState, rect: Rect, theme: &Theme) {
-    let radius = egui::CornerRadius::same(theme::SHAPE_S);
+    let radius = egui::CornerRadius::same(theme::SHAPE_M);
     ui.painter()
         .rect_filled(rect, radius, theme.palette.bg_sunken);
     ui.painter().rect_stroke(
@@ -736,16 +760,16 @@ fn run_tool(state: &mut AppState, action: ToolAction) {
 }
 
 fn item_width(ui: &egui::Ui, item: &ToolItem) -> f32 {
-    text_width(ui, item.label, 11.0) + 24.0
+    text_width(ui, item.label, 11.0) + 26.0
 }
 
 fn cell_width(ui: &egui::Ui, cell: &ToolCell) -> f32 {
     let items: f32 = cell
         .items
         .iter()
-        .map(|item| item_width(ui, item) + 3.0)
+        .map(|item| item_width(ui, item) + 4.0)
         .sum();
-    items.max(text_width(ui, cell.label, 11.0)) + 3.0
+    items.max(text_width(ui, cell.label, 11.0)) + 2.0
 }
 
 fn measure_toolbar(ui: &egui::Ui, width: f32) -> f32 {
@@ -753,13 +777,13 @@ fn measure_toolbar(ui: &egui::Ui, width: f32) -> f32 {
     let mut x = 0.0;
     for cell in TOOL_CELLS {
         let w = cell_width(ui, cell);
-        if x + w > width - 16.0 && x > 0.0 {
+        if x + w > width - 20.0 && x > 0.0 {
             rows += 1;
             x = 0.0;
         }
-        x += w + 12.0;
+        x += w + 14.0;
     }
-    rows as f32 * TOOL_ROW + 6.0
+    rows as f32 * TOOL_ROW + 8.0
 }
 
 fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
@@ -774,26 +798,32 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         0.0,
         theme.palette.border_subtle,
     );
-    let mut x = rect.left() + 8.0;
+    let mut x = rect.left() + 10.0;
     let mut y = rect.top() + 4.0;
     let mut clicked = None;
     for cell in TOOL_CELLS {
         let width = cell_width(ui, cell);
-        if x + width > rect.right() - 8.0 && x > rect.left() + 8.0 {
-            x = rect.left() + 8.0;
+        if x + width > rect.right() - 10.0 && x > rect.left() + 10.0 {
+            x = rect.left() + 10.0;
             y += TOOL_ROW;
         }
+        if x > rect.left() + 10.5 {
+            ui.painter().line_segment(
+                [pos2(x - 7.0, y + 4.0), pos2(x - 7.0, y + TOOL_ROW - 12.0)],
+                Stroke::new(1.0, theme.palette.border_subtle),
+            );
+        }
         ui.painter().text(
-            pos2(x + 2.0, y + 6.0),
+            pos2(x + 2.0, y + 2.0),
             Align2::LEFT_TOP,
             cell.label,
-            FontId::proportional(11.0),
-            theme.palette.text_secondary,
+            FontId::new(11.0, theme::semibold()),
+            theme.palette.text_muted,
         );
         let mut bx = x;
         for item in cell.items {
             let w = item_width(ui, item);
-            let hit = Rect::from_min_size(pos2(bx, y + 18.0), vec2(w, 22.0));
+            let hit = Rect::from_min_size(pos2(bx, y + 17.0), vec2(w, 24.0));
             let (on, enabled, reason) = tool_state(state, item.action);
             if item.action == ToolAction::Shade {
                 // The shading button opens the display modes.
@@ -865,9 +895,9 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             } else if toggle(ui, &theme, hit, item.icon, item.label, on, enabled, reason) {
                 clicked = Some(item.action);
             }
-            bx += w + 3.0;
+            bx += w + 4.0;
         }
-        x += width + 12.0;
+        x += width + 14.0;
     }
     if let Some(action) = clicked {
         run_tool(state, action);
@@ -1167,78 +1197,78 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     let branches = stats.branch_tris + stats.cap_tris + stats.frond_tris;
     let leaves = stats.leaf_tris;
     let total = stats.total();
-    let box_rect = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(212.0, 120.0));
+    let box_rect = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(236.0, 132.0));
     let painter = ui.painter();
     painter.rect_filled(
         box_rect,
-        theme.spacing.radius_sm,
-        theme::with_alpha(theme.palette.bg_overlay, 235),
+        egui::CornerRadius::same(theme::SHAPE_XL),
+        theme::with_alpha(theme.palette.bg_overlay, 244),
     );
     painter.rect_stroke(
         box_rect,
-        theme.spacing.radius_sm,
+        egui::CornerRadius::same(theme::SHAPE_XL),
         Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     painter.text(
-        pos2(box_rect.left() + 10.0, box_rect.top() + 7.0),
+        pos2(box_rect.left() + 14.0, box_rect.top() + 11.0),
         Align2::LEFT_TOP,
-        "POLYGONS - MODEL",
-        FontId::proportional(11.0),
+        "MODEL POLYGONS",
+        FontId::new(10.0, theme::semibold()),
         theme.palette.text_muted,
     );
-    let mut y = box_rect.top() + 26.0;
+    let mut y = box_rect.top() + 32.0;
     // MODEL: the whole mesh of the level the viewport shows.
     painter.text(
-        pos2(box_rect.left() + 10.0, y),
+        pos2(box_rect.left() + 14.0, y),
         Align2::LEFT_TOP,
-        "MODEL",
+        "Model",
         FontId::new(12.0, theme::semibold()),
         theme.palette.text_primary,
     );
     painter.text(
-        pos2(box_rect.right() - 10.0, y),
+        pos2(box_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
         format!("{} tris", thousands(total)),
         FontId::new(12.0, theme::semibold()),
         theme.palette.text_primary,
     );
-    y += 18.0;
-    for (label, value) in [("branches:", branches), ("leaf meshes:", leaves)] {
+    y += 22.0;
+    for (label, value) in [("Branches", branches), ("Leaf meshes", leaves)] {
         painter.text(
-            pos2(box_rect.left() + 18.0, y),
+            pos2(box_rect.left() + 22.0, y),
             Align2::LEFT_TOP,
             label,
             FontId::proportional(11.0),
             theme.palette.text_secondary,
         );
         painter.text(
-            pos2(box_rect.right() - 10.0, y),
+            pos2(box_rect.right() - 14.0, y),
             Align2::RIGHT_TOP,
             thousands(value),
-            FontId::proportional(11.0),
+            theme::mono(11.0),
             theme.palette.text_primary,
         );
-        y += 16.0;
+        y += 19.0;
     }
     // The barrier line between the model parts and the total.
     painter.line_segment(
         [
-            pos2(box_rect.left() + 10.0, y + 3.0),
-            pos2(box_rect.right() - 10.0, y + 3.0),
+            pos2(box_rect.left() + 14.0, y + 4.0),
+            pos2(box_rect.right() - 14.0, y + 4.0),
         ],
         Stroke::new(1.0, theme.palette.border_subtle),
     );
-    y += 10.0;
+    y += 14.0;
     painter.text(
-        pos2(box_rect.left() + 10.0, y),
+        pos2(box_rect.left() + 14.0, y),
         Align2::LEFT_TOP,
-        "TOTAL",
+        "Total",
         FontId::new(12.0, theme::semibold()),
         theme.palette.text_primary,
     );
     painter.text(
-        pos2(box_rect.right() - 10.0, y),
+        pos2(box_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
         format!("{} tris", thousands(total)),
         FontId::new(12.0, theme::semibold()),
@@ -1263,92 +1293,92 @@ fn forest_polygon_box(
 ) {
     let total = state.forest_triangles();
     let theme = state.theme;
-    let box_rect = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(212.0, 168.0));
+    let box_rect = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(236.0, 182.0));
     let painter = ui.painter();
     painter.rect_filled(
         box_rect,
-        theme.spacing.radius_sm,
-        theme::with_alpha(theme.palette.bg_overlay, 235),
+        egui::CornerRadius::same(theme::SHAPE_XL),
+        theme::with_alpha(theme.palette.bg_overlay, 244),
     );
     painter.rect_stroke(
         box_rect,
-        theme.spacing.radius_sm,
+        egui::CornerRadius::same(theme::SHAPE_XL),
         Stroke::new(1.0, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     painter.text(
-        pos2(box_rect.left() + 10.0, box_rect.top() + 7.0),
+        pos2(box_rect.left() + 14.0, box_rect.top() + 11.0),
         Align2::LEFT_TOP,
-        "POLYGONS - FOREST",
-        FontId::proportional(11.0),
+        "FOREST POLYGONS",
+        FontId::new(10.0, theme::semibold()),
         theme.palette.text_muted,
     );
-    let mut y = box_rect.top() + 26.0;
+    let mut y = box_rect.top() + 32.0;
     painter.text(
-        pos2(box_rect.left() + 10.0, y),
+        pos2(box_rect.left() + 14.0, y),
         Align2::LEFT_TOP,
-        "TREES",
+        "Trees",
         FontId::new(12.0, theme::semibold()),
         theme.palette.text_primary,
     );
     painter.text(
-        pos2(box_rect.right() - 10.0, y),
+        pos2(box_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
         thousands(counts.total()),
         FontId::new(12.0, theme::semibold()),
         theme.palette.text_primary,
     );
-    y += 18.0;
+    y += 22.0;
     for level in 0..4 {
         let count = counts.level(level);
         painter.text(
-            pos2(box_rect.left() + 18.0, y),
+            pos2(box_rect.left() + 22.0, y),
             Align2::LEFT_TOP,
-            format!("LOD{level}:"),
+            format!("LOD {level}"),
             FontId::proportional(11.0),
             theme.palette.text_secondary,
         );
         painter.text(
-            pos2(box_rect.right() - 10.0, y),
+            pos2(box_rect.right() - 14.0, y),
             Align2::RIGHT_TOP,
             thousands(count),
-            FontId::proportional(11.0),
+            theme::mono(11.0),
             theme.palette.text_primary,
         );
-        y += 16.0;
+        y += 19.0;
     }
     painter.text(
-        pos2(box_rect.left() + 18.0, y),
+        pos2(box_rect.left() + 22.0, y),
         Align2::LEFT_TOP,
-        "billboards:",
+        "Billboards",
         FontId::proportional(11.0),
         theme.palette.text_secondary,
     );
     painter.text(
-        pos2(box_rect.right() - 10.0, y),
+        pos2(box_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
         thousands(counts.billboards),
-        FontId::proportional(11.0),
+        theme::mono(11.0),
         theme.palette.text_primary,
     );
-    y += 16.0;
+    y += 20.0;
     painter.line_segment(
         [
-            pos2(box_rect.left() + 10.0, y + 3.0),
-            pos2(box_rect.right() - 10.0, y + 3.0),
+            pos2(box_rect.left() + 14.0, y + 2.0),
+            pos2(box_rect.right() - 14.0, y + 2.0),
         ],
         Stroke::new(1.0, theme.palette.border_subtle),
     );
-    y += 10.0;
+    y += 12.0;
     painter.text(
-        pos2(box_rect.left() + 10.0, y),
+        pos2(box_rect.left() + 14.0, y),
         Align2::LEFT_TOP,
-        "TOTAL",
+        "Total",
         FontId::new(12.0, theme::semibold()),
         theme.palette.text_primary,
     );
     painter.text(
-        pos2(box_rect.right() - 10.0, y),
+        pos2(box_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
         format!("{} tris", thousands(total)),
         FontId::new(12.0, theme::semibold()),
@@ -1377,7 +1407,7 @@ fn forest_polygon_box(
 }
 
 fn axis_gizmo(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
-    let centre = pos2(rect.right() - 52.0, rect.top() + 52.0);
+    let centre = pos2(rect.right() - 56.0, rect.top() + 56.0);
     let camera = &state.camera;
     let eye = camera.eye();
     let forward = (camera.target - eye).normalize_or_zero();
@@ -1392,9 +1422,10 @@ fn axis_gizmo(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     let painter = ui.painter();
     painter.circle_filled(
         centre,
-        34.0,
-        theme::with_alpha(theme.palette.bg_overlay, 210),
+        36.0,
+        theme::with_alpha(theme.palette.bg_overlay, 230),
     );
+    painter.circle_stroke(centre, 36.0, Stroke::new(1.0, theme.palette.border_subtle));
     let axes = [
         (glam::Vec3::X, theme.palette.status_down_text, "X"),
         (glam::Vec3::Y, theme.palette.status_up_text, "Y"),
@@ -1447,7 +1478,7 @@ fn crop_marks(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     let theme = state.theme;
     let ink = theme::with_alpha(viewport_ink(&theme), 220);
     let painter = ui.painter();
-    let x = rect.left() + 236.0;
+    let x = rect.left() + 264.0;
     for (y, label) in [(high, "High"), (low, "Low")] {
         if y < rect.top() + 4.0 || y > rect.bottom() - 4.0 {
             continue;
@@ -1472,28 +1503,24 @@ fn crop_marks(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
 
 fn status_strip(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     let theme = state.theme;
-    let overlay = theme::with_alpha(theme.palette.bg_overlay, 235);
+    let overlay = theme::with_alpha(theme.palette.bg_overlay, 244);
     let strip = Rect::from_min_max(
         pos2(rect.left(), rect.bottom() - STATUS_H),
         rect.right_bottom(),
     );
     ui.painter().rect_filled(strip, 0.0, overlay);
+    ui.painter().rect_filled(
+        Rect::from_min_size(strip.min, vec2(strip.width(), 1.0)),
+        0.0,
+        theme.palette.border_subtle,
+    );
     // The live viewport stats: the mode, what is drawn, and the frame time.
     let stats = state.viewport_stats();
-    let stats_rect = Rect::from_min_size(
-        pos2(rect.left() + 10.0, rect.bottom() - STATUS_H - 22.0),
-        vec2(240.0, 18.0),
-    );
-    ui.painter().rect_filled(
-        stats_rect.expand2(vec2(4.0, 2.0)),
-        theme.spacing.radius_sm,
-        overlay,
-    );
     ui.painter().text(
-        stats_rect.left_center(),
-        Align2::LEFT_CENTER,
+        pos2(strip.left() + 14.0, strip.top() + 8.0),
+        Align2::LEFT_TOP,
         stats,
-        FontId::proportional(11.0),
+        FontId::new(12.0, theme::semibold()),
         theme.palette.text_primary,
     );
     let text = format!(
@@ -1501,11 +1528,11 @@ fn status_strip(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         state.threads, state.generation_ms, state.draw_ms, state.camera.distance
     );
     ui.painter().text(
-        pos2(strip.left() + 10.0, strip.center().y),
-        Align2::LEFT_CENTER,
+        pos2(strip.left() + 14.0, strip.top() + 25.0),
+        Align2::LEFT_TOP,
         text,
         FontId::proportional(11.0),
-        theme.palette.text_primary,
+        theme.palette.text_secondary,
     );
 }
 
@@ -1520,16 +1547,24 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         egui::Window::new("Close scene?")
             .collapsible(false)
             .resizable(false)
+            .default_width(360.0)
             .open(&mut open)
             .show(&ctx, |ui| {
-                ui.label("The scene closes and a new empty scene opens. Unsaved changes are lost.");
-                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(
+                        "The scene closes and a new empty scene opens. Unsaved changes are lost.",
+                    )
+                    .size(12.0)
+                    .color(theme.palette.text_secondary),
+                );
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Close scene").clicked() {
-                        state.close_scene();
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if theme::button(ui, "Cancel", 84.0).clicked() {
                         state.close_confirm = false;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if theme::primary_button(ui, "Close scene", 110.0).clicked() {
+                        state.close_scene();
                         state.close_confirm = false;
                     }
                 });

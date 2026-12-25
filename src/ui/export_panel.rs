@@ -7,9 +7,9 @@ use eframe::egui::{self, FontId};
 
 pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme) {
     let atlas = crate::tree::leaf_atlas::LeafAtlas::report_for(&state.materials);
-    ui.add_space(4.0);
+    ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.label(
             egui::RichText::new(atlas.label())
                 .size(11.0)
@@ -18,7 +18,7 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
         .on_hover_text("The leaf textures packed into one atlas, before the export.");
     });
     ui.horizontal_wrapped(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.label(
             egui::RichText::new(format!(
                 "Tree {} tris · leaves {} tris",
@@ -30,16 +30,17 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
         )
         .on_hover_text("The current tree and leaf triangle counts before the export.");
     });
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.label(
             egui::RichText::new("Game export")
-                .size(11.0)
-                .strong()
+                .size(12.0)
+                .font(egui::FontId::new(12.0, crate::theme::semibold()))
                 .color(theme.palette.text_primary),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(8.0);
+            ui.add_space(10.0);
             egui::ComboBox::from_id_salt("game_export_format")
                 .selected_text(egui::RichText::new(state.export_format.label()).size(11.0))
                 .width(136.0)
@@ -56,7 +57,7 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
     });
 
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.label(
             egui::RichText::new("Path")
                 .size(11.0)
@@ -72,7 +73,8 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
     });
 
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(
             egui::RichText::new("LODs")
                 .size(11.0)
@@ -103,7 +105,7 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
     });
 
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.label(
             egui::RichText::new("Drop")
                 .size(11.0)
@@ -121,11 +123,17 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
         );
     });
 
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         let running = state.game_export_running();
         let label = if running { "Exporting…" } else { "Export" };
-        let button = egui::Button::new(egui::RichText::new(label).size(11.0));
+        let button = egui::Button::new(
+            egui::RichText::new(label)
+                .size(11.0)
+                .font(crate::theme::medium(11.0)),
+        )
+        .min_size(egui::vec2(84.0, 24.0));
         if ui
             .add_enabled(!running, button)
             .on_hover_text("Write the .glb with the ticked LODs and the billboard atlas.")
@@ -154,8 +162,8 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
         ("Ready to export.".to_owned(), theme.palette.text_muted)
     };
     ui.horizontal_wrapped(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.label(egui::RichText::new(text).size(11.0).color(color));
     });
-    ui.add_space(4.0);
+    ui.add_space(6.0);
 }

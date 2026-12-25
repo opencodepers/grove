@@ -12,7 +12,7 @@ use crate::tree::zones::{Force, ZoneCurve, ZoneKind, flat_curve};
 use eframe::egui;
 
 /// The height of one row of the zones list.
-const ZONE_ROW: f32 = 18.0;
+const ZONE_ROW: f32 = 22.0;
 
 /// The zones list at the top of the Generation panel: one row per zone, with
 /// New, Duplicate and Delete above it.
@@ -22,14 +22,17 @@ pub(super) fn zones_strip(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState
     let mut remove = false;
     let mut select: Option<usize> = None;
 
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.label(
             egui::RichText::new("Zones")
                 .size(11.0)
-                .color(theme.palette.text_secondary),
+                .font(egui::FontId::new(11.0, crate::theme::semibold()))
+                .color(theme.palette.text_muted),
         );
-        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
         ui.menu_button(egui::RichText::new("New").size(11.0), |ui| {
             let has_trunk = state.params.zone(ZoneKind::Trunk, 0).is_some();
             let has_leaves = state.params.zone(ZoneKind::Leaves, 0).is_some();
@@ -111,7 +114,7 @@ pub(super) fn zones_strip(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState
         .max_height(rows * ZONE_ROW + 2.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.spacing_mut().item_spacing.y = 2.0;
             for index in 0..state.zone_count() {
                 let Some(zone) = state.zone(index) else {
                     continue;
@@ -166,7 +169,7 @@ fn value_row(
     ui.horizontal(|ui| {
         ui.add_space(10.0);
         let name = ui.add_sized(
-            [58.0, 16.0],
+            [76.0, 20.0],
             egui::Label::new(
                 egui::RichText::new(label)
                     .size(11.0)
@@ -175,7 +178,8 @@ fn value_row(
             .halign(egui::Align::LEFT),
         );
         name.on_hover_text(label);
-        let response = ui.add(
+        let response = ui.add_sized(
+            [84.0, 24.0],
             egui::DragValue::new(value)
                 .range(range)
                 .speed(speed)
@@ -389,14 +393,18 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
     if zone.kind != ZoneKind::Leaves {
         ui.horizontal(|ui| {
             ui.add_space(10.0);
-            ui.label(
-                egui::RichText::new("Sides")
-                    .size(11.0)
-                    .color(theme.palette.text_secondary),
+            ui.add_sized(
+                [76.0, 20.0],
+                egui::Label::new(
+                    egui::RichText::new("Sides")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                )
+                .halign(egui::Align::LEFT),
             );
             let mut sides = zone.properties.sides;
             if ui
-                .add(egui::DragValue::new(&mut sides).range(3..=12))
+                .add_sized([84.0, 24.0], egui::DragValue::new(&mut sides).range(3..=12))
                 .on_hover_text(
                     "Sides of the tubes this zone writes. Fewer sides is coarser and faster.",
                 )
@@ -409,15 +417,22 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
         });
         ui.horizontal(|ui| {
             ui.add_space(10.0);
-            ui.label(
-                egui::RichText::new("Segments")
-                    .size(11.0)
-                    .color(theme.palette.text_secondary),
+            ui.add_sized(
+                [76.0, 20.0],
+                egui::Label::new(
+                    egui::RichText::new("Segments")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                )
+                .halign(egui::Align::LEFT),
             );
             let range = zone.segment_range();
             let mut segments = zone.properties.segments;
             if ui
-                .add(egui::DragValue::new(&mut segments).range(range.clone()))
+                .add_sized(
+                    [84.0, 24.0],
+                    egui::DragValue::new(&mut segments).range(range.clone()),
+                )
                 .on_hover_text("Segments along this zone. A dense tree uses more.")
                 .changed()
             {
@@ -434,14 +449,18 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
     }
     ui.horizontal(|ui| {
         ui.add_space(10.0);
-        ui.label(
-            egui::RichText::new("LODs")
-                .size(11.0)
-                .color(theme.palette.text_secondary),
+        ui.add_sized(
+            [76.0, 20.0],
+            egui::Label::new(
+                egui::RichText::new("LODs")
+                    .size(11.0)
+                    .color(theme.palette.text_secondary),
+            )
+            .halign(egui::Align::LEFT),
         );
         let mut lods = zone.properties.lods;
         if ui
-            .add(egui::DragValue::new(&mut lods).range(0..=4))
+            .add_sized([84.0, 24.0], egui::DragValue::new(&mut lods).range(0..=4))
             .on_hover_text("How many LOD levels keep this zone. 0 drops it from every LOD.")
             .changed()
         {
@@ -612,14 +631,19 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
         });
         ui.horizontal(|ui| {
             ui.add_space(10.0);
-            ui.label(
-                egui::RichText::new("Below height")
-                    .size(11.0)
-                    .color(theme.palette.text_secondary),
+            ui.add_sized(
+                [76.0, 20.0],
+                egui::Label::new(
+                    egui::RichText::new("Below height")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                )
+                .halign(egui::Align::LEFT),
             );
             let mut height = prune.height;
             if ui
-                .add(
+                .add_sized(
+                    [84.0, 24.0],
                     egui::DragValue::new(&mut height)
                         .range(0.0..=20.0)
                         .speed(0.05)
@@ -636,14 +660,19 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
         });
         ui.horizontal(|ui| {
             ui.add_space(10.0);
-            ui.label(
-                egui::RichText::new("Under radius")
-                    .size(11.0)
-                    .color(theme.palette.text_secondary),
+            ui.add_sized(
+                [76.0, 20.0],
+                egui::Label::new(
+                    egui::RichText::new("Under radius")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                )
+                .halign(egui::Align::LEFT),
             );
             let mut radius = prune.radius;
             if ui
-                .add(
+                .add_sized(
+                    [84.0, 24.0],
                     egui::DragValue::new(&mut radius)
                         .range(0.0..=0.5)
                         .speed(0.002)
@@ -667,14 +696,19 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
         });
         ui.horizontal(|ui| {
             ui.add_space(10.0);
-            ui.label(
-                egui::RichText::new("Knot size")
-                    .size(11.0)
-                    .color(theme.palette.text_secondary),
+            ui.add_sized(
+                [76.0, 20.0],
+                egui::Label::new(
+                    egui::RichText::new("Knot size")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                )
+                .halign(egui::Align::LEFT),
             );
             let mut size = knots.size;
             if ui
-                .add(
+                .add_sized(
+                    [84.0, 24.0],
                     egui::DragValue::new(&mut size)
                         .range(0.02..=0.6)
                         .speed(0.005)
@@ -706,14 +740,18 @@ pub(super) fn quality_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppS
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.add_space(10.0);
-        ui.label(
-            egui::RichText::new("LOD count")
-                .size(11.0)
-                .color(theme.palette.text_secondary),
+        ui.add_sized(
+            [76.0, 20.0],
+            egui::Label::new(
+                egui::RichText::new("LOD count")
+                    .size(11.0)
+                    .color(theme.palette.text_secondary),
+            )
+            .halign(egui::Align::LEFT),
         );
         let mut count = state.lod_count;
         if ui
-            .add(egui::DragValue::new(&mut count).range(1..=4))
+            .add_sized([84.0, 24.0], egui::DragValue::new(&mut count).range(1..=4))
             .on_hover_text("How many levels of detail each zone is built into.")
             .changed()
         {
@@ -729,14 +767,19 @@ pub(super) fn quality_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppS
     for (index, name) in ["LOD 1 at", "LOD 2 at", "LOD 3 at"].iter().enumerate() {
         ui.horizontal(|ui| {
             ui.add_space(10.0);
-            ui.label(
-                egui::RichText::new(*name)
-                    .size(11.0)
-                    .color(theme.palette.text_secondary),
+            ui.add_sized(
+                [76.0, 20.0],
+                egui::Label::new(
+                    egui::RichText::new(*name)
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                )
+                .halign(egui::Align::LEFT),
             );
             let mut value = state.params.lod_switch[index];
             if ui
-                .add(
+                .add_sized(
+                    [84.0, 24.0],
                     egui::DragValue::new(&mut value)
                         .speed(0.01)
                         .range(0.0..=1.0)

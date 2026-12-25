@@ -9,11 +9,11 @@ use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2}
 
 // ---- metrics ---------------------------------------------------------------
 
-pub(super) const SPLIT: f32 = 4.0;
-pub(super) const HEADER_H: f32 = 32.0;
-pub(super) const TAB_H: f32 = 34.0;
-pub(super) const TOOL_ROW: f32 = 42.0;
-pub(super) const STATUS_H: f32 = 22.0;
+pub(super) const SPLIT: f32 = 8.0;
+pub(super) const HEADER_H: f32 = 36.0;
+pub(super) const TAB_H: f32 = 42.0;
+pub(super) const TOOL_ROW: f32 = 48.0;
+pub(super) const STATUS_H: f32 = 46.0;
 
 pub(super) const LEFT_MIN: f32 = 240.0;
 pub(super) const LEFT_MAX: f32 = 480.0;
@@ -95,8 +95,9 @@ pub(super) fn header(
     close: Option<Panel>,
 ) -> (bool, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, theme.palette.bg_raised);
     ui.painter().text(
-        pos2(rect.left() + 10.0, rect.center().y),
+        pos2(rect.left() + 12.0, rect.center().y),
         Align2::LEFT_CENTER,
         title,
         FontId::new(12.0, theme::semibold()),
@@ -104,11 +105,15 @@ pub(super) fn header(
     );
     let mut gear_clicked = false;
     let mut close_clicked = false;
-    let mut x = rect.right() - 6.0;
+    let mut x = rect.right() - 7.0;
     if let Some(panel) = close {
-        x -= 24.0;
-        let hit = Rect::from_min_size(pos2(x, rect.center().y - 12.0), vec2(24.0, 24.0));
+        x -= 26.0;
+        let hit = Rect::from_min_size(pos2(x, rect.center().y - 13.0), vec2(26.0, 26.0));
         let response = ui.interact(hit, egui::Id::unique(("close", panel)), Sense::click());
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(hit, egui::CornerRadius::same(4), theme.palette.bg_hover);
+        }
         let color = if response.hovered() {
             theme.palette.text_primary
         } else {
@@ -125,9 +130,13 @@ pub(super) fn header(
         close_clicked = response.clicked();
     }
     if let Some(label) = gear {
-        x -= 24.0;
-        let hit = Rect::from_min_size(pos2(x, rect.center().y - 12.0), vec2(24.0, 24.0));
+        x -= 26.0;
+        let hit = Rect::from_min_size(pos2(x, rect.center().y - 13.0), vec2(26.0, 26.0));
         let response = ui.interact(hit, egui::Id::unique(("gear", title)), Sense::click());
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(hit, egui::CornerRadius::same(4), theme.palette.bg_hover);
+        }
         let color = if response.hovered() {
             theme.palette.text_primary
         } else {
@@ -507,15 +516,15 @@ pub(super) fn toggle_response(
         .rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
     icon(
         ui.painter(),
-        Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), vec2(11.0, 11.0)),
+        Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), vec2(10.0, 10.0)),
         icon_kind,
         fg,
     );
     ui.painter().text(
-        pos2(rect.left() + 21.0, rect.center().y),
+        pos2(rect.left() + 20.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(11.0),
+        egui::FontId::new(11.0, theme::semibold()),
         fg,
     );
     response

@@ -122,12 +122,12 @@ pub struct Controls {
 impl Default for Controls {
     fn default() -> Self {
         Self {
-            primary_height: metrics::ROW_DENSE,
-            secondary_height: metrics::ROW_DENSE,
-            field_height: metrics::ROW_DENSE,
+            primary_height: 24.0,
+            secondary_height: 24.0,
+            field_height: 24.0,
             slider_track: 4.0,
-            slider_handle: 10.0,
-            value_width: 44.0,
+            slider_handle: 11.0,
+            value_width: 52.0,
             border: 1.0,
             divider: 1.0,
             hover_fade: metrics::MOTION_FAST,
@@ -521,19 +521,19 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
     ctx.all_styles_mut(|style| {
         style.visuals = v.clone();
         style.text_styles = text_styles.clone();
-        style.spacing.item_spacing = egui::vec2(metrics::SPACE_1, metrics::SPACE_1);
-        style.spacing.button_padding = egui::vec2(6.0, 2.0);
+        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        style.spacing.button_padding = egui::vec2(8.0, 3.0);
         style.spacing.interact_size = egui::vec2(metrics::TARGET_MIN, metrics::TARGET_MIN);
-        style.spacing.combo_width = 130.0;
+        style.spacing.combo_width = 144.0;
         style.spacing.slider_width = 120.0;
         style.spacing.slider_rail_height = theme.controls.slider_track;
         style.spacing.text_edit_width = 200.0;
-        style.spacing.indent = 12.0;
+        style.spacing.indent = 14.0;
         style.spacing.icon_width = 16.0;
         style.spacing.icon_width_inner = 8.0;
         style.spacing.icon_spacing = 8.0;
-        style.spacing.window_margin = egui::Margin::same(metrics::SPACE_3 as i8);
-        style.spacing.menu_margin = egui::Margin::same(4);
+        style.spacing.window_margin = egui::Margin::same(metrics::SPACE_4 as i8);
+        style.spacing.menu_margin = egui::Margin::same(6);
         style.animation_time = theme.controls.hover_fade;
     });
 }
@@ -691,6 +691,7 @@ pub fn slider_f32(
     let theme = current(ui);
     let (min, max) = (*range.start(), *range.end());
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
         let response = ui
             .scope(|ui| {
                 let mut style = (**ui.style()).clone();
@@ -725,7 +726,7 @@ pub fn slider_f32(
         };
         let x = egui::lerp(track.left()..=track.right(), t);
         let painter = ui.painter();
-        painter.rect_filled(track, 2.0, theme.palette.border_subtle);
+        painter.rect_filled(track, 2.0, theme.palette.border_strong);
         let fill =
             egui::Rect::from_min_max(track.min, egui::pos2(x.max(track.left()), track.max.y));
         painter.rect_filled(fill, 2.0, theme.palette.accent_default);
@@ -748,7 +749,7 @@ pub fn slider_f32(
             egui::Align2::LEFT_CENTER,
             number,
             mono(FONT_CAPTION),
-            theme.palette.text_muted,
+            theme.palette.text_secondary,
         );
         ui.label(
             egui::RichText::new(label)
