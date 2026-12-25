@@ -411,6 +411,9 @@ pub struct AppState {
     pub export_wind_bake: bool,
     pub export_wind_seconds: f32,
     pub export_wind_fps: u32,
+    /// Billboard export settings: 1, 4 or 8 views and the total atlas height.
+    pub export_billboard_views: u32,
+    pub export_billboard_atlas: u32,
     /// The current progress line and the last result line of the game export.
     pub export_progress: String,
     pub export_result: String,
@@ -533,6 +536,8 @@ pub struct AppState {
     pub(crate) forest_scene: Option<ForestScene>,
     /// The forest values the scene was built from.
     pub(crate) built_forest: Option<ForestParams>,
+    /// The billboard views and atlas size the forest cards were baked with.
+    pub(crate) built_forest_billboard: Option<(u32, u32)>,
     /// The camera distance the levels were picked at, so a zoom re-levels the
     /// forest without rebuilding it.
     pub(crate) built_forest_distance: f32,
@@ -554,6 +559,8 @@ pub(crate) struct BillboardKey {
     leaf_color: [f32; 3],
     leaf_texture: String,
     growth: f32,
+    views: u32,
+    atlas_size: u32,
 }
 
 impl BillboardKey {
@@ -564,6 +571,8 @@ impl BillboardKey {
             leaf_color: [0.0; 3],
             leaf_texture: String::new(),
             growth: 0.0,
+            views: 0,
+            atlas_size: 0,
         }
     }
 }
@@ -692,6 +701,8 @@ impl AppState {
             export_wind_bake: false,
             export_wind_seconds: crate::export::wind_bake::WindBake::default().seconds,
             export_wind_fps: crate::export::wind_bake::WindBake::default().fps,
+            export_billboard_views: crate::billboard::DEFAULT_VIEWS,
+            export_billboard_atlas: crate::billboard::DEFAULT_ATLAS_SIZE,
             export_progress: String::new(),
             export_result: String::new(),
             game_export_run: None,
@@ -784,6 +795,7 @@ impl AppState {
             forest: ForestParams::default(),
             forest_scene: None,
             built_forest: None,
+            built_forest_billboard: None,
             built_forest_distance: 0.0,
             forest_cards: TreeMesh::default(),
             forest_export_lod: 0,
@@ -851,21 +863,33 @@ impl AppState {
         if !self.billboard_enabled {
             return BillboardKey::off();
         }
+        let settings = self.billboard_settings();
         BillboardKey {
             enabled: true,
             bark_color: self.materials.bark_color,
             leaf_color: self.materials.leaf_color,
             leaf_texture: self.materials.leaf_texture.clone(),
             growth: self.growth,
+            views: settings.views,
+            atlas_size: settings.atlas_size,
         }
+    }
+
+    pub(crate) fn billboard_settings(&self) -> billboard::BillboardSettings {
+        billboard::BillboardSettings {
+            views: self.export_billboard_views,
+            atlas_size: self.export_billboard_atlas,
+        }
+        .clamped()
     }
 
     fn refresh_billboard(&mut self) {
         self.billboard = if self.billboard_enabled {
-            match billboard::bake_with(
+            match billboard::bake_with_settings(
                 &self.still_tree,
                 &self.materials,
                 self.params.billboard_planes,
+                self.billboard_settings(),
             ) {
                 Ok(billboard) => Some(billboard),
                 Err(error) => {
@@ -921,10 +945,13 @@ impl AppState {
     /// Build the forest again when the tree, the forest values or the LOD count
     /// changed, and re-level it when a zoom changed a tree's level.
     fn rebuild_forest(&mut self) {
+        let billboard_settings = self.billboard_settings();
         let stale = self.built_params.as_ref() != Some(&self.params)
             || self.built_growth != Some(self.growth)
             || self.built_lod_count != Some(self.lod_count)
-            || self.built_forest.as_ref() != Some(&self.forest);
+            || self.built_forest.as_ref() != Some(&self.forest)
+            || self.built_forest_billboard
+                != Some((billboard_settings.views, billboard_settings.atlas_size));
         let camera = ForestCamera::new(
             self.camera.eye(),
             self.camera.fov_degrees,
@@ -972,13 +999,16 @@ impl AppState {
         self.built_growth = Some(self.growth);
         self.built_lod_count = Some(self.lod_count);
         // The billboard of the single tree is shared by every far tree.
-        let billboard = crate::billboard::bake_with(
+        let billboard = crate::billboard::bake_with_settings(
             &self.still_tree,
             &self.materials,
             self.params.billboard_planes,
+            billboard_settings,
         )
         .ok();
         self.built_billboard = None;
+        self.built_forest_billboard =
+            Some((billboard_settings.views, billboard_settings.atlas_size));
         // A far tree draws the baked image on a card of its own, so the card
         // gets its own material, texture slot and mesh.
         if let Some(billboard) = &billboard {
@@ -1073,6 +1103,7 @@ impl AppState {
         self.scene_mode = mode;
         self.forest_scene = None;
         self.built_forest = None;
+        self.built_forest_billboard = None;
         self.built_forest_eye = [0.0; 3];
         self.built_forest_fov = 0.0;
         self.built_forest_distance = 0.0;
@@ -1392,6 +1423,7 @@ impl AppState {
         self.forest = scene.forest;
         self.forest_scene = None;
         self.built_forest = None;
+        self.built_forest_billboard = None;
         self.built_forest_distance = 0.0;
         self.forest_cards = TreeMesh::default();
         self.viewport
@@ -2677,12 +2709,36 @@ impl AppState {
             .and_then(|stem| stem.to_str())
             .unwrap_or("tree")
             .to_owned();
+        let billboard_settings = self.billboard_settings();
+        let cached_billboard = if self.billboard_enabled
+            && self.built_billboard.as_ref() == Some(&self.billboard_key())
+        {
+            self.billboard.clone()
+        } else {
+            None
+        };
+        // With a non-default billboard format, a LOD set includes the billboard
+        // even when the preview toggle is off. The default set is unchanged.
+        let fallback_billboard = if cached_billboard.is_none()
+            && kinds.contains(&crate::export::job::ExportKind::Lods)
+            && billboard_settings != billboard::BillboardSettings::default()
+        {
+            billboard::bake_with_settings(
+                &self.still_tree,
+                &self.materials,
+                self.params.billboard_planes,
+                billboard_settings,
+            )
+            .ok()
+        } else {
+            None
+        };
         let input = crate::export::job::ExportInput {
             folder: PathBuf::from(self.export_folder.trim()),
             name,
             tree: self.still_tree.clone(),
             lods: self.lods.clone(),
-            billboard: self.billboard.clone(),
+            billboard: cached_billboard.or(fallback_billboard),
             materials: self.materials.clone(),
             wind: self.wind.clone(),
             wind_bake: crate::export::wind_bake::WindBake {
@@ -2693,6 +2749,8 @@ impl AppState {
             .clamped(),
             cast_shadow: self.params.cast_shadow,
             billboard_planes: self.params.billboard_planes,
+            billboard_views: billboard_settings.views,
+            billboard_atlas_size: billboard_settings.atlas_size,
             growth: self.growth,
             forest: if self.scene_mode.is_forest() {
                 Some(self.forest.clamped())

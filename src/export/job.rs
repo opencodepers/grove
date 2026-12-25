@@ -81,6 +81,9 @@ pub struct ExportInput {
     pub wind_bake: crate::export::wind_bake::WindBake,
     pub cast_shadow: bool,
     pub billboard_planes: u32,
+    /// Billboard export settings: 1, 4 or 8 views and the total atlas height.
+    pub billboard_views: u32,
+    pub billboard_atlas_size: u32,
     /// The growth the forest is built at.
     pub growth: f32,
     /// The forest values when the scene is in Forest mode. The OBJ and glTF
@@ -240,10 +243,14 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
             let billboard = match &input.billboard {
                 Some(billboard) => billboard,
                 None => {
-                    baked = crate::billboard::bake_with(
+                    baked = crate::billboard::bake_with_settings(
                         &input.tree,
                         &input.materials,
                         input.billboard_planes.clamp(1, 3),
+                        crate::billboard::BillboardSettings {
+                            views: input.billboard_views,
+                            atlas_size: input.billboard_atlas_size,
+                        },
                     )?;
                     &baked
                 }

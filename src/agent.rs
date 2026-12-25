@@ -60,6 +60,7 @@ pub fn usage() -> String {
         "         engines: unity, unreal",
         "  grove export tree.json --format glb --out oak.glb --wind-bake on --wind-seconds 4 --wind-fps 30",
         "         glTF wind bake options: --wind-bake on|off, --wind-seconds, --wind-fps",
+        "         billboard options: --billboard-views 1|4|8, --billboard-atlas 512|1024|2048",
     ]
     .join("\n")
 }
@@ -206,13 +207,53 @@ fn cmd_set(args: &[String]) -> Result<(), String> {
 
 fn cmd_export(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(&args[1..])?;
-    parsed.reject_unknown(&["format", "out", "wind-bake", "wind-seconds", "wind-fps"])?;
+    parsed.reject_unknown(&[
+        "format",
+        "out",
+        "wind-bake",
+        "wind-seconds",
+        "wind-fps",
+        "billboard-views",
+        "billboard-atlas",
+        "billboard-size",
+        "billboard-atlas-size",
+    ])?;
     let Some(path) = parsed.positionals.first() else {
         return Err("export needs a scene file, for example: grove export tree.json --format glb --out oak.glb".to_owned());
     };
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
     let mut bake = crate::export::wind_bake::WindBake::default();
+    let mut billboard = crate::billboard::BillboardSettings::default();
+    let mut billboard_chosen = false;
+    if let Some(value) = parsed.option("billboard-views") {
+        let views = value
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| format!("Cannot read --billboard-views '{value}' as a whole number."))?;
+        if !crate::billboard::VIEW_COUNTS.contains(&views) {
+            return Err(format!("--billboard-views must be 1, 4 or 8, not {views}."));
+        }
+        billboard.views = views;
+        billboard_chosen = true;
+    }
+    let atlas_option = parsed
+        .option("billboard-atlas")
+        .or_else(|| parsed.option("billboard-size"))
+        .or_else(|| parsed.option("billboard-atlas-size"));
+    if let Some(value) = atlas_option {
+        let size = value
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| format!("Cannot read --billboard-atlas '{value}' as a whole number."))?;
+        if !crate::billboard::ATLAS_SIZES.contains(&size) {
+            return Err(format!(
+                "--billboard-atlas must be 512, 1024 or 2048, not {size}."
+            ));
+        }
+        billboard.atlas_size = size;
+        billboard_chosen = true;
+    }
     if let Some(value) = parsed.option("wind-bake") {
         bake.enabled = match value.trim().to_ascii_lowercase().as_str() {
             "on" | "true" | "1" => true,
@@ -235,7 +276,8 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
             .map_err(|_| format!("Cannot read --wind-fps '{value}' as a whole number."))?;
     }
     let scene = scene::load_scene(Path::new(path))?;
-    let summary = export_scene_with(&scene, format, &out, &bake)?;
+    let summary =
+        export_scene_with_billboard(&scene, format, &out, &bake, billboard, billboard_chosen)?;
     println!("{summary}");
     Ok(())
 }
@@ -531,6 +573,26 @@ pub fn export_scene_with(
     out: &Path,
     bake: &crate::export::wind_bake::WindBake,
 ) -> Result<String, String> {
+    export_scene_with_billboard(
+        scene,
+        format,
+        out,
+        bake,
+        crate::billboard::BillboardSettings::default(),
+        false,
+    )
+}
+
+/// The same, with billboard view count and atlas size. A LOD set gets a
+/// billboard when `include_billboard` is true.
+pub fn export_scene_with_billboard(
+    scene: &SceneFile,
+    format: &str,
+    out: &Path,
+    bake: &crate::export::wind_bake::WindBake,
+    billboard_settings: crate::billboard::BillboardSettings,
+    include_billboard: bool,
+) -> Result<String, String> {
     let format = format.trim().to_ascii_lowercase();
     if bake.enabled && !matches!(format.as_str(), "glb" | "gltf") {
         return Err("Wind bake works only with glTF exports (--format glb or gltf).".to_owned());
@@ -597,8 +659,23 @@ pub fn export_scene_with(
                 (out.to_path_buf(), stem)
             };
             let lods = generator::generate_lods_grown(&scene.params, scene.lod_count, scene.growth);
-            let manifest =
-                export::export_lod_set(&directory, &stem, &lods, &scene.materials, None)?;
+            let billboard = if include_billboard {
+                Some(billboard::bake_with_settings(
+                    &lods[0],
+                    &scene.materials,
+                    scene.params.billboard_planes,
+                    billboard_settings,
+                )?)
+            } else {
+                None
+            };
+            let manifest = export::export_lod_set(
+                &directory,
+                &stem,
+                &lods,
+                &scene.materials,
+                billboard.as_ref(),
+            )?;
             let manifest_path = directory.join("lod.json");
             Ok(format!(
                 "Exported LOD set ({}) to {} with {}; manifest {}.",
@@ -619,14 +696,19 @@ pub fn export_scene_with(
                     .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
             }
             let tree = tree_for(scene);
-            let billboard =
-                billboard::bake_with(&tree, &scene.materials, scene.params.billboard_planes)?;
+            let billboard = billboard::bake_with_settings(
+                &tree,
+                &scene.materials,
+                scene.params.billboard_planes,
+                billboard_settings,
+            )?;
             export::billboard::export_billboard(out, &billboard)?;
             let bytes = file_size(out);
             Ok(format!(
-                "Exported billboard {} ({} triangles, {}x{} texture, {} bytes).",
+                "Exported billboard {} ({} triangles, {} views, {}x{} texture, {} bytes).",
                 out.display(),
                 billboard.triangle_count(),
+                billboard.views,
                 billboard.texture_size().0,
                 billboard.texture_size().1,
                 bytes

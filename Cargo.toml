@@ -42,6 +42,11 @@ path = "tools/render_billboard.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_billboard_views"
+path = "tools/render_billboard_views.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "render_forest"
 path = "tools/render_forest.rs"
 required-features = ["desktop"]

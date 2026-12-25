@@ -1,7 +1,7 @@
 //! Game export: one GLB per LOD, an optional billboard GLB, and a small
 //! `lod.json` manifest.
 
-use crate::billboard::Billboard;
+use crate::billboard::{Billboard, BillboardMeta};
 use crate::export::billboard::export_billboard;
 use crate::export::gltf::export_gltf_named;
 use crate::lod::{LOD_COUNT, billboard_screen_size, screen_sizes};
@@ -34,6 +34,9 @@ pub struct LodEntry {
     /// `"billboard"` on the last entry when the set has a baked billboard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Atlas layout and view angles for a billboard entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billboard: Option<BillboardMeta>,
 }
 
 impl LodEntry {
@@ -81,6 +84,7 @@ pub fn export_lod_set(
             triangles: tree.triangle_count(),
             screen_size: sizes[level],
             kind: None,
+            billboard: None,
         });
     }
 
@@ -92,6 +96,9 @@ pub fn export_lod_set(
             triangles: billboard.triangle_count(),
             screen_size: billboard_screen_size(lods.len() as u32),
             kind: Some("billboard".to_owned()),
+            // The 1-view export keeps the old manifest shape. Multi-view
+            // atlases add the grid and angles the engine lookup needs.
+            billboard: (billboard.views > 1).then(|| billboard.metadata()),
         });
     }
 

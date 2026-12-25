@@ -2203,6 +2203,47 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     .on_hover_text("Keys per second in the wind clip.");
                 });
 
+                // Billboard export format: views around the tree and the total
+                // atlas height. The 1-view default keeps the old single image.
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new("Billboard views")
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    for views in crate::billboard::VIEW_COUNTS {
+                        let selected = state.export_billboard_views == views;
+                        if ui
+                            .selectable_label(selected, egui::RichText::new(views.to_string()).size(11.0))
+                            .on_hover_text(match views {
+                                1 => "One front view, the default.",
+                                4 => "Four views, 90 degrees apart, in a 2x2 atlas.",
+                                _ => "Eight views, 45 degrees apart, in a 4x2 atlas.",
+                            })
+                            .clicked()
+                        {
+                            state.export_billboard_views = views;
+                        }
+                    }
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("Atlas")
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    for size in crate::billboard::ATLAS_SIZES {
+                        let selected = state.export_billboard_atlas == size;
+                        if ui
+                            .selectable_label(selected, egui::RichText::new(format!("{size}")).size(11.0))
+                            .on_hover_text("Total atlas height in pixels. The width follows the tree shape.")
+                            .clicked()
+                        {
+                            state.export_billboard_atlas = size;
+                        }
+                    }
+                });
+
                 // The forest rows write every tree at one level, and can share
                 // one mesh between the trees. Both choices sit above them.
                 if state.scene_mode().is_forest() {

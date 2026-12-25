@@ -547,7 +547,7 @@ pub struct ForestScene {
     /// only the levels that tree now needs, so a zoom is cheap.
     cache: Vec<[Option<TreeMesh>; LOD_COUNT as usize]>,
     /// The billboard every far tree shares, when one was baked.
-    billboard: Option<TreeMesh>,
+    billboard: Option<Billboard>,
     /// The posed copy of each tree. Wind writes these; the meshes stay still.
     posed: Vec<TreeMesh>,
     caches: Vec<PoseCache>,
@@ -574,14 +574,16 @@ impl ForestScene {
             .size()
             .y
             .max(0.5);
-        let billboard_mesh = billboard.map(|billboard| billboard.mesh.clone());
+        let billboard = billboard.cloned();
         let mut trees = Vec::with_capacity(instances.len());
         for instance in instances {
             let distance = camera.distance_to(&instance, height);
             let level = camera.level_for(distance, height * instance.scale);
-            let mesh = if let Some(mesh) = &billboard_mesh {
+            let mesh = if let Some(billboard) = &billboard {
                 if level >= BILLBOARD_LEVEL {
-                    mesh.clone()
+                    let view = billboard
+                        .view_index_for_azimuth(camera_local_azimuth(&instance, camera.eye));
+                    billboard.view_mesh(view)
                 } else {
                     build_one(params, forest.seed, &instance, level, growth)
                 }
@@ -606,7 +608,7 @@ impl ForestScene {
             forest,
             growth,
             trees,
-            billboard_mesh,
+            billboard,
             started.elapsed().as_secs_f64() * 1000.0,
         )
     }
@@ -655,7 +657,7 @@ impl ForestScene {
         forest: ForestParams,
         growth: f32,
         trees: Vec<ForestTree>,
-        billboard: Option<TreeMesh>,
+        billboard: Option<Billboard>,
         build_ms: f64,
     ) -> Self {
         let mut cache: Vec<[Option<TreeMesh>; LOD_COUNT as usize]> = trees
@@ -698,11 +700,16 @@ impl ForestScene {
             let instance = self.trees[index].instance;
             let distance = camera.distance_to(&instance, height);
             let level = camera.level_for(distance, height);
-            if level == self.trees[index].level {
+            let same_level = level == self.trees[index].level;
+            if same_level && level < BILLBOARD_LEVEL {
                 continue;
             }
             let mesh = if level >= BILLBOARD_LEVEL {
-                self.billboard.clone().unwrap_or_else(|| {
+                if let Some(billboard) = &self.billboard {
+                    let view = billboard
+                        .view_index_for_azimuth(camera_local_azimuth(&instance, camera.eye));
+                    billboard.view_mesh(view)
+                } else {
                     build_one(
                         &self.params,
                         self.forest.seed,
@@ -710,7 +717,7 @@ impl ForestScene {
                         LOD_COUNT as usize - 1,
                         self.growth,
                     )
-                })
+                }
             } else {
                 let slot = &mut self.cache[index];
                 match &slot[level] {
@@ -728,6 +735,10 @@ impl ForestScene {
                     }
                 }
             };
+            if same_level && self.trees[index].mesh.leaves.uvs == mesh.leaves.uvs {
+                self.trees[index].level = level;
+                continue;
+            }
             self.trees[index].level = level;
             self.trees[index].mesh = mesh;
             changed = true;
@@ -863,6 +874,18 @@ impl ForestScene {
             .map(|tree| tree.mesh.bounds.size().y * tree.instance.scale)
             .fold(0.0f32, f32::max)
     }
+}
+
+/// The camera azimuth in the billboard's local frame, from local +Z toward
+/// +X. The instance turns its local +Z by `rotation_degrees`.
+fn camera_local_azimuth(instance: &TreeInstance, eye: Vec3) -> f32 {
+    let origin = instance.origin();
+    let dx = eye.x - origin.x;
+    let dz = eye.z - origin.z;
+    if dx * dx + dz * dz < 1e-8 {
+        return 0.0;
+    }
+    (dx.atan2(dz).to_degrees() - instance.rotation_degrees).rem_euclid(360.0)
 }
 
 /// Build one instance at one level, from the tree parameters. This is the

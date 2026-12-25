@@ -20,11 +20,34 @@ Grove writes this schema (`LOD_MANIFEST_VERSION = 1`):
     { "file": "tree_LOD1.glb", "triangles": 5250, "screen_size": 0.6 },
     { "file": "tree_LOD2.glb", "triangles": 1310, "screen_size": 0.3 },
     { "file": "tree_LOD3.glb", "triangles": 330, "screen_size": 0.15 },
-    { "file": "tree_billboard.glb", "triangles": 4, "screen_size": 0.075, "kind": "billboard" }
+    {
+      "file": "tree_billboard.glb",
+      "triangles": 4,
+      "screen_size": 0.075,
+      "kind": "billboard",
+      "billboard": {
+        "views": 4,
+        "columns": 2,
+        "rows": 2,
+        "atlas_width": 744,
+        "atlas_height": 1024,
+        "cell_width": 372,
+        "cell_height": 512,
+        "angles_degrees": [0.0, 90.0, 180.0, 270.0],
+        "layout": "row-major from top-left; cell 0 is the top-left",
+        "angle_convention": "camera azimuth in degrees around +Y from +Z toward +X: atan2(camera.x - tree.x, camera.z - tree.z)",
+        "cell_uv": [[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 1.0, 0.5], [0.0, 0.5, 0.5, 1.0], [0.5, 0.5, 1.0, 1.0]],
+        "world_width": 8.4,
+        "world_height": 15.0
+      }
+    }
   ],
   "collision": "tree_collision.glb"
 }
 ```
+
+The `billboard` object is optional. Old manifests and the default 1-view export
+omit it or write one cell at angle 0.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -34,6 +57,7 @@ Grove writes this schema (`LOD_MANIFEST_VERSION = 1`):
 | `lods[].triangles` | no | Triangle count of that level. Only copied into the script comments and arrays. |
 | `lods[].screen_size` | yes | Screen height fraction where that level takes over, from `1.0` for LOD0 down. For four LODs Grove writes `1.0, 0.6, 0.3, 0.15`, then `0.075` for the billboard. |
 | `lods[].kind` | no | `"billboard"` marks the last, crossed-quads level. Absent or any other value means a mesh LOD. |
+| `lods[].billboard` | no | Atlas layout and camera angles for a billboard entry: `views`, `columns`, `rows`, `atlas_width`, `atlas_height`, `cell_width`, `cell_height`, `angles_degrees`, `layout`, `angle_convention`, `cell_uv` and the world size of one view. |
 | `collision` | no | File name of the collision proxy, e.g. `tree_collision.glb`. Copied into a comment; not part of the LOD chain. |
 
 Each LOD GLB has a root node named `LOD0`, `LOD1`, ... in its file, with
@@ -50,6 +74,61 @@ The screen sizes map to the engines like this:
   the next one. Each Unity threshold is therefore the next manifest entry's
   `screen_size`; the last entry gets `0.0`, which keeps the lowest level
   visible instead of culling it: `0.6, 0.3, 0.15, 0.075, 0.0`.
+
+## Billboard views and angle lookup
+
+The billboard export has three view counts and three atlas heights:
+
+| Control | Choices | Default |
+| --- | --- | --- |
+| Billboard views | 1, 4, 8 | 1 |
+| Atlas | 512, 1024, 2048 (total atlas height in pixels) | 512 |
+
+The **Output** panel has these controls; both the desktop and browser builds
+use them. On the command line they are `--billboard-views` and
+`--billboard-atlas`:
+
+```sh
+grove export tree.json --format lod --out lods/ --billboard-views 4 --billboard-atlas 1024
+grove export tree.json --format billboard --out tree_billboard.glb --billboard-views 8 --billboard-atlas 1024
+```
+
+A 1-view billboard is the old single front image, unchanged. Four views are
+90 degrees apart in a 2x2 atlas. Eight views are 45 degrees apart in a 4x2
+atlas. Cells are stored row-major from top left, and the width of a cell
+follows the tree shape. Each cell covers the same world width (`max(x, z)`) and
+height as the tree, so every direction lines up when the cell changes.
+
+Every cell has a camera azimuth in degrees around +Y, from +Z toward +X. The
+front view (angle 0) is seen from +Z, angle 90 from +X, and so on. To pick the
+cell nearest a camera in the billboard's local space:
+
+```
+yaw = degrees(atan2(camera.x - billboard.x, camera.z - billboard.z))
+cell = index of the angle in angles_degrees with the smallest wrapped |yaw - angle|
+```
+
+The atlas is packed row-major. With `columns` and `rows`, the cell rectangle is
+`u0 = (cell % columns) / columns`, `v0 = (cell / columns) / rows`, `u1 = u0 + 1/columns`,
+`v1 = v0 + 1/rows`, with V running down from the top. The same data is in
+`lod.json` and in the billboard GLB's `extras.grove_billboard`. The GLB material
+uses `KHR_texture_transform` to show cell 0 by default.
+
+The generated Unity C# script contains `GroveBillboardCell(cameraPosition,
+billboardTransform)` and `GroveBillboardUv(cell)`, plus the columns, rows and
+angle array from the manifest. In a runtime `LateUpdate`, call the lookup, then
+set the billboard material's texture scale and offset (for example
+`mainTextureScale` and `mainTextureOffset`; Unity's texture V origin is
+bottom-left, so use `offset.y = 1 - v - dv`).
+
+The generated Unreal Python script contains the same angle array and
+`grove_billboard_cell(local_x, local_z)` / `grove_billboard_uv(cell)` helpers
+for editor scripts. Unreal Python runs in the editor only, so use the same
+formula in a Material: pass the camera offset in billboard local space (front
++Z, right +X), take `atan2(x, z)`, pick the nearest angle, and sample the atlas
+with that cell's UV offset and scale (or use a Material Parameter Collection
+set from Blueprint each frame). The Python helper and the shader must use the
+same angle list from `lod.json`.
 
 ## Generate the script
 
@@ -148,6 +227,7 @@ the level and field:
 | `file` contains a path or is empty | Error: `field 'file' ... must be a plain file name inside the lod.json folder` | Put the GLB beside `lod.json` and use only its file name. |
 | `triangles` missing | Accepted; the count is shown as "triangle count not listed" and the array value is `0` | Nothing; the count is informational only. |
 | `kind` missing | Accepted; the level is treated as a mesh LOD | Nothing. Add `"kind": "billboard"` only on the billboard entry. |
+| `billboard` missing or bad | Accepted when missing (single front view, angle 0); invalid JSON in the object is an error naming the LOD | Re-export the LOD set, or add the `billboard` object shown above. |
 | `collision` missing | Accepted; no collision comment is written | Nothing; collision is not part of the LOD chain. |
 | `lods` missing or empty | Error: `field 'lods' is missing or not a list` or `has no entries` | Export an LOD set from Grove. |
 | `screen_size` outside 0..1, not a number, or not smaller than the previous level | Error naming the level | Fix `lod.json`: levels must run near to far with strictly smaller sizes. |

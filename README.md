@@ -204,7 +204,8 @@ The section also prints the numbers of the last build: the triangle count of the
 The default oak is 15,810 triangles and the default pine is 5,396 triangles at LOD0.
 
 **Billboard** has **Planes** (1 to 3) and **Casts a shadow**.
-The billboard is the last level of the export: Grove bakes the full tree into one image and builds crossed quads that use it, so the last level is a few triangles.
+The billboard is the last level of the export: Grove bakes the full tree into one image (or a 4- or 8-view atlas) and builds crossed quads that use it, so the last level is a few triangles.
+In the Output panel, **Billboard views** (1, 4 or 8) and **Atlas** (512, 1024 or 2048 px height) set the bake. One view is the default and writes the same single image as before. Four or eight views pack the tree from 90 or 45 degree steps into a row-major atlas and write the angles into `lod.json` and the GLB extras; the generated engine scripts contain the nearest-view lookup.
 
 ## Wind
 
@@ -289,7 +290,7 @@ Type an export folder in the Output panel and run a row, or press **Export…** 
 | OBJ | An OBJ and an MTL, with the bark and leaf images copied next to the model. |
 | glTF | A `.glb`, or a `.gltf` with a `.bin` file, with the images embedded. |
 | LOD set | One GLB per level, named `<stem>_LOD0.glb` and so on, plus `lod.json`. |
-| Billboard | `<stem>_billboard.glb`: the crossed quads with the baked image inside. |
+| Billboard | `<stem>_billboard.glb`: the crossed quads with the baked image or view atlas inside. |
 | Wind samples | `wind_samples.json`: the vertices and times that check a shader. |
 | Collision | A GLB of the collision proxy. |
 
@@ -304,8 +305,9 @@ Type an export folder in the Output panel and run a row, or press **Export…** 
 }
 ```
 
-The list has one entry per level, and the billboard entry also carries `"kind": "billboard"`.
-Run `grove import-lods lod.json --engine unity --out GroveLodGroup.cs` (or `--engine unreal` for a Python script) to turn the manifest into an editor script that builds the LOD group with those thresholds.
+The list has one entry per level, and the billboard entry also carries `"kind": "billboard"` and a `billboard` object with the atlas grid, cell UVs and view angles.
+Run `grove import-lods lod.json --engine unity --out GroveLodGroup.cs` (or `--engine unreal` for a Python script) to turn the manifest into an editor script that builds the LOD group with those thresholds and contains the billboard angle lookup.
+The CLI also takes `grove export tree.json --format lod --out lods/ --billboard-views 4 --billboard-atlas 1024` (views 1, 4 or 8; atlas 512, 1024 or 2048).
 See [`docs/ENGINE-IMPORT.md`](docs/ENGINE-IMPORT.md).
 
 The glTF export can bake the Grove wind into a looping `wind` animation on a small bone chain, so the tree sways in a viewer or engine with no shader:

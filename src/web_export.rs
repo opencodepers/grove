@@ -123,10 +123,14 @@ pub fn export_gltf_with(
 fn bake_billboard(input: &ExportInput) -> Result<Billboard, String> {
     match &input.billboard {
         Some(billboard) => Ok(billboard.clone()),
-        None => crate::billboard::bake_with(
+        None => crate::billboard::bake_with_settings(
             &input.tree,
             &input.materials,
             input.billboard_planes.clamp(1, 3),
+            crate::billboard::BillboardSettings {
+                views: input.billboard_views,
+                atlas_size: input.billboard_atlas_size,
+            },
         ),
     }
 }
@@ -208,6 +212,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     triangles: tree.triangle_count(),
                     screen_size: sizes.get(level).copied().unwrap_or(0.0),
                     kind: None,
+                    billboard: None,
                 });
                 files.push(file);
             }
@@ -220,6 +225,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     triangles: billboard.triangle_count(),
                     screen_size: crate::lod::billboard_screen_size(input.lods.len() as u32),
                     kind: Some("billboard".to_owned()),
+                    billboard: (billboard.views > 1).then(|| billboard.metadata()),
                 });
                 files.push(file);
             }

@@ -58,7 +58,7 @@ pub fn billboard_glb_bytes(billboard: &Billboard) -> Result<Vec<u8>, String> {
     let png = png.into_inner();
     let image_view = add_view(&mut bin, &mut buffer_views, &png, None);
 
-    let document = json!({
+    let mut document = json!({
         "asset": {
             "version": "2.0",
             "generator": concat!("Grove ", env!("CARGO_PKG_VERSION")),
@@ -109,6 +109,24 @@ pub fn billboard_glb_bytes(billboard: &Billboard) -> Result<Vec<u8>, String> {
         "bufferViews": buffer_views,
         "buffers": [{ "byteLength": bin.len() }],
     });
+
+    if billboard.views > 1 {
+        let meta = serde_json::to_value(billboard.metadata())
+            .map_err(|e| format!("Cannot encode the billboard metadata: {e}"))?;
+        let [u0, v0, u1, v1] = billboard.cell_uv(0);
+        document["extras"] = json!({ "grove_billboard": meta.clone() });
+        document["nodes"][0]["extras"] = json!({ "grove_billboard": meta });
+        document["extensionsUsed"] = json!(["KHR_texture_transform"]);
+        document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = json!({
+            "index": 0,
+            "extensions": {
+                "KHR_texture_transform": {
+                    "offset": [u0, v0],
+                    "scale": [u1 - u0, v1 - v0],
+                }
+            }
+        });
+    }
 
     to_glb(&document, &bin)
 }
