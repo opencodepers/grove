@@ -1,6 +1,6 @@
-//! Six built-in tree shapes, plus preset files for the user's own trees.
+//! Eight built-in plant shapes, plus preset files for the user's own plants.
 
-use crate::model::{Materials, TreeParams};
+use crate::model::{Materials, PlantForm, TreeParams};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -28,9 +28,18 @@ impl Preset {
     }
 }
 
-/// All six built-in presets, in the order the panel shows them.
+/// All eight built-in presets, in the order the panel shows them.
 pub fn builtin_presets() -> Vec<Preset> {
-    vec![oak(), pine(), birch(), palm(), bush(), dead_tree()]
+    vec![
+        oak(),
+        pine(),
+        birch(),
+        palm(),
+        bush(),
+        grass(),
+        fern(),
+        dead_tree(),
+    ]
 }
 
 pub fn find_builtin(id: &str) -> Option<Preset> {
@@ -172,30 +181,22 @@ fn palm() -> Preset {
         "Palm",
         "One tall trunk with a bare stem and a crown of large fronds.",
         TreeParams {
+            form: PlantForm::Palm,
             seed: 7_711,
-            trunk_height: 6.8,
-            base_radius: 0.25,
+            trunk_height: 6.6,
+            base_radius: 0.22,
             taper: 0.72,
-            curve: 0.32,
-            lean_degrees: 6.0,
+            curve: 0.28,
+            lean_degrees: 5.0,
             stems: 1,
-            branch_count: 11,
-            branch_start: 0.9,
-            split_angle: 68.0,
-            spread: 0.15,
-            children_per_split: 0,
-            length_ratio: 0.55,
-            levels: 1,
-            crown_taper: 0.0,
-            branch_droop: 1.0,
+            spread: 0.35,
+            branch_droop: 0.8,
             gnarl: 0.25,
-            leaf_density: 0.16,
-            leaf_size: 0.8,
-            leaf_aspect: 0.3,
+            leaf_density: 0.8,
+            leaf_size: 0.62,
+            leaf_aspect: 0.16,
             radial_segments: 10,
-            segments_per_branch: 7,
-            level_overrides: Vec::new(),
-            leaf_mesh: true,
+            segments_per_branch: 11,
             ..TreeParams::default()
         },
         [0.55, 0.47, 0.36],
@@ -209,34 +210,84 @@ fn bush() -> Preset {
         "Bush",
         "A low clump of stems with foliage almost to the ground.",
         TreeParams {
+            form: PlantForm::Bush,
             seed: 9_020,
-            trunk_height: 0.85,
-            base_radius: 0.1,
+            trunk_height: 1.5,
+            base_radius: 0.05,
             taper: 0.15,
-            curve: 0.35,
+            curve: 0.2,
             lean_degrees: 2.0,
             stems: 5,
-            branch_count: 7,
-            branch_start: 0.06,
-            split_angle: 62.0,
-            spread: 1.0,
-            children_per_split: 2,
-            length_ratio: 0.78,
-            levels: 3,
-            crown_taper: 0.0,
-            branch_droop: 0.2,
-            gnarl: 0.45,
-            leaf_density: 1.0,
-            leaf_size: 0.075,
-            leaf_aspect: 0.9,
+            spread: 0.8,
+            branch_droop: 0.3,
+            gnarl: 0.4,
+            leaf_density: 0.9,
+            leaf_size: 0.1,
+            leaf_aspect: 0.7,
             radial_segments: 6,
-            segments_per_branch: 4,
-            level_overrides: Vec::new(),
-            leaf_mesh: true,
+            segments_per_branch: 5,
             ..TreeParams::default()
         },
         [0.30, 0.24, 0.18],
         [0.30, 0.52, 0.20],
+    )
+}
+
+fn grass() -> Preset {
+    preset(
+        "grass",
+        "Grass tuft",
+        "Many thin curved blades from one point, light enough to scatter by the hundred.",
+        TreeParams {
+            form: PlantForm::Grass,
+            seed: 4_242,
+            trunk_height: 1.0,
+            base_radius: 0.04,
+            taper: 0.9,
+            curve: 0.15,
+            lean_degrees: 2.0,
+            stems: 1,
+            spread: 0.6,
+            branch_droop: 0.55,
+            gnarl: 0.3,
+            leaf_density: 0.75,
+            leaf_size: 0.55,
+            leaf_aspect: 0.16,
+            radial_segments: 5,
+            segments_per_branch: 6,
+            ..TreeParams::default()
+        },
+        [0.20, 0.27, 0.13],
+        [0.36, 0.58, 0.20],
+    )
+}
+
+fn fern() -> Preset {
+    preset(
+        "fern",
+        "Fern",
+        "Arching fronds with small leaflets rising from one root point.",
+        TreeParams {
+            form: PlantForm::Fern,
+            seed: 5_151,
+            trunk_height: 1.0,
+            base_radius: 0.04,
+            taper: 0.6,
+            curve: 0.2,
+            lean_degrees: 2.0,
+            stems: 1,
+            spread: 0.4,
+            branch_droop: 0.55,
+            gnarl: 0.3,
+            leaf_density: 0.82,
+            leaf_size: 0.15,
+            leaf_aspect: 0.24,
+            radial_segments: 5,
+            segments_per_branch: 8,
+            ..TreeParams::default()
+        },
+        [0.23, 0.31, 0.15],
+        [0.24, 0.52, 0.20],
     )
 }
 

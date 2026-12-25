@@ -36,7 +36,72 @@ fn make_scene(dir: &Path, preset: &str, seed: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn presets_lists_the_six_presets() {
+fn form_presets_load_and_bake_headless() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    for id in ["grass", "fern", "bush", "palm"] {
+        let scene = dir.path().join(format!("{id}.json"));
+        let output = grove(&[
+            "new",
+            "--preset",
+            id,
+            "--seed",
+            "77",
+            "--out",
+            scene.to_str().expect("scene path"),
+        ]);
+        assert!(
+            output.status.success(),
+            "{id}: new failed: {}",
+            stderr(&output)
+        );
+        let loaded = load_scene(&scene).unwrap_or_else(|e| panic!("{id}: load scene: {e}"));
+        assert_eq!(
+            loaded.params.form.id(),
+            id,
+            "{id}: scene preset did not select the form"
+        );
+        for format in ["glb", "obj"] {
+            let out = dir.path().join(format!("{id}.{format}"));
+            let output = grove(&[
+                "export",
+                scene.to_str().expect("scene path"),
+                "--format",
+                format,
+                "--out",
+                out.to_str().expect("export path"),
+            ]);
+            assert!(
+                output.status.success(),
+                "{id}: {format} export failed: {}",
+                stderr(&output)
+            );
+            assert!(out.exists(), "{id}: {format} file missing");
+            assert!(
+                std::fs::metadata(&out).expect("file size").len() > 256,
+                "{id}: {format} file is too small"
+            );
+        }
+        let png = dir.path().join(format!("{id}.png"));
+        let output = grove(&[
+            "render",
+            scene.to_str().expect("scene path"),
+            "--out",
+            png.to_str().expect("png path"),
+            "--size",
+            "320x200",
+        ]);
+        assert!(
+            output.status.success(),
+            "{id}: render failed: {}",
+            stderr(&output)
+        );
+        let image = image::open(&png).expect("preview PNG").to_rgba8();
+        assert_eq!(image.dimensions(), (320, 200), "{id}: preview size");
+    }
+}
+
+#[test]
+fn presets_lists_the_eight_presets() {
     let output = grove(&["presets"]);
     assert!(
         output.status.success(),
@@ -45,7 +110,7 @@ fn presets_lists_the_six_presets() {
     );
     let text = stdout(&output);
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 6, "expected six preset lines, got:\n{text}");
+    assert_eq!(lines.len(), 8, "expected eight preset lines, got:\n{text}");
     for preset in presets::builtin_presets() {
         let line = lines
             .iter()

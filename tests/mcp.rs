@@ -165,7 +165,7 @@ fn mcp_tools_get_set_presets_and_scene_files() {
     initialize(&mut client);
 
     let presets = client.call_tool(2, "list_presets", json!({}));
-    assert_eq!(presets.lines().count(), 6, "preset text:\n{presets}");
+    assert_eq!(presets.lines().count(), 8, "preset text:\n{presets}");
     assert!(presets.contains("oak"));
 
     client.call_tool(3, "new_tree", json!({ "preset": "pine", "seed": 3 }));

@@ -16,8 +16,8 @@ it prints one line that starts with `Error:` and exits with code 1.
 
 | Command | What it does |
 | --- | --- |
-| `grove presets` | List the six built-in presets with a one-line description. |
-| `grove new --preset oak --seed 42 --out tree.json` | Write a new scene file. Presets: `oak`, `pine`, `birch`, `palm`, `bush`, `dead`. `--seed` is optional. |
+| `grove presets` | List the eight built-in plant presets with a one-line description. |
+| `grove new --preset oak --seed 42 --out tree.json` | Write a new scene file. Presets: `oak`, `pine`, `birch`, `palm`, `bush`, `grass`, `fern`, `dead`. Set `form=tree|grass|fern|bush|palm` to switch the plant builder. `--seed` is optional. |
 | `grove set tree.json trunk.height=12 seed=7 spread=0.6` | Change one or more parameters in a scene file and save it. |
 | `grove export tree.json --format glb --out oak.glb` | Export with the app's own writers. Formats: `glb`, `obj`, `lod`, `billboard`. Add `--wind-bake on --wind-seconds 4 --wind-fps 30` to bake the looping `wind` animation into a `glb` or `gltf`. |
 | `grove render tree.json --out oak.png --size 1280x800 --mode lit` | Draw a preview PNG with the software renderer, with no window. |
@@ -71,7 +71,7 @@ Change the `command` path if your checkout is in another folder.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `list_presets` | none | Six lines of preset ids, names and descriptions. |
+| `list_presets` | none | Eight lines of preset ids, names and descriptions. |
 | `new_tree` | `preset`, optional `seed`, optional `out` | Plain text. Keeps the tree in memory; `out` also saves the scene. |
 | `set_param` | `key`, `value`, optional `path` | Plain text. Edits the tree in memory, or the scene at `path` and saves it. |
 | `get_params` | optional `path` | The tree parameters as JSON text. |

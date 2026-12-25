@@ -34,7 +34,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 
 ## What Grove does today
 
-- **Six presets.** Oak, pine, birch, palm, bush and dead tree. Each is a full set of parameters with its own bark and leaf color. Click one, then keep editing.
+- **Eight plant presets.** Oak, pine, birch, palm, bush, grass tuft, fern and dead tree. Each is a full set of parameters with its own bark and leaf color. Click one, then keep editing.
 - **A generator, not a modeler.** Zones for the trunk, each branch level and the leaves. Numbers for height, radius, taper, curve and lean; branch count, angle, length, taper, spacing and children; leaf density, size and aspect; the sides and segments of the tubes.
 - **Editable node graph.** Tiles for the trunk, each branch level, the fronds and the leaf mesh, with links the generator reads. Add, delete, link and cut nodes. The tree follows at once.
 - **Curves.** A bend curve and a taper curve on the trunk, and a taper curve and a bend curve for each branch level. Any number of points.
@@ -101,7 +101,7 @@ cargo run --release --bin measure 1600 900
 cargo run --release --bin bench_wind
 ```
 
-`render_presets`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `wind_samples` and `make_examples` work the same way.
+`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `wind_samples` and `make_examples` work the same way.
 `render_ui` and `render_presets` draw the app without a window.
 
 ## Interface tour
@@ -261,16 +261,20 @@ The test `cargo test --test wind_channels` checks the shader maths against [`eng
 
 ## Presets and example scenes
 
-The Generation panel shows the six built-in presets:
+The Presets list shows the eight built-in presets:
 
-| Preset | Shape |
-| --- | --- |
-| Oak | Short thick trunk and a wide, heavy round crown. |
-| Pine | Tall narrow spire, short branches near the top. |
-| Birch | Two slim pale trunks with a light, airy crown. |
-| Palm | A bare stem and a crown of large drooping fronds. |
-| Bush | A low clump of five stems, with foliage to the ground. |
-| Dead tree | Bare crooked limbs, no leaves. |
+| Preset | Form | Shape |
+| --- | --- | --- |
+| Oak | Tree | Short thick trunk and a wide, heavy round crown. |
+| Pine | Tree | Tall narrow spire, short branches near the top. |
+| Birch | Tree | Two slim pale trunks with a light, airy crown. |
+| Palm | Palm | A bare ringed trunk with a crown of long drooping fronds. |
+| Bush | Bush | A low clump of many stems with clustered foliage and no single trunk. |
+| Grass tuft | Grass | Many thin curved blades from one point, light enough to scatter by the hundred. |
+| Fern | Fern | Arching fronds with small leaflets rising from one root point. |
+| Dead tree | Tree | Bare crooked limbs, no leaves. |
+
+The palm, bush, grass tuft and fern use their own plant builders. Zones, branches, pruning and knots hide for them in Properties and the Generation panel, while the shape controls, LODs, billboards, wind bake and export still work. The form screenshots are in [`docs/shots/forms/`](docs/shots/forms/).
 
 A preset sets the shape and the two colors. The seed still varies each result: **Randomize** or **Dice** grows a new version of the same shape.
 **Reset to preset** in the Properties panel puts the selected preset back.
@@ -377,7 +381,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **The LOD import is script only.** `grove import-lods` writes a Unity C# or Unreal Python editor script from `lod.json`; there is still no `.unitypackage` and no `.uasset`, and the scripts were not run inside a Unity or Unreal editor when they were written. They also do not create wind materials or collision.
 - **The viewport draws LOD0.** Levels are for the export and the counts, not for distance switching in the app.
 - **No roots below ground.** The trunk has a flared base only.
-- **One tree per scene.** There is no forest and no plant library beyond the six presets.
+- **One plant per scene.** Forest mode scatters one plant at a time, and the plant library is the eight built-in presets plus your own preset files.
 - **The camera and the display mode are not saved** in the scene file.
 - **Preset files store colors, not textures.** Load the image again after you move a preset to another machine.
 - **No shadow map.** The ground shadow is a blob, and the viewport has no MSAA.

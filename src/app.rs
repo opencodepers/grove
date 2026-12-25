@@ -636,7 +636,9 @@ impl AppState {
 
         if let Some(id) = &options.preset {
             let preset = presets::find_builtin(id).ok_or_else(|| {
-                format!("No preset named {id}. Use oak, pine, birch, palm, bush or dead.")
+                format!(
+                    "No preset named {id}. Use oak, pine, birch, palm, bush, grass, fern or dead."
+                )
             })?;
             preset.apply(&mut params, &mut materials);
             selected_preset = Some(preset.id.to_owned());
@@ -1193,7 +1195,12 @@ impl AppState {
                 .color(self.theme.palette.text_secondary),
         );
         ui.add_space(4.0);
-        for row in [["oak", "pine"], ["birch", "palm"], ["bush", "dead"]] {
+        for row in [
+            ["oak", "pine"],
+            ["birch", "palm"],
+            ["bush", "grass"],
+            ["fern", "dead"],
+        ] {
             ui.horizontal(|ui| {
                 let spacing = ui.spacing().item_spacing.x;
                 let width = ((ui.available_width() - spacing) * 0.5).max(70.0);

@@ -187,10 +187,83 @@ pub fn curve_at(curve: &[[f32; 2]], t: f32) -> f32 {
     curve.last().map_or(first[1], |point| point[1])
 }
 
+/// What kind of plant the generator builds. A tree uses the branch builder;
+/// the other forms use their own builders in `forms.rs`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlantForm {
+    /// The classic branching tree.
+    #[default]
+    Tree,
+    /// A tuft of thin curved grass blades from one point.
+    Grass,
+    /// Arching fronds with small leaflets from a root point.
+    Fern,
+    /// A low multi-stem shrub with clustered foliage.
+    Bush,
+    /// A bare ringed trunk with long drooping fronds at the top.
+    Palm,
+}
+
+impl PlantForm {
+    pub const ALL: [PlantForm; 5] = [
+        PlantForm::Tree,
+        PlantForm::Grass,
+        PlantForm::Fern,
+        PlantForm::Bush,
+        PlantForm::Palm,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PlantForm::Tree => "Tree",
+            PlantForm::Grass => "Grass tuft",
+            PlantForm::Fern => "Fern",
+            PlantForm::Bush => "Bush",
+            PlantForm::Palm => "Palm",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            PlantForm::Tree => "tree",
+            PlantForm::Grass => "grass",
+            PlantForm::Fern => "fern",
+            PlantForm::Bush => "bush",
+            PlantForm::Palm => "palm",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            PlantForm::Tree => "Branches, leaves and zones from the tree builder.",
+            PlantForm::Grass => {
+                "Many thin curved blades from one point. Zones, pruning and knots do not apply."
+            }
+            PlantForm::Fern => {
+                "Arching fronds with small leaflets from one root. Zones, pruning and knots do not apply."
+            }
+            PlantForm::Bush => {
+                "A low clump of stems with clustered leaves and no single trunk. Tree branches and knots do not apply."
+            }
+            PlantForm::Palm => {
+                "A bare ringed trunk with a crown of long drooping fronds. Tree branches and knots do not apply."
+            }
+        }
+    }
+
+    pub fn is_tree(self) -> bool {
+        self == PlantForm::Tree
+    }
+}
+
 /// Everything the generator needs. Distances are in meters, angles in degrees.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TreeParams {
+    /// The plant form this generator builds. Defaults to a tree.
+    #[serde(default)]
+    pub form: PlantForm,
     /// Seed for the random shape variation. The same seed makes the same tree.
     pub seed: u64,
     /// Height of the trunk, in meters.
@@ -450,6 +523,7 @@ pub struct DisplacementBake {
 impl Default for TreeParams {
     fn default() -> Self {
         Self {
+            form: PlantForm::Tree,
             leaf_kind: LeafKind::Cards,
             leaf_cards: 1,
             leaf_fold_degrees: 0.0,

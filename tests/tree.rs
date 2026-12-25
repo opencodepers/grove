@@ -384,7 +384,7 @@ fn write_test_png(path: &Path) {
 #[test]
 fn presets_generate_valid_distinct_trees() {
     let presets = builtin_presets();
-    assert_eq!(presets.len(), 6, "six built-in presets are expected");
+    assert_eq!(presets.len(), 8, "eight built-in presets are expected");
 
     for entry in &presets {
         let tree = generate(&entry.params);

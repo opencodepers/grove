@@ -4,6 +4,7 @@
 pub mod billboard;
 pub mod forest;
 pub mod forest_report;
+pub mod forms;
 pub mod generator;
 pub mod graph;
 pub mod leaf;

@@ -7,7 +7,9 @@ use crate::billboard;
 use crate::export;
 use crate::generator;
 use crate::lod::LOD_COUNT;
-use crate::model::{LeafForm, LeafKind, LeafPlacement, LeafShapeKind, Materials, TreeParams, Wind};
+use crate::model::{
+    LeafForm, LeafKind, LeafPlacement, LeafShapeKind, Materials, PlantForm, TreeParams, Wind,
+};
 use crate::presets;
 use crate::preview;
 use crate::scene::{self, SceneFile};
@@ -50,7 +52,7 @@ pub fn usage() -> String {
         "Usage:",
         "  grove                                  Open the window",
         "  grove --mcp                            Run the MCP server over stdio",
-        "  grove presets                          List the six presets",
+        "  grove presets                          List the eight presets",
         "  grove new --preset oak --seed 42 --out tree.json",
         "  grove set tree.json trunk.height=12 seed=7",
         "  grove export tree.json --format glb --out oak.glb",
@@ -321,7 +323,7 @@ fn cmd_import_lods(args: &[String]) -> Result<(), String> {
 pub fn new_scene(preset_id: &str, seed: Option<u64>) -> Result<SceneFile, String> {
     let preset = presets::find_builtin(preset_id.trim()).ok_or_else(|| {
         format!(
-            "No preset named '{}'. Use oak, pine, birch, palm, bush or dead.",
+            "No preset named '{}'. Use oak, pine, birch, palm, bush, grass, fern or dead.",
             preset_id.trim()
         )
     })?;
@@ -399,6 +401,20 @@ pub fn set_param(params: &mut TreeParams, key: &str, value: &str) -> Result<Stri
         }
     };
     match field.as_str() {
+        "form" | "plant_form" => {
+            params.form = match value.to_ascii_lowercase().as_str() {
+                "tree" => PlantForm::Tree,
+                "grass" => PlantForm::Grass,
+                "fern" => PlantForm::Fern,
+                "bush" => PlantForm::Bush,
+                "palm" => PlantForm::Palm,
+                _ => {
+                    return Err(format!(
+                        "Cannot set {key}: use tree, grass, fern, bush or palm."
+                    ));
+                }
+            };
+        }
         "seed" => {
             params.seed = value
                 .parse::<u64>()
@@ -501,6 +517,7 @@ pub fn set_param(params: &mut TreeParams, key: &str, value: &str) -> Result<Stri
 fn alias(key: &str) -> String {
     let lower = key.to_ascii_lowercase();
     let mapped = match lower.as_str() {
+        "plant.form" | "form" => "form",
         "trunk.height" => "trunk_height",
         "trunk.radius" | "trunk.base_radius" => "base_radius",
         "trunk.taper" => "taper",

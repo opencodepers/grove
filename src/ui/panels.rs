@@ -674,6 +674,41 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
     }
 }
 
+/// The Generation panel for a plant form that is not a tree. The tree zone
+/// list and node graph do not shape these forms, so the panel says so and
+/// points to the Properties panel instead of showing dead controls.
+fn form_generation_note(ui: &mut egui::Ui, theme: &Theme, state: &AppState) {
+    let form = state.params.form;
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(format!("{} form", form.label()))
+                .font(FontId::new(12.0, theme::semibold()))
+                .color(theme.palette.text_primary),
+        );
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(form.hint())
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        );
+    });
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(
+                "Tree zones, branch tiles, pruning and knots are hidden for this form. Change its height, spread, droop, density and leaf size in Properties. LODs, billboards, wind bake and export work as they do for trees.",
+            )
+            .size(11.0)
+            .color(theme.palette.text_disabled),
+        );
+    });
+}
+
 pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
     let forest_mode = state.scene_mode().is_forest();
@@ -707,6 +742,11 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                 ui.max_rect().max,
             );
             forest_controls(ui, state, area);
+            return;
+        }
+
+        if !state.params.form.is_tree() {
+            form_generation_note(ui, &theme, state);
             return;
         }
 
@@ -1603,178 +1643,183 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                 }
             });
 
-            // The zone owns the trunk, the branches and the leaves, and
-            // the forces, the pruning and the knots act on the whole tree.
-            super::zones_panel::zone_section(ui, &theme, state);
-            super::zones_panel::forces_and_pruning(ui, &theme, state);
-            super::zones_panel::quality_section(ui, &theme, state);
+            let tree_form = state.params.form.is_tree();
+            if tree_form {
+                // The zone owns the trunk, the branches and the leaves, and
+                // the forces, the pruning and the knots act on the whole tree.
+                super::zones_panel::zone_section(ui, &theme, state);
+                super::zones_panel::forces_and_pruning(ui, &theme, state);
 
-            section_title(ui, &theme, "Tree");
-            ui.horizontal(|ui| {
-                ui.add_space(10.0);
-                ui.add_sized(
-                    [76.0, 20.0],
-                    egui::Label::new(
-                        egui::RichText::new("Seed")
-                            .size(11.0)
-                            .color(theme.palette.text_secondary),
-                    )
-                    .halign(egui::Align::LEFT),
-                );
-                let mut seed = state.params.seed as f64;
-                let response = ui.add_sized(
-                    [84.0, 24.0],
-                    egui::DragValue::new(&mut seed)
-                        .speed(1.0)
-                        .range(0.0..=999_999.0),
-                );
-                if response.changed() {
-                    state.params.seed = seed.round().max(0.0) as u64;
-                    changed = true;
-                }
-                if ui.button("Dice").clicked() {
-                    state.params.seed = (state
-                        .params
-                        .seed
-                        .wrapping_mul(1_103_515_245)
-                        .wrapping_add(12_345))
-                        % 1_000_000;
-                    changed = true;
-                }
-                ui.label(
-                    egui::RichText::new("0 to 999999")
-                        .size(11.0)
-                        .color(theme.palette.text_disabled),
-                );
-            });
-
-            section_title(ui, &theme, "Curve");
-            let mut bend = state
-                .params
-                .bend_curve
-                .clone()
-                .unwrap_or_else(straight_bend);
-            match curve_widget(ui, &theme, &mut bend, "bend") {
-                CurveAction::Changed => {
-                    state.begin_edit();
-                    state.params.bend_curve = Some(bend);
-                    state.built_params = None;
-                    changed = true;
-                }
-                CurveAction::Reset => {
-                    state.begin_edit();
-                    state.params.bend_curve = None;
-                    state.params.curve = 0.0;
-                    state.params.lean_degrees = 0.0;
-                    state.built_params = None;
-                    changed = true;
-                }
-                CurveAction::Unchanged => {}
-            }
-            changed |= number_row(
-                ui,
-                &theme,
-                state,
-                "Bend",
-                "°",
-                -45.0,
-                45.0,
-                state.params.lean_degrees,
-                |params, value| params.lean_degrees = value,
-            );
-            changed |= number_row(
-                ui,
-                &theme,
-                state,
-                "Shape",
-                "",
-                -1.0,
-                1.0,
-                state.params.curve,
-                |params, value| params.curve = value,
-            );
-            ui.horizontal(|ui| {
-                ui.add_space(10.0);
-                if ui
-                    .button(egui::RichText::new("Reset straight").size(11.0))
-                    .on_hover_text("Straighten the trunk and clear the curve.")
-                    .clicked()
-                {
-                    state.begin_edit();
-                    state.params.lean_degrees = 0.0;
-                    state.params.curve = 0.0;
-                    state.params.bend_curve = None;
-                    state.built_params = None;
-                    changed = true;
-                }
-                if ui
-                    .button(egui::RichText::new("Reset taper").size(11.0))
-                    .on_hover_text("Back to the taper from the number.")
-                    .clicked()
-                {
-                    state.begin_edit();
-                    state.params.taper_curve = None;
-                    state.built_params = None;
-                    changed = true;
-                }
-            });
-
-            section_title(ui, &theme, "Segments");
-            let taper = state.params.taper.clamp(0.0, 1.0);
-            let mut taper_curve = state.params.taper_curve.clone().unwrap_or_else(|| {
-                vec![[0.0, 1.0], [0.5, 1.0 - (1.0 - taper) * 0.5], [1.0, taper]]
-            });
-            match curve_widget(ui, &theme, &mut taper_curve, "taper") {
-                CurveAction::Changed => {
-                    state.begin_edit();
-                    state.params.taper_curve = Some(taper_curve);
-                    state.built_params = None;
-                    changed = true;
-                }
-                CurveAction::Reset => {
-                    state.begin_edit();
-                    state.params.taper_curve = None;
-                    state.built_params = None;
-                    changed = true;
-                }
-                CurveAction::Unchanged => {}
-            }
-            ui.horizontal(|ui| {
-                ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new("Radial")
-                        .size(11.0)
-                        .color(theme.palette.text_secondary),
-                );
-                for sides in 3..=12u32 {
-                    let selected = state.params.radial_segments == sides;
-                    if ui
-                        .selectable_label(
-                            selected,
-                            egui::RichText::new(sides.to_string()).size(11.0),
+                section_title(ui, &theme, "Tree");
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    ui.add_sized(
+                        [76.0, 20.0],
+                        egui::Label::new(
+                            egui::RichText::new("Seed")
+                                .size(11.0)
+                                .color(theme.palette.text_secondary),
                         )
+                        .halign(egui::Align::LEFT),
+                    );
+                    let mut seed = state.params.seed as f64;
+                    let response = ui.add_sized(
+                        [84.0, 24.0],
+                        egui::DragValue::new(&mut seed)
+                            .speed(1.0)
+                            .range(0.0..=999_999.0),
+                    );
+                    if response.changed() {
+                        state.params.seed = seed.round().max(0.0) as u64;
+                        changed = true;
+                    }
+                    if ui.button("Dice").clicked() {
+                        state.params.seed = (state
+                            .params
+                            .seed
+                            .wrapping_mul(1_103_515_245)
+                            .wrapping_add(12_345))
+                            % 1_000_000;
+                        changed = true;
+                    }
+                    ui.label(
+                        egui::RichText::new("0 to 999999")
+                            .size(11.0)
+                            .color(theme.palette.text_disabled),
+                    );
+                });
+
+                section_title(ui, &theme, "Curve");
+                let mut bend = state
+                    .params
+                    .bend_curve
+                    .clone()
+                    .unwrap_or_else(straight_bend);
+                match curve_widget(ui, &theme, &mut bend, "bend") {
+                    CurveAction::Changed => {
+                        state.begin_edit();
+                        state.params.bend_curve = Some(bend);
+                        state.built_params = None;
+                        changed = true;
+                    }
+                    CurveAction::Reset => {
+                        state.begin_edit();
+                        state.params.bend_curve = None;
+                        state.params.curve = 0.0;
+                        state.params.lean_degrees = 0.0;
+                        state.built_params = None;
+                        changed = true;
+                    }
+                    CurveAction::Unchanged => {}
+                }
+                changed |= number_row(
+                    ui,
+                    &theme,
+                    state,
+                    "Bend",
+                    "°",
+                    -45.0,
+                    45.0,
+                    state.params.lean_degrees,
+                    |params, value| params.lean_degrees = value,
+                );
+                changed |= number_row(
+                    ui,
+                    &theme,
+                    state,
+                    "Shape",
+                    "",
+                    -1.0,
+                    1.0,
+                    state.params.curve,
+                    |params, value| params.curve = value,
+                );
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    if ui
+                        .button(egui::RichText::new("Reset straight").size(11.0))
+                        .on_hover_text("Straighten the trunk and clear the curve.")
                         .clicked()
                     {
-                        state.params.radial_segments = sides;
+                        state.begin_edit();
+                        state.params.lean_degrees = 0.0;
+                        state.params.curve = 0.0;
+                        state.params.bend_curve = None;
+                        state.built_params = None;
                         changed = true;
                     }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new("Cap")
-                        .size(11.0)
-                        .color(theme.palette.text_secondary),
-                );
-                for style in crate::model::CapStyle::ALL {
-                    let selected = state.params.cap == style;
-                    if ui.selectable_label(selected, style.label()).clicked() {
-                        state.params.cap = style;
+                    if ui
+                        .button(egui::RichText::new("Reset taper").size(11.0))
+                        .on_hover_text("Back to the taper from the number.")
+                        .clicked()
+                    {
+                        state.begin_edit();
+                        state.params.taper_curve = None;
+                        state.built_params = None;
                         changed = true;
                     }
+                });
+
+                section_title(ui, &theme, "Segments");
+                let taper = state.params.taper.clamp(0.0, 1.0);
+                let mut taper_curve = state.params.taper_curve.clone().unwrap_or_else(|| {
+                    vec![[0.0, 1.0], [0.5, 1.0 - (1.0 - taper) * 0.5], [1.0, taper]]
+                });
+                match curve_widget(ui, &theme, &mut taper_curve, "taper") {
+                    CurveAction::Changed => {
+                        state.begin_edit();
+                        state.params.taper_curve = Some(taper_curve);
+                        state.built_params = None;
+                        changed = true;
+                    }
+                    CurveAction::Reset => {
+                        state.begin_edit();
+                        state.params.taper_curve = None;
+                        state.built_params = None;
+                        changed = true;
+                    }
+                    CurveAction::Unchanged => {}
                 }
-            });
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new("Radial")
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    for sides in 3..=12u32 {
+                        let selected = state.params.radial_segments == sides;
+                        if ui
+                            .selectable_label(
+                                selected,
+                                egui::RichText::new(sides.to_string()).size(11.0),
+                            )
+                            .clicked()
+                        {
+                            state.params.radial_segments = sides;
+                            changed = true;
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new("Cap")
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    for style in crate::model::CapStyle::ALL {
+                        let selected = state.params.cap == style;
+                        if ui.selectable_label(selected, style.label()).clicked() {
+                            state.params.cap = style;
+                            changed = true;
+                        }
+                    }
+                });
+            } else {
+                form_properties(ui, &theme, state, &mut changed);
+            }
+            super::zones_panel::quality_section(ui, &theme, state);
 
             // The LOD count and the last build live in the Resolution
             // section of the zone block above.
@@ -1831,6 +1876,226 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             }
         });
     });
+}
+
+/// The Properties rows for a plant form that is not a tree. Only the controls
+/// that shape the form are shown; tree zones, branches, pruning and knots are
+/// left out rather than shown broken.
+fn form_properties(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed: &mut bool) {
+    let form = state.params.form;
+    section_title(ui, theme, "Form");
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(form.label())
+                .size(11.0)
+                .color(theme.palette.text_primary),
+        );
+        ui.label(
+            egui::RichText::new("built by its own plant builder")
+                .size(11.0)
+                .color(theme.palette.text_disabled),
+        );
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(form.hint())
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        );
+    });
+
+    section_title(ui, theme, "Shape");
+    *changed |= seed_row(ui, theme, state);
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Height",
+        " m",
+        1.0,
+        40.0,
+        state.params.trunk_height,
+        |params, value| params.trunk_height = value,
+    );
+    if form != crate::model::PlantForm::Grass {
+        let label = if form == crate::model::PlantForm::Bush {
+            "Stem radius"
+        } else if form == crate::model::PlantForm::Fern {
+            "Stem radius"
+        } else {
+            "Trunk radius"
+        };
+        *changed |= number_row(
+            ui,
+            theme,
+            state,
+            label,
+            " m",
+            0.02,
+            2.0,
+            state.params.base_radius,
+            |params, value| params.base_radius = value,
+        );
+    }
+    if form == crate::model::PlantForm::Palm {
+        *changed |= number_row(
+            ui,
+            theme,
+            state,
+            "Taper",
+            "",
+            0.02,
+            1.0,
+            state.params.taper,
+            |params, value| params.taper = value,
+        );
+    }
+    if matches!(
+        form,
+        crate::model::PlantForm::Grass | crate::model::PlantForm::Palm
+    ) {
+        *changed |= number_row(
+            ui,
+            theme,
+            state,
+            "Bend",
+            "°",
+            -45.0,
+            45.0,
+            state.params.lean_degrees,
+            |params, value| params.lean_degrees = value,
+        );
+        *changed |= number_row(
+            ui,
+            theme,
+            state,
+            "Shape",
+            "",
+            -1.0,
+            1.0,
+            state.params.curve,
+            |params, value| params.curve = value,
+        );
+    }
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Spread",
+        "",
+        0.0,
+        1.0,
+        state.params.spread,
+        |params, value| params.spread = value,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Droop",
+        "",
+        0.0,
+        1.0,
+        state.params.branch_droop,
+        |params, value| params.branch_droop = value,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Density",
+        "",
+        0.0,
+        1.0,
+        state.params.leaf_density,
+        |params, value| params.leaf_density = value,
+    );
+    let (size_label, width_label) = match form {
+        crate::model::PlantForm::Grass => ("Blade size", "Blade width"),
+        crate::model::PlantForm::Fern => ("Leaflet size", "Leaflet width"),
+        crate::model::PlantForm::Bush => ("Leaf size", "Leaf width"),
+        _ => ("Leaflet size", "Leaflet width"),
+    };
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        size_label,
+        " m",
+        0.05,
+        2.0,
+        state.params.leaf_size,
+        |params, value| params.leaf_size = value,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        width_label,
+        "",
+        0.05,
+        1.0,
+        state.params.leaf_aspect,
+        |params, value| params.leaf_aspect = value,
+    );
+    if form == crate::model::PlantForm::Bush {
+        *changed |= number_row(
+            ui,
+            theme,
+            state,
+            "Gnarl",
+            "",
+            0.0,
+            1.0,
+            state.params.gnarl,
+            |params, value| params.gnarl = value,
+        );
+    }
+}
+
+/// The seed row shared by the tree panel and the plant form panel.
+fn seed_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        ui.add_sized(
+            [76.0, 20.0],
+            egui::Label::new(
+                egui::RichText::new("Seed")
+                    .size(11.0)
+                    .color(theme.palette.text_secondary),
+            )
+            .halign(egui::Align::LEFT),
+        );
+        let mut seed = state.params.seed as f64;
+        let response = ui.add_sized(
+            [84.0, 24.0],
+            egui::DragValue::new(&mut seed)
+                .speed(1.0)
+                .range(0.0..=999_999.0),
+        );
+        if response.changed() {
+            state.params.seed = seed.round().max(0.0) as u64;
+            changed = true;
+        }
+        if ui.button("Dice").clicked() {
+            state.params.seed = (state
+                .params
+                .seed
+                .wrapping_mul(1_103_515_245)
+                .wrapping_add(12_345))
+                % 1_000_000;
+            changed = true;
+        }
+        ui.label(
+            egui::RichText::new("0 to 999999")
+                .size(11.0)
+                .color(theme.palette.text_disabled),
+        );
+    });
+    changed
 }
 
 pub(super) fn section_title(ui: &mut egui::Ui, theme: &Theme, title: &str) {

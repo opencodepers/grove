@@ -480,6 +480,98 @@ impl MeshData {
         }
     }
 
+    /// A curved ribbon along `spine`: a thin strip with a full width at each
+    /// point. Grass blades use it. `width_axis` is the preferred direction of
+    /// the width; the strip keeps that direction square to the spine. The strip
+    /// writes both faces, so it reads from any side. UVs stay inside one cell
+    /// of the 2x2 leaf atlas, like a leaf card.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_ribbon(
+        &mut self,
+        spine: &[Vec3],
+        widths: &[f32],
+        width_axis: Vec3,
+        cell: u32,
+        sway: Sway,
+        pivot: Vec3,
+    ) {
+        if spine.len() < 2 || widths.len() != spine.len() {
+            return;
+        }
+        let columns = crate::tree::leaf_atlas::ATLAS_COLUMNS.max(1) as f32;
+        let rows = crate::tree::leaf_atlas::ATLAS_ROWS.max(1) as f32;
+        let column = (cell % crate::tree::leaf_atlas::ATLAS_COLUMNS.max(1)) as f32;
+        let row = ((cell / crate::tree::leaf_atlas::ATLAS_COLUMNS.max(1))
+            % crate::tree::leaf_atlas::ATLAS_ROWS.max(1)) as f32;
+        let uv = |u: f32, v: f32| [(u + column) / columns, (v + row) / rows];
+
+        let mut frames: Vec<(Vec3, Vec3)> = Vec::with_capacity(spine.len());
+        for i in 0..spine.len() {
+            let tangent = if i == 0 {
+                spine[1] - spine[0]
+            } else if i + 1 == spine.len() {
+                spine[i] - spine[i - 1]
+            } else {
+                spine[i + 1] - spine[i - 1]
+            };
+            let tangent = safe_normalize(tangent, Vec3::Y);
+            let projected = width_axis - tangent * width_axis.dot(tangent);
+            let side = if projected.length_squared() > 1e-8 {
+                projected.normalize()
+            } else {
+                perpendicular(tangent)
+            };
+            let normal = safe_normalize(tangent.cross(side), Vec3::Y);
+            frames.push((side, normal));
+        }
+
+        for face in 0..2 {
+            let flip = face == 1;
+            let base = self.vertex_count() as u32;
+            for i in 0..spine.len() {
+                let t = i as f32 / (spine.len() - 1) as f32;
+                let (side, normal) = frames[i];
+                let normal = if flip { -normal } else { normal };
+                let offset = if flip {
+                    -frames[i].1 * 0.0008
+                } else {
+                    Vec3::ZERO
+                };
+                let half = widths[i].max(0.0) * 0.5;
+                let vertex_sway = sway.start + (sway.end - sway.start) * t;
+                let vertex_phase = sway.phase_start + (sway.phase_end - sway.phase_start) * t;
+                let center = spine[i] + offset;
+                self.push_vertex(
+                    center - side * half,
+                    normal,
+                    uv(0.0, t),
+                    vertex_sway,
+                    vertex_phase,
+                    pivot,
+                );
+                self.push_vertex(
+                    center + side * half,
+                    normal,
+                    uv(1.0, t),
+                    vertex_sway,
+                    vertex_phase,
+                    pivot,
+                );
+            }
+            for i in 0..spine.len() as u32 - 1 {
+                let l0 = base + i * 2;
+                let r0 = l0 + 1;
+                let l1 = l0 + 2;
+                let r1 = l0 + 3;
+                if flip {
+                    self.indices.extend_from_slice(&[l0, r0, l1, r0, r1, l1]);
+                } else {
+                    self.indices.extend_from_slice(&[l0, l1, r0, r0, l1, r1]);
+                }
+            }
+        }
+    }
+
     /// Line-list indices for a wireframe view. Every triangle edge is one line.
     pub fn wireframe_indices(&self) -> Vec<u32> {
         let mut lines = Vec::with_capacity(self.indices.len() * 2);

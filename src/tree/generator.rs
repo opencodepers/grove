@@ -12,6 +12,7 @@
 use crate::lod::{LOD_COUNT, LodSettings};
 use crate::mesh::{Bone, Bounds, LeafShape, MeshData, Skeleton, Sway, TreeMesh, safe_normalize};
 use crate::model::{CapStyle, DisplacementBake, LeafPlacement, TreeParams, Wind};
+use crate::tree::forms;
 use crate::tree::leaf::{LeafSpec, LeafVariation, append_leaf, basis};
 use crate::tree::studio::DisplacementTarget;
 use crate::tree::zones::{Forces, Knots, Prune, ZoneCurve, ZoneKind};
@@ -755,6 +756,9 @@ impl MeshStats {
 /// The exact triangle counts of one LOD of a tree at `growth`.
 pub fn mesh_stats(params: &TreeParams, growth: f32, level: usize) -> MeshStats {
     let params = params.clamped();
+    if !params.form.is_tree() {
+        return forms::mesh_stats(&params, growth, level);
+    }
     let structure = build_structure(&params, growth);
     structure
         .mesh_with_stats(&LodSettings::for_level(level, &params), level as u32)
@@ -778,6 +782,9 @@ pub fn generate(params: &TreeParams) -> TreeMesh {
 /// Grow a still tree at `growth` from 0 (sapling) to 1 (the full tree).
 pub fn generate_grown(params: &TreeParams, growth: f32) -> TreeMesh {
     let params = params.clamped();
+    if !params.form.is_tree() {
+        return forms::generate_level(&params, 0, growth);
+    }
     let structure = build_structure(&params, growth);
     structure.mesh(&LodSettings::full(&params), 0)
 }
@@ -792,6 +799,9 @@ pub fn generate_lods(params: &TreeParams, count: u32) -> Vec<TreeMesh> {
 /// levels it does not show.
 pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMesh {
     let params = params.clamped();
+    if !params.form.is_tree() {
+        return forms::generate_level(&params, level, growth);
+    }
     let structure = build_structure(&params, growth);
     let level = level.min(LOD_COUNT as usize - 1);
     structure.mesh(&LodSettings::for_level(level, &params), level as u32)
@@ -800,6 +810,9 @@ pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMes
 /// The same levels of detail, built from a tree at `growth`.
 pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<TreeMesh> {
     let params = params.clamped();
+    if !params.form.is_tree() {
+        return forms::generate_lods(&params, count, growth);
+    }
     let structure = build_structure(&params, growth);
     let count = count.clamp(1, LOD_COUNT);
     (0..count)
@@ -812,6 +825,9 @@ pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<
 /// `drop` runs from 0.0 (no reduction) to 1.0 (the largest reduction).
 pub fn generate_game_lods(params: &TreeParams, growth: f32, drop: f32) -> Vec<TreeMesh> {
     let params = params.clamped();
+    if !params.form.is_tree() {
+        return forms::generate_game_lods(&params, growth, drop);
+    }
     let structure = build_structure(&params, growth);
     (0..3)
         .map(|level| {
@@ -841,6 +857,9 @@ pub fn generate_at_grown(params: &TreeParams, wind: &Wind, time: f32, growth: f3
 /// Count the branches and leaves at `growth` without keeping the mesh.
 pub fn growth_stats(params: &TreeParams, growth: f32) -> GrowthStats {
     let params = params.clamped();
+    if !params.form.is_tree() {
+        return forms::growth_stats(&params, growth);
+    }
     let structure = build_structure(&params, growth);
     let branches = structure
         .tubes
@@ -898,6 +917,9 @@ impl NodeGraph {
 /// them. Read-only; the node editor comes in the next phase.
 pub fn node_graph(params: &TreeParams, growth: f32) -> NodeGraph {
     let params = params.clamped();
+    if !params.form.is_tree() {
+        return forms::node_graph(&params, growth);
+    }
     let structure = build_structure(&params, growth);
     let mut nodes = Vec::new();
     let mut links = Vec::new();

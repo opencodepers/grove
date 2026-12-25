@@ -1,0 +1,1059 @@
+//! Plant forms other than the classic tree: grass tufts, ferns, bushes and
+//! palms. Each form builds its own tubes, ribbons and leaf cards from the same
+//! parameters and seed, then turns them into the same `TreeMesh` the rest of
+//! Grove uses for LODs, billboards, wind and export.
+
+use crate::mesh::{Bone, Bounds, LeafShape, MeshData, Skeleton, Sway, TreeMesh, safe_normalize};
+use crate::model::{PlantForm, TreeParams};
+use crate::tree::generator::{GraphKind, GraphNode, GrowthStats, MeshStats, NodeGraph};
+use glam::Vec3;
+use std::f32::consts::{PI, TAU};
+
+/// Leaf densities for LOD 0 to LOD 3. Every LOD keeps a subset of the same
+/// leaves, so the shape stays the same while the count falls.
+const LEAF_KEEP: [f32; 4] = [1.0, 0.78, 0.55, 0.36];
+/// Tube side scale for LOD 0 to LOD 3.
+const SIDE_KEEP: [f32; 4] = [1.0, 0.74, 0.52, 0.38];
+
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Self(seed ^ 0x9E37_79B9_7F4A_7C15)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn unit(&mut self) -> f32 {
+        (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    fn range(&mut self, low: f32, high: f32) -> f32 {
+        if !low.is_finite() || !high.is_finite() || high <= low {
+            return low;
+        }
+        low + (high - low) * self.unit()
+    }
+}
+
+struct FormTube {
+    spine: Vec<Vec3>,
+    radii: Vec<f32>,
+    sides: u32,
+    cap_start: bool,
+    cap_end: bool,
+    uv_scale: f32,
+    sway: Sway,
+    parent: Option<usize>,
+}
+
+struct FormRibbon {
+    spine: Vec<Vec3>,
+    widths: Vec<f32>,
+    width_axis: Vec3,
+    cell: u32,
+    sway: Sway,
+    pivot: Vec3,
+    parent: usize,
+    keep_key: f32,
+    tint: [f32; 3],
+}
+
+struct FormCard {
+    center: Vec3,
+    normal: Vec3,
+    length: f32,
+    width_ratio: f32,
+    long_hint: Vec3,
+    angle: f32,
+    roll: f32,
+    pitch: f32,
+    sway: f32,
+    phase: f32,
+    pivot: Vec3,
+    parent: usize,
+    keep_key: f32,
+    tint: [f32; 3],
+    cell: u32,
+}
+
+struct FormStructure {
+    form: PlantForm,
+    tubes: Vec<FormTube>,
+    ribbons: Vec<FormRibbon>,
+    cards: Vec<FormCard>,
+    /// How many tubes belong to the main trunk or stems, before collars or
+    /// fronds were added. Used by the node graph summary.
+    main_tubes: usize,
+}
+
+fn hash01(value: u64) -> f32 {
+    let mut z = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Stable 0..1 key for keeping a leaf on a LOD. The same seed and index always
+/// give the same key, so LODs never shuffle their leaves.
+fn keep_key(seed: u64, index: usize) -> f32 {
+    hash01(seed ^ (index as u64).wrapping_mul(0x51ED_270B_9C4E_6A11))
+}
+
+/// Stable phase in radians for one leaf or blade.
+fn phase_of(seed: u64, index: usize, position: Vec3) -> f32 {
+    let mut hash = seed ^ 0x9E37_79B9_7F4A_7C15;
+    for value in [position.x, position.y, position.z] {
+        let fixed = (value * 1000.0).round() as i64 as u64;
+        hash ^= fixed;
+        hash = hash.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        hash ^= hash >> 29;
+    }
+    hash ^= (index as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    hash = hash.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    (hash >> 40) as f32 / (1u64 << 24) as f32 * TAU
+}
+
+/// A gentle tint around white, from the scene seed.
+fn tint_of(seed: u64, index: usize, amount: f32) -> [f32; 3] {
+    let amount = amount.clamp(0.0, 0.6);
+    [
+        1.0 + (keep_key(seed ^ 0x1111, index) * 2.0 - 1.0) * amount,
+        1.0 + (keep_key(seed ^ 0x2222, index) * 2.0 - 1.0) * amount * 1.3,
+        1.0 + (keep_key(seed ^ 0x3333, index) * 2.0 - 1.0) * amount,
+    ]
+}
+
+fn push_tube(tubes: &mut Vec<FormTube>, tube: FormTube) -> usize {
+    let index = tubes.len();
+    tubes.push(tube);
+    index
+}
+
+fn sample_spine(spine: &[Vec3], t: f32) -> (Vec3, Vec3) {
+    if spine.len() < 2 {
+        return (spine.first().copied().unwrap_or(Vec3::ZERO), Vec3::Y);
+    }
+    let t = t.clamp(0.0, 1.0) * (spine.len() - 1) as f32;
+    let i0 = (t.floor() as usize).min(spine.len() - 2);
+    let f = t - i0 as f32;
+    let position = spine[i0].lerp(spine[i0 + 1], f);
+    let tangent = safe_normalize(spine[i0 + 1] - spine[i0], Vec3::Y);
+    (position, tangent)
+}
+
+fn sample_radius(radii: &[f32], t: f32) -> f32 {
+    if radii.is_empty() {
+        return 0.0;
+    }
+    let t = t.clamp(0.0, 1.0) * (radii.len() - 1) as f32;
+    let i0 = (t.floor() as usize).min(radii.len() - 1);
+    let i1 = (i0 + 1).min(radii.len() - 1);
+    radii[i0] + (radii[i1] - radii[i0]) * (t - i0 as f32)
+}
+
+fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
+    let mut tubes = Vec::new();
+    let mut ribbons = Vec::new();
+    let mut cards = Vec::new();
+    let mut main_tubes = 0usize;
+    match params.form {
+        PlantForm::Tree => {}
+        PlantForm::Grass => {
+            build_grass(params, rng, &mut tubes, &mut ribbons, &mut main_tubes);
+        }
+        PlantForm::Fern => {
+            build_fern(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+        }
+        PlantForm::Bush => {
+            build_bush(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+        }
+        PlantForm::Palm => {
+            build_palm(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+        }
+    }
+    FormStructure {
+        form: params.form,
+        tubes,
+        ribbons,
+        cards,
+        main_tubes,
+    }
+}
+
+fn build_grass(
+    params: &TreeParams,
+    rng: &mut Rng,
+    tubes: &mut Vec<FormTube>,
+    ribbons: &mut Vec<FormRibbon>,
+    main_tubes: &mut usize,
+) {
+    let height = params.trunk_height.clamp(1.0, 40.0) * 0.62;
+    let base_radius = params.base_radius.clamp(0.02, 2.0);
+    let lean = params.lean_degrees.to_radians();
+    let lean_axis = Vec3::new((params.curve * 1.2).sin(), 0.0, lean.cos());
+
+    // A few short sheaths gather the blades at one point. They give the tuft a
+    // tiny solid base and make the seed move the bark as well as the blades.
+    let sheath_sides = params.radial_segments.clamp(3, 6);
+    for k in 0..3usize {
+        let az = TAU * k as f32 / 3.0 + rng.range(-0.5, 0.5);
+        let outward = Vec3::new(az.cos(), 0.0, az.sin());
+        let length = height * rng.range(0.16, 0.26);
+        let spine = vec![
+            outward * rng.range(0.0, 0.012) + Vec3::Y * 0.004,
+            outward * rng.range(0.012, 0.03) + Vec3::Y * length * 0.55,
+            outward * rng.range(0.02, 0.05) + Vec3::Y * length,
+        ];
+        let radius = (base_radius * rng.range(0.22, 0.36)).max(0.006);
+        let radii = vec![radius, radius * 0.8, radius * 0.35];
+        let phase = phase_of(params.seed, k, spine[0]);
+        let tube = FormTube {
+            spine,
+            radii,
+            sides: sheath_sides,
+            cap_start: false,
+            cap_end: true,
+            uv_scale: 2.0,
+            sway: Sway {
+                start: 0.0,
+                end: 0.1,
+                phase_start: phase,
+                phase_end: phase,
+            },
+            parent: None,
+        };
+        push_tube(tubes, tube);
+    }
+    *main_tubes = tubes.len().max(1);
+
+    let blades = (6.0 + params.leaf_density.clamp(0.0, 1.0) * 18.0)
+        .round()
+        .clamp(4.0, 32.0) as usize;
+    let segments = params.segments_per_branch.clamp(3, 7) as usize + 1;
+    let blade_width = (0.008
+        + params.leaf_size.clamp(0.05, 2.0) * params.leaf_aspect.clamp(0.05, 1.0) * 0.16)
+        .max(0.006);
+    for i in 0..blades {
+        let az = TAU * (i as f32 * 0.618_034) + rng.range(-0.5, 0.5);
+        let outward = Vec3::new(az.cos(), 0.0, az.sin());
+        let side = Vec3::new(-az.sin(), 0.0, az.cos());
+        let start = outward * (rng.range(0.0, 0.025) * base_radius * 12.0) + Vec3::Y * 0.004;
+        let tilt = (5.0 + params.spread.clamp(0.0, 1.0) * 32.0 + rng.range(-7.0, 9.0))
+            .max(1.0)
+            .to_radians();
+        let bend = (0.22 + params.branch_droop.clamp(0.0, 1.0) * 0.8 + rng.range(-0.12, 0.22))
+            .clamp(0.08, 1.35);
+        let length = height * rng.range(0.66, 1.06) * (0.8 + 0.2 * params.leaf_density);
+        let width = blade_width * rng.range(0.82, 1.25) * (length / height).sqrt();
+        let mut spine = Vec::with_capacity(segments);
+        let mut widths = Vec::with_capacity(segments);
+        for step in 0..segments {
+            let t = step as f32 / (segments - 1) as f32;
+            let reach = length * (tilt.sin() * t + bend * 0.2 * t * t);
+            let rise = length * (t * 0.92 - bend * 0.22 * t * t * t);
+            let wobble = side * (length * 0.055 * (t * PI * 1.4 + i as f32).sin() * t);
+            let mut point = start + outward * reach + Vec3::Y * rise.max(0.004) + wobble;
+            // The whole tuft leans a little with the lean and curve controls.
+            point += lean_axis * (point.y * lean.tan() * 0.6 + params.curve * point.y * 0.12);
+            spine.push(point);
+            let profile = if t < 0.32 {
+                0.55 + (t / 0.32) * 0.45
+            } else {
+                1.0 - ((t - 0.32) / 0.68).powf(1.2) * 0.94
+            };
+            widths.push((width * profile).max(0.002));
+        }
+        let phase = phase_of(params.seed, i, spine[0]);
+        let pivot = spine[0];
+        ribbons.push(FormRibbon {
+            spine,
+            widths,
+            width_axis: side,
+            cell: i as u32 % 4,
+            sway: Sway {
+                start: 0.0,
+                end: 0.72,
+                phase_start: phase,
+                phase_end: phase,
+            },
+            pivot,
+            parent: 0,
+            keep_key: keep_key(params.seed, i),
+            tint: tint_of(params.seed, i, 0.18),
+        });
+    }
+}
+
+fn build_fern(
+    params: &TreeParams,
+    rng: &mut Rng,
+    tubes: &mut Vec<FormTube>,
+    cards: &mut Vec<FormCard>,
+    main_tubes: &mut usize,
+) {
+    let height = params.trunk_height.clamp(1.0, 40.0) * 0.95;
+    let base_radius = params.base_radius.clamp(0.02, 2.0);
+    let fronds = (6.0 + params.leaf_density.clamp(0.0, 1.0) * 9.0)
+        .round()
+        .clamp(4.0, 14.0) as usize;
+    let segments = params.segments_per_branch.clamp(4, 10) as usize;
+    let rachis_sides = params.radial_segments.clamp(3, 8);
+    let pairs = (9.0 + params.leaf_density.clamp(0.0, 1.0) * 11.0)
+        .round()
+        .clamp(6.0, 22.0) as usize;
+    let mut card_index = 0usize;
+    for f in 0..fronds {
+        let az = TAU * f as f32 / fronds as f32 + rng.range(-0.32, 0.32);
+        let outward = Vec3::new(az.cos(), 0.0, az.sin());
+        let side = Vec3::new(-az.sin(), 0.0, az.cos());
+        let root = outward * rng.range(0.005, 0.03);
+        let start_angle = (6.0 + params.spread.clamp(0.0, 1.0) * 20.0 + rng.range(-5.0, 8.0))
+            .max(3.0)
+            .to_radians();
+        let arch = (62.0 + params.branch_droop.clamp(0.0, 1.0) * 85.0 + rng.range(-12.0, 16.0))
+            .max(28.0)
+            .to_radians();
+        let length = height * rng.range(0.75, 1.15);
+        let mut spine = Vec::with_capacity(segments + 1);
+        let mut point = root;
+        spine.push(point);
+        for step in 1..=segments {
+            let t = (step as f32 - 0.5) / segments as f32;
+            let angle = start_angle + arch * t.powf(1.9);
+            let dir = outward * angle.sin() + Vec3::Y * angle.cos();
+            point += dir * (length / segments as f32);
+            point.y = point.y.max(0.006);
+            spine.push(point);
+        }
+        let radii: Vec<f32> = (0..=segments)
+            .map(|step| {
+                let t = step as f32 / segments as f32;
+                (base_radius * 0.5 * (1.0 - 0.9 * t)).max(0.003)
+            })
+            .collect();
+        let phase = phase_of(params.seed, f * 31 + 7, root);
+        let sway = Sway {
+            start: 0.0,
+            end: 0.72,
+            phase_start: phase,
+            phase_end: phase,
+        };
+        let tube = push_tube(
+            tubes,
+            FormTube {
+                spine: spine.clone(),
+                radii,
+                sides: rachis_sides,
+                cap_start: false,
+                cap_end: true,
+                uv_scale: 2.0,
+                sway,
+                parent: None,
+            },
+        );
+        for k in 0..pairs {
+            let t = 0.12 + 0.84 * ((k as f32 + 0.5) / pairs as f32);
+            let (position, tangent) = sample_spine(&spine, t);
+            let profile = (PI * t).sin().max(0.2).powf(0.65);
+            let leaflet_length =
+                params.leaf_size.clamp(0.05, 2.0) * (0.52 + 0.62 * profile) * rng.range(0.85, 1.12);
+            let width_ratio = params.leaf_aspect.clamp(0.05, 1.0);
+            for sign in [-1.0f32, 1.0f32] {
+                let long_hint = safe_normalize(
+                    side * sign + tangent * 0.35 + Vec3::NEG_Y * (0.1 + 0.22 * params.branch_droop),
+                    side * sign,
+                );
+                let normal = safe_normalize(
+                    Vec3::Y * 0.72 + tangent * 0.25 + side * sign * 0.16,
+                    Vec3::Y,
+                );
+                let center = position + long_hint * (leaflet_length * 0.44) + Vec3::Y * 0.006;
+                let leaf_phase = phase_of(params.seed, card_index, center);
+                let leaf_sway = 0.06 + 0.66 * t;
+                cards.push(FormCard {
+                    center,
+                    normal,
+                    length: leaflet_length,
+                    width_ratio,
+                    long_hint,
+                    angle: rng.range(-0.25, 0.25),
+                    roll: rng.range(-0.2, 0.2),
+                    pitch: rng.range(-0.18, 0.18),
+                    sway: leaf_sway,
+                    phase: leaf_phase,
+                    pivot: root,
+                    parent: tube,
+                    keep_key: keep_key(params.seed, card_index),
+                    tint: tint_of(params.seed, card_index, 0.14),
+                    cell: card_index as u32 % 4,
+                });
+                card_index += 1;
+            }
+        }
+    }
+    *main_tubes = tubes.len();
+}
+
+fn build_bush(
+    params: &TreeParams,
+    rng: &mut Rng,
+    tubes: &mut Vec<FormTube>,
+    cards: &mut Vec<FormCard>,
+    main_tubes: &mut usize,
+) {
+    let height = params.trunk_height.clamp(1.0, 40.0) * 0.85;
+    let base_radius = params.base_radius.clamp(0.02, 2.0);
+    let stems = (6.0 + params.leaf_density.clamp(0.0, 1.0) * 5.0)
+        .round()
+        .clamp(4.0, 14.0) as usize;
+    let segments = params.segments_per_branch.clamp(3, 8) as usize;
+    let stem_sides = params.radial_segments.clamp(3, 8);
+    let clusters = (10.0 + params.leaf_density.clamp(0.0, 1.0) * 9.0)
+        .round()
+        .clamp(8.0, 22.0) as usize;
+    let mut card_index = 0usize;
+    for s in 0..stems {
+        let az = TAU * s as f32 / stems as f32 + rng.range(-0.35, 0.35);
+        let outward = Vec3::new(az.cos(), 0.0, az.sin());
+        let side = Vec3::new(-az.sin(), 0.0, az.cos());
+        let base = outward * rng.range(0.0, base_radius * 1.6) + Vec3::Y * 0.004;
+        let tilt = (params.spread.clamp(0.0, 1.0) * 30.0 + rng.range(-14.0, 10.0))
+            .clamp(4.0, 46.0)
+            .to_radians();
+        let bend = (0.28 + params.branch_droop.clamp(0.0, 1.0) * 0.7 + rng.range(-0.1, 0.2))
+            .clamp(0.02, 1.0);
+        let length = height * rng.range(0.72, 1.08);
+        let phase = phase_of(params.seed, s * 17 + 3, base);
+        let mut spine = Vec::with_capacity(segments + 1);
+        let mut point = base;
+        spine.push(point);
+        for step in 1..=segments {
+            let t = (step as f32 - 0.5) / segments as f32;
+            let angle = tilt + bend * t;
+            let wave = params.gnarl * 0.14 * (t * 4.2 + s as f32).sin();
+            let dir = safe_normalize(
+                outward * angle.sin() + Vec3::Y * angle.cos() + side * wave,
+                Vec3::Y,
+            );
+            point += dir * (length / segments as f32);
+            point.y = point.y.max(0.006);
+            spine.push(point);
+        }
+        let base_r = (base_radius * 0.9).max(0.006);
+        let radii: Vec<f32> = (0..=segments)
+            .map(|step| {
+                let t = step as f32 / segments as f32;
+                (base_r * (1.0 - 0.88 * t)).max(0.004)
+            })
+            .collect();
+        let sway = Sway {
+            start: 0.0,
+            end: 0.62,
+            phase_start: phase,
+            phase_end: phase,
+        };
+        let tube = push_tube(
+            tubes,
+            FormTube {
+                spine: spine.clone(),
+                radii: radii.clone(),
+                sides: stem_sides,
+                cap_start: false,
+                cap_end: true,
+                uv_scale: 2.0,
+                sway,
+                parent: None,
+            },
+        );
+        for c in 0..clusters {
+            let t = 0.08 + 0.9 * ((c as f32 + 0.5) / clusters as f32);
+            let (position, tangent) = sample_spine(&spine, t);
+            let radius_here = sample_radius(&radii, t);
+            let leaf_size = params.leaf_size.clamp(0.05, 2.0)
+                * rng.range(0.82, 1.22)
+                * (0.8 + 0.2 * (PI * t).sin());
+            for j in 0..4usize {
+                card_index += 1;
+                let leaf_az =
+                    TAU * j as f32 / 4.0 + c as f32 * 2.399 + rng.range(-0.7, 0.7) + az * 0.5;
+                let leaf_out = Vec3::new(leaf_az.cos(), rng.range(-0.05, 0.6), leaf_az.sin());
+                let leaf_dir = safe_normalize(leaf_out + outward * 0.35, outward);
+                let offset = radius_here + leaf_size * rng.range(0.2, 0.85);
+                let mut center = position + leaf_dir * offset + Vec3::Y * 0.01;
+                center.y = center.y.max(0.004);
+                let normal = safe_normalize(
+                    leaf_dir * 0.7
+                        + Vec3::Y * 0.75
+                        + tangent * 0.2
+                        + Vec3::new(
+                            rng.range(-0.3, 0.3),
+                            rng.range(-0.15, 0.3),
+                            rng.range(-0.3, 0.3),
+                        ) * params.spread,
+                    Vec3::Y,
+                );
+                let long_hint = safe_normalize(
+                    leaf_dir * rng.range(0.5, 1.0) + tangent * rng.range(-0.3, 0.7),
+                    leaf_dir,
+                );
+                let leaf_phase = phase_of(params.seed, card_index, center);
+                cards.push(FormCard {
+                    center,
+                    normal,
+                    length: leaf_size,
+                    width_ratio: params.leaf_aspect.clamp(0.05, 1.0),
+                    long_hint,
+                    angle: rng.range(-0.9, 0.9),
+                    roll: rng.range(-0.5, 0.5),
+                    pitch: rng.range(-0.35, 0.35),
+                    sway: 0.08 + 0.52 * t,
+                    phase: leaf_phase,
+                    pivot: base,
+                    parent: tube,
+                    keep_key: keep_key(params.seed, card_index),
+                    tint: tint_of(params.seed, card_index, 0.16),
+                    cell: card_index as u32 % 4,
+                });
+            }
+        }
+    }
+    *main_tubes = tubes.len();
+}
+
+fn build_palm(
+    params: &TreeParams,
+    rng: &mut Rng,
+    tubes: &mut Vec<FormTube>,
+    cards: &mut Vec<FormCard>,
+    main_tubes: &mut usize,
+) {
+    let height = params.trunk_height.clamp(1.0, 40.0);
+    let base_radius = params.base_radius.clamp(0.02, 2.0);
+    let taper = params.taper.clamp(0.02, 1.0);
+    let trunk_sides = params.radial_segments.clamp(6, 14);
+    let segments = params.segments_per_branch.clamp(8, 16) as usize;
+    let lean = params.lean_degrees.to_radians();
+    let seed_sway = (params.seed as f32 % 97.0) / 97.0 - 0.5;
+
+    let mut spine = Vec::with_capacity(segments + 1);
+    let mut radii = Vec::with_capacity(segments + 1);
+    for step in 0..=segments {
+        let t = step as f32 / segments as f32;
+        let x = params.curve * height * 0.13 * t * t
+            + lean.tan() * height * t * 0.5
+            + seed_sway * height * 0.018 * (t * PI).sin();
+        let z = params.curve * height * 0.05 * t * t - lean.tan() * height * t * 0.18
+            + seed_sway * height * 0.012 * (t * PI * 1.3).sin();
+        spine.push(Vec3::new(x, t * height, z));
+        let flare = 1.0 + 0.22 * (1.0 - t).powi(3);
+        radii.push(base_radius * (taper + (1.0 - taper) * (1.0 - t).powf(0.9)) * flare);
+    }
+    let trunk_phase = phase_of(params.seed, 1, Vec3::ZERO);
+    let trunk_sway = Sway {
+        start: 0.0,
+        end: 0.2,
+        phase_start: trunk_phase,
+        phase_end: trunk_phase,
+    };
+    push_tube(
+        tubes,
+        FormTube {
+            spine: spine.clone(),
+            radii: radii.clone(),
+            sides: trunk_sides,
+            cap_start: true,
+            cap_end: true,
+            uv_scale: 0.5,
+            sway: trunk_sway,
+            parent: None,
+        },
+    );
+
+    // Raised collars along the trunk make the bare ringed stem read clearly.
+    let rings = ((height / 0.42).round() as usize).clamp(4, 24);
+    let ring_sides = (trunk_sides * 3 / 4).clamp(5, 10);
+    for r in 0..rings {
+        let t = 0.05 + 0.9 * ((r as f32 + 0.5) / rings as f32);
+        let (position, tangent) = sample_spine(&spine, t);
+        let radius = sample_radius(&radii, t);
+        let collar = vec![
+            position - tangent * radius * 0.2,
+            position,
+            position + tangent * radius * 0.2,
+        ];
+        let collar_radii = vec![radius * 1.025, radius * 1.16, radius * 1.025];
+        let sway_here = trunk_sway.start + (trunk_sway.end - trunk_sway.start) * t;
+        push_tube(
+            tubes,
+            FormTube {
+                spine: collar,
+                radii: collar_radii,
+                sides: ring_sides,
+                cap_start: false,
+                cap_end: false,
+                uv_scale: 1.0,
+                sway: Sway {
+                    start: sway_here,
+                    end: sway_here,
+                    phase_start: trunk_phase,
+                    phase_end: trunk_phase,
+                },
+                parent: Some(0),
+            },
+        );
+    }
+    *main_tubes = 1;
+
+    let crown = spine[segments];
+    let fronds = (9.0 + params.leaf_density.clamp(0.0, 1.0) * 7.0)
+        .round()
+        .clamp(6.0, 18.0) as usize;
+    let frond_segments = params.segments_per_branch.clamp(6, 12) as usize - 2;
+    let pairs = (10.0 + params.leaf_density.clamp(0.0, 1.0) * 8.0)
+        .round()
+        .clamp(8.0, 22.0) as usize;
+    let mut card_index = 0usize;
+    for f in 0..fronds {
+        let az = TAU * f as f32 / fronds as f32 + rng.range(-0.22, 0.22);
+        let outward = Vec3::new(az.cos(), 0.0, az.sin());
+        let side = Vec3::new(-az.sin(), 0.0, az.cos());
+        let start_angle = (26.0 + params.spread.clamp(0.0, 1.0) * 32.0 + rng.range(-6.0, 9.0))
+            .max(8.0)
+            .to_radians();
+        let arch = (35.0 + params.branch_droop.clamp(0.0, 1.0) * 55.0 + rng.range(-8.0, 10.0))
+            .max(18.0)
+            .to_radians();
+        let length = height * (0.33 + params.spread.clamp(0.0, 1.0) * 0.1) * rng.range(0.86, 1.12);
+        let root = crown + outward * (base_radius * 0.12) + Vec3::Y * 0.02;
+        let mut frond_spine = Vec::with_capacity(frond_segments + 1);
+        let mut point = root;
+        frond_spine.push(point);
+        for step in 1..=frond_segments {
+            let t = (step as f32 - 0.5) / frond_segments as f32;
+            let angle = start_angle + arch * t.powf(1.25);
+            let dir = outward * angle.sin() + Vec3::Y * angle.cos();
+            point += dir * (length / frond_segments as f32);
+            frond_spine.push(point);
+        }
+        let frond_radii: Vec<f32> = (0..=frond_segments)
+            .map(|step| {
+                let t = step as f32 / frond_segments as f32;
+                ((0.014 + base_radius * 0.08) * (1.0 - 0.9 * t)).max(0.004)
+            })
+            .collect();
+        let phase = phase_of(params.seed, f * 29 + 11, root);
+        let frond_sway = Sway {
+            start: 0.16,
+            end: 0.92,
+            phase_start: phase,
+            phase_end: phase,
+        };
+        let frond_tube = push_tube(
+            tubes,
+            FormTube {
+                spine: frond_spine.clone(),
+                radii: frond_radii,
+                sides: params.radial_segments.clamp(3, 8),
+                cap_start: false,
+                cap_end: true,
+                uv_scale: 2.0,
+                sway: frond_sway,
+                parent: Some(0),
+            },
+        );
+        for k in 0..pairs {
+            let t = 0.14 + 0.84 * ((k as f32 + 0.5) / pairs as f32);
+            let (position, tangent) = sample_spine(&frond_spine, t);
+            let profile = (PI * t).max(0.15).sin().powf(0.65);
+            let leaflet_length =
+                params.leaf_size.clamp(0.05, 2.0) * (0.45 + 0.65 * profile) * rng.range(0.86, 1.14);
+            let width_ratio = params.leaf_aspect.clamp(0.05, 1.0);
+            for sign in [-1.0f32, 1.0f32] {
+                let droop = 0.12 + 0.35 * params.branch_droop;
+                let long_hint = safe_normalize(
+                    side * sign + tangent * 0.42 + Vec3::NEG_Y * droop,
+                    side * sign,
+                );
+                let normal = safe_normalize(
+                    Vec3::Y * 0.68 + tangent * 0.22 + side * sign * 0.16,
+                    Vec3::Y,
+                );
+                let center = position + long_hint * (leaflet_length * 0.43) - Vec3::Y * 0.008;
+                let leaf_phase = phase_of(params.seed, card_index, center);
+                cards.push(FormCard {
+                    center,
+                    normal,
+                    length: leaflet_length,
+                    width_ratio,
+                    long_hint,
+                    angle: rng.range(-0.18, 0.18),
+                    roll: rng.range(-0.22, 0.22),
+                    pitch: rng.range(-0.2, 0.2),
+                    sway: 0.16 + 0.76 * t,
+                    phase: leaf_phase,
+                    pivot: root,
+                    parent: frond_tube,
+                    keep_key: keep_key(params.seed, card_index),
+                    tint: tint_of(params.seed, card_index, 0.14),
+                    cell: card_index as u32 % 4,
+                });
+                card_index += 1;
+            }
+        }
+    }
+}
+
+fn bake_cell_uv(uvs: &mut [[f32; 2]], cell: u32) {
+    let columns = crate::tree::leaf_atlas::ATLAS_COLUMNS.max(1) as f32;
+    let rows = crate::tree::leaf_atlas::ATLAS_ROWS.max(1) as f32;
+    let column = (cell % crate::tree::leaf_atlas::ATLAS_COLUMNS.max(1)) as f32;
+    let row = ((cell / crate::tree::leaf_atlas::ATLAS_COLUMNS.max(1))
+        % crate::tree::leaf_atlas::ATLAS_ROWS.max(1)) as f32;
+    for uv in uvs {
+        uv[0] = (uv[0] + column) / columns;
+        uv[1] = (uv[1] + row) / rows;
+    }
+}
+
+impl FormStructure {
+    fn mesh_with_stats(&self, level: usize, growth: f32) -> (TreeMesh, MeshStats) {
+        let level = level.min(3);
+        let mut bark = MeshData::default();
+        let mut leaves = MeshData::default();
+        let mut skeleton = Skeleton::default();
+        let mut tube_bones = vec![usize::MAX; self.tubes.len()];
+        let side_scale = SIDE_KEEP[level];
+
+        for (index, tube) in self.tubes.iter().enumerate() {
+            let sides = ((tube.sides as f32 * side_scale).round() as u32).max(3);
+            let first = bark.positions.len();
+            bark.push_tube(
+                &tube.spine,
+                &tube.radii,
+                sides,
+                tube.cap_start,
+                tube.cap_end,
+                tube.uv_scale,
+                tube.sway,
+            );
+            if bark.positions.len() > first {
+                let parent = tube
+                    .parent
+                    .and_then(|parent| tube_bones.get(parent).copied())
+                    .filter(|bone| *bone != usize::MAX);
+                let bone = skeleton.bones.len();
+                skeleton.bones.push(Bone {
+                    head: tube.spine[0].to_array(),
+                    tail: tube.spine[tube.spine.len() - 1].to_array(),
+                    parent,
+                    sway_start: tube.sway.start,
+                    sway_end: tube.sway.end,
+                    phase_start: tube.sway.phase_start,
+                    phase_end: tube.sway.phase_end,
+                });
+                skeleton
+                    .bark_joints
+                    .resize(bark.positions.len(), bone as u32);
+                tube_bones[index] = bone;
+            }
+        }
+
+        let leaf_keep = LEAF_KEEP[level];
+        let shape = LeafShape::default();
+        let mut leaf_index = 0usize;
+        for ribbon in &self.ribbons {
+            let index = leaf_index;
+            leaf_index += 1;
+            if ribbon.keep_key >= leaf_keep && index != 0 {
+                continue;
+            }
+            let start = leaves.positions.len();
+            leaves.push_ribbon(
+                &ribbon.spine,
+                &ribbon.widths,
+                ribbon.width_axis,
+                ribbon.cell,
+                ribbon.sway,
+                ribbon.pivot,
+            );
+            if leaves.positions.len() == start {
+                continue;
+            }
+            for color in &mut leaves.colors[start..] {
+                *color = ribbon.tint;
+            }
+            let bone = tube_bones
+                .get(ribbon.parent)
+                .copied()
+                .filter(|bone| *bone != usize::MAX)
+                .unwrap_or(0) as u32;
+            skeleton.leaves_joints.resize(leaves.positions.len(), bone);
+        }
+        for card in &self.cards {
+            let index = leaf_index;
+            leaf_index += 1;
+            if card.keep_key >= leaf_keep && index != 0 {
+                continue;
+            }
+            let start = leaves.positions.len();
+            leaves.push_card(
+                card.center,
+                card.normal,
+                card.length * (1.0 + (level as f32) * 0.02),
+                card.width_ratio,
+                card.long_hint,
+                card.angle,
+                card.sway,
+                card.phase,
+                card.pivot,
+                &shape,
+                card.roll,
+                card.pitch,
+            );
+            if leaves.positions.len() == start {
+                continue;
+            }
+            for color in &mut leaves.colors[start..] {
+                *color = card.tint;
+            }
+            bake_cell_uv(&mut leaves.uvs[start..], card.cell);
+            let bone = tube_bones
+                .get(card.parent)
+                .copied()
+                .filter(|bone| *bone != usize::MAX)
+                .unwrap_or(0) as u32;
+            skeleton.leaves_joints.resize(leaves.positions.len(), bone);
+        }
+
+        let mut bounds = Bounds::from_meshes(&[&bark, &leaves]);
+        bark.fill_trunk_weights(&bounds);
+        leaves.fill_trunk_weights(&bounds);
+
+        let growth = growth.clamp(0.0, 1.0);
+        if growth < 0.999 {
+            let height_scale = 0.3 + 0.7 * growth;
+            let width_scale = 0.45 + 0.55 * growth;
+            for mesh in [&mut bark, &mut leaves] {
+                for index in 0..mesh.positions.len() {
+                    let p = Vec3::from_array(mesh.positions[index]);
+                    mesh.positions[index] =
+                        Vec3::new(p.x * width_scale, p.y * height_scale, p.z * width_scale)
+                            .to_array();
+                    if let Some(pivot) = mesh.pivots.get_mut(index) {
+                        let q = Vec3::from_array(*pivot);
+                        *pivot =
+                            Vec3::new(q.x * width_scale, q.y * height_scale, q.z * width_scale)
+                                .to_array();
+                    }
+                }
+            }
+            for bone in &mut skeleton.bones {
+                let head = Vec3::from_array(bone.head);
+                let tail = Vec3::from_array(bone.tail);
+                bone.head = Vec3::new(
+                    head.x * width_scale,
+                    head.y * height_scale,
+                    head.z * width_scale,
+                )
+                .to_array();
+                bone.tail = Vec3::new(
+                    tail.x * width_scale,
+                    tail.y * height_scale,
+                    tail.z * width_scale,
+                )
+                .to_array();
+            }
+            bounds = Bounds::from_meshes(&[&bark, &leaves]);
+            bark.fill_trunk_weights(&bounds);
+            leaves.fill_trunk_weights(&bounds);
+        }
+
+        let stats = MeshStats {
+            branch_tris: bark.triangle_count(),
+            cap_tris: 0,
+            frond_tris: 0,
+            leaf_tris: leaves.triangle_count(),
+            bones: skeleton.bones.len(),
+        };
+        (
+            TreeMesh {
+                bark,
+                leaves,
+                bounds,
+                skeleton,
+            },
+            stats,
+        )
+    }
+}
+
+/// One level of a plant form. Level 0 is the full plant.
+pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMesh {
+    let params = params.clamped();
+    let mut rng = Rng::new(params.seed);
+    let structure = build_struct(&params, &mut rng);
+    structure.mesh_with_stats(level, growth).0
+}
+
+/// Up to four levels of detail of a plant form, LOD0 first.
+pub fn generate_lods(params: &TreeParams, count: u32, growth: f32) -> Vec<TreeMesh> {
+    let params = params.clamped();
+    let mut rng = Rng::new(params.seed);
+    let structure = build_struct(&params, &mut rng);
+    let count = count.clamp(1, 4);
+    (0..count)
+        .map(|level| structure.mesh_with_stats(level as usize, growth).0)
+        .collect()
+}
+
+/// The three game export LODs for a plant form.
+pub fn generate_game_lods(params: &TreeParams, growth: f32, drop: f32) -> Vec<TreeMesh> {
+    let params = params.clamped();
+    let mut rng = Rng::new(params.seed);
+    let structure = build_struct(&params, &mut rng);
+    let drop = if drop.is_finite() {
+        drop.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (0..3)
+        .map(|level| {
+            let level = if level == 0 {
+                0
+            } else if level == 1 {
+                if drop > 0.6 { 2 } else { 1 }
+            } else {
+                3
+            };
+            structure.mesh_with_stats(level, growth).0
+        })
+        .collect()
+}
+
+/// Exact triangle counts of one LOD of a plant form.
+pub fn mesh_stats(params: &TreeParams, growth: f32, level: usize) -> MeshStats {
+    let params = params.clamped();
+    let mut rng = Rng::new(params.seed);
+    let structure = build_struct(&params, &mut rng);
+    structure.mesh_with_stats(level, growth).1
+}
+
+/// Branch and leaf counts plus the size of a plant form at one growth value.
+pub fn growth_stats(params: &TreeParams, growth: f32) -> GrowthStats {
+    let params = params.clamped();
+    let mut rng = Rng::new(params.seed);
+    let structure = build_struct(&params, &mut rng);
+    let (mesh, stats) = structure.mesh_with_stats(0, growth);
+    let size = mesh.bounds.size();
+    GrowthStats {
+        branches: stats.bones,
+        leaves: structure.ribbons.len() + structure.cards.len(),
+        height: size.y,
+        crown: size.x.max(size.z),
+    }
+}
+
+/// The read-only node graph of a plant form.
+pub fn node_graph(params: &TreeParams, growth: f32) -> NodeGraph {
+    let params = params.clamped();
+    let mut rng = Rng::new(params.seed);
+    let structure = build_struct(&params, &mut rng);
+    let mut nodes = Vec::new();
+    let mut links = Vec::new();
+    let leaf_count = structure.ribbons.len() + structure.cards.len();
+    match structure.form {
+        PlantForm::Tree => {}
+        PlantForm::Grass => {
+            nodes.push(GraphNode {
+                kind: GraphKind::Trunk,
+                title: "Base".to_owned(),
+                detail: format!("{} sheaths", structure.main_tubes),
+                column: 0,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Fronds,
+                title: "Blades".to_owned(),
+                detail: format!("{} blades", structure.ribbons.len()),
+                column: 1,
+                row: 0,
+            });
+            links.push((0, 1));
+        }
+        PlantForm::Fern => {
+            nodes.push(GraphNode {
+                kind: GraphKind::Trunk,
+                title: "Root".to_owned(),
+                detail: "1 root".to_owned(),
+                column: 0,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Branch,
+                title: "Fronds".to_owned(),
+                detail: format!("{} fronds", structure.tubes.len()),
+                column: 1,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Fronds,
+                title: "Leaflets".to_owned(),
+                detail: format!("{} cards", leaf_count),
+                column: 2,
+                row: 0,
+            });
+            links.extend_from_slice(&[(0, 1), (1, 2)]);
+        }
+        PlantForm::Bush => {
+            nodes.push(GraphNode {
+                kind: GraphKind::Trunk,
+                title: "Stems".to_owned(),
+                detail: format!("{} stems", structure.main_tubes),
+                column: 0,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Fronds,
+                title: "Leaves".to_owned(),
+                detail: format!("{} cards", leaf_count),
+                column: 1,
+                row: 0,
+            });
+            links.push((0, 1));
+        }
+        PlantForm::Palm => {
+            nodes.push(GraphNode {
+                kind: GraphKind::Trunk,
+                title: "Trunk".to_owned(),
+                detail: format!("1 trunk, {} rings", structure.tubes.len().saturating_sub(1)),
+                column: 0,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Branch,
+                title: "Fronds".to_owned(),
+                detail: format!("{} fronds", structure.tubes.len().saturating_sub(1)),
+                column: 1,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Fronds,
+                title: "Leaflets".to_owned(),
+                detail: format!("{} cards", leaf_count),
+                column: 2,
+                row: 0,
+            });
+            links.extend_from_slice(&[(0, 1), (1, 2)]);
+        }
+    }
+    let _ = growth;
+    NodeGraph { nodes, links }
+}

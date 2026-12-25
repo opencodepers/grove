@@ -12,6 +12,7 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 - Forest mode: one tree instanced across a ground area, with a scatter seed, per-tree variation, wind on every tree, LODs and billboards by distance, and a `forest.glb` with one named node per tree.
 - Export to OBJ, glTF, LOD sets and wind samples.
 - A SpeedTree Modeler-style interface with Generation, Properties, Materials, Output and a Timeline.
+- More plant forms: palm, fern, grass tuft and bush, each with its own builder, preset and export support.
 
 ## Next
 
@@ -19,7 +20,6 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 - A Unity and Unreal importer that reads `lod.json` and builds the LOD group.
 - Bake a wind cycle into glTF animations, so an engine can play it with no code.
 - More billboard views, so the last level looks right from every direction.
-- More plant forms: palms, ferns, grasses, bushes and other vegetation.
 - A reusable species system for creating, editing and saving procedural vegetation definitions.
 - A variation engine with seeded random generation, adjustable variation ranges and unique individual plants.
 - Improved forest generation with multiple species, per-species settings, density controls, clustering and natural variation.

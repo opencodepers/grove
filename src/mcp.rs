@@ -247,7 +247,7 @@ fn tool_list() -> Vec<Value> {
     vec![
         json!({
             "name": "list_presets",
-            "description": "List the six built-in tree presets with a one-line description.",
+            "description": "List the eight built-in plant presets with a one-line description.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
         }),
         json!({
@@ -256,7 +256,7 @@ fn tool_list() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "preset": string_arg("Preset id: oak, pine, birch, palm, bush or dead."),
+                    "preset": string_arg("Preset id: oak, pine, birch, palm, bush, grass, fern or dead."),
                     "seed": { "type": "integer", "description": "Random seed for the tree shape." },
                     "out": string_arg("Optional scene file path to write, such as tree.json."),
                 },
