@@ -1,0 +1,631 @@
+//! Headless agent interface: command line and shared scene operations.
+//!
+//! The commands never open a window. `grove --mcp` lives in [`crate::mcp`]
+//! and uses the same functions. Every failure returns one plain line.
+
+use crate::billboard;
+use crate::export;
+use crate::generator;
+use crate::model::{
+    LeafForm, LeafKind, LeafPlacement, LeafShapeKind, Materials, TreeParams, Wind,
+};
+use crate::presets;
+use crate::preview;
+use crate::scene::{self, SceneFile};
+use crate::lod::LOD_COUNT;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The command names the agent interface answers to.
+pub const COMMANDS: [&str; 5] = ["presets", "new", "set", "export", "render"];
+
+/// Run the CLI or MCP server when the arguments ask for it. Returns the exit
+/// code when one was handled, or `None` so `main` opens the window.
+pub fn run_if_requested() -> Option<i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let first = args.first().map(String::as_str);
+    if first == Some("--mcp") {
+        let code = crate::mcp::serve_stdio();
+        return Some(code);
+    }
+    if matches!(first, Some("help" | "--help" | "-h")) {
+        println!("{}", usage());
+        return Some(0);
+    }
+    if first.is_some_and(|name| COMMANDS.contains(&name)) {
+        let code = match run_cli(&args) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("Error: {}", one_line(&error));
+                1
+            }
+        };
+        return Some(code);
+    }
+    None
+}
+
+pub fn usage() -> String {
+    [
+        "Grove - procedural tree generator",
+        "",
+        "Usage:",
+        "  grove                                  Open the window",
+        "  grove --mcp                            Run the MCP server over stdio",
+        "  grove presets                          List the six presets",
+        "  grove new --preset oak --seed 42 --out tree.json",
+        "  grove set tree.json trunk.height=12 seed=7",
+        "  grove export tree.json --format glb --out oak.glb",
+        "         formats: glb, obj, lod, billboard",
+        "  grove render tree.json --out oak.png --size 1280x800 --mode lit",
+    ]
+    .join("\n")
+}
+
+/// Replace newlines so an error stays on one line.
+pub fn one_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn run_cli(args: &[String]) -> Result<(), String> {
+    match args[0].as_str() {
+        "presets" => cmd_presets(args),
+        "new" => cmd_new(args),
+        "set" => cmd_set(args),
+        "export" => cmd_export(args),
+        "render" => cmd_render(args),
+        other => Err(format!("Unknown command '{other}'.")),
+    }
+}
+
+/// Split arguments into positionals and `--key value` options.
+struct Parsed {
+    positionals: Vec<String>,
+    options: Vec<(String, String)>,
+}
+
+fn parse_args(args: &[String]) -> Result<Parsed, String> {
+    let mut parsed = Parsed {
+        positionals: Vec::new(),
+        options: Vec::new(),
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if let Some(flag) = arg.strip_prefix("--") {
+            if let Some((key, value)) = flag.split_once('=') {
+                parsed.options.push((key.to_owned(), value.to_owned()));
+                index += 1;
+            } else {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| format!("The --{flag} option needs a value."))?;
+                parsed.options.push((flag.to_owned(), value.clone()));
+                index += 2;
+            }
+        } else {
+            parsed.positionals.push(arg.clone());
+            index += 1;
+        }
+    }
+    Ok(parsed)
+}
+
+impl Parsed {
+    fn option(&self, key: &str) -> Option<&str> {
+        self.options
+            .iter()
+            .rev()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn require(&self, key: &str) -> Result<&str, String> {
+        self.option(key)
+            .ok_or_else(|| format!("Missing required option --{key}."))
+    }
+
+    fn reject_unknown(&self, allowed: &[&str]) -> Result<(), String> {
+        for (name, _) in &self.options {
+            if !allowed.contains(&name.as_str()) {
+                return Err(format!("Unknown option --{name}."));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn cmd_presets(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(&args[1..])?;
+    parsed.reject_unknown(&[])?;
+    if !parsed.positionals.is_empty() {
+        return Err("presets takes no arguments.".to_owned());
+    }
+    for preset in presets::builtin_presets() {
+        println!("{:<6} {:<9} {}", preset.id, preset.name, preset.summary);
+    }
+    Ok(())
+}
+
+fn cmd_new(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(&args[1..])?;
+    parsed.reject_unknown(&["preset", "seed", "out"])?;
+    if !parsed.positionals.is_empty() {
+        return Err("new takes options only, for example: grove new --preset oak --seed 42 --out tree.json".to_owned());
+    }
+    let preset = parsed.require("preset")?;
+    let seed = match parsed.option("seed") {
+        Some(value) => Some(parse_u64(value, "seed")?),
+        None => None,
+    };
+    let out = PathBuf::from(parsed.require("out")?);
+    let scene = new_scene(preset, seed)?;
+    save_to(&out, &scene)?;
+    println!(
+        "Created {} tree (seed {}) and saved {}.",
+        scene_preset_name(preset),
+        scene.params.seed,
+        out.display()
+    );
+    Ok(())
+}
+
+fn cmd_set(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(&args[1..])?;
+    parsed.reject_unknown(&[])?;
+    let Some(path) = parsed.positionals.first() else {
+        return Err("set needs a scene file and at least one key=value pair.".to_owned());
+    };
+    let assignments = &parsed.positionals[1..];
+    if assignments.is_empty() {
+        return Err("set needs at least one key=value pair, for example trunk.height=12.".to_owned());
+    }
+    let path = PathBuf::from(path);
+    let mut scene = scene::load_scene(&path)?;
+    let changed = set_assignments(&mut scene, assignments)?;
+    scene::save_scene(&path, &scene)?;
+    println!("Set {} in {} and saved.", changed.join(", "), path.display());
+    Ok(())
+}
+
+fn cmd_export(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(&args[1..])?;
+    parsed.reject_unknown(&["format", "out"])?;
+    let Some(path) = parsed.positionals.first() else {
+        return Err("export needs a scene file, for example: grove export tree.json --format glb --out oak.glb".to_owned());
+    };
+    let format = parsed.require("format")?;
+    let out = PathBuf::from(parsed.require("out")?);
+    let scene = scene::load_scene(Path::new(path))?;
+    let summary = export_scene(&scene, format, &out)?;
+    println!("{summary}");
+    Ok(())
+}
+
+fn cmd_render(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(&args[1..])?;
+    parsed.reject_unknown(&["out", "size", "mode"])?;
+    let Some(path) = parsed.positionals.first() else {
+        return Err("render needs a scene file, for example: grove render tree.json --out oak.png --size 1280x800 --mode lit".to_owned());
+    };
+    let out = PathBuf::from(parsed.require("out")?);
+    let size = parsed.option("size").unwrap_or("1280x800");
+    let (width, height) = parse_size(size)?;
+    let mode = parsed.option("mode").unwrap_or("lit");
+    let scene = scene::load_scene(Path::new(path))?;
+    let summary = render_scene(&scene, &out, width, height, mode)?;
+    println!("{summary}");
+    Ok(())
+}
+
+/// Build a new scene from a built-in preset and an optional seed.
+pub fn new_scene(preset_id: &str, seed: Option<u64>) -> Result<SceneFile, String> {
+    let preset = presets::find_builtin(preset_id.trim()).ok_or_else(|| {
+        format!(
+            "No preset named '{}'. Use oak, pine, birch, palm, bush or dead.",
+            preset_id.trim()
+        )
+    })?;
+    let mut params = preset.params.clone();
+    if let Some(seed) = seed {
+        params.seed = seed;
+    }
+    params = params.clamped();
+    let mut materials = Materials::default();
+    materials.bark_color = preset.bark_color;
+    materials.leaf_color = preset.leaf_color;
+    let scene = SceneFile::new(params, materials, Wind::default(), LOD_COUNT, 1.0);
+    Ok(scene)
+}
+
+/// Save a scene, creating the folder that holds it when needed.
+pub fn save_to(path: &Path, scene: &SceneFile) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+    }
+    scene::save_scene(path, scene)
+}
+
+fn scene_preset_name(id: &str) -> String {
+    presets::find_builtin(id)
+        .map(|preset| preset.name.to_owned())
+        .unwrap_or_else(|| id.to_owned())
+}
+
+/// Apply `key=value` pairs and return the display names that changed.
+pub fn set_assignments(scene: &mut SceneFile, assignments: &[String]) -> Result<Vec<String>, String> {
+    let mut params = scene.params.clone();
+    let mut changed = Vec::with_capacity(assignments.len());
+    for assignment in assignments {
+        let Some((key, value)) = assignment.split_once('=') else {
+            return Err(format!(
+                "Cannot read '{assignment}'. Use key=value, for example trunk.height=12."
+            ));
+        };
+        changed.push(set_param(&mut params, key, value)?);
+    }
+    scene.params = params.clamped();
+    Ok(changed)
+}
+
+/// Change one parameter by name and return `key = value`.
+pub fn set_param(params: &mut TreeParams, key: &str, value: &str) -> Result<String, String> {
+    let key = key.trim();
+    let value = value.trim();
+    let field = alias(key);
+    let number = |name: &str| -> Result<f32, String> {
+        value
+            .parse::<f32>()
+            .map_err(|_| format!("Cannot set {name}: '{value}' is not a number."))
+    };
+    let whole = |name: &str| -> Result<u32, String> {
+        value
+            .parse::<u32>()
+            .map_err(|_| format!("Cannot set {name}: '{value}' is not a whole number."))
+    };
+    let flag = |name: &str| -> Result<bool, String> {
+        match value.to_ascii_lowercase().as_str() {
+            "true" | "on" | "1" | "yes" => Ok(true),
+            "false" | "off" | "0" | "no" => Ok(false),
+            _ => Err(format!("Cannot set {name}: '{value}' is not true or false.")),
+        }
+    };
+    match field.as_str() {
+        "seed" => {
+            params.seed = value
+                .parse::<u64>()
+                .map_err(|_| format!("Cannot set {key}: '{value}' is not a whole number."))?;
+        }
+        "trunk_height" => params.trunk_height = number(key)?,
+        "base_radius" => params.base_radius = number(key)?,
+        "taper" => params.taper = number(key)?,
+        "curve" => params.curve = number(key)?,
+        "lean_degrees" => params.lean_degrees = number(key)?,
+        "stems" => params.stems = whole(key)?,
+        "branch_count" => params.branch_count = whole(key)?,
+        "branch_start" => params.branch_start = number(key)?,
+        "split_angle" => params.split_angle = number(key)?,
+        "spread" => params.spread = number(key)?,
+        "children_per_split" => params.children_per_split = whole(key)?,
+        "length_ratio" => params.length_ratio = number(key)?,
+        "levels" => params.levels = whole(key)?,
+        "crown_taper" => params.crown_taper = number(key)?,
+        "branch_droop" => params.branch_droop = number(key)?,
+        "gnarl" => params.gnarl = number(key)?,
+        "leaf_density" => params.leaf_density = number(key)?,
+        "leaf_size" => params.leaf_size = number(key)?,
+        "leaf_aspect" => params.leaf_aspect = number(key)?,
+        "leaf_cards" => params.leaf_cards = whole(key)?,
+        "leaf_fold_degrees" => params.leaf_fold_degrees = number(key)?,
+        "leaf_card_width" => params.leaf_card_width = number(key)?,
+        "leaf_card_height" => params.leaf_card_height = number(key)?,
+        "leaf_back_spacing" => params.leaf_back_spacing = number(key)?,
+        "leaf_thickness" => params.leaf_thickness = number(key)?,
+        "leaf_stem" => params.leaf_stem = number(key)?,
+        "leaf_roll_degrees" => params.leaf_roll_degrees = number(key)?,
+        "leaf_pitch_degrees" => params.leaf_pitch_degrees = number(key)?,
+        "leaf_scale_variation" => params.leaf_scale_variation = number(key)?,
+        "leaf_tint_amount" => params.leaf_tint_amount = number(key)?,
+        "leaf_count_per_meter" => params.leaf_count_per_meter = number(key)?,
+        "leaf_offset" => params.leaf_offset = number(key)?,
+        "leaf_spread" => params.leaf_spread = number(key)?,
+        "radial_segments" => params.radial_segments = whole(key)?,
+        "segments_per_branch" => params.segments_per_branch = whole(key)?,
+        "leaf_mesh" => params.leaf_mesh = flag(key)?,
+        "billboard_planes" => params.billboard_planes = whole(key)?,
+        "cast_shadow" => params.cast_shadow = flag(key)?,
+        "leaf_kind" => {
+            params.leaf_kind = match value.to_ascii_lowercase().as_str() {
+                "cards" | "card" => LeafKind::Cards,
+                "crossed" | "cross" => LeafKind::Crossed,
+                "mesh" => LeafKind::Mesh,
+                _ => return Err(format!("Cannot set {key}: use cards, crossed or mesh.")),
+            };
+        }
+        "leaf_shape_kind" => {
+            params.leaf_shape_kind = match value.to_ascii_lowercase().as_str() {
+                "oval" => LeafShapeKind::Oval,
+                "heart" => LeafShapeKind::Heart,
+                "maple" => LeafShapeKind::Maple,
+                "needle" => LeafShapeKind::Needle,
+                "fan" => LeafShapeKind::Fan,
+                _ => {
+                    return Err(format!(
+                        "Cannot set {key}: use oval, heart, maple, needle or fan."
+                    ));
+                }
+            };
+        }
+        "leaf_form" => {
+            params.leaf_form = match value.to_ascii_lowercase().as_str() {
+                "flat" => LeafForm::Flat,
+                "folded" => LeafForm::Folded,
+                _ => return Err(format!("Cannot set {key}: use flat or folded.")),
+            };
+        }
+        "leaf_placement" => {
+            params.leaf_placement = match value.to_ascii_lowercase().as_str() {
+                "card" | "cards" => LeafPlacement::Card,
+                "mesh" | "meshes" => LeafPlacement::Mesh,
+                "mixed" | "mix" => LeafPlacement::Mixed,
+                _ => return Err(format!("Cannot set {key}: use card, mesh or mixed.")),
+            };
+        }
+        _ => {
+            return Err(format!(
+                "Unknown parameter '{key}'. Use names such as seed, trunk.height, spread or leaf.size."
+            ));
+        }
+    }
+    // Keep the value inside the slider ranges.
+    let clamped = params.clamped();
+    let display = if value.is_empty() { field.to_owned() } else { format!("{key}={value}") };
+    *params = clamped;
+    Ok(display)
+}
+
+/// Map a friendly name to a parameter field. Unknown names pass through so
+/// raw field names work too.
+fn alias(key: &str) -> String {
+    let lower = key.to_ascii_lowercase();
+    let mapped = match lower.as_str() {
+        "trunk.height" => "trunk_height",
+        "trunk.radius" | "trunk.base_radius" => "base_radius",
+        "trunk.taper" => "taper",
+        "trunk.curve" | "trunk.bend" => "curve",
+        "trunk.lean" | "trunk.lean_degrees" => "lean_degrees",
+        "trunk.stems" => "stems",
+        "branch.count" | "branches" => "branch_count",
+        "branch.start" => "branch_start",
+        "branch.angle" | "branch.split_angle" => "split_angle",
+        "crown.spread" => "spread",
+        "crown.taper" => "crown_taper",
+        "branch.children" => "children_per_split",
+        "branch.length" => "length_ratio",
+        "branch.levels" | "branch_levels" => "levels",
+        "branch.droop" => "branch_droop",
+        "branch.gnarl" => "gnarl",
+        "leaf.density" => "leaf_density",
+        "leaf.size" => "leaf_size",
+        "leaf.aspect" => "leaf_aspect",
+        "leaf.cards" => "leaf_cards",
+        "leaf.fold" | "leaf.fold_degrees" => "leaf_fold_degrees",
+        "leaf.kind" => "leaf_kind",
+        "leaf.shape" | "leaf_shape" => "leaf_shape_kind",
+        "leaf.form" => "leaf_form",
+        "leaf.placement" => "leaf_placement",
+        "leaf.spread" => "leaf_spread",
+        "leaf.count" => "leaf_count_per_meter",
+        "leaf.offset" => "leaf_offset",
+        "leaf.stem" => "leaf_stem",
+        "leaf.thickness" => "leaf_thickness",
+        "leaf.scale_variation" => "leaf_scale_variation",
+        "leaf.tint" | "leaf.tint_amount" => "leaf_tint_amount",
+        "leaf.mesh" => "leaf_mesh",
+        "mesh.radial_segments" | "mesh.sides" => "radial_segments",
+        "mesh.segments" => "segments_per_branch",
+        "lod.billboard_planes" | "billboard.planes" => "billboard_planes",
+        "lod.cast_shadow" | "cast_shadow" => "cast_shadow",
+        "branch_droop" => "branch_droop",
+        _ => return lower,
+    };
+    mapped.to_owned()
+}
+
+/// The parameters of a scene as pretty JSON text.
+pub fn params_text(scene: &SceneFile) -> Result<String, String> {
+    serde_json::to_string_pretty(&scene.params)
+        .map_err(|e| format!("Cannot write the parameters as JSON: {e}"))
+}
+
+/// One template for the tree mesh at the scene's growth.
+pub fn tree_for(scene: &SceneFile) -> crate::mesh::TreeMesh {
+    generator::generate_grown(&scene.params, scene.growth)
+}
+
+/// Export a scene with the same writers the window uses. Returns one plain
+/// result line.
+pub fn export_scene(scene: &SceneFile, format: &str, out: &Path) -> Result<String, String> {
+    let format = format.trim().to_ascii_lowercase();
+    let parent = out.parent().filter(|p| !p.as_os_str().is_empty());
+    match format.as_str() {
+        "glb" | "gltf" => {
+            if let Some(parent) = parent {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+            }
+            let tree = tree_for(scene);
+            export::export_gltf(out, &tree, &scene.materials)?;
+            let bytes = file_size(out);
+            Ok(format!(
+                "Exported {} as glTF ({} triangles, {} bytes).",
+                out.display(),
+                tree.triangle_count(),
+                bytes
+            ))
+        }
+        "obj" => {
+            if let Some(parent) = parent {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+            }
+            let tree = tree_for(scene);
+            export::export_obj(out, &tree, &scene.materials)?;
+            let bytes = file_size(out);
+            Ok(format!(
+                "Exported {} as OBJ ({} triangles, {} bytes).",
+                out.display(),
+                tree.triangle_count(),
+                bytes
+            ))
+        }
+        "lod" => {
+            // A folder path writes the set inside it. A file path such as
+            // `oak.glb` writes the set beside it with `oak` as the stem.
+            let extension = out
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase());
+            let (directory, stem) = if matches!(extension.as_deref(), Some("glb" | "gltf")) {
+                let directory = out
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from("."));
+                let stem = out
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("tree")
+                    .to_owned();
+                (directory, stem)
+            } else {
+                let stem = out
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("tree")
+                    .to_owned();
+                (out.to_path_buf(), stem)
+            };
+            let lods = generator::generate_lods_grown(&scene.params, scene.lod_count, scene.growth);
+            let manifest =
+                export::export_lod_set(&directory, &stem, &lods, &scene.materials, None)?;
+            let manifest_path = directory.join("lod.json");
+            Ok(format!(
+                "Exported LOD set ({}) to {} with {}; manifest {}.",
+                manifest.lods.len(),
+                directory.display(),
+                manifest
+                    .lods
+                    .iter()
+                    .map(|entry| entry.file.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                manifest_path.display()
+            ))
+        }
+        "billboard" => {
+            if let Some(parent) = parent {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+            }
+            let tree = tree_for(scene);
+            let billboard =
+                billboard::bake_with(&tree, &scene.materials, scene.params.billboard_planes)?;
+            export::billboard::export_billboard(out, &billboard)?;
+            let bytes = file_size(out);
+            Ok(format!(
+                "Exported billboard {} ({} triangles, {}x{} texture, {} bytes).",
+                out.display(),
+                billboard.triangle_count(),
+                billboard.texture_size().0,
+                billboard.texture_size().1,
+                bytes
+            ))
+        }
+        other => Err(format!(
+            "Unknown export format '{other}'. Use glb, obj, lod or billboard."
+        )),
+    }
+}
+
+fn file_size(path: &Path) -> u64 {
+    fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
+}
+
+/// Parse `1280x800` into width and height.
+pub fn parse_size(text: &str) -> Result<(u32, u32), String> {
+    let lower = text.trim().to_ascii_lowercase();
+    let Some((width, height)) = lower.split_once('x') else {
+        return Err(format!("Cannot read size '{text}'. Use WIDTHxHEIGHT, for example 1280x800."));
+    };
+    let width: u32 = width
+        .trim()
+        .parse()
+        .map_err(|_| format!("Cannot read size '{text}'. Use WIDTHxHEIGHT, for example 1280x800."))?;
+    let height: u32 = height
+        .trim()
+        .parse()
+        .map_err(|_| format!("Cannot read size '{text}'. Use WIDTHxHEIGHT, for example 1280x800."))?;
+    if width < 16 || height < 16 || width > 8192 || height > 8192 {
+        return Err(format!(
+            "Size {width}x{height} is out of range. Use 16 to 8192 for each side."
+        ));
+    }
+    Ok((width, height))
+}
+
+fn parse_u64(text: &str, name: &str) -> Result<u64, String> {
+    text.trim()
+        .parse::<u64>()
+        .map_err(|_| format!("Cannot set {name}: '{text}' is not a whole number."))
+}
+
+/// Draw a preview frame with the software renderer. No window and no GPU.
+pub fn render_scene(
+    scene: &SceneFile,
+    out: &Path,
+    width: u32,
+    height: u32,
+    mode: &str,
+) -> Result<String, String> {
+    if !mode.trim().eq_ignore_ascii_case("lit") {
+        return Err(format!(
+            "Unknown render mode '{}'. Use lit.",
+            mode.trim()
+        ));
+    }
+    if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+    }
+    let tree = tree_for(scene);
+    if !tree.bounds.is_valid() {
+        return Err("The tree has no bounds, so it cannot be rendered.".to_owned());
+    }
+    let image = preview::render_tree(
+        &tree,
+        scene.materials.bark_color,
+        scene.materials.leaf_color,
+        width as usize,
+        height as usize,
+        tree.bounds,
+    );
+    image
+        .save(out)
+        .map_err(|e| format!("Cannot save {}: {e}", out.display()))?;
+    Ok(format!(
+        "Rendered {}x{} lit preview to {} ({} triangles, {} bytes).",
+        width,
+        height,
+        out.display(),
+        tree.triangle_count(),
+        file_size(out)
+    ))
+}

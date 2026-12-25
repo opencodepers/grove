@@ -1,0 +1,102 @@
+# Grove for AI agents
+
+Grove runs with no window from the command line, and as an MCP server over
+stdio. No command opens a window, needs a GPU, or opens a network port.
+
+Build the binary first:
+
+```sh
+cargo build --release --bin grove
+```
+
+## Command line
+
+Every command prints one short result line and exits with code 0. On failure
+it prints one line that starts with `Error:` and exits with code 1.
+
+| Command | What it does |
+| --- | --- |
+| `grove presets` | List the six built-in presets with a one-line description. |
+| `grove new --preset oak --seed 42 --out tree.json` | Write a new scene file. Presets: `oak`, `pine`, `birch`, `palm`, `bush`, `dead`. `--seed` is optional. |
+| `grove set tree.json trunk.height=12 seed=7 spread=0.6` | Change one or more parameters in a scene file and save it. |
+| `grove export tree.json --format glb --out oak.glb` | Export with the app's own writers. Formats: `glb`, `obj`, `lod`, `billboard`. |
+| `grove render tree.json --out oak.png --size 1280x800 --mode lit` | Draw a preview PNG with the software renderer, with no window. |
+| `grove --mcp` | Run the MCP server over stdio. |
+| `grove --help` | Print the command summary. |
+
+Notes:
+
+- `lod` writes `<stem>_LOD0.glb`, ... and `lod.json`. `--out` can be a folder
+  (the folder name is the stem) or a file path such as `oak.glb` (the parent
+  folder is used, `oak` is the stem).
+- `billboard` writes one `.glb` with the baked billboard quads and texture.
+- `render` accepts `--mode lit` (the default). The software renderer uses no
+  GPU.
+
+### Parameter names
+
+`set` takes `key=value` pairs. Use dotted names such as `trunk.height`,
+`trunk.radius`, `trunk.lean`, `crown.spread`, `leaf.size`, `leaf.density`,
+`leaf.spread`, `leaf.shape`, `leaf.kind`, `leaf.form`, `leaf.placement`,
+or the field names from `TreeParams` such as `seed`, `spread`, `trunk_height`,
+`branch_count`, `leaf_density`. Values are clamped to the same ranges as the
+sliders.
+
+## MCP server
+
+`grove --mcp` speaks MCP over stdio: one JSON-RPC 2.0 message per line, no
+port and no network. This client snippet uses the built binary path:
+
+```json
+{
+  "mcpServers": {
+    "grove": {
+      "command": "/workspace/chats/0742f3af3173562c4bdf223c/grove/target/release/grove",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Change the `command` path if your checkout is in another folder.
+
+### Tools
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `list_presets` | none | Six lines of preset ids, names and descriptions. |
+| `new_tree` | `preset`, optional `seed`, optional `out` | Plain text. Keeps the tree in memory; `out` also saves the scene. |
+| `set_param` | `key`, `value`, optional `path` | Plain text. Edits the tree in memory, or the scene at `path` and saves it. |
+| `get_params` | optional `path` | The tree parameters as JSON text. |
+| `export` | `format`, `out`, optional `path` | Plain text with the output path and counts. |
+| `render_preview` | `out`, optional `size`, optional `mode`, optional `path` | Plain text with the output path. |
+| `load_scene` | `path` | Plain text summary. Loads the scene into memory. |
+| `save_scene` | `out` (or the loaded path) | Plain text with the saved path. |
+
+The server keeps one scene in memory, so `new_tree` or `load_scene` comes
+before `set_param`, `get_params`, `export`, `render_preview` and `save_scene`
+when they have no `path` argument. Tool failures return `isError: true` with
+one plain line of text.
+
+## Worked example: an oak from seed 42
+
+Make the oak, change its height and spread, export a GLB and render a preview:
+
+```sh
+grove new --preset oak --seed 42 --out oak.json
+grove set oak.json trunk.height=12 spread=0.6
+grove export oak.json --format glb --out oak.glb
+grove render oak.json --out oak.png --size 1280x800 --mode lit
+```
+
+The `set` line prints `Set trunk.height=12, spread=0.6 in oak.json and saved.`
+The export writes `oak.glb`. The render writes `oak.png` at 1280x800 in Lit
+mode, with no window and no GPU.
+
+The same flow over MCP:
+
+1. `tools/call` `new_tree` with `{"preset": "oak", "seed": 42, "out": "oak.json"}`
+2. `tools/call` `set_param` with `{"key": "trunk.height", "value": 12}`
+3. `tools/call` `set_param` with `{"key": "spread", "value": 0.6}`
+4. `tools/call` `export` with `{"format": "glb", "out": "oak.glb"}`
+5. `tools/call` `render_preview` with `{"out": "oak.png", "size": "1280x800", "mode": "lit"}`

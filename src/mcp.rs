@@ -1,0 +1,363 @@
+//! MCP server: JSON-RPC 2.0 over stdio, one message per line.
+//!
+//! The server has no port and no network. It keeps one scene in memory and
+//! calls the same functions as the command line.
+
+use crate::agent;
+use crate::scene::{self, SceneFile};
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+struct Server {
+    scene: Option<SceneFile>,
+    scene_path: Option<PathBuf>,
+}
+
+/// Run the server on stdin and stdout until stdin closes. Returns 0.
+pub fn serve_stdio() -> i32 {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut server = Server {
+        scene: None,
+        scene_path: None,
+    };
+    let mut out = stdout.lock();
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(_) => break,
+        };
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(response) = server.handle_line(line) {
+            if writeln!(out, "{response}").is_err() || out.flush().is_err() {
+                break;
+            }
+        }
+    }
+    0
+}
+
+impl Server {
+    fn handle_line(&mut self, line: &str) -> Option<String> {
+        let message: Value = match serde_json::from_str(line) {
+            Ok(value) => value,
+            Err(error) => {
+                return Some(error_response(Value::Null, -32700, &format!("Parse error: {error}")));
+            }
+        };
+        let id = message.get("id").cloned();
+        let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+
+        // A message with no id is a notification and gets no reply.
+        let id = id?;
+        let response = match method {
+            "initialize" => {
+                let version = params
+                    .get("protocolVersion")
+                    .and_then(Value::as_str)
+                    .unwrap_or("2025-06-18");
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": { "tools": {} },
+                    "serverInfo": {
+                        "name": "grove",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                    "instructions": "Grove procedural tree generator. Call list_presets, then new_tree, set_param, export and render_preview."
+                })
+            }
+            "ping" => json!({}),
+            "tools/list" => json!({ "tools": tool_list() }),
+            "tools/call" => {
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                match self.call_tool(name, &args) {
+                    Ok(text) => json!({
+                        "content": [{ "type": "text", "text": text }],
+                        "isError": false,
+                    }),
+                    Err(error) => json!({
+                        "content": [{ "type": "text", "text": agent::one_line(&error) }],
+                        "isError": true,
+                    }),
+                }
+            }
+            other => {
+                return Some(error_response(
+                    id,
+                    -32601,
+                    &format!("Method not found: {other}"),
+                ));
+            }
+        };
+        Some(json!({ "jsonrpc": "2.0", "id": id, "result": response }).to_string())
+    }
+
+    fn call_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
+        match name {
+            "list_presets" => Ok(preset_text()),
+            "new_tree" => {
+                let preset = require_str(args, "preset")?;
+                let seed = optional_u64(args, "seed")?;
+                let scene = agent::new_scene(&preset, seed)?;
+                let mut text = format!(
+                    "Created {} tree with seed {}.",
+                    preset, scene.params.seed
+                );
+                if let Some(out) = optional_str(args, "out") {
+                    let path = PathBuf::from(out);
+                    agent::save_to(&path, &scene)?;
+                    text.push_str(&format!(" Saved to {}.", path.display()));
+                    self.scene_path = Some(path);
+                } else {
+                    self.scene_path = None;
+                }
+                self.scene = Some(scene);
+                Ok(text)
+            }
+            "set_param" => {
+                let key = require_str(args, "key")?;
+                let value = match args.get("value") {
+                    Some(Value::String(text)) => text.clone(),
+                    Some(Value::Number(number)) => number.to_string(),
+                    Some(Value::Bool(flag)) => flag.to_string(),
+                    Some(_) => return Err("The value must be a number, true/false or text.".to_owned()),
+                    None => return Err("Missing argument: value.".to_owned()),
+                };
+                let path = optional_str(args, "path").map(PathBuf::from);
+                let target = match &path {
+                    Some(path) => {
+                        let scene = scene::load_scene(path)?;
+                        self.scene = Some(scene);
+                        self.scene_path = Some(path.clone());
+                        self.scene.as_mut()
+                    }
+                    None => self.scene.as_mut(),
+                }
+                .ok_or_else(|| "No tree in memory. Call new_tree or load_scene first.".to_owned())?;
+                let changed = agent::set_param(&mut target.params, &key, &value)?;
+                target.params = target.params.clamped();
+                if let Some(path) = &path {
+                    scene::save_scene(path, target)?;
+                    Ok(format!("Set {changed} and saved {}.", path.display()))
+                } else {
+                    Ok(format!("Set {changed}."))
+                }
+            }
+            "get_params" => {
+                let text = if let Some(path) = optional_str(args, "path") {
+                    agent::params_text(&scene::load_scene(Path::new(&path))?)?
+                } else {
+                    let scene = self
+                        .scene
+                        .as_ref()
+                        .ok_or_else(|| "No tree in memory. Call new_tree or load_scene first.".to_owned())?;
+                    agent::params_text(scene)?
+                };
+                Ok(text)
+            }
+            "export" => {
+                let format = require_str(args, "format")?;
+                let out = PathBuf::from(require_str(args, "out")?);
+                let scene = self.scene_for(args)?;
+                agent::export_scene(scene, &format, &out)
+            }
+            "render_preview" => {
+                let out = PathBuf::from(require_str(args, "out")?);
+                let size = optional_str(args, "size").unwrap_or_else(|| "1280x800".to_owned());
+                let (width, height) = agent::parse_size(&size)?;
+                let mode = optional_str(args, "mode").unwrap_or_else(|| "lit".to_owned());
+                let scene = self.scene_for(args)?;
+                agent::render_scene(scene, &out, width, height, &mode)
+            }
+            "load_scene" => {
+                let path = PathBuf::from(require_str(args, "path")?);
+                let scene = scene::load_scene(&path)?;
+                let text = format!(
+                    "Loaded {}: {} tree with seed {}, trunk height {:.2} m.",
+                    path.display(),
+                    "current",
+                    scene.params.seed,
+                    scene.params.trunk_height
+                );
+                self.scene = Some(scene);
+                self.scene_path = Some(path);
+                Ok(text)
+            }
+            "save_scene" => {
+                let scene = self
+                    .scene
+                    .as_ref()
+                    .ok_or_else(|| "No tree in memory. Call new_tree or load_scene first.".to_owned())?;
+                let out = match optional_str(args, "out").or_else(|| optional_str(args, "path")) {
+                    Some(text) => PathBuf::from(text),
+                    None => self
+                        .scene_path
+                        .clone()
+                        .ok_or_else(|| "Missing argument: out.".to_owned())?,
+                };
+                agent::save_to(&out, scene)?;
+                self.scene_path = Some(out.clone());
+                Ok(format!("Saved {}.", out.display()))
+            }
+            other => Err(format!(
+                "Unknown tool '{other}'. Use list_presets, new_tree, set_param, get_params, export, render_preview, load_scene or save_scene."
+            )),
+        }
+    }
+
+    /// The scene named by an optional `path` argument, or the one in memory.
+    fn scene_for(&mut self, args: &Value) -> Result<&SceneFile, String> {
+        if let Some(path) = optional_str(args, "path").or_else(|| optional_str(args, "scene")) {
+            let scene = scene::load_scene(Path::new(&path))?;
+            self.scene_path = Some(PathBuf::from(path));
+            self.scene = Some(scene);
+            return Ok(self.scene.as_ref().expect("scene just set"));
+        }
+        self.scene
+            .as_ref()
+            .ok_or_else(|| "No tree in memory. Call new_tree or load_scene first.".to_owned())
+    }
+}
+
+fn preset_text() -> String {
+    crate::presets::builtin_presets()
+        .iter()
+        .map(|preset| format!("{} ({}) - {}", preset.id, preset.name, preset.summary))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn string_arg(description: &str) -> Value {
+    json!({ "type": "string", "description": description })
+}
+
+fn tool_list() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "list_presets",
+            "description": "List the six built-in tree presets with a one-line description.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        }),
+        json!({
+            "name": "new_tree",
+            "description": "Make a new tree from a preset and keep it in memory. Optional out saves it as a scene file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "preset": string_arg("Preset id: oak, pine, birch, palm, bush or dead."),
+                    "seed": { "type": "integer", "description": "Random seed for the tree shape." },
+                    "out": string_arg("Optional scene file path to write, such as tree.json."),
+                },
+                "required": ["preset"],
+            },
+        }),
+        json!({
+            "name": "set_param",
+            "description": "Change one tree parameter, such as trunk.height=12 or spread=0.6. With path, edits that scene file; otherwise edits the tree in memory.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": string_arg("Parameter name, such as trunk.height, spread, seed or leaf.size."),
+                    "value": { "description": "New value: number, true/false or a named option." },
+                    "path": string_arg("Optional scene file to edit and save."),
+                },
+                "required": ["key", "value"],
+            },
+        }),
+        json!({
+            "name": "get_params",
+            "description": "Return the tree parameters as JSON. With path, reads that scene file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": string_arg("Optional scene file to read.") },
+            },
+        }),
+        json!({
+            "name": "export",
+            "description": "Export the tree in memory (or the scene at path) with the app's own writers. Formats: glb, obj, lod, billboard.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "format": string_arg("One of glb, obj, lod, billboard."),
+                    "out": string_arg("Output file path, or a folder for lod."),
+                    "path": string_arg("Optional scene file to export instead of the tree in memory."),
+                },
+                "required": ["format", "out"],
+            },
+        }),
+        json!({
+            "name": "render_preview",
+            "description": "Draw a preview PNG with no window or GPU and return the file path.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "out": string_arg("Output PNG path."),
+                    "size": string_arg("Frame size as WIDTHxHEIGHT, default 1280x800."),
+                    "mode": string_arg("Render mode, default lit."),
+                    "path": string_arg("Optional scene file to render instead of the tree in memory."),
+                },
+                "required": ["out"],
+            },
+        }),
+        json!({
+            "name": "load_scene",
+            "description": "Load a scene file into memory and return a short summary.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": string_arg("Scene file path to load.") },
+                "required": ["path"],
+            },
+        }),
+        json!({
+            "name": "save_scene",
+            "description": "Save the tree in memory to a scene file and return the path.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "out": string_arg("Scene file path to write.") },
+            },
+        }),
+    ]
+}
+
+fn require_str(args: &Value, key: &str) -> Result<String, String> {
+    optional_str(args, key).ok_or_else(|| format!("Missing argument: {key}."))
+}
+
+fn optional_str(args: &Value, key: &str) -> Option<String> {
+    match args.get(key) {
+        Some(Value::String(text)) if !text.trim().is_empty() => Some(text.clone()),
+        Some(Value::Number(number)) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+fn optional_u64(args: &Value, key: &str) -> Result<Option<u64>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| format!("Argument {key} must be a whole number.")),
+        Some(Value::String(text)) => text
+            .trim()
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| format!("Argument {key} must be a whole number.")),
+        Some(_) => Err(format!("Argument {key} must be a whole number.")),
+    }
+}
+
+fn error_response(id: Value, code: i64, message: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message },
+    })
+    .to_string()
+}

@@ -3,6 +3,10 @@
 use grove::app::GroveApp;
 
 fn main() -> eframe::Result {
+    // The command line and the MCP server run with no window.
+    if let Some(code) = grove::agent::run_if_requested() {
+        std::process::exit(code);
+    }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: eframe::egui::ViewportBuilder::default()

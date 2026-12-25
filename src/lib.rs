@@ -4,6 +4,7 @@
 //! the window in [`app`] and the interface in [`ui`]. The render tools are in
 //! `tools/`.
 
+pub mod agent;
 pub mod app;
 pub mod camera;
 pub mod ember_tokens;
@@ -11,6 +12,7 @@ pub mod export;
 pub mod game_export;
 pub mod gpu;
 pub mod impostor;
+pub mod mcp;
 pub mod preview;
 pub mod renderer;
 pub mod text;
