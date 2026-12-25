@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The command names the agent interface answers to.
-pub const COMMANDS: [&str; 5] = ["presets", "new", "set", "export", "render"];
+pub const COMMANDS: [&str; 6] = ["presets", "new", "set", "export", "render", "import-lods"];
 
 /// Run the CLI or MCP server when the arguments ask for it. Returns the exit
 /// code when one was handled, or `None` so `main` opens the window.
@@ -56,6 +56,8 @@ pub fn usage() -> String {
         "  grove export tree.json --format glb --out oak.glb",
         "         formats: glb, obj, lod, billboard",
         "  grove render tree.json --out oak.png --size 1280x800 --mode lit",
+        "  grove import-lods lod.json --engine unity --out GroveLodGroup.cs",
+        "         engines: unity, unreal",
     ]
     .join("\n")
 }
@@ -76,6 +78,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
         "set" => cmd_set(args),
         "export" => cmd_export(args),
         "render" => cmd_render(args),
+        "import-lods" => cmd_import_lods(args),
         other => Err(format!("Unknown command '{other}'.")),
     }
 }
@@ -225,6 +228,25 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
     let mode = parsed.option("mode").unwrap_or("lit");
     let scene = scene::load_scene(Path::new(path))?;
     let summary = render_scene(&scene, &out, width, height, mode)?;
+    println!("{summary}");
+    Ok(())
+}
+
+fn cmd_import_lods(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(&args[1..])?;
+    parsed.reject_unknown(&["engine", "out"])?;
+    let Some(path) = parsed.positionals.first() else {
+        return Err(
+            "import-lods needs a lod.json file, for example: grove import-lods lod.json --engine unity --out GroveLodGroup.cs"
+                .to_owned(),
+        );
+    };
+    if parsed.positionals.len() > 1 {
+        return Err("import-lods takes one lod.json file.".to_owned());
+    }
+    let engine = parsed.require("engine")?;
+    let out = PathBuf::from(parsed.require("out")?);
+    let summary = crate::importer::write_script(Path::new(path), engine, &out)?;
     println!("{summary}");
     Ok(())
 }

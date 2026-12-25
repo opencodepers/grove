@@ -21,6 +21,7 @@ it prints one line that starts with `Error:` and exits with code 1.
 | `grove set tree.json trunk.height=12 seed=7 spread=0.6` | Change one or more parameters in a scene file and save it. |
 | `grove export tree.json --format glb --out oak.glb` | Export with the app's own writers. Formats: `glb`, `obj`, `lod`, `billboard`. |
 | `grove render tree.json --out oak.png --size 1280x800 --mode lit` | Draw a preview PNG with the software renderer, with no window. |
+| `grove import-lods /path/to/lod.json --engine unity --out GroveLodGroup.cs` | Read a `lod.json` and write a Unity C# or Unreal Python editor script that builds the LOD group from the imported meshes. Engines: `unity`, `unreal`. |
 | `grove --mcp` | Run the MCP server over stdio. |
 | `grove --help` | Print the command summary. |
 
@@ -30,6 +31,9 @@ Notes:
   (the folder name is the stem) or a file path such as `oak.glb` (the parent
   folder is used, `oak` is the stem).
 - `billboard` writes one `.glb` with the baked billboard quads and texture.
+- `import-lods` reads the `lod.json` that `export --format lod` writes, embeds
+  its real file names, screen sizes and billboard flag in the generated
+  script, and needs `--engine` and `--out`. See [`ENGINE-IMPORT.md`](ENGINE-IMPORT.md).
 - `render` accepts `--mode lit` (the default). The software renderer uses no
   GPU.
 

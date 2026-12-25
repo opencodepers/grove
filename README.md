@@ -304,7 +304,8 @@ Type an export folder in the Output panel and run a row, or press **Export…** 
 ```
 
 The list has one entry per level, and the billboard entry also carries `"kind": "billboard"`.
-The `screen_size` values are a starting point for an engine LOD group, not an automatic switch.
+Run `grove import-lods lod.json --engine unity --out GroveLodGroup.cs` (or `--engine unreal` for a Python script) to turn the manifest into an editor script that builds the LOD group with those thresholds.
+See [`docs/ENGINE-IMPORT.md`](docs/ENGINE-IMPORT.md).
 
 Units are metres and Y is up.
 Inside each LOD file the root node is named `LOD0`, `LOD1` and so on, with `bark` and `leaves` children, and the meshes and materials have the same names.
@@ -362,7 +363,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **The engines pose the wind on the GPU only.** The mesh data is the same, but collision, physics and CPU bounds checks see the still tree.
 - **No engine shader was compiled here.** There is no Unity and no Unreal on the machine that writes the code. The maths is checked against the sample file to 1 mm, but the Unity shader and the Unreal material are untested in their editors.
 - **The billboard is one fixed view.** Crossed quads with a front image. It does not turn to face the camera, so from an angle it looks narrower than the tree.
-- **The LOD switch sizes are advice.** Grove writes `screen_size` into `lod.json`, but there is no importer script, no `.unitypackage` and no `.uasset`. You build the LOD group once by hand.
+- **The LOD import is script only.** `grove import-lods` writes a Unity C# or Unreal Python editor script from `lod.json`; there is still no `.unitypackage` and no `.uasset`, and the scripts were not run inside a Unity or Unreal editor when they were written. They also do not create wind materials or collision.
 - **The viewport draws LOD0.** Levels are for the export and the counts, not for distance switching in the app.
 - **No roots below ground.** The trunk has a flared base only.
 - **One tree per scene.** There is no forest and no plant library beyond the six presets.

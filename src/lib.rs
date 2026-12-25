@@ -14,6 +14,8 @@ pub mod export;
 pub mod game_export;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gpu;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod importer;
 pub mod impostor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
