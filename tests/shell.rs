@@ -1677,7 +1677,14 @@ fn every_leaf_panel_control_changes_the_render() {
     // Colour.
     let before = after;
     let colour = harness.state().materials().leaf_color;
-    harness.root().get_by_label("Autumn").click();
+    // The season row also has an Autumn button, so click the lower one, the
+    // Colour button in the Leaf panel.
+    let autumn = harness
+        .root()
+        .get_all_by_label("Autumn")
+        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("the Autumn colour button");
+    autumn.click();
     harness.run();
     assert_ne!(
         harness.state().materials().leaf_color,
