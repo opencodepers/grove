@@ -1,26 +1,37 @@
-//! Offscreen shots for the leaf mesh report, at 1600x1000 in
-//! `docs/shots/leaves/`: the five shapes close up, a varied canopy and the Leaf
-//! panel.
+//! Offscreen shots for the leaf maps report.
+//!
+//! At 1600x1000 in `docs/shots/leaves/`: the five shapes close up, a varied
+//! canopy and the Leaf panel. At 1440x900 and 1280x800: the 2x2 leaf atlas
+//! grid, a close-up of a lit leaf with its normal map, and the Leaf panel with
+//! every Leaf control visible.
 //!
 //! Run with: `cargo run --release --bin render_leaf_shots`
 
 use glam::Vec3;
-use grove::mesh::MeshData;
-use grove::model::{LeafForm, LeafPlacement, LeafShapeKind, TreeParams};
+use grove::mesh::{Bounds, MeshData, TreeMesh};
+use grove::model::{LeafForm, LeafPlacement, LeafShapeKind, Materials, TreeParams};
 use grove::preview::{self, SoupCamera, SoupTriangle};
 use grove::text::draw_text;
 use grove::tree::leaf::{LeafSpec, append_leaf};
+use grove::tree::leaf_atlas::LeafAtlas;
 use grove::ui_render::{self, RenderOptions};
+use image::{Rgb, RgbImage};
 use std::fs;
 use std::path::Path;
 
 const OUTPUT_DIR: &str = "docs/shots/leaves";
+const SIZES: [(u32, u32); 2] = [(1440, 900), (1280, 800)];
 
 fn main() -> Result<(), String> {
     fs::create_dir_all(OUTPUT_DIR).map_err(|e| format!("Cannot create {OUTPUT_DIR}: {e}"))?;
     shapes()?;
     canopy()?;
     panel()?;
+    for (width, height) in SIZES {
+        atlas_grid(width, height)?;
+        normal_closeup(width, height)?;
+        leaf_panel(width, height)?;
+    }
     Ok(())
 }
 
@@ -120,6 +131,159 @@ fn panel() -> Result<(), String> {
     };
     let rendered = ui_render::render(&options)?;
     let path = Path::new(OUTPUT_DIR).join("leaf-panel.png");
+    rendered
+        .image
+        .save(&path)
+        .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+    println!("saved {} from {}", path.display(), rendered.adapter);
+    Ok(())
+}
+
+/// The 2x2 leaf atlas, scaled up, with the cell borders and cell numbers.
+fn atlas_grid(width: u32, height: u32) -> Result<(), String> {
+    let atlas = LeafAtlas::report_for(&Materials {
+        leaf_texture: "assets/textures/leaf.png".to_owned(),
+        ..Materials::default()
+    });
+    let mut image = RgbImage::from_pixel(width, height, Rgb([22, 26, 32]));
+    let cell = ((width.min(height) as f32 * 0.36) as u32).max(64);
+    let grid = cell * 2;
+    let left = (width - grid) / 2;
+    let top = (height - grid) / 2 + 12;
+    let scaled = image::imageops::resize(
+        &atlas.image,
+        grid,
+        grid,
+        image::imageops::FilterType::Nearest,
+    );
+    let scaled = image::DynamicImage::ImageRgba8(scaled).to_rgb8();
+    image::imageops::overlay(&mut image, &scaled, left as i64, top as i64);
+
+    // The outer border and the two dividing lines, so the four cells read as a
+    // grid.
+    let border = Rgb([240, 200, 80]);
+    for step in [0u32, cell, grid] {
+        for t in 0..3u32 {
+            let y = (top + step).saturating_sub(1) + t;
+            if y < height {
+                for x in left..(left + grid).min(width) {
+                    image.put_pixel(x, y, border);
+                }
+            }
+            let x = (left + step).saturating_sub(1) + t;
+            if x < width {
+                for y in top..(top + grid).min(height) {
+                    image.put_pixel(x, y, border);
+                }
+            }
+        }
+    }
+    for index in 0..4u32 {
+        let column = index % 2;
+        let row = index / 2;
+        let x = (left + column * cell + 12) as usize;
+        let y = (top + row * cell + 12) as usize;
+        draw_text(&mut image, x, y, &index.to_string(), 3, [255, 255, 255]);
+    }
+    draw_text(
+        &mut image,
+        24,
+        18,
+        &format!("{width} {height}"),
+        2,
+        [238, 242, 246],
+    );
+    let path = Path::new(OUTPUT_DIR).join(format!("atlas-{width}x{height}.png"));
+    image
+        .save(&path)
+        .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+    println!("saved {}", path.display());
+    Ok(())
+}
+
+/// A close-up of one lit leaf card with the leaf normal map on. The real Lit
+/// renderer draws it, so the normal map shapes the light on the leaf.
+fn normal_closeup(width: u32, height: u32) -> Result<(), String> {
+    let spec = LeafSpec {
+        kind: LeafShapeKind::Maple,
+        form: LeafForm::Folded,
+        length: 2.4,
+        width: 1.5,
+        fold_degrees: 22.0,
+        thickness: 0.02,
+        stem: 0.12,
+    };
+    let mut leaves = MeshData::default();
+    append_leaf(
+        &mut leaves,
+        spec,
+        Vec3::ZERO,
+        Vec3::Y,
+        Vec3::X,
+        Vec3::Z,
+        [1.0, 1.0, 1.0],
+        0.0,
+        0.0,
+        Vec3::ZERO,
+    );
+    // Put the single card in cell 0 of the 2x2 leaf atlas.
+    for uv in &mut leaves.uvs {
+        uv[0] *= 0.5;
+        uv[1] *= 0.5;
+    }
+    let bounds = Bounds::from_meshes(&[&leaves]);
+    let tree = TreeMesh {
+        bark: MeshData::default(),
+        leaves,
+        bounds,
+    };
+    let materials = Materials {
+        leaf_texture: "assets/textures/leaf.png".to_owned(),
+        leaf_color: [0.92, 1.0, 0.86],
+        leaf_normal: 1.5,
+        leaf_roughness: 1.0,
+        ..Materials::default()
+    };
+    let view_proj = preview::view_projection(
+        bounds,
+        width as usize,
+        height as usize,
+        preview::DEFAULT_AZIMUTH,
+    );
+    let frame = grove::gpu::render(
+        &tree,
+        &materials,
+        view_proj,
+        [width, height],
+        grove::gpu::Backdrop::Scene,
+    )?;
+    let mut image = image::DynamicImage::ImageRgba8(frame.image).to_rgb8();
+    draw_text(
+        &mut image,
+        24,
+        18,
+        &format!("{width} {height}"),
+        2,
+        [238, 242, 246],
+    );
+    let path = Path::new(OUTPUT_DIR).join(format!("normal-closeup-{width}x{height}.png"));
+    image
+        .save(&path)
+        .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+    println!("saved {}", path.display());
+    Ok(())
+}
+
+/// The Leaf panel at this size, with every Leaf control in the frame.
+fn leaf_panel(width: u32, height: u32) -> Result<(), String> {
+    let options = RenderOptions {
+        width,
+        height,
+        page: Some("Leaf".to_owned()),
+        ..RenderOptions::default()
+    };
+    let rendered = ui_render::render(&options)?;
+    let path = Path::new(OUTPUT_DIR).join(format!("leaf-panel-{width}x{height}.png"));
     rendered
         .image
         .save(&path)

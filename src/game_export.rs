@@ -302,13 +302,47 @@ pub fn export_game_with<F: FnMut(&str)>(
         &mut samplers,
         materials.bark_texture.trim(),
     )?;
-    let leaf_texture = add_material_texture(
-        &mut buffer,
-        &mut images,
-        &mut textures,
-        &mut samplers,
-        materials.leaf_texture.trim(),
-    )?;
+    // One 2x2 leaf atlas image feeds the glTF colour, normal and roughness maps.
+    let leaf_atlas = if materials.leaf_texture.trim().is_empty() {
+        None
+    } else {
+        Some(crate::tree::leaf_atlas::LeafAtlas::from_path(
+            materials.leaf_texture.trim(),
+        )?)
+    };
+    let leaf_texture = match &leaf_atlas {
+        Some(atlas) => add_image_texture(
+            &mut buffer,
+            &mut images,
+            &mut textures,
+            &mut samplers,
+            &atlas.image,
+            "image/png",
+        )?,
+        None => None,
+    };
+    let leaf_normal = match &leaf_atlas {
+        Some(atlas) => add_image_texture(
+            &mut buffer,
+            &mut images,
+            &mut textures,
+            &mut samplers,
+            &atlas.normal,
+            "image/png",
+        )?,
+        None => None,
+    };
+    let leaf_roughness = match &leaf_atlas {
+        Some(atlas) => add_image_texture(
+            &mut buffer,
+            &mut images,
+            &mut textures,
+            &mut samplers,
+            &atlas.roughness,
+            "image/png",
+        )?,
+        None => None,
+    };
 
     let mut bark_pbr = json!({
         "baseColorFactor": color_factor(materials.linear_bark()),
@@ -326,19 +360,27 @@ pub fn export_game_with<F: FnMut(&str)>(
     if let Some(index) = leaf_texture {
         leaf_pbr["baseColorTexture"] = json!({ "index": index });
     }
+    if let Some(index) = leaf_roughness {
+        leaf_pbr["metallicRoughnessTexture"] = json!({ "index": index });
+        leaf_pbr["roughnessFactor"] = json!(1.0);
+    }
+    let mut leaf_material = json!({
+        "name": "leaves",
+        "pbrMetallicRoughness": leaf_pbr,
+        "doubleSided": materials.two_sided,
+        "alphaMode": "MASK",
+        "alphaCutoff": materials.cutout.clamp(0.01, 0.99),
+    });
+    if let Some(index) = leaf_normal {
+        leaf_material["normalTexture"] = json!({ "index": index });
+    }
     let mut materials_json = vec![
         json!({
             "name": "bark",
             "pbrMetallicRoughness": bark_pbr,
             "doubleSided": false,
         }),
-        json!({
-            "name": "leaves",
-            "pbrMetallicRoughness": leaf_pbr,
-            "doubleSided": materials.two_sided,
-            "alphaMode": "MASK",
-            "alphaCutoff": materials.cutout.clamp(0.01, 0.99),
-        }),
+        leaf_material,
     ];
 
     let mut billboard_triangles = None;
@@ -520,7 +562,33 @@ fn add_material_texture(
         return Ok(None);
     }
     let (bytes, mime) = read_texture(path)?;
-    let view = buffer.add_view(&bytes, None);
+    add_encoded_texture(buffer, images, textures, samplers, &bytes, mime)
+}
+
+fn add_image_texture(
+    buffer: &mut MeshBuffer,
+    images: &mut Vec<Value>,
+    textures: &mut Vec<Value>,
+    samplers: &mut Vec<Value>,
+    image: &RgbaImage,
+    mime: &str,
+) -> Result<Option<usize>, String> {
+    let mut png = Cursor::new(Vec::new());
+    image
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|e| format!("Cannot encode a generated atlas image: {e}"))?;
+    add_encoded_texture(buffer, images, textures, samplers, &png.into_inner(), mime)
+}
+
+fn add_encoded_texture(
+    buffer: &mut MeshBuffer,
+    images: &mut Vec<Value>,
+    textures: &mut Vec<Value>,
+    samplers: &mut Vec<Value>,
+    bytes: &[u8],
+    mime: &str,
+) -> Result<Option<usize>, String> {
+    let view = buffer.add_view(bytes, None);
     let image_index = images.len();
     images.push(json!({ "bufferView": view, "mimeType": mime }));
     samplers.push(json!({
@@ -641,23 +709,34 @@ fn push_geometry(
 
 fn leaf_uv(uv: [f32; 2], materials: &Materials) -> [f32; 2] {
     let tiling = materials.leaf_tiling.max(0.01);
-    let u = uv[0] * tiling;
-    let v = uv[1] * tiling;
     let fract = |value: f32| value - value.floor();
     if let Some(rect) = materials.uv_rect {
         if rect[2] > rect[0] && rect[3] > rect[1] {
             return [
-                rect[0] + fract(u) * (rect[2] - rect[0]),
-                rect[1] + fract(v) * (rect[3] - rect[1]),
+                rect[0] + fract(uv[0] * tiling) * (rect[2] - rect[0]),
+                rect[1] + fract(uv[1] * tiling) * (rect[3] - rect[1]),
             ];
         }
     }
+    // The leaf geometry already sits in its own cell of the 2x2 atlas.
+    let scaled_u = uv[0] * 2.0;
+    let scaled_v = uv[1] * 2.0;
+    let local_u = scaled_u - scaled_u.floor();
+    let local_v = scaled_v - scaled_v.floor();
     if let Some(cell) = materials.atlas_cell {
-        let column = (cell % 4) as f32;
-        let row = ((cell / 4) % 4) as f32;
-        return [(column + fract(u)) / 4.0, (row + fract(v)) / 4.0];
+        let column = (cell % 2) as f32;
+        let row = ((cell / 2) % 2) as f32;
+        return [
+            (column + fract(local_u * tiling)) * 0.5,
+            (row + fract(local_v * tiling)) * 0.5,
+        ];
     }
-    [u, v]
+    let column = scaled_u.floor();
+    let row = scaled_v.floor().clamp(0.0, 1.0);
+    [
+        (column + fract(local_u * tiling)) * 0.5,
+        (row + fract(local_v * tiling)) * 0.5,
+    ]
 }
 
 fn vertex_colour(position: [f32; 3], bounds: &Bounds, leaf: bool) -> [f32; 4] {

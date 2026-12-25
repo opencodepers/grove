@@ -127,6 +127,9 @@ fn page_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             egui::Id::unique(("studio_page", label)),
             Sense::click(),
         );
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned())
+        });
         let selected = state.studio.page == page;
         if selected {
             ui.painter().rect_filled(tab, 3.0, theme.palette.bg_raised);
@@ -1824,6 +1827,29 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     changed = true;
                 }
             });
+            let mut spread = state.params.leaf_spread;
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Spread")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut spread)
+                            .range(0.0..=1.0)
+                            .speed(0.01)
+                            .fixed_decimals(2),
+                    )
+                    .on_hover_text(
+                        "How far the leaves spread from the branch and open to the sky. 0 keeps them close.",
+                    )
+                    .changed()
+                {
+                    changed = true;
+                }
+            });
             let mut thickness = state.params.leaf_thickness;
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
@@ -1985,6 +2011,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             if changed {
                 state.params.leaf_size = length;
                 state.params.leaf_aspect = width;
+                state.params.leaf_spread = spread;
                 state.params.leaf_fold_degrees = fold;
                 state.params.leaf_thickness = thickness;
                 state.params.leaf_stem = stem;
@@ -1998,7 +2025,89 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             }
 
             ui.add_space(4.0);
-            group(ui, theme, "Atlas");
+            group(ui, theme, "Atlas maps");
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Colour")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                ui.color_edit_button_rgb(&mut state.materials.leaf_color)
+                    .on_hover_text("The leaf colour, multiplied with the leaf atlas.");
+                for (label, colour) in [
+                    ("Fresh", [0.42, 0.68, 0.24]),
+                    ("Summer", [0.31, 0.55, 0.22]),
+                    ("Autumn", [0.78, 0.52, 0.14]),
+                    ("Deep", [0.16, 0.36, 0.18]),
+                ] {
+                    if ui
+                        .selectable_label(
+                            false,
+                            egui::RichText::new(label).size(10.0),
+                        )
+                        .on_hover_text(format!("Set the leaf colour to {label}."))
+                        .clicked()
+                    {
+                        state.materials.leaf_color = colour;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Tiling")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                let mut tiling = state.materials.leaf_tiling;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut tiling)
+                            .range(0.25..=8.0)
+                            .speed(0.05)
+                            .fixed_decimals(2),
+                    )
+                    .on_hover_text("How many times the leaf image repeats inside its cell.")
+                    .changed()
+                {
+                    state.materials.leaf_tiling = tiling;
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Cell pick")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                let auto = state.materials.atlas_cell.is_none() && state.materials.uv_rect.is_none();
+                if ui
+                    .selectable_label(auto, egui::RichText::new("Auto").size(11.0))
+                    .on_hover_text("Every leaf card keeps its own cell of the 2x2 atlas.")
+                    .clicked()
+                    && !auto
+                {
+                    state.materials.atlas_cell = None;
+                    state.materials.uv_rect = None;
+                }
+                for cell in 0..crate::tree::leaf_atlas::ATLAS_CELLS {
+                    let selected = state.materials.atlas_cell == Some(cell)
+                        && state.materials.uv_rect.is_none();
+                    if ui
+                        .selectable_label(
+                            selected,
+                            egui::RichText::new(format!("Cell {cell}")).size(11.0),
+                        )
+                        .on_hover_text("Use this cell of the 2x2 leaf atlas for every leaf card.")
+                        .clicked()
+                        && !selected
+                    {
+                        state.materials.atlas_cell = Some(cell);
+                        state.materials.uv_rect = None;
+                    }
+                }
+            });
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(8.0);
                 ui.label(
@@ -2006,7 +2115,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         .size(11.0)
                         .color(theme.palette.text_secondary),
                 )
-                .on_hover_text("The leaf textures packed into one atlas. The Output panel reports the same size.");
+                .on_hover_text("The leaf textures packed into one 2x2 atlas, with its normal and roughness maps. The Output panel reports the same size.");
             });
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(8.0);

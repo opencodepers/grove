@@ -11,7 +11,6 @@ use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use glam::Mat4;
-use std::path::Path;
 
 /// Same format that `Renderer::register_native_texture` expects.
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -105,6 +104,8 @@ struct MaterialUniform {
     /// A free rectangle of the atlas: xy is its corner, zw its size. A zero
     /// size means the shader uses the atlas cell or the whole image.
     uv_rect: [f32; 4],
+    /// x is the leaf normal map strength, y the roughness map strength.
+    maps: [f32; 4],
 }
 
 #[repr(C)]
@@ -135,7 +136,9 @@ struct GpuMesh {
 struct MaterialGpu {
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    _texture: wgpu::Texture,
+    texture: wgpu::Texture,
+    normal: wgpu::Texture,
+    rough: wgpu::Texture,
 }
 
 // GPU state for the 3D viewport.
@@ -232,6 +235,26 @@ impl SceneRenderer {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -656,18 +679,18 @@ impl SceneRenderer {
         queue: &wgpu::Queue,
         image: &image::RgbaImage,
     ) {
-        let (texture, view) = upload_texture(device, queue, image);
-        self.cards.bind_group = material_bind_group(
-            device,
-            &self.material_layout,
-            &self.sampler,
-            &self.cards.uniform,
-            &view,
-        );
-        self.cards._texture = texture;
+        let (texture, _) = upload_texture(device, queue, image);
+        let (normal, _) = flat_normal_texture(device, queue);
+        let (rough, _) = white_texture(device, queue);
+        self.cards.texture = texture;
+        self.cards.normal = normal;
+        self.cards.rough = rough;
+        self.cards
+            .rebuild(device, &self.material_layout, &self.sampler);
     }
 
     /// Load a leaf or bark texture from disk. An empty path clears the slot.
+    /// A leaf path loads the 2x2 leaf atlas with its normal and roughness maps.
     pub fn load_texture(
         &mut self,
         device: &wgpu::Device,
@@ -675,28 +698,27 @@ impl SceneRenderer {
         slot: MaterialSlot,
         path: &str,
     ) -> Result<(), String> {
-        let (texture, view) = if path.trim().is_empty() {
-            white_texture(device, queue)
-        } else {
-            let image = image::open(Path::new(path))
-                .map_err(|e| format!("Cannot load image {}: {e}", path))?
-                .to_rgba8();
-            upload_texture(device, queue, &image)
-        };
-
         let material = match slot {
             MaterialSlot::Bark => &mut self.bark,
             MaterialSlot::Leaves => &mut self.leaves,
         };
-        let bind_group = material_bind_group(
-            device,
-            &self.material_layout,
-            &self.sampler,
-            &material.uniform,
-            &view,
-        );
-        material.bind_group = bind_group;
-        material._texture = texture;
+        if matches!(slot, MaterialSlot::Leaves) && !path.trim().is_empty() {
+            let atlas = crate::tree::leaf_atlas::LeafAtlas::from_path(path)?;
+            let (texture, _) = upload_texture(device, queue, &atlas.image);
+            let (normal, _) = upload_linear_texture(device, queue, &atlas.normal);
+            let (rough, _) = upload_linear_texture(device, queue, &atlas.roughness);
+            material.texture = texture;
+            material.normal = normal;
+            material.rough = rough;
+        } else {
+            let (texture, _) = white_texture(device, queue);
+            let (normal, _) = flat_normal_texture(device, queue);
+            let (rough, _) = white_texture(device, queue);
+            material.texture = texture;
+            material.normal = normal;
+            material.rough = rough;
+        }
+        material.rebuild(device, &self.material_layout, &self.sampler);
         Ok(())
     }
 
@@ -746,6 +768,7 @@ impl SceneRenderer {
                 // The bark has one material on both faces.
                 back: [bark[0], bark[1], bark[2], 0.0],
                 uv_rect: [0.0, 0.0, 0.0, 0.0],
+                maps: [0.0, 0.0, 0.0, 0.0],
             }),
         );
         queue.write_buffer(
@@ -786,6 +809,12 @@ impl SceneRenderer {
                     }
                     _ => [0.0, 0.0, 0.0, 0.0],
                 },
+                maps: [
+                    materials.leaf_normal.clamp(0.0, 2.0),
+                    materials.leaf_roughness.clamp(0.0, 1.0),
+                    0.0,
+                    0.0,
+                ],
             }),
         );
         // A card draws the baked image as it is: white colour, no atlas cell,
@@ -795,11 +824,12 @@ impl SceneRenderer {
             0,
             bytemuck::bytes_of(&MaterialUniform {
                 color: [1.0, 1.0, 1.0, 1.0],
-                params: [1.0, -1.0, mode.code(), 0.5],
+                params: [1.0, -2.0, mode.code(), 0.5],
                 // w is 1: the image already holds its light.
                 extra: [0.0, 0.0, 1.0, 1.0],
                 back: [1.0, 1.0, 1.0, 0.0],
                 uv_rect: [0.0, 0.0, 0.0, 0.0],
+                maps: [0.0, 0.0, 0.0, 0.0],
             }),
         );
 
@@ -1158,12 +1188,46 @@ impl MaterialGpu {
             mapped_at_creation: false,
         });
         let (texture, view) = white_texture(device, queue);
-        let bind_group = material_bind_group(device, layout, sampler, &uniform, &view);
+        let (normal, normal_view) = flat_normal_texture(device, queue);
+        let (rough, rough_view) = white_texture(device, queue);
+        let bind_group = material_bind_group(
+            device,
+            layout,
+            sampler,
+            &uniform,
+            &view,
+            &normal_view,
+            &rough_view,
+        );
         Self {
             uniform,
             bind_group,
-            _texture: texture,
+            texture,
+            normal,
+            rough,
         }
+    }
+
+    /// Rebuild the bind group from the current colour, normal and roughness
+    /// textures.
+    fn rebuild(
+        &mut self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+    ) {
+        let view = self.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let normal_view = self.normal.create_view(&wgpu::TextureViewDescriptor::default());
+        let rough_view = self.rough.create_view(&wgpu::TextureViewDescriptor::default());
+        self.bind_group = material_bind_group(
+            device,
+            layout,
+            sampler,
+            &self.uniform,
+            &view,
+            &normal_view,
+            &rough_view,
+        );
     }
 }
 
@@ -1286,6 +1350,8 @@ fn material_bind_group(
     sampler: &wgpu::Sampler,
     uniform: &wgpu::Buffer,
     view: &wgpu::TextureView,
+    normal_view: &wgpu::TextureView,
+    rough_view: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("material bind group"),
@@ -1302,6 +1368,14 @@ fn material_bind_group(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(normal_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(rough_view),
             },
         ],
     })
@@ -1346,8 +1420,25 @@ fn create_buffer(
 }
 
 fn white_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::Texture, wgpu::TextureView) {
+    pixel_texture(device, queue, [255, 255, 255, 255], "white pixel")
+}
+
+/// One flat normal pixel: a normal that points straight out of the surface.
+fn flat_normal_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    pixel_texture(device, queue, [128, 128, 255, 255], "flat normal pixel")
+}
+
+fn pixel_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pixel: [u8; 4],
+    label: &str,
+) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("white pixel"),
+        label: Some(label),
         size: wgpu::Extent3d {
             width: 1,
             height: 1,
@@ -1362,9 +1453,9 @@ fn white_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::Texture, 
     });
     // Fill the pixel. A new texture is zeroed, and a black texture would make
     // bark black and discard every leaf card, so an untextured tree must get
-    // an opaque white pixel here.
-    let mut white = [255u8; 256];
-    white[..4].copy_from_slice(&[255, 255, 255, 255]);
+    // an opaque pixel here.
+    let mut bytes = [0u8; 256];
+    bytes[..4].copy_from_slice(&pixel);
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture: &texture,
@@ -1372,7 +1463,7 @@ fn white_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::Texture, 
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        &white,
+        &bytes,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(256),
@@ -1393,6 +1484,24 @@ fn upload_texture(
     queue: &wgpu::Queue,
     image: &image::RgbaImage,
 ) -> (wgpu::Texture, wgpu::TextureView) {
+    upload_texture_format(device, queue, image, wgpu::TextureFormat::Rgba8UnormSrgb)
+}
+
+/// Upload a data map, such as a normal or roughness map, without sRGB decode.
+fn upload_linear_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    image: &image::RgbaImage,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    upload_texture_format(device, queue, image, wgpu::TextureFormat::Rgba8Unorm)
+}
+
+fn upload_texture_format(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    image: &image::RgbaImage,
+    format: wgpu::TextureFormat,
+) -> (wgpu::Texture, wgpu::TextureView) {
     let width = image.width().max(1);
     let height = image.height().max(1);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1405,7 +1514,7 @@ fn upload_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
@@ -1598,12 +1707,16 @@ struct Material {
     back: vec4<f32>,
     // xy: the corner of a free UV rectangle, zw: its size. Zero size: none.
     uv_rect: vec4<f32>,
+    // x: leaf normal map strength, y: leaf roughness map strength.
+    maps: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var material_texture: texture_2d<f32>;
 @group(1) @binding(2) var material_sampler: sampler;
+@group(1) @binding(3) var normal_map: texture_2d<f32>;
+@group(1) @binding(4) var roughness_map: texture_2d<f32>;
 
 struct MeshIn {
     @location(0) position: vec3<f32>,
@@ -1618,6 +1731,7 @@ struct MeshOut {
     @location(1) uv: vec2<f32>,
     @location(2) height: f32,
     @location(3) color: vec3<f32>,
+    @location(4) world: vec3<f32>,
 };
 
 @vertex
@@ -1628,6 +1742,7 @@ fn mesh_vs(in: MeshIn) -> MeshOut {
     out.uv = in.uv;
     out.height = in.position.y;
     out.color = in.color;
+    out.world = in.position;
     return out;
 }
 
@@ -1683,13 +1798,73 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     return vec4<f32>(encode(lit), 1.0);
 }
 
+// Map a leaf UV into the 2x2 leaf atlas. Baked card UVs already sit inside
+// their own cell, so tiling stays inside that cell.
+fn leaf_surface_uv(uv: vec2<f32>) -> vec2<f32> {
+    let tiling = material.params.x;
+    if (material.uv_rect.z > 0.0 && material.uv_rect.w > 0.0) {
+        return material.uv_rect.xy + fract(uv * tiling) * material.uv_rect.zw;
+    }
+    let cell_float = material.params.y;
+    if (cell_float < -1.5) {
+        // A baked billboard image: the whole image is one picture.
+        return fract(uv * tiling);
+    }
+    let baked = uv * 2.0;
+    let local = baked - floor(baked);
+    if (cell_float >= 0.0) {
+        // A picked cell overrides every card's baked cell.
+        let cell = floor(cell_float + 0.5);
+        let origin = vec2<f32>(cell % 2.0, min(floor(cell / 2.0), 1.0));
+        return (origin + fract(local * tiling)) * 0.5;
+    }
+    let origin = floor(baked);
+    return (origin + fract(local * tiling)) * 0.5;
+}
+
+// Bend the surface normal by a tangent-space normal map sample. The tangent
+// frame comes from screen-space derivatives, so the mesh needs no tangents.
+fn perturbed_normal(
+    normal_in: vec3<f32>,
+    world: vec3<f32>,
+    uv: vec2<f32>,
+    map: vec3<f32>,
+    strength: f32,
+) -> vec3<f32> {
+    let n = normalize(normal_in);
+    if (strength <= 0.0) {
+        return n;
+    }
+    let dp1 = dpdx(world);
+    let dp2 = dpdy(world);
+    let duv1 = dpdx(uv);
+    let duv2 = dpdy(uv);
+    let det = duv1.x * duv2.y - duv2.x * duv1.y;
+    if (abs(det) < 1e-8) {
+        return n;
+    }
+    let tangent = dp1 * duv2.y - dp2 * duv1.y;
+    let bitangent = dp2 * duv1.x - dp1 * duv2.x;
+    let tlen = length(tangent);
+    let blen = length(bitangent);
+    if (tlen < 1e-8 || blen < 1e-8) {
+        return n;
+    }
+    let t = tangent / tlen;
+    let b = bitangent / blen;
+    let sampled = vec3<f32>(map.x * 2.0 - 1.0, map.y * 2.0 - 1.0, map.z * 2.0 - 1.0);
+    let scaled = normalize(vec3<f32>(sampled.xy * strength, max(sampled.z, 0.05)));
+    return normalize(n + t * scaled.x + b * scaled.y);
+}
+
 @fragment
 fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let mode = material.params.z;
     if (mode > 1.5 && mode < 2.5) {
         return vec4<f32>(normalize(in.normal) * 0.5 + vec3<f32>(0.5), 1.0);
     }
-    let texel = textureSample(material_texture, material_sampler, surface_uv(in.uv));
+    let uv = leaf_surface_uv(in.uv);
+    let texel = textureSample(material_texture, material_sampler, uv);
     // A back face shows the Back material when it has its own colour.
     var base = material.color.rgb * texel.rgb * in.color;
     if (!front && material.back.w > 0.5) {
@@ -1712,11 +1887,18 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     }
     // The Two-sided tick: off, the back of a card is shaded as a back face.
     let face = front || material.extra.z > 0.5;
-    var lit = shade(base, in.normal, face);
+    // The leaf normal and roughness maps shape the Lit leaf.
+    let normal_sample = textureSample(normal_map, material_sampler, uv).rgb;
+    let rough = textureSample(roughness_map, material_sampler, uv).r;
+    let lit_normal = perturbed_normal(in.normal, in.world, uv, normal_sample, material.maps.x);
+    var lit = shade(base, lit_normal, face);
     // Leaves let a little light through, so the shaded side is not black. The
     // Subsurface slot sets how much, and a back face lets more through.
     let through = material.extra.x * select(0.45, 0.25, front);
     lit = lit + base * through;
+    // Smooth leaf pixels pick up a little more light; rough pixels stay matte.
+    let gloss = (1.0 - rough) * material.maps.y;
+    lit = lit * (1.0 + gloss * 0.3);
     // The Height slot lifts the upper leaves a little.
     lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);
     return vec4<f32>(encode(lit), 1.0);

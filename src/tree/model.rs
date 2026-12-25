@@ -282,6 +282,10 @@ pub struct TreeParams {
     /// Extra distance from the branch axis, in metres.
     #[serde(default)]
     pub leaf_offset: f32,
+    /// How far the leaves spread out from the branch and open to the sky.
+    /// 0 keeps them close to the branch; 1 spreads them widest.
+    #[serde(default)]
+    pub leaf_spread: f32,
     /// Displacements baked into the mesh, in the order they were baked. The
     /// generator moves the vertices by them after it builds the tree.
     #[serde(default)]
@@ -463,6 +467,7 @@ impl Default for TreeParams {
             leaf_placement: LeafPlacement::Mixed,
             leaf_count_per_meter: 42.0,
             leaf_offset: 0.0,
+            leaf_spread: 0.0,
             displacement_bakes: Vec::new(),
             bend_curve: None,
             taper_curve: None,
@@ -571,6 +576,7 @@ impl TreeParams {
         p.leaf_tint_amount = p.leaf_tint_amount.clamp(0.0, 0.6);
         p.leaf_count_per_meter = p.leaf_count_per_meter.clamp(0.0, 120.0);
         p.leaf_offset = p.leaf_offset.clamp(0.0, 0.5);
+        p.leaf_spread = p.leaf_spread.clamp(0.0, 1.0);
         p.radial_segments = p.radial_segments.clamp(3, 12);
         p.segments_per_branch = p.segments_per_branch.clamp(2, 8);
         p.level_overrides.truncate(4);
@@ -787,6 +793,12 @@ pub struct Materials {
     /// `None` uses the whole image or the atlas cell.
     #[serde(default)]
     pub uv_rect: Option<[f32; 4]>,
+    /// How strongly the Lit leaf shader uses the leaf normal map. 0 is flat.
+    #[serde(default = "one")]
+    pub leaf_normal: f32,
+    /// How strongly the Lit leaf shader uses the leaf roughness map. 0 is off.
+    #[serde(default = "one")]
+    pub leaf_roughness: f32,
 }
 
 fn default_cutout() -> f32 {
@@ -832,6 +844,8 @@ impl Default for Materials {
             back_own: false,
             back_spacing: 0.0,
             uv_rect: None,
+            leaf_normal: 1.0,
+            leaf_roughness: 1.0,
         }
     }
 }

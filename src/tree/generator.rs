@@ -291,6 +291,8 @@ impl TreeStructure {
             if lod_index >= self.zone_lods(0) {
                 continue;
             }
+            // Every leaf card reads its own cell of the 2x2 leaf atlas.
+            let cell = index as u32 % crate::tree::leaf_atlas::ATLAS_CELLS;
             // A card on a branch that this LOD dropped may still stay as sparse
             // foliage, so the crown keeps its outline without its twigs. A leaf
             // at the crown edge or top always stays, so the silhouette keeps its
@@ -318,6 +320,7 @@ impl TreeStructure {
                     card.roll,
                     card.pitch,
                 );
+                let start = leaves.positions.len();
                 append_leaf(
                     &mut leaves,
                     spec,
@@ -330,6 +333,7 @@ impl TreeStructure {
                     card.phase,
                     card.pivot,
                 );
+                bake_cell_uv(&mut leaves.uvs[start..], cell);
                 stats.leaf_tris += spec.triangles();
             } else {
                 let start = leaves.positions.len();
@@ -350,6 +354,7 @@ impl TreeStructure {
                 for color in &mut leaves.colors[start..] {
                     *color = card.tint;
                 }
+                bake_cell_uv(&mut leaves.uvs[start..], cell);
                 stats.leaf_tris += self.leaf_shape.triangles();
             }
         }
@@ -1498,15 +1503,18 @@ impl<'a> Builder<'a> {
                 self.rng.range(-0.35, 0.85),
                 self.rng.range(-1.0, 1.0),
             );
-            let mut position =
-                center + outward * (radius * 1.1 + p.leaf_offset) + jitter * p.leaf_size * 0.55;
+            // Spread pushes the leaves out from the branch and opens them up.
+            let spread = p.leaf_spread.clamp(0.0, 1.0);
+            let mut position = center
+                + outward * (radius * 1.1 + p.leaf_offset + spread * p.leaf_size * 1.5)
+                + jitter * p.leaf_size * (0.55 + spread * 0.85);
             // Keep the lowest cards above the ground plane.
             position.y = position.y.max(0.03);
             // Mix upward and outward faces, then tilt them at random so the
             // crown does not read as a set of flat plates.
             let normal = safe_normalize(
-                outward * self.rng.range(0.15, 0.75)
-                    + Vec3::Y * self.rng.range(0.2, 0.9)
+                outward * self.rng.range(0.15, 0.75 + spread * 0.9)
+                    + Vec3::Y * self.rng.range(0.2, 0.9 - spread * 0.4)
                     + jitter * self.rng.range(0.2, 0.6),
                 Vec3::Y,
             );
@@ -1550,6 +1558,20 @@ impl<'a> Builder<'a> {
                 mesh,
             });
         }
+    }
+}
+
+/// Move leaf UVs into the 2x2 atlas cell `cell`. The local UV stays 0..1
+/// inside the cell, so the card keeps its full leaf image.
+fn bake_cell_uv(uvs: &mut [[f32; 2]], cell: u32) {
+    let columns = crate::tree::leaf_atlas::ATLAS_COLUMNS.max(1) as f32;
+    let rows = crate::tree::leaf_atlas::ATLAS_ROWS.max(1) as f32;
+    let column = (cell % crate::tree::leaf_atlas::ATLAS_COLUMNS.max(1)) as f32;
+    let row = ((cell / crate::tree::leaf_atlas::ATLAS_COLUMNS.max(1))
+        % crate::tree::leaf_atlas::ATLAS_ROWS.max(1)) as f32;
+    for uv in uvs {
+        uv[0] = (uv[0] + column) / columns;
+        uv[1] = (uv[1] + row) / rows;
     }
 }
 

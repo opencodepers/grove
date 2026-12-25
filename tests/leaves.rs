@@ -1,13 +1,18 @@
 //! The real leaf mesh: shapes, thickness, variation, placement and export.
 
-use grove::export::export_gltf;
+use grove::export::{export_gltf, export_obj};
+use grove::game_export::{GameExportOptions, export_game};
 use grove::generator::generate;
-use grove::mesh::MeshData;
+use grove::mesh::{Bounds, MeshData, TreeMesh};
 use grove::model::{LeafForm, LeafPlacement, LeafShapeKind, Materials, TreeParams};
 use grove::tree::leaf::{LeafSpec, LeafVariation, leaf_mesh, outline};
 use grove::tree::leaf_atlas::LeafAtlas;
 use image::{Rgba, RgbaImage};
 use std::collections::HashMap;
+use std::path::Path;
+
+// One headless GPU device at a time, as in the other GPU tests.
+static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn solid(kind: LeafShapeKind) -> LeafSpec {
     LeafSpec {
@@ -337,4 +342,309 @@ fn leaf_meshes_reach_the_glb() {
         }
     }
     assert!(leaf_triangles > 0, "the glb has no leaf triangles");
+}
+
+fn sample_leaf_image() -> RgbaImage {
+    let mut image = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 0]));
+    for y in 0..64 {
+        for x in 0..64 {
+            let dx = x as f32 - 31.5;
+            let dy = y as f32 - 31.5;
+            if dx * dx / (30.0 * 30.0) + dy * dy / (31.0 * 31.0) <= 1.0 {
+                // Strong stripes give the normal map clear slopes.
+                let level = if (x / 4 + y / 4) % 2 == 0 { 60u8 } else { 230u8 };
+                image.put_pixel(x, y, Rgba([level / 2, level, level / 3, 255]));
+            }
+        }
+    }
+    image
+}
+
+#[test]
+fn the_leaf_atlas_has_four_cells_and_two_maps() {
+    let atlas = LeafAtlas::from_source(sample_leaf_image());
+    assert_eq!(atlas.count, 4, "four cells are packed");
+    assert_eq!(atlas.cells.len(), 4);
+    assert_eq!((atlas.columns, atlas.rows), (2, 2));
+    assert_eq!((atlas.width, atlas.height), (128, 128));
+    assert_eq!(atlas.image.dimensions(), (128, 128));
+    assert_eq!(atlas.normal.dimensions(), (128, 128));
+    assert_eq!(atlas.roughness.dimensions(), (128, 128));
+
+    // The four cells cover four separate UV ranges that do not overlap.
+    let ranges: Vec<[f32; 4]> = (0..4)
+        .map(|cell| {
+            let corners = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]
+                .map(|uv| atlas.cell_uv(cell, uv));
+            let u0 = corners.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min);
+            let u1 = corners.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max);
+            let v0 = corners.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min);
+            let v1 = corners.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max);
+            [u0, v0, u1, v1]
+        })
+        .collect();
+    for (index, range) in ranges.iter().enumerate() {
+        assert!(range[0] >= 0.0 && range[1] >= 0.0 && range[2] <= 1.0 && range[3] <= 1.0);
+        let area = (range[2] - range[0]) * (range[3] - range[1]);
+        assert!((area - 0.25).abs() < 1e-5, "cell {index} covers {area} of the atlas");
+    }
+    for a in 0..4 {
+        for b in a + 1..4 {
+            let apart = ranges[a][2] <= ranges[b][0] + 1e-6
+                || ranges[b][2] <= ranges[a][0] + 1e-6
+                || ranges[a][3] <= ranges[b][1] + 1e-6
+                || ranges[b][3] <= ranges[a][1] + 1e-6;
+            assert!(apart, "cells {a} and {b} overlap: {:?} {:?}", ranges[a], ranges[b]);
+        }
+    }
+    // Four separate cell pictures: the cells differ in colour.
+    let cell_pixel = |cell: u32, x: u32, y: u32| {
+        let rect = atlas.cell_rect(cell);
+        *atlas.image.get_pixel(rect[0] + x, rect[1] + y)
+    };
+    assert_ne!(cell_pixel(0, 32, 32), cell_pixel(2, 32, 32));
+    assert_ne!(cell_pixel(1, 32, 32), cell_pixel(3, 32, 32));
+
+    // The normal map comes from brightness and is not flat.
+    assert!(
+        atlas.normal.pixels().any(|p| p[0] != 128 || p[1] != 128),
+        "the normal map is completely flat"
+    );
+    assert!(atlas.normal.pixels().all(|p| p[2] >= 128));
+    // The roughness map comes from alpha and colour, so it varies.
+    let min_rough = atlas.roughness.pixels().map(|p| p[0]).min().unwrap_or(0);
+    let max_rough = atlas.roughness.pixels().map(|p| p[0]).max().unwrap_or(0);
+    assert!(
+        max_rough > min_rough + 10,
+        "the roughness map does not vary: {min_rough}..{max_rough}"
+    );
+    // A transparent pixel is rougher than the same colour at full alpha.
+    let clear = LeafAtlas::pack(&[RgbaImage::from_pixel(8, 8, Rgba([200, 200, 200, 0]))]);
+    let solid = LeafAtlas::pack(&[RgbaImage::from_pixel(8, 8, Rgba([200, 200, 200, 255]))]);
+    assert!(clear.roughness.get_pixel(1, 1)[0] > solid.roughness.get_pixel(1, 1)[0]);
+}
+
+#[test]
+fn every_leaf_card_bakes_its_own_atlas_cell() {
+    for placement in [LeafPlacement::Card, LeafPlacement::Mesh] {
+        let params = TreeParams {
+            seed: 44,
+            leaf_density: 0.8,
+            leaf_count_per_meter: 48.0,
+            leaf_placement: placement,
+            ..TreeParams::default()
+        };
+        let tree = generate(&params);
+        assert!(!tree.leaves.uvs.is_empty(), "{placement:?}: no leaf UVs");
+        let mut seen = [false; 4];
+        let mut boxes = [[f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY]; 4];
+        for uv in &tree.leaves.uvs {
+            assert!(
+                (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]),
+                "{placement:?}: UV {uv:?} is outside the atlas"
+            );
+            let column = (uv[0] * 2.0).floor().clamp(0.0, 1.0) as usize;
+            let row = (uv[1] * 2.0).floor().clamp(0.0, 1.0) as usize;
+            let cell = row * 2 + column;
+            seen[cell] = true;
+            let b = &mut boxes[cell];
+            b[0] = b[0].min(uv[0]);
+            b[1] = b[1].min(uv[1]);
+            b[2] = b[2].max(uv[0]);
+            b[3] = b[3].max(uv[1]);
+        }
+        assert_eq!(seen, [true, true, true, true], "{placement:?}: not every cell is used");
+        for (cell, b) in boxes.iter().enumerate() {
+            let column = (cell % 2) as f32;
+            let row = (cell / 2) as f32;
+            assert!(b[0] >= column * 0.5 - 1e-5 && b[2] <= column * 0.5 + 0.5 + 1e-5);
+            assert!(b[1] >= row * 0.5 - 1e-5 && b[3] <= row * 0.5 + 0.5 + 1e-5);
+        }
+        // The four cell boxes are separate ranges.
+        for a in 0..4 {
+            for c in a + 1..4 {
+                let apart = boxes[a][2] <= boxes[c][0] + 1e-5
+                    || boxes[c][2] <= boxes[a][0] + 1e-5
+                    || boxes[a][3] <= boxes[c][1] + 1e-5
+                    || boxes[c][3] <= boxes[a][1] + 1e-5;
+                assert!(apart, "{placement:?}: cell UV boxes {a} and {c} overlap");
+            }
+        }
+    }
+}
+
+#[test]
+fn obj_and_gltf_exports_point_at_the_leaf_atlas() {
+    let leaf = "assets/textures/leaf.png";
+    assert!(Path::new(leaf).exists(), "the leaf texture asset is missing");
+    let atlas = LeafAtlas::from_path(leaf).expect("the leaf atlas");
+    assert_eq!((atlas.width, atlas.height), (128, 128));
+    let params = TreeParams {
+        seed: 51,
+        leaf_density: 0.5,
+        leaf_placement: LeafPlacement::Mesh,
+        ..TreeParams::default()
+    };
+    let materials = Materials {
+        leaf_texture: leaf.to_owned(),
+        ..Materials::default()
+    };
+    let dir = tempfile::tempdir().expect("temp dir");
+
+    // OBJ: the copied leaf image is the atlas, and the leaf UVs fill all four
+    // cells.
+    let tree = generate(&params);
+    let obj_path = dir.path().join("tree.obj");
+    export_obj(&obj_path, &tree, &materials).expect("export obj");
+    let exported = image::open(dir.path().join("tree_leaves.png"))
+        .expect("the exported leaf atlas")
+        .to_rgba8();
+    assert_eq!(exported.dimensions(), atlas.image.dimensions());
+    assert_eq!(exported.as_raw(), atlas.image.as_raw());
+    let text = std::fs::read_to_string(&obj_path).expect("read obj");
+    let mut in_leaves = false;
+    let mut cells = [false; 4];
+    let mut leaf_uvs = 0usize;
+    for line in text.lines() {
+        if line == "o Leaves" {
+            in_leaves = true;
+            continue;
+        }
+        if line == "usemtl Leaves" {
+            break;
+        }
+        if !in_leaves {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("vt ") {
+            let mut parts = rest.split_whitespace();
+            let u: f32 = parts.next().unwrap().parse().unwrap();
+            let v_obj: f32 = parts.next().unwrap().parse().unwrap();
+            let v = 1.0 - v_obj;
+            let column = (u * 2.0).floor().clamp(0.0, 1.0) as usize;
+            let row = (v * 2.0).floor().clamp(0.0, 1.0) as usize;
+            cells[row * 2 + column] = true;
+            leaf_uvs += 1;
+        }
+    }
+    assert!(leaf_uvs > 0, "the OBJ has no leaf UVs");
+    assert_eq!(cells, [true; 4], "the OBJ leaf UVs do not use all 4 cells");
+
+    // glTF game export: one atlas image in embedded textures, with the leaf
+    // normal and roughness maps, and leaf UVs in all four cells.
+    let glb_path = dir.path().join("tree_game.glb");
+    let mut options = GameExportOptions::new(&glb_path);
+    options.lod1 = false;
+    options.lod2 = false;
+    options.billboard = false;
+    export_game(&options, &params, &materials, 1.0).expect("export the game glb");
+    let (document, buffers, images) = gltf::import(&glb_path).expect("load glb");
+    let leaves = document
+        .materials()
+        .find(|material| material.name() == Some("leaves"))
+        .expect("the leaves material");
+    let pbr = leaves.pbr_metallic_roughness();
+    let base = pbr.base_color_texture().expect("leaf base color texture");
+    let image_index = document
+        .textures()
+        .nth(base.texture().index())
+        .expect("base color texture")
+        .source()
+        .index();
+    let image = &images[image_index];
+    assert_eq!((image.width, image.height), (128, 128), "the embedded leaf image is the atlas");
+    assert!(leaves.normal_texture().is_some(), "the glTF has no leaf normal map");
+    assert!(
+        pbr.metallic_roughness_texture().is_some(),
+        "the glTF has no leaf roughness map"
+    );
+    let leaf_mesh = document
+        .meshes()
+        .find(|mesh| mesh.name() == Some("LOD0_leaves"))
+        .expect("the LOD0 leaves mesh");
+    let primitive = leaf_mesh.primitives().next().expect("a leaf primitive");
+    let reader = primitive.reader(|buffer| Some(&buffers[buffer.index()]));
+    let uvs: Vec<[f32; 2]> = reader
+        .read_tex_coords(0)
+        .expect("TEXCOORD_0")
+        .into_f32()
+        .collect();
+    let mut cells = [false; 4];
+    for uv in &uvs {
+        let column = (uv[0] * 2.0).floor().clamp(0.0, 1.0) as usize;
+        let row = (uv[1] * 2.0).floor().clamp(0.0, 1.0) as usize;
+        cells[row * 2 + column] = true;
+    }
+    assert_eq!(cells, [true; 4], "the glTF leaf UVs do not use all 4 cells");
+}
+
+#[test]
+fn lit_leaf_render_with_the_normal_map_differs_from_flat() {
+    let _gpu = GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = tempfile::tempdir().expect("temp dir");
+    let leaf_path = dir.path().join("leaf.png");
+    sample_leaf_image().save(&leaf_path).expect("save the leaf image");
+    let params = TreeParams {
+        seed: 51,
+        leaf_density: 0.9,
+        leaf_count_per_meter: 48.0,
+        leaf_placement: LeafPlacement::Mesh,
+        ..TreeParams::default()
+    };
+    let tree = generate(&params);
+    let bounds = Bounds::from_meshes(&[&tree.leaves]);
+    let leaves_only = TreeMesh {
+        bark: MeshData::default(),
+        leaves: tree.leaves.clone(),
+        bounds,
+    };
+    let base = Materials {
+        leaf_texture: leaf_path.to_string_lossy().into_owned(),
+        leaf_roughness: 0.0,
+        ..Materials::default()
+    };
+    let with_normal = Materials {
+        leaf_normal: 1.0,
+        ..base.clone()
+    };
+    let flat = Materials {
+        leaf_normal: 0.0,
+        ..base.clone()
+    };
+    let size = [360u32, 280u32];
+    let view_proj = grove::preview::view_projection(bounds, 360, 280, grove::preview::DEFAULT_AZIMUTH);
+    let render = |materials: &Materials| match grove::gpu::render(
+        &leaves_only,
+        materials,
+        view_proj,
+        size,
+        grove::gpu::Backdrop::Transparent,
+    ) {
+        Ok(frame) => Some(frame.image),
+        Err(error) if grove::gpu::is_no_adapter(&error) => None,
+        Err(error) => panic!("the GPU render failed: {error}"),
+    };
+    let Some(mapped) = render(&with_normal) else {
+        return;
+    };
+    let plain = render(&flat).expect("the flat render");
+    let mut leaf_pixels = 0usize;
+    let mut changed = 0usize;
+    for (a, b) in mapped.pixels().zip(plain.pixels()) {
+        if a[3] == 0 && b[3] == 0 {
+            continue;
+        }
+        leaf_pixels += 1;
+        let diff = (a[0] as i32 - b[0] as i32).abs()
+            + (a[1] as i32 - b[1] as i32).abs()
+            + (a[2] as i32 - b[2] as i32).abs();
+        if diff > 3 {
+            changed += 1;
+        }
+    }
+    assert!(leaf_pixels > 100, "the render has no leaf pixels");
+    assert!(
+        changed > 20,
+        "the normal map changed only {changed} of {leaf_pixels} leaf pixels"
+    );
 }

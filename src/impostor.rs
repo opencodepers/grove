@@ -265,9 +265,11 @@ fn load_leaf_texture(materials: &Materials) -> Result<Option<RgbaImage>, String>
     if path.is_empty() {
         return Ok(None);
     }
-    let image = image::open(path)
+    // The leaf cards sample their own cell of the 2x2 atlas, so the billboard
+    // bakes with the same atlas image.
+    let atlas = crate::tree::leaf_atlas::LeafAtlas::from_path(path)
         .map_err(|e| format!("Cannot read leaf texture {path} for the billboard: {e}"))?;
-    Ok(Some(image.to_rgba8()))
+    Ok(Some(atlas.image))
 }
 
 fn sample(texture: &RgbaImage, uv: Vec2) -> [u8; 4] {

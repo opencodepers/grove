@@ -1592,3 +1592,120 @@ fn a_level_bend_curve_survives_save_and_load() {
     );
     let _ = std::fs::remove_file(&path);
 }
+
+// The leaf render used by the Leaf panel checks: the real Lit renderer, on the
+// tree the window shows.
+fn leaf_frame(harness: &Harness<'_, AppState>) -> Option<Vec<u8>> {
+    let tree = harness.state().tree();
+    let view_proj = grove::preview::view_projection(
+        tree.bounds,
+        240,
+        180,
+        grove::preview::DEFAULT_AZIMUTH,
+    );
+    match grove::gpu::render(
+        tree,
+        harness.state().materials(),
+        view_proj,
+        [240, 180],
+        grove::gpu::Backdrop::Scene,
+    ) {
+        Ok(frame) => Some(frame.image.as_raw().clone()),
+        Err(error) if grove::gpu::is_no_adapter(&error) => None,
+        Err(error) => panic!("the GPU render failed: {error}"),
+    }
+}
+
+/// Set the number field in the row of `label`.
+fn set_number(harness: &mut Harness<'static, AppState>, label: &str, value: f64) {
+    let row = harness.root().get_by_label(label).rect();
+    let node = harness
+        .root()
+        .get_all_by_role(egui::Role::SpinButton)
+        .find(|node| {
+            let rect = node.rect();
+            (rect.center().y - row.center().y).abs() < 8.0 && rect.left() >= row.left()
+        })
+        .unwrap_or_else(|| panic!("no number field in the {label} row"));
+    node.set_value_accesskit(value);
+    harness.run();
+}
+
+#[test]
+fn every_leaf_panel_control_changes_the_render() {
+    use grove::model::LeafShapeKind;
+    let Some(mut harness) = harness((1440.0, 900.0)) else {
+        return;
+    };
+    harness.root().get_by_label("Leaf").click();
+    harness.run();
+    let Some(before) = leaf_frame(&harness) else {
+        return;
+    };
+
+    // Shape.
+    harness.root().get_by_label("Maple").click();
+    harness.run();
+    assert_eq!(
+        harness.state().params().leaf_shape_kind,
+        LeafShapeKind::Maple,
+        "the Shape control did not change the leaf shape"
+    );
+    let after = leaf_frame(&harness).expect("a GPU frame");
+    assert_ne!(before, after, "the Shape control did not change the render");
+
+    // Spread.
+    let before = after;
+    set_number(&mut harness, "Spread", 1.0);
+    assert!(
+        harness.state().params().leaf_spread > 0.5,
+        "the Spread control did not change the spread"
+    );
+    let after = leaf_frame(&harness).expect("a GPU frame");
+    assert_ne!(before, after, "the Spread control did not change the render");
+
+    // Size.
+    let before = after;
+    set_number(&mut harness, "Length", 0.7);
+    assert!(
+        harness.state().params().leaf_size > 0.4,
+        "the Length control did not change the leaf size"
+    );
+    let after = leaf_frame(&harness).expect("a GPU frame");
+    assert_ne!(before, after, "the Size control did not change the render");
+
+    // Colour.
+    let before = after;
+    let colour = harness.state().materials().leaf_color;
+    harness.root().get_by_label("Autumn").click();
+    harness.run();
+    assert_ne!(
+        harness.state().materials().leaf_color,
+        colour,
+        "the Colour control did not change the leaf colour"
+    );
+    let after = leaf_frame(&harness).expect("a GPU frame");
+    assert_ne!(before, after, "the Colour control did not change the render");
+
+    // Tiling.
+    let before = after;
+    set_number(&mut harness, "Tiling", 3.0);
+    assert!(
+        harness.state().materials().leaf_tiling > 2.0,
+        "the Tiling control did not change the leaf tiling"
+    );
+    let after = leaf_frame(&harness).expect("a GPU frame");
+    assert_ne!(before, after, "the Tiling control did not change the render");
+
+    // Cell pick.
+    let before = after;
+    harness.root().get_by_label("Cell 2").click();
+    harness.run();
+    assert_eq!(
+        harness.state().materials().atlas_cell,
+        Some(2),
+        "the Cell pick control did not pick cell 2"
+    );
+    let after = leaf_frame(&harness).expect("a GPU frame");
+    assert_ne!(before, after, "the Cell pick control did not change the render");
+}

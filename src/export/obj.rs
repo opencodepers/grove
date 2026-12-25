@@ -21,11 +21,19 @@ pub fn export_obj(path: &Path, mesh: &TreeMesh, materials: &Materials) -> Result
     let directory = path.parent().unwrap_or_else(|| Path::new("."));
 
     let bark_map = copy_texture(&materials.bark_texture, directory, &format!("{stem}_bark"))?;
-    let leaf_map = copy_texture(
-        &materials.leaf_texture,
-        directory,
-        &format!("{stem}_leaves"),
-    )?;
+    // The leaves use the 2x2 leaf atlas image, the same one the renderer uses.
+    // The leaf UVs already point into their atlas cells.
+    let leaf_map = if materials.leaf_texture.trim().is_empty() {
+        None
+    } else {
+        let atlas = crate::tree::leaf_atlas::LeafAtlas::from_path(materials.leaf_texture.trim())?;
+        let name = format!("{stem}_leaves.png");
+        atlas
+            .image
+            .save(directory.join(&name))
+            .map_err(|e| format!("Cannot write leaf atlas {name}: {e}"))?;
+        Some(name)
+    };
 
     let obj = obj_text(mesh, &mtl_name);
     fs::write(path, obj).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
