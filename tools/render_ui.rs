@@ -55,6 +55,7 @@ fn print_help() {
          \x20         [--forest-species FILE[:SHARE]] [--forest-cluster F] [--forest-cluster-size M]\n\
          \x20         [--forest-tilt DEG] [--forest-density N] [--forest-spacing M]\n\
          \x20         [--preset-library] [--library-preset NAME]\n\
+         \x20         [--atlas-preview] [--export-folder DIR]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, grass, fern, dead.\n\
          Pages: Materials, Material Sets, Meshes, Leaf, Masks, Displacements, Rules.\n\
@@ -89,6 +90,17 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             }
             "--preset-library" => {
                 options.preset_library = true;
+            }
+            "--atlas-preview" => {
+                options.atlas_preview = true;
+            }
+            "--export-folder" => {
+                index += 1;
+                options.export_folder = Some(
+                    args.get(index)
+                        .ok_or("--export-folder needs a folder")?
+                        .to_owned(),
+                );
             }
             "--library-preset" => {
                 index += 1;

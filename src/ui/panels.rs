@@ -2672,6 +2672,109 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                 ui.spacing_mut().item_spacing.y = 5.0;
                 super::export_panel::game_export_section(ui, state, &theme);
 
+                // Forest atlas: one bark and one leaf atlas for the whole
+                // forest, with every tree's UVs moved into its tile.
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new("Forest atlas · .glb + 2 png")
+                            .size(11.0)
+                            .color(theme.palette.text_primary),
+                    )
+                    .on_hover_text(
+                        "Bake every bark and leaf texture of the forest into one atlas per type, remap every tree's UVs, and write a forest with one material pair. Padding keeps mipmaps from bleeding between tiles.",
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(10.0);
+                        let button = egui::Button::new(
+                            egui::RichText::new("Bake atlas")
+                                .size(11.0)
+                                .font(theme::medium(11.0)),
+                        )
+                        .min_size(vec2(72.0, 24.0));
+                        if ui
+                            .add_enabled(!state.atlas_running(), button)
+                            .on_hover_text("Bake the current forest atlas into the export folder.")
+                            .clicked()
+                        {
+                            state.start_atlas_bake();
+                        }
+                    });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new("Padding")
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut state.atlas_padding)
+                            .speed(1)
+                            .range(0..=32)
+                            .suffix(" px"),
+                    )
+                    .on_hover_text(
+                        "Pixels of repeated edge colour kept around every tile, so mipmaps do not bleed.",
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("Max size")
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    for size in [1024u32, 2048, 4096] {
+                        let selected = state.atlas_size == size;
+                        if ui
+                            .selectable_label(
+                                selected,
+                                egui::RichText::new(format!("{size}")).size(11.0),
+                            )
+                            .on_hover_text("Largest atlas side in pixels.")
+                            .clicked()
+                        {
+                            state.atlas_size = size;
+                        }
+                    }
+                });
+                if state.atlas_running() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(
+                            egui::RichText::new(format!("Working: {}", state.atlas_progress))
+                                .size(11.0)
+                                .color(theme.palette.status_warning_text),
+                        );
+                    });
+                } else if state.atlas_view.is_some() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(10.0);
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new("Show atlas").size(11.0))
+                                    .min_size(vec2(72.0, 20.0)),
+                            )
+                            .on_hover_text("Open the Forest atlas window with the atlas images.")
+                            .clicked()
+                        {
+                            state.atlas_window = true;
+                        }
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}×{} bark · {}×{} leaf",
+                                state.atlas_view.as_ref().map_or(0, |view| view.bark_size[0]),
+                                state.atlas_view.as_ref().map_or(0, |view| view.bark_size[1]),
+                                state.atlas_view.as_ref().map_or(0, |view| view.leaf_size[0]),
+                                state.atlas_view.as_ref().map_or(0, |view| view.leaf_size[1]),
+                            ))
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                        );
+                    });
+                }
+
+
                 // Where the files go. It is plain text, so the user can change it.
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);

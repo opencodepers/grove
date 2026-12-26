@@ -19,13 +19,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The command names the agent interface answers to.
-pub const COMMANDS: [&str; 8] = [
+pub const COMMANDS: [&str; 9] = [
     "presets",
     "preset",
     "species",
     "new",
     "set",
     "export",
+    "atlas",
     "render",
     "import-lods",
 ];
@@ -69,6 +70,8 @@ pub fn usage() -> String {
         "         kinds: plant, forest, project (default: forest for Forest mode, else plant)",
         "  grove new --preset-file woodland.preset.json --out forest.json",
         "  grove export --preset-file woodland.preset.json --format glb --out forest.glb",
+        "  grove atlas forest.json --out atlas_dir [--format glb|obj] [--atlas-size 4096] [--atlas-padding 8]",
+        "         bakes all bark and leaf textures of a forest into one atlas per type and writes one-material files",
         "  grove render --preset-file woodland.preset.json --out forest.png",
         "  grove species list                     List built-in and saved species",
         "  grove species save oak.species.json --preset oak --name \"Meadow oak\"",
@@ -84,6 +87,7 @@ pub fn usage() -> String {
         "  grove export tree.json --format glb --out oak.glb --wind-bake on --wind-seconds 4 --wind-fps 30",
         "         glTF wind bake options: --wind-bake on|off, --wind-seconds, --wind-fps",
         "         billboard options: --billboard-views 1|4|8, --billboard-atlas 512|1024|2048",
+        "         atlas option: --atlas on bakes the forest textures into one bark and one leaf atlas",
         "         --species FILE builds the plant from a species file for new, export and render",
         "  grove export --species oak.species.json --format glb --out oak.glb --variation-seed 9 --individual 3",
         "  grove export --species oak.species.json --format glb --out forest.glb --forest --forest-seed 12 --forest-count 20",
@@ -112,6 +116,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
         "new" => cmd_new(args),
         "set" => cmd_set(args),
         "export" => cmd_export(args),
+        "atlas" => cmd_atlas(args),
         "render" => cmd_render(args),
         "import-lods" => cmd_import_lods(args),
         other => Err(format!("Unknown command '{other}'.")),
@@ -737,6 +742,9 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "wind-bake",
         "wind-seconds",
         "wind-fps",
+        "atlas",
+        "atlas-size",
+        "atlas-padding",
         "billboard-views",
         "billboard-atlas",
         "billboard-size",
@@ -815,10 +823,126 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
             .map_err(|_| format!("Cannot read --wind-fps '{value}' as a whole number."))?;
     }
     let scene = species_scene(&parsed, "export")?;
-    let summary =
-        export_scene_with_billboard(&scene, format, &out, &bake, billboard, billboard_chosen)?;
+    let atlas = if let Some(value) = parsed.option("atlas") {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" | "yes" => Some(atlas_options(&parsed)?),
+            "off" | "false" | "0" | "no" => None,
+            other => {
+                return Err(format!("Cannot read --atlas '{other}'. Use on or off."));
+            }
+        }
+    } else {
+        None
+    };
+    let summary = export_scene_with_atlas(
+        &scene,
+        format,
+        &out,
+        &bake,
+        billboard,
+        billboard_chosen,
+        atlas,
+    )?;
     println!("{summary}");
     Ok(())
+}
+
+/// Read the atlas size and padding options shared by `export --atlas on`
+/// and `grove atlas`.
+fn atlas_options(parsed: &Parsed) -> Result<crate::export::atlas::AtlasOptions, String> {
+    let mut options = crate::export::atlas::AtlasOptions::default();
+    if let Some(value) = parsed.option("atlas-size") {
+        let size = value
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| format!("Cannot read --atlas-size '{value}' as a whole number."))?;
+        if !(128..=8192).contains(&size) {
+            return Err(format!("--atlas-size must be 128 to 8192, not {size}."));
+        }
+        options.max_size = size;
+    }
+    if let Some(value) = parsed.option("atlas-padding") {
+        let padding = value
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| format!("Cannot read --atlas-padding '{value}' as a whole number."))?;
+        if padding > 64 {
+            return Err(format!("--atlas-padding must be 0 to 64, not {padding}."));
+        }
+        options.padding = padding;
+    }
+    Ok(options.clamped())
+}
+
+/// Bake the bark and leaf textures of a forest into one atlas per type and
+/// write the baked forest, the atlas images and `atlas.json` to a folder.
+fn cmd_atlas(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(&args[1..])?;
+    parsed.reject_unknown(&[
+        "out",
+        "format",
+        "atlas-size",
+        "atlas-padding",
+        "species",
+        "preset",
+        "seed",
+        "variation-seed",
+        "individual",
+        "seed-mode",
+        "forest",
+        "forest-seed",
+        "forest-count",
+        "forest-species",
+        "forest-file",
+        "forest-density",
+        "forest-spacing",
+        "forest-cluster",
+        "forest-cluster-size",
+        "forest-tilt",
+        "forest-width",
+        "forest-depth",
+        "preset-file",
+    ])?;
+    let out = PathBuf::from(parsed.require("out")?);
+    let format = parsed.option("format").unwrap_or("glb");
+    let format = crate::export::atlas::AtlasFormat::parse(format)?;
+    let options = atlas_options(&parsed)?;
+    let scene = species_scene(&parsed, "atlas")?;
+    let summary = bake_atlas_scene(&scene, &out, format, options)?;
+    println!("{summary}");
+    Ok(())
+}
+
+/// Bake the atlas of a scene and write the baked forest into `out`.
+pub fn bake_atlas_scene(
+    scene: &SceneFile,
+    out: &Path,
+    format: crate::export::atlas::AtlasFormat,
+    options: crate::export::atlas::AtlasOptions,
+) -> Result<String, String> {
+    if !scene.mode.is_forest() {
+        return Err(
+            "Atlas bake needs a forest. Turn on Forest mode with --forest, or save a forest scene, then run atlas again."
+                .to_owned(),
+        );
+    }
+    let trees = ForestScene::build_export_at_with_variation_and_materials(
+        &scene.params,
+        &scene.materials,
+        &scene.forest,
+        &scene.forest_variation(),
+        scene.growth,
+        0,
+    );
+    let baked = export::atlas::bake_forest_atlas(&trees.trees, options)?;
+    let files = export::atlas::write_baked_forest(out, "forest", &baked, format)?;
+    Ok(format!(
+        "{} Wrote {} ({:.1} MB) in {}.",
+        baked.summary(),
+        files.names.join(", "),
+        files.bytes as f64 / (1024.0 * 1024.0),
+        out.display()
+    ))
 }
 
 fn cmd_render(args: &[String]) -> Result<(), String> {
@@ -1304,11 +1428,76 @@ pub fn export_scene_with_billboard(
     billboard_settings: crate::billboard::BillboardSettings,
     include_billboard: bool,
 ) -> Result<String, String> {
+    export_scene_with_atlas(
+        scene,
+        format,
+        out,
+        bake,
+        billboard_settings,
+        include_billboard,
+        None,
+    )
+}
+
+/// Export a scene, optionally baking every forest texture into one bark and
+/// one leaf atlas. With `atlas` None the export writes the same files as
+/// before.
+#[allow(clippy::too_many_arguments)]
+pub fn export_scene_with_atlas(
+    scene: &SceneFile,
+    format: &str,
+    out: &Path,
+    bake: &crate::export::wind_bake::WindBake,
+    billboard_settings: crate::billboard::BillboardSettings,
+    include_billboard: bool,
+    atlas: Option<crate::export::atlas::AtlasOptions>,
+) -> Result<String, String> {
     let format = format.trim().to_ascii_lowercase();
     if bake.enabled && !matches!(format.as_str(), "glb" | "gltf") {
         return Err("Wind bake works only with glTF exports (--format glb or gltf).".to_owned());
     }
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty());
+    if let Some(options) = atlas {
+        if !matches!(format.as_str(), "glb" | "gltf" | "obj") {
+            return Err("Atlas export works only with --format glb or obj.".to_owned());
+        }
+        if !scene.mode.is_forest() {
+            return Err(
+                "Atlas bake needs a forest. Turn on Forest mode with --forest, or run grove atlas on a forest scene."
+                    .to_owned(),
+            );
+        }
+        let trees = ForestScene::build_export_at_with_variation_and_materials(
+            &scene.params,
+            &scene.materials,
+            &scene.forest,
+            &scene.forest_variation(),
+            scene.growth,
+            0,
+        );
+        let baked = export::atlas::bake_forest_atlas(&trees.trees, options)?;
+        let folder = parent
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let stem = out
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or("forest");
+        let kind = if format == "obj" {
+            export::atlas::AtlasFormat::Obj
+        } else {
+            export::atlas::AtlasFormat::Glb
+        };
+        let files = export::atlas::write_baked_forest(&folder, stem, &baked, kind)?;
+        return Ok(format!(
+            "{} Wrote {} ({:.1} MB) in {}.",
+            baked.summary(),
+            files.names.join(", "),
+            files.bytes as f64 / (1024.0 * 1024.0),
+            folder.display()
+        ));
+    }
     if scene.mode.is_forest() && matches!(format.as_str(), "glb" | "gltf" | "obj") {
         if let Some(parent) = parent {
             fs::create_dir_all(parent)

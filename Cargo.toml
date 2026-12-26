@@ -112,6 +112,11 @@ path = "tools/render_wind_bake.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_atlas_shots"
+path = "tools/render_atlas_shots.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "wind_samples"
 path = "tools/wind_samples.rs"
 required-features = ["desktop"]

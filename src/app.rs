@@ -518,6 +518,21 @@ pub struct AppState {
     pub variation_window: bool,
     /// The About panel with the version and license.
     pub about_window: bool,
+    /// The forest atlas bake on its worker thread, if any.
+    pub atlas_run: Option<crate::export::atlas::AtlasJob>,
+    /// The last baked atlas, shown in the Forest atlas window.
+    pub atlas_view: Option<crate::export::atlas::AtlasView>,
+    /// The Forest atlas window with the atlas previews and stats.
+    pub atlas_window: bool,
+    /// Padding pixels kept around every atlas tile.
+    pub atlas_padding: u32,
+    /// Largest atlas side in pixels.
+    pub atlas_size: u32,
+    /// The last progress or result line of the atlas bake.
+    pub atlas_progress: String,
+    /// Preview textures of the atlas window, built when the window opens.
+    pub(crate) atlas_bark_texture: Option<egui::TextureHandle>,
+    pub(crate) atlas_leaf_texture: Option<egui::TextureHandle>,
     pub(crate) tool: Tool,
     pub(crate) tree_visible: bool,
     pub(crate) season: Season,
@@ -832,6 +847,14 @@ impl AppState {
             scene_window: false,
             variation_window: false,
             about_window: false,
+            atlas_run: None,
+            atlas_view: None,
+            atlas_window: false,
+            atlas_padding: crate::export::atlas::DEFAULT_PADDING,
+            atlas_size: crate::export::atlas::DEFAULT_MAX_SIZE,
+            atlas_progress: String::new(),
+            atlas_bark_texture: None,
+            atlas_leaf_texture: None,
             tool: Tool::Select,
             tree_visible: true,
             season: Season::Summer,
@@ -2836,6 +2859,7 @@ impl AppState {
         theme::set_current(&ctx, self.theme);
         self.poll_exports();
         self.poll_game_export();
+        self.poll_atlas();
         #[cfg(target_arch = "wasm32")]
         self.poll_web_picks();
         self.advance_timeline(ui);
@@ -3768,6 +3792,191 @@ impl AppState {
 
     pub fn export_running(&self) -> bool {
         self.export_run.is_some()
+    }
+
+    /// True while the atlas worker is running.
+    pub fn atlas_running(&self) -> bool {
+        self.atlas_run.is_some()
+    }
+
+    /// Why an atlas bake cannot start now, in plain words. Ok when it can.
+    pub fn atlas_blocker(&self) -> Result<(), String> {
+        if !self.scene_mode.is_forest() {
+            return Err(
+                "Atlas bake needs a forest. Switch to Forest mode, then bake again.".to_owned(),
+            );
+        }
+        let forest = self.forest.clamped();
+        if !crate::export::atlas::forest_has_textures(&self.params, &self.materials, &forest) {
+            return Err(
+                "The forest has no bark or leaf textures to bake. Set a bark or leaf texture on the tree or on a species, then bake again."
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    /// The worker input of one atlas bake of the current forest.
+    fn atlas_input(&self) -> crate::export::atlas::AtlasInput {
+        crate::export::atlas::AtlasInput {
+            folder: PathBuf::from(self.export_folder.trim()),
+            stem: "forest".to_owned(),
+            params: self.params.clone(),
+            materials: self.materials.clone(),
+            forest: self.forest.clamped(),
+            variation: ForestVariation {
+                variation: self.variation.clamped(),
+                seed_mode: self.seed_mode,
+                individual_offset: self.variation_index,
+            },
+            growth: self.growth,
+            level: self.forest_export_lod.min(2) as usize,
+            options: crate::export::atlas::AtlasOptions {
+                padding: self.atlas_padding,
+                max_size: self.atlas_size,
+            }
+            .clamped(),
+            format: crate::export::atlas::AtlasFormat::Glb,
+        }
+    }
+
+    /// Bake the current forest textures into one bark and one leaf atlas on a
+    /// worker thread, and write the baked forest to the export folder.
+    pub fn start_atlas_bake(&mut self) {
+        if self.atlas_running() {
+            return;
+        }
+        if let Err(error) = self.atlas_blocker() {
+            self.atlas_progress = error.clone();
+            self.status.error(error.clone());
+            self.log(LogLevel::Error, error.clone());
+            self.logged_status = error;
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let line = "Atlas bake is desktop only. Use the desktop app to bake forest atlases.";
+            self.atlas_progress = line.to_owned();
+            self.status.error(line);
+            self.log(LogLevel::Error, line);
+            self.logged_status = line.to_owned();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let input = self.atlas_input();
+            self.atlas_view = None;
+            self.atlas_bark_texture = None;
+            self.atlas_leaf_texture = None;
+            self.atlas_progress = "Texture atlas: starting…".to_owned();
+            self.log(
+                LogLevel::Info,
+                format!(
+                    "Atlas bake started: forest.glb and atlas images to {}.",
+                    input.folder.display()
+                ),
+            );
+            self.atlas_run = Some(crate::export::atlas::start_atlas_job(input));
+        }
+    }
+
+    /// Move the atlas worker's messages into progress, the atlas window and
+    /// the Output log. Called once per frame.
+    pub fn poll_atlas(&mut self) {
+        let (events, finished) = match &self.atlas_run {
+            Some(job) => {
+                let mut events = Vec::new();
+                while let Ok(event) = job.rx.try_recv() {
+                    events.push(event);
+                }
+                let finished = !job.running.load(std::sync::atomic::Ordering::SeqCst);
+                (events, finished)
+            }
+            None => return,
+        };
+        for event in events {
+            match event {
+                crate::export::atlas::AtlasEvent::Progress(text) => {
+                    self.atlas_progress = text.clone();
+                    self.log(LogLevel::Info, text);
+                }
+                crate::export::atlas::AtlasEvent::Done(view) => {
+                    let summary = view.summary.clone();
+                    self.atlas_progress = summary.clone();
+                    self.atlas_view = Some(*view);
+                    self.atlas_bark_texture = None;
+                    self.atlas_leaf_texture = None;
+                    self.atlas_window = true;
+                    self.status.ok(summary.clone());
+                    self.log(LogLevel::Info, summary.clone());
+                    self.logged_status = summary;
+                }
+                crate::export::atlas::AtlasEvent::Failed(error) => {
+                    let text = format!("Atlas bake failed: {error}");
+                    self.atlas_progress = text.clone();
+                    self.status.error(text.clone());
+                    self.log(LogLevel::Error, text.clone());
+                    self.logged_status = text;
+                }
+            }
+        }
+        if finished {
+            self.atlas_run = None;
+        }
+    }
+
+    /// Bake the current forest atlas now, on the caller's thread. The render
+    /// tool and tests use it; the window uses the worker instead.
+    pub fn bake_atlas_now(&mut self) -> Result<(), String> {
+        if let Err(error) = self.atlas_blocker() {
+            self.atlas_progress = error.clone();
+            self.status.error(error.clone());
+            self.log(LogLevel::Error, error.clone());
+            self.logged_status = error.clone();
+            return Err(error);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let line = "Atlas bake is desktop only. Use the desktop app to bake forest atlases.";
+            self.atlas_progress = line.to_owned();
+            self.status.error(line);
+            self.log(LogLevel::Error, line);
+            self.logged_status = line.to_owned();
+            return Err(line.to_owned());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let input = self.atlas_input();
+            let mut lines: Vec<String> = Vec::new();
+            let result = crate::export::atlas::run_atlas_bake(&input, &mut |line| {
+                lines.push(line.to_owned());
+            });
+            for line in &lines {
+                self.log(LogLevel::Info, line.clone());
+            }
+            match result {
+                Ok((atlas, files)) => {
+                    let view = crate::export::atlas::view_from(&atlas, &files);
+                    let summary = view.summary.clone();
+                    self.atlas_progress = summary.clone();
+                    self.atlas_view = Some(view);
+                    self.atlas_bark_texture = None;
+                    self.atlas_leaf_texture = None;
+                    self.atlas_window = true;
+                    self.status.ok(summary.clone());
+                    self.log(LogLevel::Info, summary.clone());
+                    self.logged_status = summary;
+                    Ok(())
+                }
+                Err(error) => {
+                    let text = format!("Atlas bake failed: {error}");
+                    self.atlas_progress = text.clone();
+                    self.status.error(text.clone());
+                    self.log(LogLevel::Error, text.clone());
+                    self.logged_status = text.clone();
+                    Err(text)
+                }
+            }
+        }
     }
 
     /// Start the game export panel run on a worker thread.

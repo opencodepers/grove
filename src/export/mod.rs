@@ -1,5 +1,6 @@
 //! Export to OBJ and glTF 2.0.
 
+pub mod atlas;
 pub mod billboard;
 pub mod collision;
 pub mod forest;
@@ -9,6 +10,10 @@ pub mod lods;
 pub mod obj;
 pub mod wind_bake;
 
+pub use atlas::{
+    AtlasFormat, AtlasOptions, bake_forest_atlas, export_baked_forest_glb, pack_tiles,
+    write_baked_forest,
+};
 pub use billboard::export_billboard;
 pub use forest::{
     export_forest_glb, export_forest_glb_shared, export_forest_json, export_forest_json_beside,

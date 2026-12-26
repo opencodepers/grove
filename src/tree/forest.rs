@@ -1029,6 +1029,20 @@ pub fn species_billboard_sources(
         .collect()
 }
 
+/// The species name and materials of every entry of a forest, without
+/// building a tree. The atlas baker uses it to check for textures.
+pub fn species_materials(
+    params: &TreeParams,
+    materials: &Materials,
+    forest: &ForestParams,
+) -> Vec<(String, Materials)> {
+    let forest = forest.clamped();
+    resolve_species(params, materials, &forest, None, false)
+        .into_iter()
+        .map(|setup| (setup.name, setup.materials))
+        .collect()
+}
+
 /// Build one tree of one species from its species setup.
 fn build_species_tree(
     setup: &SpeciesSetup,

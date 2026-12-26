@@ -99,6 +99,10 @@ pub struct RenderOptions {
     pub preset_library: bool,
     /// Load a reusable library preset by name before the image is drawn.
     pub library_preset: Option<String>,
+    /// The export folder the atlas bake writes to.
+    pub export_folder: Option<String>,
+    /// Bake the forest atlas before the image is drawn and open its window.
+    pub atlas_preview: bool,
 }
 
 impl Default for RenderOptions {
@@ -148,6 +152,8 @@ impl Default for RenderOptions {
             forest_depth: None,
             preset_library: false,
             library_preset: None,
+            export_folder: None,
+            atlas_preview: false,
         }
     }
 }
@@ -157,6 +163,8 @@ impl Default for RenderOptions {
 pub struct RenderedUi {
     pub image: RgbaImage,
     pub adapter: String,
+    /// The forest atlas baked for the image, when `atlas_preview` was on.
+    pub atlas: Option<crate::export::atlas::AtlasView>,
 }
 
 /// Draw the interface offscreen at the asked size.
@@ -374,6 +382,12 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     state.settings_scroll = options.scroll;
     // The images show a four-point bend curve, so the added points are visible.
     state.params_mut().bend_curve = Some(vec![[0.0, 0.0], [0.32, 0.62], [0.68, 0.78], [1.0, 0.34]]);
+    if let Some(folder) = &options.export_folder {
+        state.export_folder = folder.clone();
+    }
+    if options.atlas_preview {
+        state.bake_atlas_now()?;
+    }
 
     let raw_input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -479,5 +493,10 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         &target,
         [width, height],
     )?;
-    Ok(RenderedUi { image, adapter })
+    let atlas = state.atlas_view.clone();
+    Ok(RenderedUi {
+        image,
+        adapter,
+        atlas,
+    })
 }

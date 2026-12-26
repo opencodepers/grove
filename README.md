@@ -21,7 +21,7 @@ The license is MIT, so you can use it and its output in a commercial game.
 Grove builds a tree, shows it in a real GPU viewport, poses wind on it, makes up to four levels of detail and an optional billboard, and exports meshes that you can import into Unity or Unreal.
 The shaders in [`engine/`](engine/) run the same wind maths as the app, on the GPU.
 
-Version 0.7.0. It adds grass, ferns, bushes and palms, saved species files, seeded plant variation, mixed forests with density, spacing, clusters and clearings, per-species forest materials and billboards, and reusable presets. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.7.0. It adds grass, ferns, bushes and palms, saved species files, seeded plant variation, mixed forests with density, spacing, clusters and clearings, per-species forest materials and billboards, and reusable presets. After 0.7.0 it also bakes a forest's bark and leaf textures into one atlas per type. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
 ## What is in 0.3.0
@@ -48,7 +48,8 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Mixed forests.** Forest mode builds from a list of species, each with its own share, scale range, LOD cap, billboard switch and colour tint. Density, a spacing floor, cluster strength and cluster size shape the stand, and position jitter, rotation, scale and tilt add natural variation from the forest seed. The Forest panel lists each species with its share and compact add, remove and edit controls. Forest export writes `forest.glb`, `forest.obj` and a companion `forest.json`, with the species in every tree node name. CLI and MCP take a forest file or repeated `--forest-species`, and both `render` commands draw a forest headless. See screenshots in `docs/shots/forest-species/`.
 - **Variation.** One species makes many individual plants. A species holds a variation seed and a small range for trunk height, trunk radius, branch angle, branch count, foliage size, lean and twist. Use **Previous** and **Next** in the Variation panel to step through individuals, or **Row of 4** to see four side by side. The seed mode is **Fixed seed** or **Random per plant**. Forest mode applies the same ranges per tree and stays reproducible from the forest seed. CLI and MCP take `--variation-seed`, `--individual`, `--seed-mode` and the forest options.
 - **Reusable presets.** Save a plant, a forest or a whole project under a name and load it again with its materials, leaf settings, seeds and camera. One versioned JSON format holds all three kinds and embeds every species it needs, so it works on another machine; old species files and old plant presets still load. The compact Preset library sits at the top of the Generation panel, with built-in examples first and saved presets below; save, load, rename, delete and Reset all work there without covering Materials. Browser builds show the built-in and in-tab saved presets, and Save downloads the preset file. Screenshots are in `docs/shots/presets/`.
-- **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples and a collision proxy.
+- **Texture atlas baker.** Forest mode bakes every bark texture into one bark atlas and every leaf texture into one leaf atlas. Tiles pack with padding that repeats the edge pixels, so mipmaps do not bleed between tiles. Every tree's UVs move into its tile, and the baked forest writes one `bark` material and one `leaves` material with the two atlas images, `atlas.json` and `forest.json`. Press **Bake atlas** in the Output panel to bake the current forest with progress lines and a Forest atlas window, run `grove atlas forest.json --out folder`, or add `--atlas on` to a forest `export`. The plain export is unchanged when you do not bake. See screenshots in `docs/shots/atlas/`.
+- **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples, a collision proxy and a baked forest atlas.
 - **Engine support.** A Unity URP shader and an Unreal 5 material that bend the tree with the wind data inside the mesh.
 
 ## Build and run on Windows
@@ -299,6 +300,7 @@ Type an export folder in the Output panel and run a row, or press **Export…** 
 | Billboard | `<stem>_billboard.glb`: the crossed quads with the baked image or view atlas inside. |
 | Wind samples | `wind_samples.json`: the vertices and times that check a shader. |
 | Collision | A GLB of the collision proxy. |
+| Forest atlas | A forest `.glb` or `.obj` with one `bark` material and one `leaves` material, `<stem>_bark_atlas.png`, `<stem>_leaf_atlas.png`, `atlas.json` and `forest.json`. The **Bake atlas** button in the Output panel bakes the current forest and opens the Forest atlas window. `grove atlas forest.json --out folder` and `grove export ... --atlas on` do the same with no window. |
 
 `lod.json` lists the file, the triangle count and the screen height of each level:
 

@@ -1820,6 +1820,21 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
+    if state.atlas_window {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        egui::Window::new("Forest atlas")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(640.0)
+            .default_pos(pos2((screen.max.x - 660.0).max(8.0), 86.0))
+            .open(&mut open)
+            .show(&ctx, |ui| atlas_window(ui, state));
+        if !open {
+            state.atlas_window = false;
+        }
+    }
+
     if state.variation_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
@@ -2077,6 +2092,151 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
             state.scene_window = false;
         }
     }
+}
+
+/// The Forest atlas window: the bark and leaf atlas images, their sizes and
+/// the files the bake wrote.
+fn atlas_window(ui: &mut egui::Ui, state: &mut AppState) {
+    let theme = state.theme;
+    if state.atlas_bark_texture.is_none()
+        && let Some(image) = state
+            .atlas_view
+            .as_ref()
+            .and_then(|view| view.bark.as_ref())
+    {
+        let colour = egui::ColorImage::from_rgba_unmultiplied(
+            [image.width() as usize, image.height() as usize],
+            image.as_raw(),
+        );
+        state.atlas_bark_texture = Some(ui.ctx().load_texture(
+            "grove_atlas_bark",
+            colour,
+            egui::TextureOptions::LINEAR,
+        ));
+    }
+    if state.atlas_leaf_texture.is_none()
+        && let Some(image) = state
+            .atlas_view
+            .as_ref()
+            .and_then(|view| view.leaf.as_ref())
+    {
+        let colour = egui::ColorImage::from_rgba_unmultiplied(
+            [image.width() as usize, image.height() as usize],
+            image.as_raw(),
+        );
+        state.atlas_leaf_texture = Some(ui.ctx().load_texture(
+            "grove_atlas_leaf",
+            colour,
+            egui::TextureOptions::LINEAR,
+        ));
+    }
+    let mut close = false;
+    let Some(view) = state.atlas_view.as_ref() else {
+        ui.label("No forest atlas has been baked yet.");
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let bark_title = format!(
+            "Bark atlas · {}×{} · {} tile{}",
+            view.bark_size[0],
+            view.bark_size[1],
+            view.bark_tiles,
+            if view.bark_tiles == 1 { "" } else { "s" }
+        );
+        let leaf_title = format!(
+            "Leaf atlas · {}×{} · {} tile{}",
+            view.leaf_size[0],
+            view.leaf_size[1],
+            view.leaf_tiles,
+            if view.leaf_tiles == 1 { "" } else { "s" }
+        );
+        atlas_preview(
+            ui,
+            &theme,
+            state.atlas_bark_texture.as_ref(),
+            &bark_title,
+            view.bark_size,
+        );
+        atlas_preview(
+            ui,
+            &theme,
+            state.atlas_leaf_texture.as_ref(),
+            &leaf_title,
+            view.leaf_size,
+        );
+    });
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(format!(
+            "{} trees · {} UVs remapped · {} px padding",
+            view.trees,
+            thousands(view.remapped_vertices),
+            view.padding
+        ))
+        .size(12.0)
+        .strong()
+        .color(theme.palette.text_primary),
+    );
+    ui.label(
+        egui::RichText::new(format!(
+            "Wrote {} in {}",
+            view.files.join(", "),
+            view.folder
+        ))
+        .size(11.0)
+        .color(theme.palette.text_secondary),
+    );
+    ui.add_space(4.0);
+    if ui.button("Close").clicked() {
+        close = true;
+    }
+    if close {
+        state.atlas_window = false;
+    }
+}
+
+/// One atlas picture in a framed box, scaled to fit the window column.
+fn atlas_preview(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    texture: Option<&egui::TextureHandle>,
+    title: &str,
+    size: [u32; 2],
+) {
+    ui.vertical(|ui| {
+        ui.label(
+            egui::RichText::new(title)
+                .size(11.0)
+                .color(theme.palette.text_primary),
+        );
+        let (max_width, max_height) = (286.0, 210.0);
+        let (width, height) = if size[0] > 0 && size[1] > 0 {
+            let scale = (max_width / size[0] as f32).min(max_height / size[1] as f32);
+            (
+                (size[0] as f32 * scale).clamp(32.0, max_width),
+                (size[1] as f32 * scale).clamp(32.0, max_height),
+            )
+        } else {
+            (max_width, max_height)
+        };
+        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        ui.painter().rect_filled(rect, 4.0, theme.palette.bg_sunken);
+        if let Some(texture) = texture {
+            ui.painter().image(
+                texture.id(),
+                rect.shrink(1.0),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        ui.painter().rect_stroke(
+            rect,
+            4.0,
+            Stroke::new(1.0, theme.palette.border_strong),
+            StrokeKind::Inside,
+        );
+    });
 }
 
 fn thousands(value: usize) -> String {

@@ -228,7 +228,7 @@ fn material_slug(name: &str) -> String {
 
 /// The two primitives of one tree: bark, then leaves. The wind channels and
 /// the indices go in the same buffer as the rest of the file.
-fn tree_primitives(
+pub(crate) fn tree_primitives(
     bin: &mut Vec<u8>,
     buffer_views: &mut Vec<Value>,
     accessors: &mut Vec<Value>,
@@ -269,7 +269,7 @@ fn tree_primitives(
 }
 
 /// One tree node: its name, its mesh and its place on the ground.
-fn tree_node(tree: &ForestTree, name: &str, mesh_index: usize) -> Value {
+pub(crate) fn tree_node(tree: &ForestTree, name: &str, mesh_index: usize) -> Value {
     // The turn is about Y, plus any tilt away from vertical.
     let quaternion = Quat::from_rotation_y(tree.instance.rotation_degrees.to_radians())
         * Quat::from_rotation_x(tree.instance.tilt_degrees[0].to_radians())

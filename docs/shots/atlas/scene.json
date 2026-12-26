@@ -1,0 +1,132 @@
+{
+  "atlas_images": {
+    "bark": "bark-atlas.png",
+    "leaf": "leaf-atlas.png"
+  },
+  "baked_export": {
+    "files": [
+      "forest_bark_atlas.png",
+      "forest_leaf_atlas.png",
+      "atlas.json",
+      "forest.json"
+    ],
+    "folder": "export/",
+    "note": "The bake also wrote export/forest.glb (34.3 MB) and checked it; the model is left out of docs to keep the repository small. Run `cargo run --release --bin render_atlas_shots` again to write it."
+  },
+  "description": "A mixed forest of four species baked into one bark atlas and one leaf atlas. The app shows the Forest atlas window over the forest at 1440x900 and 1280x800. The atlases, atlas.json and forest.json are beside the shots; the baked forest.glb is checked in the bake but not kept in docs.",
+  "result": {
+    "bark_size": [
+      512,
+      512
+    ],
+    "bark_tiles": 4,
+    "leaf_size": [
+      512,
+      512
+    ],
+    "leaf_tiles": 4,
+    "padding": 8,
+    "remapped_uvs": 519519,
+    "summary": "Atlas baked: 4 bark tiles in 512×512, 4 leaf tiles in 512×512, 8 px padding, 12 trees, 519519 UVs remapped. Wrote forest_bark_atlas.png, forest_leaf_atlas.png, atlas.json, forest.glb, forest.json.",
+    "trees": 12
+  },
+  "screenshots": [
+    "atlas-1440x900.png",
+    "atlas-1280x800.png"
+  ],
+  "settings": {
+    "atlas": {
+      "format": "glb",
+      "max_size": 4096,
+      "padding": 8
+    },
+    "forest": {
+      "cluster_size": 9.0,
+      "cluster_strength": 0.3499999940395355,
+      "density": 1.0,
+      "depth": 32.0,
+      "seed": 2026,
+      "spacing": 2.4000000953674316,
+      "width": 38.0
+    },
+    "mode": "forest",
+    "theme": "dark",
+    "theme_preset": "oak"
+  },
+  "sources": {
+    "base_preset": "oak",
+    "species": [
+      {
+        "bark_color": [
+          0.5600000023841858,
+          0.4300000071525574,
+          0.3199999928474426
+        ],
+        "bark_texture": "examples/textures/bark.png",
+        "leaf_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "leaf_texture": "assets/textures/leaf.png",
+        "name": "Atlas oak",
+        "preset": "oak",
+        "share": 40.0
+      },
+      {
+        "bark_color": [
+          0.5,
+          0.3799999952316284,
+          0.30000001192092896
+        ],
+        "bark_texture": "examples/textures/bark.png",
+        "leaf_color": [
+          0.7799999713897705,
+          0.9200000166893005,
+          0.7799999713897705
+        ],
+        "leaf_texture": "assets/textures/leaf.png",
+        "name": "Atlas pine",
+        "preset": "pine",
+        "share": 25.0
+      },
+      {
+        "bark_color": [
+          0.800000011920929,
+          0.7599999904632568,
+          0.699999988079071
+        ],
+        "bark_texture": "examples/textures/bark.png",
+        "leaf_color": [
+          1.0,
+          0.9599999785423279,
+          0.7200000286102295
+        ],
+        "leaf_texture": "assets/textures/leaf.png",
+        "name": "Atlas birch",
+        "preset": "birch",
+        "share": 20.0
+      },
+      {
+        "bark_color": [
+          0.6800000071525574,
+          0.5799999833106995,
+          0.46000000834465027
+        ],
+        "bark_texture": "examples/textures/bark.png",
+        "leaf_color": [
+          0.9200000166893005,
+          0.8600000143051147,
+          0.6000000238418579
+        ],
+        "leaf_texture": "assets/textures/leaf.png",
+        "name": "Atlas palm",
+        "preset": "palm",
+        "share": 15.0
+      }
+    ]
+  },
+  "title": "Forest texture atlas",
+  "tool": "cargo run --release --bin render_atlas_shots",
+  "version": 1
+}

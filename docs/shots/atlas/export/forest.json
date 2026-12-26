@@ -1,0 +1,271 @@
+{
+  "tree_count": 12,
+  "trees": [
+    {
+      "name": "tree_0001_atlas_oak",
+      "position": [
+        -13.501994132995605,
+        0.0,
+        -10.881409645080566
+      ],
+      "rotation": [
+        0.0,
+        0.8465741276741028,
+        0.0,
+        0.5322708487510681
+      ],
+      "rotation_degrees": 115.68197631835938,
+      "scale": 1.2483549118041992,
+      "seed_offset": 0,
+      "species": "Atlas oak",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0002_atlas_palm",
+      "position": [
+        -5.423945903778076,
+        0.0,
+        -9.369497299194336
+      ],
+      "rotation": [
+        0.0,
+        0.15378963947296143,
+        0.0,
+        -0.9881036281585693
+      ],
+      "rotation_degrees": 342.3067932128906,
+      "scale": 0.8696753978729248,
+      "seed_offset": 97,
+      "species": "Atlas palm",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0003_atlas_pine",
+      "position": [
+        0.8301535844802856,
+        0.0,
+        -13.018782615661621
+      ],
+      "rotation": [
+        0.0,
+        0.9808761477470398,
+        0.0,
+        0.19463294744491577
+      ],
+      "rotation_degrees": 157.55343627929688,
+      "scale": 1.0080616474151611,
+      "seed_offset": 194,
+      "species": "Atlas pine",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0004_atlas_birch",
+      "position": [
+        15.178831100463867,
+        0.0,
+        -12.185382843017578
+      ],
+      "rotation": [
+        0.0,
+        0.9876200556755066,
+        0.0,
+        -0.15686489641666412
+      ],
+      "rotation_degrees": 198.04994201660156,
+      "scale": 0.9774230122566223,
+      "seed_offset": 291,
+      "species": "Atlas birch",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0005_atlas_pine",
+      "position": [
+        -16.112754821777344,
+        0.0,
+        0.3091633915901184
+      ],
+      "rotation": [
+        0.0,
+        0.9051523804664612,
+        0.0,
+        -0.42508721351623535
+      ],
+      "rotation_degrees": 230.3123779296875,
+      "scale": 1.1837801933288574,
+      "seed_offset": 388,
+      "species": "Atlas pine",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0006_atlas_oak",
+      "position": [
+        -7.366876602172852,
+        0.0,
+        -0.5052877068519592
+      ],
+      "rotation": [
+        0.0,
+        0.9900714755058289,
+        0.0,
+        0.14056465029716492
+      ],
+      "rotation_degrees": 163.83895874023438,
+      "scale": 1.022720217704773,
+      "seed_offset": 485,
+      "species": "Atlas oak",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0007_atlas_oak",
+      "position": [
+        6.1243462562561035,
+        0.0,
+        -3.011439800262451
+      ],
+      "rotation": [
+        0.0,
+        0.7625793218612671,
+        0.0,
+        0.6468946933746338
+      ],
+      "rotation_degrees": 99.38423156738281,
+      "scale": 0.9666169285774231,
+      "seed_offset": 582,
+      "species": "Atlas oak",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0008_atlas_pine",
+      "position": [
+        13.432129859924316,
+        0.0,
+        2.4403815269470215
+      ],
+      "rotation": [
+        0.0,
+        0.4241494834423065,
+        0.0,
+        0.9055922031402588
+      ],
+      "rotation_degrees": 50.19367980957031,
+      "scale": 1.162729263305664,
+      "seed_offset": 679,
+      "species": "Atlas pine",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0009_atlas_palm",
+      "position": [
+        -15.952703475952148,
+        0.0,
+        10.22099494934082
+      ],
+      "rotation": [
+        0.0,
+        0.050008587539196014,
+        0.0,
+        0.998748779296875
+      ],
+      "rotation_degrees": 5.7329535484313965,
+      "scale": 0.8180385828018188,
+      "seed_offset": 776,
+      "species": "Atlas palm",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0010_atlas_oak",
+      "position": [
+        -6.516729354858398,
+        0.0,
+        13.308547973632812
+      ],
+      "rotation": [
+        0.0,
+        0.2084788829088211,
+        0.0,
+        0.9780268669128418
+      ],
+      "rotation_degrees": 24.066452026367188,
+      "scale": 1.2074382305145264,
+      "seed_offset": 873,
+      "species": "Atlas oak",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0011_atlas_oak",
+      "position": [
+        3.079948902130127,
+        0.0,
+        9.517815589904785
+      ],
+      "rotation": [
+        0.0,
+        0.49896004796028137,
+        0.0,
+        0.8666250109672546
+      ],
+      "rotation_degrees": 59.86244201660156,
+      "scale": 1.2215789556503296,
+      "seed_offset": 970,
+      "species": "Atlas oak",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "tree_0012_atlas_birch",
+      "position": [
+        16.835325241088867,
+        0.0,
+        11.672966003417969
+      ],
+      "rotation": [
+        0.0,
+        0.42810070514678955,
+        0.0,
+        -0.9037310481071472
+      ],
+      "rotation_degrees": 309.3058166503906,
+      "scale": 1.0537145137786865,
+      "seed_offset": 1067,
+      "species": "Atlas birch",
+      "tilt_degrees": [
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "units": "meters, Y up",
+  "version": 1
+}

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Texture atlas baker.** A forest bakes every bark texture into one bark atlas and every leaf texture into one leaf atlas. Tiles are packed without overlap, every tile sits inside the atlas with padding on every side, and the padding repeats the edge pixels so mipmaps do not bleed between tiles. Every tree's UVs move into the tile of its species, and the baked forest writes one `bark` material and one `leaves` material with both atlas images, `atlas.json` and `forest.json`. The plain forest export is unchanged when no atlas is baked. CLI: `grove atlas forest.json --out folder` and `grove export ... --format glb --atlas on`. App: **Bake atlas** in the Output panel opens the Forest atlas window with the atlas images and progress lines in the Output log, and explains why when there is no forest or no textures. Proof tests are in `tests/atlas.rs`; screenshots and atlas images are in `docs/shots/atlas/`.
+
 ## 0.7.0 - 2026-12-26
 
 ### Added

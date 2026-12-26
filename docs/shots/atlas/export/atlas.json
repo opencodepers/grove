@@ -1,0 +1,125 @@
+{
+  "bark": {
+    "height": 512,
+    "image": "forest_bark_atlas.png",
+    "padding": 8,
+    "tile_count": 4,
+    "tiles": [
+      {
+        "height": 128,
+        "key": "bark|examples/textures/bark.png|0.560,0.430,0.320",
+        "padding": 8,
+        "species": [
+          "Atlas oak"
+        ],
+        "texture": "examples/textures/bark.png",
+        "width": 128,
+        "x": 8,
+        "y": 8
+      },
+      {
+        "height": 128,
+        "key": "bark|examples/textures/bark.png|0.680,0.580,0.460",
+        "padding": 8,
+        "species": [
+          "Atlas palm"
+        ],
+        "texture": "examples/textures/bark.png",
+        "width": 128,
+        "x": 152,
+        "y": 8
+      },
+      {
+        "height": 128,
+        "key": "bark|examples/textures/bark.png|0.500,0.380,0.300",
+        "padding": 8,
+        "species": [
+          "Atlas pine"
+        ],
+        "texture": "examples/textures/bark.png",
+        "width": 128,
+        "x": 296,
+        "y": 8
+      },
+      {
+        "height": 128,
+        "key": "bark|examples/textures/bark.png|0.800,0.760,0.700",
+        "padding": 8,
+        "species": [
+          "Atlas birch"
+        ],
+        "texture": "examples/textures/bark.png",
+        "width": 128,
+        "x": 8,
+        "y": 152
+      }
+    ],
+    "width": 512
+  },
+  "leaf": {
+    "height": 512,
+    "image": "forest_leaf_atlas.png",
+    "padding": 8,
+    "tile_count": 4,
+    "tiles": [
+      {
+        "height": 128,
+        "key": "leaf|assets/textures/leaf.png|1.000,1.000,1.000",
+        "padding": 8,
+        "species": [
+          "Atlas oak"
+        ],
+        "texture": "assets/textures/leaf.png",
+        "width": 128,
+        "x": 8,
+        "y": 8
+      },
+      {
+        "height": 128,
+        "key": "leaf|assets/textures/leaf.png|0.920,0.860,0.600",
+        "padding": 8,
+        "species": [
+          "Atlas palm"
+        ],
+        "texture": "assets/textures/leaf.png",
+        "width": 128,
+        "x": 152,
+        "y": 8
+      },
+      {
+        "height": 128,
+        "key": "leaf|assets/textures/leaf.png|0.780,0.920,0.780",
+        "padding": 8,
+        "species": [
+          "Atlas pine"
+        ],
+        "texture": "assets/textures/leaf.png",
+        "width": 128,
+        "x": 296,
+        "y": 8
+      },
+      {
+        "height": 128,
+        "key": "leaf|assets/textures/leaf.png|1.000,0.960,0.720",
+        "padding": 8,
+        "species": [
+          "Atlas birch"
+        ],
+        "texture": "assets/textures/leaf.png",
+        "width": 128,
+        "x": 8,
+        "y": 152
+      }
+    ],
+    "width": 512
+  },
+  "materials": [
+    "bark",
+    "leaves"
+  ],
+  "padding": 8,
+  "remapped_uvs": 519519,
+  "trees": 12,
+  "units": "pixels; top-left origin; UVs are 0..1 with V down from the image top",
+  "version": 1
+}
