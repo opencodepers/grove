@@ -13,11 +13,20 @@ use crate::model::{
 use crate::presets;
 use crate::preview;
 use crate::scene::{self, SceneFile};
+use crate::species::{self, SpeciesFile};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The command names the agent interface answers to.
-pub const COMMANDS: [&str; 6] = ["presets", "new", "set", "export", "render", "import-lods"];
+pub const COMMANDS: [&str; 7] = [
+    "presets",
+    "species",
+    "new",
+    "set",
+    "export",
+    "render",
+    "import-lods",
+];
 
 /// Run the CLI or MCP server when the arguments ask for it. Returns the exit
 /// code when one was handled, or `None` so `main` opens the window.
@@ -53,6 +62,10 @@ pub fn usage() -> String {
         "  grove                                  Open the window",
         "  grove --mcp                            Run the MCP server over stdio",
         "  grove presets                          List the eight presets",
+        "  grove species list                     List built-in and saved species",
+        "  grove species save oak.species.json --preset oak --name \"Meadow oak\"",
+        "  grove species save my.species.json --scene tree.json",
+        "  grove new --species examples/species/meadow_oak.species.json --out tree.json",
         "  grove new --preset oak --seed 42 --out tree.json",
         "  grove set tree.json trunk.height=12 seed=7",
         "  grove export tree.json --format glb --out oak.glb",
@@ -63,6 +76,7 @@ pub fn usage() -> String {
         "  grove export tree.json --format glb --out oak.glb --wind-bake on --wind-seconds 4 --wind-fps 30",
         "         glTF wind bake options: --wind-bake on|off, --wind-seconds, --wind-fps",
         "         billboard options: --billboard-views 1|4|8, --billboard-atlas 512|1024|2048",
+        "         --species FILE builds the plant from a species file for new, export and render",
     ]
     .join("\n")
 }
@@ -79,6 +93,7 @@ pub fn one_line(text: &str) -> String {
 fn run_cli(args: &[String]) -> Result<(), String> {
     match args[0].as_str() {
         "presets" => cmd_presets(args),
+        "species" => cmd_species(args),
         "new" => cmd_new(args),
         "set" => cmd_set(args),
         "export" => cmd_export(args),
@@ -157,26 +172,161 @@ fn cmd_presets(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_species(args: &[String]) -> Result<(), String> {
+    let Some(action) = args.get(1).map(String::as_str) else {
+        return Err(
+            "species needs save or list, for example: grove species save oak.species.json --preset oak"
+                .to_owned(),
+        );
+    };
+    match action {
+        "list" => cmd_species_list(&args[2..]),
+        "save" => cmd_species_save(&args[2..]),
+        other => Err(format!(
+            "Unknown species command '{other}'. Use species save <file> or species list."
+        )),
+    }
+}
+
+fn cmd_species_list(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(args)?;
+    parsed.reject_unknown(&["dir"])?;
+    if !parsed.positionals.is_empty() {
+        return Err("species list takes no arguments, or --dir <folder>.".to_owned());
+    }
+    let extra = parsed.option("dir").map(PathBuf::from);
+    println!("{}", species::list_text(extra.as_deref()));
+    Ok(())
+}
+
+fn cmd_species_save(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(args)?;
+    parsed.reject_unknown(&["preset", "scene", "species", "seed", "name"])?;
+    let Some(path) = parsed.positionals.first() else {
+        return Err(
+            "species save needs an output file, for example: grove species save oak.species.json --preset oak"
+                .to_owned(),
+        );
+    };
+    if parsed.positionals.len() > 1 {
+        return Err("species save takes one output file.".to_owned());
+    }
+    let out = PathBuf::from(path);
+    let seed = match parsed.option("seed") {
+        Some(value) => Some(parse_u64(value, "seed")?),
+        None => None,
+    };
+    let sources = ["preset", "scene", "species"]
+        .iter()
+        .filter(|name| parsed.option(name).is_some())
+        .count();
+    if sources > 1 {
+        return Err("Use one of --preset, --scene or --species, not more than one.".to_owned());
+    }
+    let (fallback_name, mut params, materials) = if let Some(scene_path) = parsed.option("scene") {
+        let scene = scene::load_scene(Path::new(scene_path))?;
+        (scene_name(scene_path), scene.params, scene.materials)
+    } else if let Some(species_path) = parsed.option("species") {
+        let species = species::load_any_species_file(Path::new(species_path))?;
+        (species.name.clone(), species.params(), species.materials)
+    } else {
+        let id = parsed.option("preset").unwrap_or("oak");
+        let scene = new_scene(id, None)?;
+        (scene_preset_name(id), scene.params, scene.materials)
+    };
+    if let Some(seed) = seed {
+        params.seed = seed;
+    }
+    let name = parsed
+        .option("name")
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or(fallback_name);
+    let species = SpeciesFile::from_plant(name, &params, &materials);
+    species::save_species_file(&out, &species)?;
+    println!(
+        "Saved species “{}” ({}, seed {}) to {}.",
+        species.name,
+        species.form.label(),
+        species.seed.value,
+        out.display()
+    );
+    Ok(())
+}
+
+fn scene_name(path: &str) -> String {
+    Path::new(path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("Untitled species")
+        .to_owned()
+}
+
+/// Build a scene from a species file. The same plant the app shows, ready for
+/// export or render.
+pub fn scene_from_species(path: &Path, seed: Option<u64>) -> Result<SceneFile, String> {
+    let species = species::load_any_species_file(path)?;
+    let mut params = species.params();
+    if let Some(seed) = seed {
+        params.seed = seed;
+    }
+    params = params.clamped();
+    let mut scene = SceneFile::new(
+        params,
+        species.materials.clone(),
+        Wind::default(),
+        LOD_COUNT,
+        1.0,
+    );
+    scene.season = crate::app::Season::Summer;
+    Ok(scene)
+}
+
+fn species_scene(parsed: &Parsed, command: &str) -> Result<SceneFile, String> {
+    match (parsed.positionals.first(), parsed.option("species")) {
+        (Some(_), Some(_)) => Err(format!(
+            "{command}: use either a scene file or --species, not both."
+        )),
+        (None, Some(species_path)) => scene_from_species(Path::new(species_path), None),
+        (Some(path), None) => scene::load_scene(Path::new(path)),
+        (None, None) => Err(format!(
+            "{command} needs a scene file or --species <file>, for example: grove {command} --species examples/species/meadow_oak.species.json"
+        )),
+    }
+}
+
 fn cmd_new(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(&args[1..])?;
-    parsed.reject_unknown(&["preset", "seed", "out"])?;
+    parsed.reject_unknown(&["preset", "seed", "out", "species"])?;
     if !parsed.positionals.is_empty() {
         return Err(
             "new takes options only, for example: grove new --preset oak --seed 42 --out tree.json"
                 .to_owned(),
         );
     }
-    let preset = parsed.require("preset")?;
     let seed = match parsed.option("seed") {
         Some(value) => Some(parse_u64(value, "seed")?),
         None => None,
     };
     let out = PathBuf::from(parsed.require("out")?);
-    let scene = new_scene(preset, seed)?;
+    let (label, scene) = if let Some(species_path) = parsed.option("species") {
+        if parsed.option("preset").is_some() {
+            return Err("new: use either --preset or --species, not both.".to_owned());
+        }
+        let species = species::load_any_species_file(Path::new(species_path))?;
+        let label = species.name.clone();
+        (label, scene_from_species(Path::new(species_path), seed)?)
+    } else {
+        let preset = parsed.require("preset")?;
+        (scene_preset_name(preset), new_scene(preset, seed)?)
+    };
     save_to(&out, &scene)?;
     println!(
-        "Created {} tree (seed {}) and saved {}.",
-        scene_preset_name(preset),
+        "Created {} {} (seed {}) and saved {}.",
+        label,
+        scene.params.form.label().to_lowercase(),
         scene.params.seed,
         out.display()
     );
@@ -212,6 +362,7 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
     parsed.reject_unknown(&[
         "format",
         "out",
+        "species",
         "wind-bake",
         "wind-seconds",
         "wind-fps",
@@ -220,9 +371,6 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "billboard-size",
         "billboard-atlas-size",
     ])?;
-    let Some(path) = parsed.positionals.first() else {
-        return Err("export needs a scene file, for example: grove export tree.json --format glb --out oak.glb".to_owned());
-    };
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
     let mut bake = crate::export::wind_bake::WindBake::default();
@@ -277,7 +425,7 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
             .parse::<u32>()
             .map_err(|_| format!("Cannot read --wind-fps '{value}' as a whole number."))?;
     }
-    let scene = scene::load_scene(Path::new(path))?;
+    let scene = species_scene(&parsed, "export")?;
     let summary =
         export_scene_with_billboard(&scene, format, &out, &bake, billboard, billboard_chosen)?;
     println!("{summary}");
@@ -286,15 +434,12 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
 
 fn cmd_render(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(&args[1..])?;
-    parsed.reject_unknown(&["out", "size", "mode"])?;
-    let Some(path) = parsed.positionals.first() else {
-        return Err("render needs a scene file, for example: grove render tree.json --out oak.png --size 1280x800 --mode lit".to_owned());
-    };
+    parsed.reject_unknown(&["out", "size", "mode", "species"])?;
     let out = PathBuf::from(parsed.require("out")?);
     let size = parsed.option("size").unwrap_or("1280x800");
     let (width, height) = parse_size(size)?;
     let mode = parsed.option("mode").unwrap_or("lit");
-    let scene = scene::load_scene(Path::new(path))?;
+    let scene = species_scene(&parsed, "render")?;
     let summary = render_scene(&scene, &out, width, height, mode)?;
     println!("{summary}");
     Ok(())

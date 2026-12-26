@@ -50,9 +50,9 @@ fn print_help() {
          \x20         [--size WxH] [--texture PATH] [--file PATH] [--page NAME]\n\
          \x20         [--tab NAME] [--menu file] [--ao] [--back-own] [--rules]\n\
          \x20         [--spacing M] [--wind] [--wind-time SECONDS] [--gust] [--forest]\n\
-         \x20         [--forest-demo]\n\
+         \x20         [--forest-demo] [--species FILE] [--species-window]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
-         a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, dead.\n\
+         a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, grass, fern, dead.\n\
          Pages: Materials, Material Sets, Meshes, Leaf, Masks, Displacements, Rules.\n\
          Tabs: Settings, Cutouts, Meshes, UV Areas."
     );
@@ -71,6 +71,17 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             "--forest-demo" => {
                 options.forest = true;
                 options.forest_demo = true;
+            }
+            "--species" => {
+                index += 1;
+                options.species = Some(
+                    args.get(index)
+                        .ok_or("--species needs a file path")?
+                        .to_owned(),
+                );
+            }
+            "--species-window" => {
+                options.species_window = true;
             }
             "--preset" => {
                 index += 1;

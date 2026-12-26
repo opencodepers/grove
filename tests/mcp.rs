@@ -215,3 +215,106 @@ fn mcp_tools_get_set_presets_and_scene_files() {
             .contains("nope")
     );
 }
+
+#[test]
+fn mcp_species_save_list_load_and_export() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut client = Client::start();
+    initialize(&mut client);
+
+    // The new tools are on the list.
+    let response = client.request(2, "tools/list", json!({}));
+    let tools = response["result"]["tools"].as_array().expect("tools array");
+    let names: Vec<&str> = tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    for expected in ["list_species", "save_species", "load_species"] {
+        assert!(
+            names.contains(&expected),
+            "missing tool {expected}: {names:?}"
+        );
+    }
+
+    let listed = client.call_tool(3, "list_species", json!({}));
+    assert!(listed.contains("Built-in"), "list text:\n{listed}");
+    assert!(listed.contains("oak"), "list text:\n{listed}");
+    assert!(listed.contains("Meadow oak"), "list text:\n{listed}");
+
+    // Make a plant, change it, save it as a species.
+    client.call_tool(4, "new_tree", json!({ "preset": "palm", "seed": 55 }));
+    client.call_tool(
+        5,
+        "set_param",
+        json!({ "key": "trunk.height", "value": 7.5 }),
+    );
+    let species_path = dir.path().join("agent_palm.species.json");
+    let saved = client.call_tool(
+        6,
+        "save_species",
+        json!({
+            "out": species_path.to_str().expect("species path"),
+            "name": "Agent palm",
+        }),
+    );
+    assert!(saved.contains("Agent palm"), "save text: {saved}");
+    assert!(species_path.exists());
+
+    // The saved folder lists the new species.
+    let listed = client.call_tool(
+        7,
+        "list_species",
+        json!({ "dir": dir.path().to_str().expect("dir path") }),
+    );
+    assert!(listed.contains("Agent palm"), "list text:\n{listed}");
+
+    // Load the species into a fresh server and export it.
+    let mut fresh = Client::start();
+    initialize(&mut fresh);
+    let loaded = fresh.call_tool(
+        8,
+        "load_species",
+        json!({ "path": species_path.to_str().expect("species path") }),
+    );
+    assert!(loaded.contains("Agent palm"), "load text: {loaded}");
+    assert!(loaded.contains("Palm"), "load text: {loaded}");
+    let params: Value =
+        serde_json::from_str(&fresh.call_tool(9, "get_params", json!({}))).expect("params JSON");
+    assert_eq!(params["seed"], 55);
+    assert_eq!(params["trunk_height"], 7.5);
+    assert_eq!(params["form"], "palm");
+
+    let glb = dir.path().join("agent_palm.glb");
+    let exported = fresh.call_tool(
+        10,
+        "export",
+        json!({ "format": "glb", "out": glb.to_str().expect("glb path") }),
+    );
+    assert!(
+        exported.contains("agent_palm.glb"),
+        "export text: {exported}"
+    );
+    assert!(std::fs::read(&glb).expect("read glb").starts_with(b"glTF"));
+
+    // new_tree also takes a species file directly, and export can name one.
+    let direct = client.call_tool(
+        11,
+        "new_tree",
+        json!({"species": species_path.to_str().expect("species path")}),
+    );
+    assert!(direct.contains("Agent palm"), "new species text: {direct}");
+    let direct_glb = dir.path().join("direct.glb");
+    let exported = client.call_tool(
+        12,
+        "export",
+        json!({
+            "species": species_path.to_str().expect("species path"),
+            "format": "glb",
+            "out": direct_glb.to_str().expect("glb path"),
+        }),
+    );
+    assert!(exported.contains("direct.glb"), "export text: {exported}");
+    let a = std::fs::read(&glb).expect("read loaded glb");
+    let b = std::fs::read(&direct_glb).expect("read direct glb");
+    assert_eq!(a, b, "two MCP exports of one species differ");
+}

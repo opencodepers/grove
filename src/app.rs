@@ -9,11 +9,10 @@ use crate::graph::GraphDoc;
 use crate::lod::LOD_COUNT;
 use crate::mesh::TreeMesh;
 use crate::model::{DisplacementBake, Materials, TreeParams, Wind};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::presets::PresetFile;
 use crate::presets::{self, Preset};
 use crate::renderer::{DisplayMode, MaterialSlot, Viewport};
 use crate::scene::{self, SceneFile};
+use crate::species::{self, SpeciesFile};
 use crate::theme::{self, Theme, ThemeMode};
 use crate::time::Instant;
 use crate::tree::forest::{ForestCamera, ForestParams, ForestScene, LodCounts, SceneMode};
@@ -23,7 +22,8 @@ use eframe::egui_wgpu::RenderState;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// Folder scanned for the user's own preset files.
+/// Folder scanned for older user preset files.
+#[cfg(not(target_arch = "wasm32"))]
 const PRESETS_DIR: &str = "grove_presets";
 
 /// What the window and the offscreen renderer start with.
@@ -448,7 +448,7 @@ pub struct AppState {
     pub(crate) mode: DisplayMode,
     pub(crate) generation_ms: f64,
     pub(crate) file_path: String,
-    pub(crate) user_presets: Vec<UserPreset>,
+    pub(crate) user_species: Vec<UserSpecies>,
     pub(crate) status: Status,
     pub(crate) theme: Theme,
     pub(crate) theme_mode: ThemeMode,
@@ -458,6 +458,9 @@ pub struct AppState {
     pub(crate) persist_theme: bool,
     /// The built-in preset that was last applied, for its selected state.
     pub(crate) selected_preset: Option<String>,
+    /// The path of the saved species that was last loaded, for its selected
+    /// state in the species list.
+    pub(crate) selected_species: Option<String>,
     /// Panel sizes and which panels are open.
     pub(crate) layout: Layout,
     pub(crate) timeline: Timeline,
@@ -578,9 +581,10 @@ impl BillboardKey {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct UserPreset {
+pub(crate) struct UserSpecies {
     path: PathBuf,
     name: String,
+    summary: String,
 }
 
 pub(crate) struct Status {
@@ -632,6 +636,7 @@ impl AppState {
             materials.leaf_texture = "assets/textures/leaf.png".to_owned();
         }
         let mut selected_preset = None;
+        let selected_species = None;
         let mut status = Status::idle();
 
         if let Some(id) = &options.preset {
@@ -673,8 +678,11 @@ impl AppState {
         let mut camera = OrbitCamera::default();
         camera.frame(still_tree.bounds.size().y);
         #[cfg(not(target_arch = "wasm32"))]
-        let _ = std::fs::create_dir_all(presets_dir());
-        let user_presets = scan_user_presets();
+        {
+            let _ = std::fs::create_dir_all(species::SPECIES_DIR);
+            let _ = std::fs::create_dir_all(presets_dir());
+        }
+        let user_species = scan_user_species();
         let graph = generator::node_graph(&params, growth);
         let stats = generator::mesh_stats(&params, growth, 0);
         let logged_status = status.message.clone();
@@ -730,13 +738,14 @@ impl AppState {
             mode: DisplayMode::Lit,
             generation_ms,
             file_path: options.file_path,
-            user_presets,
+            user_species,
             status,
             theme,
             theme_mode,
             applied_theme: theme_mode,
             persist_theme: false,
             selected_preset,
+            selected_species,
             layout: Layout::default(),
             timeline: Timeline::default(),
             toggles: Toggles::default(),
@@ -1175,6 +1184,7 @@ impl AppState {
         self.undo.clear();
         self.redo.clear();
         self.selected_preset = Some(preset.id.to_owned());
+        self.selected_species = None;
         // Every preset carries the zones a tree needs: the trunk, a zone per
         // branch level and the leaves. A zone keeps the preset's numbers.
         self.params.seed_zones();
@@ -1187,71 +1197,94 @@ impl AppState {
         self.status.ok(format!("Loaded preset “{}”.", preset.name));
     }
 
-    pub(crate) fn presets_section(&mut self, ui: &mut egui::Ui) {
-        theme::section_header(ui, "Presets");
+    /// The species list: the eight built-in presets and the saved species in
+    /// one compact grid. A click rebuilds the whole plant, in single tree or
+    /// Forest mode.
+    pub(crate) fn species_section(&mut self, ui: &mut egui::Ui) {
+        struct Choice {
+            label: String,
+            hover: String,
+            builtin: Option<String>,
+            species_path: Option<PathBuf>,
+            selected: bool,
+        }
+        theme::section_header(ui, "Species");
         ui.label(
-            egui::RichText::new("Start from a shape, then change any value.")
+            egui::RichText::new("Built-in presets and saved species build the whole plant.")
                 .size(self.theme.type_scale.label)
                 .color(self.theme.palette.text_secondary),
         );
         ui.add_space(4.0);
-        for row in [
-            ["oak", "pine"],
-            ["birch", "palm"],
-            ["bush", "grass"],
-            ["fern", "dead"],
-        ] {
+        let mut choices: Vec<Choice> = presets::builtin_presets()
+            .into_iter()
+            .map(|preset| Choice {
+                label: preset.name.to_owned(),
+                hover: format!("Built-in preset: {}", preset.summary),
+                selected: self.selected_preset.as_deref() == Some(preset.id),
+                builtin: Some(preset.id.to_owned()),
+                species_path: None,
+            })
+            .collect();
+        for entry in &self.user_species {
+            choices.push(Choice {
+                label: entry.name.clone(),
+                hover: format!("Saved species: {}\n{}", entry.path.display(), entry.summary),
+                selected: self.selected_species.as_deref()
+                    == Some(entry.path.display().to_string().as_str()),
+                builtin: None,
+                species_path: Some(entry.path.clone()),
+            });
+        }
+        let mut clicked_builtin: Option<String> = None;
+        let mut clicked_species: Option<PathBuf> = None;
+        for row in choices.chunks(2) {
             ui.horizontal(|ui| {
                 let spacing = ui.spacing().item_spacing.x;
                 let width = ((ui.available_width() - spacing) * 0.5).max(70.0);
-                for id in row {
-                    if let Some(preset) = presets::find_builtin(id) {
-                        let selected = self.selected_preset.as_deref() == Some(preset.id);
-                        if theme::preset_button(ui, preset.name, selected, width)
-                            .on_hover_text(preset.summary)
-                            .clicked()
-                        {
-                            self.apply_preset(&preset);
-                        }
+                for choice in row {
+                    if theme::preset_button(ui, &choice.label, choice.selected, width)
+                        .on_hover_text(&choice.hover)
+                        .clicked()
+                    {
+                        clicked_builtin = choice.builtin.clone();
+                        clicked_species = choice.species_path.clone();
                     }
                 }
             });
         }
+        if let Some(id) = clicked_builtin
+            && let Some(preset) = presets::find_builtin(&id)
+        {
+            self.apply_preset(&preset);
+        } else if let Some(path) = clicked_species {
+            if let Err(error) = self.open_species_from(&path) {
+                self.status.error(error);
+            }
+        }
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             let spacing = ui.spacing().item_spacing.x;
-            let width = ((ui.available_width() - spacing) * 0.5).max(70.0);
-            if theme::button(ui, "Save preset…", width).clicked() {
-                self.save_preset_dialog();
+            let width = ((ui.available_width() - spacing * 2.0) / 3.0).max(60.0);
+            if theme::button(ui, "Save species…", width).clicked() {
+                self.save_species_dialog();
             }
-            if theme::button(ui, "Load preset…", width).clicked() {
-                self.open_preset_dialog();
+            if theme::button(ui, "Load species…", width).clicked() {
+                self.open_species_dialog();
             }
-        });
-
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("Your presets")
-                    .size(self.theme.type_scale.label)
-                    .color(self.theme.palette.text_secondary),
-            );
-            if theme::button(ui, "Refresh", 72.0).clicked() {
-                self.refresh_user_presets();
+            if theme::button(ui, "Refresh", width).clicked() {
+                self.refresh_user_species();
             }
         });
-        if self.user_presets.is_empty() {
-            ui.label(
-                egui::RichText::new(format!("Saved presets appear here ({PRESETS_DIR}/)."))
-                    .size(self.theme.type_scale.label)
-                    .color(self.theme.palette.text_secondary),
-            );
-        }
-        for entry in self.user_presets.clone() {
-            if theme::button(ui, &entry.name, ui.available_width()).clicked() {
-                self.open_preset_from(entry.path);
-            }
-        }
+        ui.label(
+            egui::RichText::new(format!(
+                "{} saved · {}/ and {}/",
+                self.user_species.len(),
+                species::SPECIES_DIR,
+                species::EXAMPLES_DIR
+            ))
+            .size(self.theme.type_scale.label)
+            .color(self.theme.palette.text_secondary),
+        );
         ui.separator();
     }
 
@@ -1447,6 +1480,7 @@ impl AppState {
         self.graph_edit = GraphEdit::default();
         self.selected_link = None;
         self.selected_preset = None;
+        self.selected_species = None;
         self.built_params = None;
         self.built_lod_count = None;
         self.built_growth = None;
@@ -1861,97 +1895,187 @@ impl AppState {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn save_preset_dialog(&mut self) {
+    fn save_species_dialog(&mut self) {
         self.status.ok(
-            "Preset files are saved from the desktop app. Use Save scene to download this tree.",
+            "Species files are saved from the desktop app. Use Save scene to download this plant.",
         );
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn save_preset_to(&mut self, path: PathBuf) {
-        self.save_preset_file_to(path);
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn open_preset_dialog(&mut self) {
+    pub(crate) fn open_species_dialog(&mut self) {
         self.status.ok(
-            "Preset files are opened from the desktop app. Use Open scene to pick a scene file.",
+            "Species files are opened from the desktop app. Use Open scene to pick a scene file.",
         );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn save_preset_dialog(&mut self) {
+    fn save_species_dialog(&mut self) {
         let mut dialog = rfd::FileDialog::new()
-            .add_filter("Grove preset", &["json"])
-            .set_file_name("my_tree.preset.json");
-        let directory = presets_dir();
+            .add_filter("Grove species", &["json"])
+            .set_file_name("my_plant.species.json");
+        let directory = PathBuf::from(species::SPECIES_DIR);
         if directory.is_dir() {
             dialog = dialog.set_directory(directory);
         }
         let Some(path) = dialog.save_file() else {
             return;
         };
-        self.save_preset_to(path);
+        if let Err(error) = self.save_species_to(&path) {
+            self.status.error(error);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn open_preset_dialog(&mut self) {
-        let Some(path) = dialog_open(&self.file_path, "Grove preset", &["json"]) else {
+    pub(crate) fn open_species_dialog(&mut self) {
+        let Some(path) = dialog_open(&self.file_path, "Grove species", &["json"]) else {
             return;
         };
-        self.open_preset_from(path);
+        if let Err(error) = self.open_species_from(&path) {
+            self.status.error(error);
+        }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn save_preset_file_to(&mut self, path: PathBuf) {
+    /// Write the current plant as a species file, creating its folder when
+    /// needed. The file dialog is the caller's problem, so this works with no
+    /// window.
+    pub fn save_species_to(&mut self, path: &Path) -> Result<(), String> {
         let name = path
             .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("My tree")
-            .trim_end_matches(".preset")
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("Untitled species")
+            .trim_end_matches(".species")
+            .trim()
             .to_owned();
-        let preset = PresetFile::from_tree(name.clone(), self.params.clone(), &self.materials);
-        match presets::save_preset_file(&path, &preset) {
+        let name = if name.is_empty() {
+            "Untitled species".to_owned()
+        } else {
+            name
+        };
+        let file = SpeciesFile::from_plant(name.clone(), &self.params, &self.materials);
+        match species::save_species_file(path, &file) {
             Ok(()) => {
-                self.status
-                    .ok(format!("Saved preset “{name}” to {}", path.display()));
-                self.refresh_user_presets();
-                self.remember_preset(path, name);
-            }
-            Err(error) => self.status.error(error),
-        }
-    }
-
-    fn open_preset_from(&mut self, path: PathBuf) {
-        match presets::load_preset_file(&path) {
-            Ok(preset) => {
-                preset.apply(&mut self.params, &mut self.materials);
-                self.params.seed_zones();
-                self.selected_zone = 0;
-                self.adopt_leaf_colour();
-                self.growth = 1.0;
+                self.refresh_user_species();
+                self.remember_species(path.to_path_buf(), name.clone(), true);
+                self.selected_species = Some(path.display().to_string());
                 self.selected_preset = None;
-                self.built_params = None;
-                self.built_growth = None;
-                self.rebuild_if_changed();
-                self.camera.frame(self.params.trunk_height);
-                self.status.ok(format!("Loaded preset “{}”.", preset.name));
-                self.remember_preset(path, preset.name);
+                self.status
+                    .ok(format!("Saved species “{name}” to {}", path.display()));
+                Ok(())
             }
-            Err(error) => self.status.error(error),
+            Err(error) => {
+                self.status.error(error.clone());
+                Err(error)
+            }
         }
     }
 
-    fn refresh_user_presets(&mut self) {
-        self.user_presets = scan_user_presets();
+    /// Load a species file, rebuild the plant and the panels, and keep the
+    /// species selected in the list. An old `.preset.json` file also loads.
+    pub fn open_species_from(&mut self, path: &Path) -> Result<(), String> {
+        let file = match species::load_any_species_file(path) {
+            Ok(file) => file,
+            Err(error) => {
+                self.status.error(error.clone());
+                return Err(error);
+            }
+        };
+        self.params = file.params();
+        self.materials = file.materials.clone();
+        // A tree species carries its zones. One without zones gets the zones
+        // its parameters describe, as an older scene does.
+        if self.params.zones.is_empty() {
+            self.params.seed_zones();
+        }
+        self.selected_zone = 0;
+        self.adopt_leaf_colour();
+        self.studio.store_active(&self.materials);
+        self.graph_doc = GraphDoc::from_params(&self.params);
+        self.graph_edit = GraphEdit::default();
+        self.undo.clear();
+        self.redo.clear();
+        self.selected_link = None;
+        self.selected_preset = None;
+        self.selected_species = Some(path.display().to_string());
+        self.growth = 1.0;
+        self.built_params = None;
+        self.built_lod_count = None;
+        self.built_growth = None;
+        self.built_billboard = None;
+        self.forest_scene = None;
+        self.built_forest = None;
+        self.rebuild_if_changed();
+        self.camera.frame(self.params.trunk_height);
+        self.reload_textures();
+        self.remember_species(path.to_path_buf(), file.name.clone(), false);
+        self.status.ok(format!("Loaded species “{}”.", file.name));
+        Ok(())
     }
 
-    fn remember_preset(&mut self, path: PathBuf, name: String) {
-        if !self.user_presets.iter().any(|entry| entry.path == path) {
-            self.user_presets.push(UserPreset { path, name });
-            self.user_presets
+    fn refresh_user_species(&mut self) {
+        self.user_species = scan_user_species();
+    }
+
+    fn remember_species(&mut self, path: PathBuf, name: String, rescan: bool) {
+        if rescan {
+            self.refresh_user_species();
+        }
+        if !self.user_species.iter().any(|entry| entry.path == path) {
+            let summary = species::load_any_species_file(&path)
+                .map(|file| format!("{} · fixed · seed {}", file.form.label(), file.seed.value))
+                .unwrap_or_default();
+            self.user_species.push(UserSpecies {
+                path,
+                name,
+                summary,
+            });
+            self.user_species
                 .sort_by_cached_key(|entry| entry.name.to_lowercase());
         }
+    }
+
+    /// The names of the saved species in the list, in list order.
+    pub fn saved_species_names(&self) -> Vec<String> {
+        self.user_species
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect()
+    }
+
+    /// A short name for the species the plant or the forest now uses.
+    pub fn current_species_label(&self) -> String {
+        if let Some(id) = self.selected_preset.as_deref()
+            && let Some(preset) = presets::find_builtin(id)
+        {
+            return format!("{} (built-in)", preset.name);
+        }
+        if let Some(path) = self.selected_species.as_deref() {
+            if let Some(entry) = self
+                .user_species
+                .iter()
+                .find(|entry| entry.path.display().to_string() == path)
+            {
+                return format!("{} (saved)", entry.name);
+            }
+            if let Ok(file) = species::load_any_species_file(Path::new(path)) {
+                return format!("{} (saved)", file.name);
+            }
+        }
+        "Custom".to_owned()
+    }
+
+    /// The display name of the saved species that was loaded, if any.
+    pub fn selected_species_name(&self) -> Option<String> {
+        let path = self.selected_species.as_deref()?;
+        if let Some(entry) = self
+            .user_species
+            .iter()
+            .find(|entry| entry.path.display().to_string() == path)
+        {
+            return Some(entry.name.clone());
+        }
+        species::load_any_species_file(Path::new(path))
+            .ok()
+            .map(|file| file.name)
     }
 
     fn export_path(&self, extension: &str) -> PathBuf {
@@ -2034,6 +2158,7 @@ impl AppState {
         self.lod_count = LOD_COUNT;
         self.billboard_enabled = false;
         self.selected_preset = None;
+        self.selected_species = None;
         self.file_path = String::new();
         self.timeline = Timeline::default();
         self.built_params = None;
@@ -2379,6 +2504,7 @@ impl AppState {
             self.params.leaf_density = (self.season_density * self.season_factor).clamp(0.0, 1.0);
         }
         self.selected_preset = None;
+        self.selected_species = None;
         self.built_params = None;
         self.rebuild_if_changed();
     }
@@ -2622,6 +2748,7 @@ impl AppState {
     pub(crate) fn randomize(&mut self) {
         self.params.randomize_seed(fresh_entropy());
         self.selected_preset = None;
+        self.selected_species = None;
         self.built_params = None;
         self.rebuild_if_changed();
         self.status.ok(format!(
@@ -3057,30 +3184,20 @@ fn presets_dir() -> PathBuf {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn scan_user_presets() -> Vec<UserPreset> {
+fn scan_user_species() -> Vec<UserSpecies> {
     Vec::new()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn scan_user_presets() -> Vec<UserPreset> {
-    let mut list = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(presets_dir()) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let is_json = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-            if is_json && let Ok(preset) = presets::load_preset_file(&path) {
-                list.push(UserPreset {
-                    path,
-                    name: preset.name,
-                });
-            }
-        }
-    }
-    list.sort_by_cached_key(|entry| entry.name.to_lowercase());
-    list
+fn scan_user_species() -> Vec<UserSpecies> {
+    species::saved_species(None)
+        .into_iter()
+        .map(|entry| UserSpecies {
+            path: entry.path,
+            name: entry.name,
+            summary: entry.summary,
+        })
+        .collect()
 }
 
 #[cfg(target_arch = "wasm32")]

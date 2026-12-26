@@ -92,6 +92,11 @@ path = "tools/render_forms.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_species"
+path = "tools/render_species.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "render_ui"
 path = "tools/render_ui.rs"
 required-features = ["desktop"]

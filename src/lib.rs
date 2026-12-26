@@ -40,5 +40,5 @@ pub mod wind_shader;
 // still resolve for the tools and the tests.
 pub use tree::{
     billboard, forest, forest_report, generator, graph, leaf, leaf_atlas, lod, mesh, model,
-    presets, scene, terrain,
+    presets, scene, species, terrain,
 };

@@ -45,7 +45,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Materials.** Bark, frond and leaf rows with a color, a tiling and an image slot. A leaf atlas, cutouts, a back material, leaf meshes, displacements and rules.
 - **A wgpu viewport.** Lit, unlit, wireframe, normals and alpha cutout modes, a ground grid, ambient occlusion, a collision proxy and seasons.
 - **Undo and redo.** Scene edits, zone edits and graph edits.
-- **Scenes and presets.** Save the whole tree as JSON. Save your own presets and load them again.
+- **Species and presets.** Save a plant once as a named species file and load it in the app, the CLI, MCP or Forest mode. The species list shows the eight built-in presets and your saved species together. Three example species are in `examples/species/`. Scenes save the whole plant as JSON.
 - **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples and a collision proxy.
 - **Engine support.** A Unity URP shader and an Unreal 5 material that bend the tree with the wind data inside the mesh.
 

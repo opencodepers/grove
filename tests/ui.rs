@@ -4,8 +4,10 @@
 use eframe::egui;
 use grove::app::{AppState, UiOptions};
 use grove::gpu;
+use grove::model::PlantForm;
 use grove::renderer::DisplayMode;
 use grove::theme::{self, Theme, ThemeMode};
+use grove::tree::forest::SceneMode;
 use grove::tree::model::Materials;
 use grove::ui;
 use grove::ui_render::{self, RenderOptions};
@@ -121,6 +123,83 @@ fn scene_save_and_load_round_trip_gives_the_same_tree() {
     assert_eq!(other.tree().bounds.max, oak.tree().bounds.max);
     assert_eq!(other.tree().bark.positions, oak.tree().bark.positions);
     assert_eq!(other.tree().leaves.positions, oak.tree().leaves.positions);
+}
+
+#[test]
+fn a_species_saves_loads_and_rebuilds_the_tree_and_the_forest() {
+    let _gpu = gpu_guard();
+    let Ok(render_state) = gpu::headless_render_state() else {
+        return;
+    };
+    let mut state = AppState::new(
+        render_state.clone(),
+        UiOptions {
+            preset: Some("oak".to_owned()),
+            ..UiOptions::showcase()
+        },
+    )
+    .expect("state");
+    state.params_mut().trunk_height = 5.5;
+    state.params_mut().seed = 31;
+    state.materials_mut().bark_color = [0.21, 0.32, 0.43];
+    state.materials_mut().leaf_color = [0.44, 0.55, 0.22];
+    let directory = tempfile::tempdir().expect("temp dir");
+    let path = directory.path().join("my_oak.species.json");
+    state.save_species_to(&path).expect("save species");
+    let saved = grove::species::load_species_file(&path).expect("load saved species");
+    assert_eq!(saved.name, "my_oak");
+    assert_eq!(saved.params().trunk_height, 5.5);
+    assert_eq!(saved.materials.bark_color, [0.21, 0.32, 0.43]);
+    // Rebuild the first plant from its own species, so both sides are current.
+    state.open_species_from(&path).expect("reload own species");
+
+    // A different plant loads the species and rebuilds the mesh and panels.
+    let mut other = AppState::new(
+        render_state.clone(),
+        UiOptions {
+            preset: Some("pine".to_owned()),
+            ..UiOptions::showcase()
+        },
+    )
+    .expect("pine state");
+    assert_ne!(other.params(), state.params());
+    other.open_species_from(&path).expect("open species");
+    assert_eq!(other.params(), state.params());
+    assert_eq!(other.materials().bark_color, state.materials().bark_color);
+    assert_eq!(other.materials().leaf_color, state.materials().leaf_color);
+    assert_eq!(other.tree().bark.positions, state.tree().bark.positions);
+    assert_eq!(other.tree().leaves.positions, state.tree().leaves.positions);
+    assert_eq!(other.selected_species_name().as_deref(), Some("my_oak"));
+    assert!(!other.graph_doc().nodes.is_empty());
+    assert!(
+        other
+            .saved_species_names()
+            .iter()
+            .any(|name| name == "my_oak"),
+        "the saved species is in the list"
+    );
+
+    // Forest mode builds its trees from a loaded species file.
+    other.set_scene_mode(SceneMode::Forest);
+    assert!(other.forest_counts().is_some());
+    let palm_path = std::path::Path::new("examples/species/island_palm.species.json");
+    other
+        .open_species_from(palm_path)
+        .expect("load palm species in forest mode");
+    assert_eq!(other.params().form, PlantForm::Palm);
+    assert_eq!(
+        other.current_species_label(),
+        "Island palm (saved)",
+        "the forest names the species it uses"
+    );
+    let counts = other
+        .forest_counts()
+        .expect("forest built from the palm species");
+    assert!(
+        counts.level(0) > 0 || counts.level(1) > 0,
+        "the forest has trees"
+    );
+    assert!(other.forest_triangles() > 0);
 }
 
 fn render_with(mode: DisplayMode, materials: Option<Materials>) -> Option<image::RgbaImage> {

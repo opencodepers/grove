@@ -1794,7 +1794,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                     .id_salt("global_props")
                     .max_height(460.0)
                     .show(ui, |ui| {
-                        state.presets_section(ui);
+                        state.species_section(ui);
                         theme::section_header(ui, "Tree");
                         let theme = state.theme;
                         let p = &mut state.params;

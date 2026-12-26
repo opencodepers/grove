@@ -17,10 +17,13 @@ it prints one line that starts with `Error:` and exits with code 1.
 | Command | What it does |
 | --- | --- |
 | `grove presets` | List the eight built-in plant presets with a one-line description. |
+| `grove species list` | List the eight built-in presets and the saved species files. `--dir <folder>` reads one folder instead of `grove_species/` and `examples/species/`. |
+| `grove species save <file> --preset oak --name "Meadow oak"` | Save a species file. The plant comes from `--preset` (default `oak`), `--scene <scene.json>` or `--species <file>`. `--seed` overrides the seed. |
 | `grove new --preset oak --seed 42 --out tree.json` | Write a new scene file. Presets: `oak`, `pine`, `birch`, `palm`, `bush`, `grass`, `fern`, `dead`. Set `form=tree|grass|fern|bush|palm` to switch the plant builder. `--seed` is optional. |
+| `grove new --species examples/species/meadow_oak.species.json --out tree.json` | Write a scene from a species file. `--seed` is optional. |
 | `grove set tree.json trunk.height=12 seed=7 spread=0.6` | Change one or more parameters in a scene file and save it. |
-| `grove export tree.json --format glb --out oak.glb` | Export with the app's own writers. Formats: `glb`, `obj`, `lod`, `billboard`. Add `--wind-bake on --wind-seconds 4 --wind-fps 30` to bake the looping `wind` animation into a `glb` or `gltf`. |
-| `grove render tree.json --out oak.png --size 1280x800 --mode lit` | Draw a preview PNG with the software renderer, with no window. |
+| `grove export tree.json --format glb --out oak.glb` | Export with the app's own writers. Formats: `glb`, `obj`, `lod`, `billboard`. Add `--wind-bake on --wind-seconds 4 --wind-fps 30` to bake the looping `wind` animation into a `glb` or `gltf`. Use `--species <file>` instead of a scene file to export a species directly. |
+| `grove render tree.json --out oak.png --size 1280x800 --mode lit` | Draw a preview PNG with the software renderer, with no window. `--species <file>` renders a species directly. |
 | `grove import-lods /path/to/lod.json --engine unity --out GroveLodGroup.cs` | Read a `lod.json` and write a Unity C# or Unreal Python editor script that builds the LOD group from the imported meshes. Engines: `unity`, `unreal`. |
 | `grove --mcp` | Run the MCP server over stdio. |
 | `grove --help` | Print the command summary. |
@@ -39,6 +42,12 @@ Notes:
   script, and needs `--engine` and `--out`. See [`ENGINE-IMPORT.md`](ENGINE-IMPORT.md).
 - `render` accepts `--mode lit` (the default). The software renderer uses no
   GPU.
+- A species file is JSON with `version`, `name`, `form`, `seed` (`mode` and
+  `value`), `generator` (the `TreeParams` settings, including leaf geometry)
+  and `materials`. Unknown fields are ignored and missing fields take defaults.
+  `examples/species/` has a tree, a palm and a grass tuft.
+- `grove species list` and MCP `list_species` show the built-in presets first,
+  then the saved species in `grove_species/` and `examples/species/`.
 
 ### Parameter names
 
@@ -72,11 +81,14 @@ Change the `command` path if your checkout is in another folder.
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `list_presets` | none | Eight lines of preset ids, names and descriptions. |
-| `new_tree` | `preset`, optional `seed`, optional `out` | Plain text. Keeps the tree in memory; `out` also saves the scene. |
+| `list_species` | optional `dir` | Built-in presets and saved species files. |
+| `save_species` | `out`, optional `name`, optional `seed` | Saves the plant in memory as a species file. |
+| `load_species` | `path` | Loads a species file into memory as the current plant. |
+| `new_tree` | `preset` or `species`, optional `seed`, optional `out` | Plain text. Keeps the tree in memory; `out` also saves the scene. |
 | `set_param` | `key`, `value`, optional `path` | Plain text. Edits the tree in memory, or the scene at `path` and saves it. |
 | `get_params` | optional `path` | The tree parameters as JSON text. |
-| `export` | `format`, `out`, optional `path` | Plain text with the output path and counts. |
-| `render_preview` | `out`, optional `size`, optional `mode`, optional `path` | Plain text with the output path. |
+| `export` | `format`, `out`, optional `path`, optional `species` | Plain text with the output path and counts. |
+| `render_preview` | `out`, optional `size`, optional `mode`, optional `path`, optional `species` | Plain text with the output path. |
 | `load_scene` | `path` | Plain text summary. Loads the scene into memory. |
 | `save_scene` | `out` (or the loaded path) | Plain text with the saved path. |
 

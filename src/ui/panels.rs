@@ -391,6 +391,24 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
+            forest_heading(ui, &theme, "SPECIES");
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("Trees: {}", state.current_species_label()))
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+            });
+            ui.horizontal(|ui| {
+                let spacing = ui.spacing().item_spacing.x;
+                let width = ((ui.available_width() - spacing) * 0.5).max(60.0);
+                if theme::button(ui, "Species list…", width).clicked() {
+                    state.scene_window = true;
+                }
+                if theme::button(ui, "Load species…", width).clicked() {
+                    state.open_species_dialog();
+                }
+            });
             forest_heading(ui, &theme, "SCATTER");
             ui.horizontal(|ui| {
                 let spacing = ui.spacing().item_spacing.x;

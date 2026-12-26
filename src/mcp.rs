@@ -5,6 +5,7 @@
 
 use crate::agent;
 use crate::scene::{self, SceneFile};
+use crate::species::{self, SpeciesFile};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -72,7 +73,7 @@ impl Server {
                         "name": "grove",
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": "Grove procedural tree generator. Call list_presets, then new_tree, set_param, export and render_preview."
+                    "instructions": "Grove procedural tree and plant generator. Call list_presets or list_species, then new_tree (with a preset or a species file), set_param, export and render_preview. Use save_species and load_species to reuse a plant."
                 })
             }
             "ping" => json!({}),
@@ -108,11 +109,81 @@ impl Server {
     fn call_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
         match name {
             "list_presets" => Ok(preset_text()),
+            "list_species" => {
+                let extra = optional_str(args, "dir").map(PathBuf::from);
+                Ok(species::list_text(extra.as_deref()))
+            }
+            "save_species" => {
+                let scene = self.scene.as_ref().ok_or_else(|| {
+                    "No tree in memory. Call new_tree, load_scene or load_species first.".to_owned()
+                })?;
+                let out = match optional_str(args, "out").or_else(|| optional_str(args, "path")) {
+                    Some(text) => PathBuf::from(text),
+                    None => self
+                        .scene_path
+                        .clone()
+                        .ok_or_else(|| "Missing argument: out.".to_owned())?,
+                };
+                let fallback = self
+                    .scene_path
+                    .as_ref()
+                    .and_then(|path| path.file_stem())
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("Untitled species")
+                    .trim_end_matches(".species")
+                    .to_owned();
+                let name = optional_str(args, "name").unwrap_or(fallback);
+                let mut params = scene.params.clone();
+                if let Some(seed) = optional_u64(args, "seed")? {
+                    params.seed = seed;
+                }
+                let file = SpeciesFile::from_plant(name.clone(), &params, &scene.materials);
+                species::save_species_file(&out, &file)?;
+                Ok(format!(
+                    "Saved species “{}” ({}, seed {}) to {}.",
+                    file.name,
+                    file.form.label(),
+                    file.seed.value,
+                    out.display()
+                ))
+            }
+            "load_species" => {
+                let path = PathBuf::from(require_str(args, "path")?);
+                let file = species::load_any_species_file(&path)?;
+                let scene = agent::scene_from_species(&path, None)?;
+                let text = format!(
+                    "Loaded species “{}” ({}, seed {}) from {}.",
+                    file.name,
+                    file.form.label(),
+                    scene.params.seed,
+                    path.display()
+                );
+                self.scene = Some(scene);
+                self.scene_path = Some(path);
+                Ok(text)
+            }
             "new_tree" => {
-                let preset = require_str(args, "preset")?;
+                let species_path = optional_str(args, "species");
+                let preset = optional_str(args, "preset");
+                if species_path.is_some() && preset.is_some() {
+                    return Err("Use either preset or species, not both.".to_owned());
+                }
                 let seed = optional_u64(args, "seed")?;
-                let scene = agent::new_scene(&preset, seed)?;
-                let mut text = format!("Created {} tree with seed {}.", preset, scene.params.seed);
+                let (label, scene) = if let Some(species_path) = species_path {
+                    let file = species::load_any_species_file(Path::new(&species_path))?;
+                    let scene = agent::scene_from_species(Path::new(&species_path), seed)?;
+                    (file.name, scene)
+                } else {
+                    let preset = preset.ok_or_else(|| "Missing argument: preset.".to_owned())?;
+                    let scene = agent::new_scene(&preset, seed)?;
+                    (preset, scene)
+                };
+                let mut text = format!(
+                    "Created {} {} with seed {}.",
+                    label,
+                    scene.params.form.label().to_lowercase(),
+                    scene.params.seed
+                );
                 if let Some(out) = optional_str(args, "out") {
                     let path = PathBuf::from(out);
                     agent::save_to(&path, &scene)?;
@@ -212,13 +283,21 @@ impl Server {
                 Ok(format!("Saved {}.", out.display()))
             }
             other => Err(format!(
-                "Unknown tool '{other}'. Use list_presets, new_tree, set_param, get_params, export, render_preview, load_scene or save_scene."
+                "Unknown tool '{other}'. Use list_presets, list_species, new_tree, set_param, get_params, export, render_preview, load_scene, save_scene, load_species or save_species."
             )),
         }
     }
 
-    /// The scene named by an optional `path` argument, or the one in memory.
+    /// The scene named by an optional `path` or `species` argument, or the one
+    /// in memory.
     fn scene_for(&mut self, args: &Value) -> Result<&SceneFile, String> {
+        if let Some(species_path) = optional_str(args, "species") {
+            let path = PathBuf::from(&species_path);
+            let scene = agent::scene_from_species(&path, None)?;
+            self.scene_path = Some(path);
+            self.scene = Some(scene);
+            return Ok(self.scene.as_ref().expect("scene just set"));
+        }
         if let Some(path) = optional_str(args, "path").or_else(|| optional_str(args, "scene")) {
             let scene = scene::load_scene(Path::new(&path))?;
             self.scene_path = Some(PathBuf::from(path));
@@ -251,16 +330,46 @@ fn tool_list() -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
         }),
         json!({
+            "name": "list_species",
+            "description": "List the eight built-in presets and the saved species files. Optional dir reads one folder.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "dir": string_arg("Optional species folder to scan.") },
+            },
+        }),
+        json!({
+            "name": "save_species",
+            "description": "Save the plant in memory as a reusable species file. Optional name and seed override the current plant.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "out": string_arg("Species file path to write, such as my_oak.species.json."),
+                    "name": string_arg("Optional display name for the species."),
+                    "seed": { "type": "integer", "description": "Optional fixed seed to store." },
+                },
+                "required": ["out"],
+            },
+        }),
+        json!({
+            "name": "load_species",
+            "description": "Load a species file into memory as the current plant and return a short summary.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": string_arg("Species file path to load.") },
+                "required": ["path"],
+            },
+        }),
+        json!({
             "name": "new_tree",
-            "description": "Make a new tree from a preset and keep it in memory. Optional out saves it as a scene file.",
+            "description": "Make a new plant from a preset or a species file and keep it in memory. Optional out saves it as a scene file.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "preset": string_arg("Preset id: oak, pine, birch, palm, bush, grass, fern or dead."),
-                    "seed": { "type": "integer", "description": "Random seed for the tree shape." },
+                    "species": string_arg("Species file path. Use this instead of preset."),
+                    "seed": { "type": "integer", "description": "Random seed for the plant shape." },
                     "out": string_arg("Optional scene file path to write, such as tree.json."),
                 },
-                "required": ["preset"],
             },
         }),
         json!({
@@ -293,6 +402,7 @@ fn tool_list() -> Vec<Value> {
                     "format": string_arg("One of glb, obj, lod, billboard."),
                     "out": string_arg("Output file path, or a folder for lod."),
                     "path": string_arg("Optional scene file to export instead of the tree in memory."),
+                    "species": string_arg("Optional species file to export instead of the tree in memory."),
                 },
                 "required": ["format", "out"],
             },
@@ -307,6 +417,7 @@ fn tool_list() -> Vec<Value> {
                     "size": string_arg("Frame size as WIDTHxHEIGHT, default 1280x800."),
                     "mode": string_arg("Render mode, default lit."),
                     "path": string_arg("Optional scene file to render instead of the tree in memory."),
+                    "species": string_arg("Optional species file to render instead of the tree in memory."),
                 },
                 "required": ["out"],
             },

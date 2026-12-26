@@ -65,6 +65,10 @@ pub struct RenderOptions {
     /// Use heightfield ground and density scatter, so the Forest panel shows
     /// every group of settings in one image.
     pub forest_demo: bool,
+    /// A species file to load into the plant before the image is drawn.
+    pub species: Option<String>,
+    /// Open the Global properties window, so the species list is in the image.
+    pub species_window: bool,
 }
 
 impl Default for RenderOptions {
@@ -97,6 +101,8 @@ impl Default for RenderOptions {
             gust: false,
             forest: false,
             forest_demo: false,
+            species: None,
+            species_window: false,
         }
     }
 }
@@ -137,6 +143,12 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     // The images show the graph editor at work: a branch tile selected and its
     // settings open.
     state.mode = options.mode;
+    if let Some(path) = &options.species {
+        state.open_species_from(std::path::Path::new(path))?;
+    }
+    if options.species_window {
+        state.scene_window = true;
+    }
     if options.forest {
         if options.forest_demo {
             let forest = state.forest_mut();
