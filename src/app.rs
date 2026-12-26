@@ -516,6 +516,8 @@ pub struct AppState {
     pub(crate) scene_window: bool,
     /// A small window that shows only the variation controls.
     pub variation_window: bool,
+    /// The About panel with the version and license.
+    pub about_window: bool,
     pub(crate) tool: Tool,
     pub(crate) tree_visible: bool,
     pub(crate) season: Season,
@@ -829,6 +831,7 @@ impl AppState {
             wind_window: false,
             scene_window: false,
             variation_window: false,
+            about_window: false,
             tool: Tool::Select,
             tree_visible: true,
             season: Season::Summer,

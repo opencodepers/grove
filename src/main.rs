@@ -14,12 +14,12 @@ fn main() -> eframe::Result {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1440.0, 880.0])
             .with_min_inner_size([1000.0, 620.0])
-            .with_title("Grove"),
+            .with_title(concat!("Grove ", env!("CARGO_PKG_VERSION"))),
         ..Default::default()
     };
 
     eframe::run_native(
-        "Grove",
+        concat!("Grove ", env!("CARGO_PKG_VERSION")),
         options,
         Box::new(|cc| {
             GroveApp::new(cc)

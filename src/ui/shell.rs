@@ -504,6 +504,16 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
                     action = Some(crate::app::open_local(std::path::Path::new("docs")));
                     close = true;
                 }
+                let about = ui
+                    .add(
+                        egui::Button::new(egui::RichText::new("About Grove").size(11.0))
+                            .min_size(vec2(180.0, 22.0)),
+                    )
+                    .on_hover_text("Show the Grove version, license and local-first note.");
+                if about.clicked() {
+                    state.about_window = true;
+                    close = true;
+                }
                 for (label, reason) in [
                     (
                         "Video tutorials",
@@ -1778,6 +1788,35 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
             });
         if !open {
             state.wind_window = false;
+        }
+    }
+
+    if state.about_window {
+        let mut open = true;
+        let version = env!("CARGO_PKG_VERSION");
+        egui::Window::new("About Grove")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(340.0)
+            .open(&mut open)
+            .show(&ctx, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("Grove {version}"))
+                        .size(16.0)
+                        .strong()
+                        .color(state.theme.palette.text_primary),
+                );
+                ui.add_space(4.0);
+                ui.label("Procedural tree and plant generator for game foliage.");
+                ui.label("MIT license. Local files only: no account and no network call.");
+                ui.label("Build, CLI and MCP are in one program.");
+                ui.add_space(6.0);
+                if ui.button("Close").clicked() {
+                    state.about_window = false;
+                }
+            });
+        if !open {
+            state.about_window = false;
         }
     }
 

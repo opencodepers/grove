@@ -1724,3 +1724,17 @@ fn every_leaf_panel_control_changes_the_render() {
         "the Cell pick control did not change the render"
     );
 }
+
+#[test]
+fn the_about_panel_shows_the_crate_version() {
+    let Some(mut harness) = harness((1600.0, 900.0)) else {
+        return;
+    };
+    harness.root().get_by_label("File").click();
+    harness.run();
+    harness.root().get_by_label("About Grove").click();
+    harness.run();
+    assert!(harness.state().about_window, "the About panel did not open");
+    let version = format!("Grove {}", env!("CARGO_PKG_VERSION"));
+    harness.root().get_by_label(&version);
+}

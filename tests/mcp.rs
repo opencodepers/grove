@@ -83,6 +83,7 @@ fn initialize(client: &mut Client) {
     );
     let result = &response["result"];
     assert_eq!(result["serverInfo"]["name"], "grove");
+    assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     assert!(result["capabilities"]["tools"].is_object());
     // A notification gets no reply, so the next read is the next request.
     client.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
