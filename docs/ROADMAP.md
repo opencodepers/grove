@@ -74,6 +74,8 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 - Advanced bark and leaf material controls.
 - Leaf translucency and subsurface appearance.
 - Procedural material variation between individual plants.
+- A built-in node shader system, like Blender's shader editor: build bark, leaf and snow materials from connected nodes (colour, texture, noise, gradient, mix, fresnel, translucency, normal and so on) on a canvas in the app, with a live preview in the viewport.
+- Shader graphs save with the species, preset and scene files, and export in a form engines and glTF can use where possible, with a clear note when a node cannot be exported.
 
 ### Animation and performance
 
