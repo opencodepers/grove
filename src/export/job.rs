@@ -94,6 +94,8 @@ pub struct ExportInput {
     /// True writes one tree mesh and instances it in the file; false writes
     /// every tree's own mesh.
     pub forest_shared: bool,
+    /// Species variation applied per tree in Forest mode.
+    pub forest_variation: crate::tree::forest::ForestVariation,
     pub params: crate::model::TreeParams,
 }
 
@@ -112,9 +114,10 @@ pub fn start(input: ExportInput, kinds: Vec<ExportKind>) -> ExportJob {
         for kind in kinds {
             let what = if let Some(forest) = &input.forest {
                 if matches!(kind, ExportKind::Obj | ExportKind::Gltf) {
-                    let report = crate::tree::forest_report::report_at(
+                    let report = crate::tree::forest_report::report_at_with_variation(
                         &input.params,
                         forest,
+                        &input.forest_variation,
                         input.growth,
                         input.forest_lod as usize,
                     );
@@ -152,9 +155,10 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         ExportKind::Obj => {
             if let Some(forest) = &input.forest {
                 // Forest mode: one object per tree, in one file.
-                let trees = crate::tree::forest::ForestScene::build_export_at(
+                let trees = crate::tree::forest::ForestScene::build_export_at_with_variation(
                     &input.params,
                     forest,
+                    &input.forest_variation,
                     input.growth,
                     input.forest_lod as usize,
                 );
@@ -180,9 +184,10 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                             .to_owned(),
                     );
                 }
-                let trees = crate::tree::forest::ForestScene::build_export_at(
+                let trees = crate::tree::forest::ForestScene::build_export_at_with_variation(
                     &input.params,
                     forest,
+                    &input.forest_variation,
                     input.growth,
                     input.forest_lod as usize,
                 );

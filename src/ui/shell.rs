@@ -1781,20 +1781,46 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
+    if state.variation_window {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        egui::Window::new("Variation")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(350.0)
+            .default_height(490.0)
+            .fixed_size([350.0, 490.0])
+            .default_pos(egui::pos2((screen.max.x - 380.0).max(8.0), 70.0))
+            .open(&mut open)
+            .show(&ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("variation_window")
+                    .max_height(470.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        state.variation_section(ui, false);
+                    });
+            });
+        if !open {
+            state.variation_window = false;
+        }
+    }
+
     if state.scene_window {
         let mut open = true;
         egui::Window::new("Global properties")
             .collapsible(false)
             .resizable(true)
-            .default_width(340.0)
-            .default_height(520.0)
+            .default_width(360.0)
+            .default_height(700.0)
             .open(&mut open)
             .show(&ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("global_props")
-                    .max_height(460.0)
+                    .max_height(660.0)
                     .show(ui, |ui| {
                         state.species_section(ui);
+                        state.variation_section(ui, true);
                         theme::section_header(ui, "Tree");
                         let theme = state.theme;
                         let p = &mut state.params;

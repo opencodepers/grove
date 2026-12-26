@@ -13,7 +13,8 @@ use crate::model::{
 use crate::presets;
 use crate::preview;
 use crate::scene::{self, SceneFile};
-use crate::species::{self, SpeciesFile};
+use crate::species::{self, SeedMode, SpeciesFile};
+use crate::tree::forest::{ForestScene, SceneMode};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -77,6 +78,10 @@ pub fn usage() -> String {
         "         glTF wind bake options: --wind-bake on|off, --wind-seconds, --wind-fps",
         "         billboard options: --billboard-views 1|4|8, --billboard-atlas 512|1024|2048",
         "         --species FILE builds the plant from a species file for new, export and render",
+        "  grove export --species oak.species.json --format glb --out oak.glb --variation-seed 9 --individual 3",
+        "  grove export --species oak.species.json --format glb --out forest.glb --forest --forest-seed 12 --forest-count 20",
+        "         variation options: --variation-seed N, --individual N, --seed-mode fixed|random",
+        "         forest options: --forest [on|off], --forest-seed N, --forest-count N",
     ]
     .join("\n")
 }
@@ -120,6 +125,19 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
         if let Some(flag) = arg.strip_prefix("--") {
             if let Some((key, value)) = flag.split_once('=') {
                 parsed.options.push((key.to_owned(), value.to_owned()));
+                index += 1;
+            } else if flag == "forest"
+                && args.get(index + 1).is_none_or(|next| {
+                    next.starts_with("--")
+                        || !matches!(
+                            next.to_ascii_lowercase().as_str(),
+                            "on" | "off" | "true" | "false" | "1" | "0"
+                        )
+                })
+            {
+                // `--forest` alone means on; `--forest on` and `--forest off`
+                // also work.
+                parsed.options.push((flag.to_owned(), "on".to_owned()));
                 index += 1;
             } else {
                 let value = args
@@ -201,7 +219,15 @@ fn cmd_species_list(args: &[String]) -> Result<(), String> {
 
 fn cmd_species_save(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(args)?;
-    parsed.reject_unknown(&["preset", "scene", "species", "seed", "name"])?;
+    parsed.reject_unknown(&[
+        "preset",
+        "scene",
+        "species",
+        "seed",
+        "name",
+        "seed-mode",
+        "variation-seed",
+    ])?;
     let Some(path) = parsed.positionals.first() else {
         return Err(
             "species save needs an output file, for example: grove species save oak.species.json --preset oak"
@@ -243,7 +269,20 @@ fn cmd_species_save(args: &[String]) -> Result<(), String> {
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
         .unwrap_or(fallback_name);
-    let species = SpeciesFile::from_plant(name, &params, &materials);
+    let variation_seed = match parsed.option("variation-seed") {
+        Some(value) => Some(parse_u64(value, "variation-seed")?),
+        None => None,
+    };
+    let seed_mode = match parsed.option("seed-mode") {
+        Some(value) => SeedMode::from_id(value)
+            .ok_or_else(|| format!("Cannot read --seed-mode '{value}'. Use fixed or random."))?,
+        None => SeedMode::Fixed,
+    };
+    let mut species = SpeciesFile::from_plant(name, &params, &materials);
+    species.set_seed_mode(seed_mode, params.seed);
+    if let Some(seed) = variation_seed {
+        species.variation.seed = seed;
+    }
     species::save_species_file(&out, &species)?;
     println!(
         "Saved species “{}” ({}, seed {}) to {}.",
@@ -264,15 +303,117 @@ fn scene_name(path: &str) -> String {
         .to_owned()
 }
 
+/// Options that pick a variation seed, an individual or a forest when a scene
+/// is built from a species file or loaded from disk.
+#[derive(Clone, Debug, Default)]
+pub struct SceneOptions {
+    /// Overrides the base seed of the plant.
+    pub seed: Option<u64>,
+    /// Overrides the whole-plant variation seed.
+    pub variation_seed: Option<u64>,
+    /// The individual plant index. In Forest mode it is the forest offset.
+    pub individual: Option<u64>,
+    /// Overrides the seed mode: fixed keeps one seed, random gives each plant
+    /// its own seed.
+    pub seed_mode: Option<SeedMode>,
+    /// True turns the scene into a forest; false keeps it single.
+    pub forest: Option<bool>,
+    /// Overrides the forest scatter seed.
+    pub forest_seed: Option<u64>,
+    /// Overrides the number of trees in the forest.
+    pub forest_count: Option<u32>,
+}
+
+impl SceneOptions {
+    /// Read the variation options from parsed command line arguments.
+    fn from_parsed(parsed: &Parsed) -> Result<Self, String> {
+        let mut options = Self::default();
+        if let Some(value) = parsed.option("seed") {
+            options.seed = Some(parse_u64(value, "seed")?);
+        }
+        if let Some(value) = parsed.option("variation-seed") {
+            options.variation_seed = Some(parse_u64(value, "variation-seed")?);
+        }
+        if let Some(value) = parsed.option("individual") {
+            options.individual = Some(parse_u64(value, "individual")?);
+        }
+        if let Some(value) = parsed.option("seed-mode") {
+            options.seed_mode = Some(SeedMode::from_id(value).ok_or_else(|| {
+                format!("Cannot read --seed-mode '{value}'. Use fixed or random.")
+            })?);
+        }
+        if let Some(value) = parsed.option("forest") {
+            options.forest = Some(match value.trim().to_ascii_lowercase().as_str() {
+                "on" | "true" | "1" | "yes" => true,
+                "off" | "false" | "0" | "no" => false,
+                other => {
+                    return Err(format!("Cannot read --forest '{other}'. Use on or off."));
+                }
+            });
+        }
+        if let Some(value) = parsed.option("forest-seed") {
+            options.forest_seed = Some(parse_u64(value, "forest-seed")?);
+        }
+        if let Some(value) = parsed.option("forest-count") {
+            let count: u32 = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("Cannot read --forest-count '{value}' as a whole number."))?;
+            options.forest_count = Some(count);
+        }
+        Ok(options)
+    }
+}
+
+/// Apply variation and forest options to a scene in place.
+pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) {
+    if let Some(seed) = options.seed {
+        scene.params.seed = seed;
+    }
+    if let Some(seed) = options.variation_seed {
+        scene.variation.seed = seed;
+    }
+    if let Some(index) = options.individual {
+        scene.variation_index = index;
+    }
+    if let Some(mode) = options.seed_mode {
+        scene.seed_mode = mode;
+    }
+    if let Some(forest) = options.forest {
+        scene.mode = if forest {
+            SceneMode::Forest
+        } else {
+            SceneMode::SingleTree
+        };
+    }
+    if let Some(seed) = options.forest_seed {
+        scene.forest.seed = seed;
+    }
+    if let Some(count) = options.forest_count {
+        scene.forest.count = count;
+    }
+    scene.params = scene.params.clamped();
+    scene.variation = scene.variation.clamped();
+    scene.forest = scene.forest.clamped();
+}
+
 /// Build a scene from a species file. The same plant the app shows, ready for
 /// export or render.
 pub fn scene_from_species(path: &Path, seed: Option<u64>) -> Result<SceneFile, String> {
+    scene_from_species_with(
+        path,
+        &SceneOptions {
+            seed,
+            ..SceneOptions::default()
+        },
+    )
+}
+
+/// Build a scene from a species file with a variation seed, individual index
+/// or forest options.
+pub fn scene_from_species_with(path: &Path, options: &SceneOptions) -> Result<SceneFile, String> {
     let species = species::load_any_species_file(path)?;
-    let mut params = species.params();
-    if let Some(seed) = seed {
-        params.seed = seed;
-    }
-    params = params.clamped();
+    let params = species.params();
     let mut scene = SceneFile::new(
         params,
         species.materials.clone(),
@@ -281,35 +422,66 @@ pub fn scene_from_species(path: &Path, seed: Option<u64>) -> Result<SceneFile, S
         1.0,
     );
     scene.season = crate::app::Season::Summer;
+    scene.variation = species.variation;
+    scene.seed_mode = species.seed.mode;
+    apply_scene_options(&mut scene, options);
     Ok(scene)
 }
 
 fn species_scene(parsed: &Parsed, command: &str) -> Result<SceneFile, String> {
-    match (parsed.positionals.first(), parsed.option("species")) {
-        (Some(_), Some(_)) => Err(format!(
-            "{command}: use either a scene file or --species, not both."
-        )),
-        (None, Some(species_path)) => scene_from_species(Path::new(species_path), None),
-        (Some(path), None) => scene::load_scene(Path::new(path)),
-        (None, None) => Err(format!(
-            "{command} needs a scene file or --species <file>, for example: grove {command} --species examples/species/meadow_oak.species.json"
-        )),
+    let options = SceneOptions::from_parsed(parsed)?;
+    let mut scene = match (parsed.positionals.first(), parsed.option("species")) {
+        (Some(_), Some(_)) => {
+            return Err(format!(
+                "{command}: use either a scene file or --species, not both."
+            ));
+        }
+        (None, Some(species_path)) => scene_from_species_with(Path::new(species_path), &options)?,
+        (Some(path), None) => {
+            let mut scene = scene::load_scene(Path::new(path))?;
+            apply_scene_options(&mut scene, &options);
+            scene
+        }
+        (None, None) => {
+            if let Some(preset) = parsed.option("preset") {
+                let mut scene = new_scene(preset, None)?;
+                apply_scene_options(&mut scene, &options);
+                scene
+            } else {
+                return Err(format!(
+                    "{command} needs a scene file or --species <file>, for example: grove {command} --species examples/species/meadow_oak.species.json"
+                ));
+            }
+        }
+    };
+    if command == "export" || command == "render" {
+        let _ = &mut scene;
     }
+    Ok(scene)
 }
 
 fn cmd_new(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(&args[1..])?;
-    parsed.reject_unknown(&["preset", "seed", "out", "species"])?;
+    parsed.reject_unknown(&[
+        "preset",
+        "seed",
+        "out",
+        "species",
+        "variation-seed",
+        "individual",
+        "seed-mode",
+        "forest",
+        "forest-seed",
+        "forest-count",
+    ])?;
     if !parsed.positionals.is_empty() {
         return Err(
             "new takes options only, for example: grove new --preset oak --seed 42 --out tree.json"
                 .to_owned(),
         );
     }
-    let seed = match parsed.option("seed") {
-        Some(value) => Some(parse_u64(value, "seed")?),
-        None => None,
-    };
+    let options = SceneOptions::from_parsed(&parsed)?;
+    let seed = options.seed;
     let out = PathBuf::from(parsed.require("out")?);
     let (label, scene) = if let Some(species_path) = parsed.option("species") {
         if parsed.option("preset").is_some() {
@@ -317,10 +489,15 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         }
         let species = species::load_any_species_file(Path::new(species_path))?;
         let label = species.name.clone();
-        (label, scene_from_species(Path::new(species_path), seed)?)
+        (
+            label,
+            scene_from_species_with(Path::new(species_path), &options)?,
+        )
     } else {
         let preset = parsed.require("preset")?;
-        (scene_preset_name(preset), new_scene(preset, seed)?)
+        let mut scene = new_scene(preset, seed)?;
+        apply_scene_options(&mut scene, &options);
+        (scene_preset_name(preset), scene)
     };
     save_to(&out, &scene)?;
     println!(
@@ -370,6 +547,14 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "billboard-atlas",
         "billboard-size",
         "billboard-atlas-size",
+        "preset",
+        "seed",
+        "variation-seed",
+        "individual",
+        "seed-mode",
+        "forest",
+        "forest-seed",
+        "forest-count",
     ])?;
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
@@ -434,7 +619,20 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
 
 fn cmd_render(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(&args[1..])?;
-    parsed.reject_unknown(&["out", "size", "mode", "species"])?;
+    parsed.reject_unknown(&[
+        "out",
+        "size",
+        "mode",
+        "species",
+        "preset",
+        "seed",
+        "variation-seed",
+        "individual",
+        "seed-mode",
+        "forest",
+        "forest-seed",
+        "forest-count",
+    ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let size = parsed.option("size").unwrap_or("1280x800");
     let (width, height) = parse_size(size)?;
@@ -714,7 +912,7 @@ pub fn params_text(scene: &SceneFile) -> Result<String, String> {
 
 /// One template for the tree mesh at the scene's growth.
 pub fn tree_for(scene: &SceneFile) -> crate::mesh::TreeMesh {
-    generator::generate_grown(&scene.params, scene.growth)
+    generator::generate_grown(&scene.individual_params(), scene.growth)
 }
 
 /// Export a scene with the same writers the window uses. Returns one plain
@@ -760,6 +958,45 @@ pub fn export_scene_with_billboard(
         return Err("Wind bake works only with glTF exports (--format glb or gltf).".to_owned());
     }
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty());
+    if scene.mode.is_forest() && matches!(format.as_str(), "glb" | "gltf" | "obj") {
+        if let Some(parent) = parent {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+        }
+        let trees = ForestScene::build_export_at_with_variation(
+            &scene.params,
+            &scene.forest,
+            &scene.forest_variation(),
+            scene.growth,
+            0,
+        );
+        let summary = if format == "obj" {
+            export::export_forest_obj(out, &trees.trees, &scene.materials)?;
+            format!(
+                "Exported {} as a forest OBJ ({} trees, {} triangles, {} bytes).",
+                out.display(),
+                trees.len(),
+                trees.triangles,
+                file_size(out)
+            )
+        } else {
+            let bytes = export::export_forest_glb(out, &trees.trees, &scene.materials)?;
+            format!(
+                "Exported {} as a forest glTF ({} trees, {} triangles, {} bytes).",
+                out.display(),
+                trees.len(),
+                trees.triangles,
+                bytes
+            )
+        };
+        return Ok(summary);
+    }
+    if scene.mode.is_forest() {
+        return Err(
+            "Forest export supports --format glb or obj. Use lod or billboard on a single tree."
+                .to_owned(),
+        );
+    }
     match format.as_str() {
         "glb" | "gltf" => {
             if let Some(parent) = parent {
@@ -820,12 +1057,16 @@ pub fn export_scene_with_billboard(
                     .to_owned();
                 (out.to_path_buf(), stem)
             };
-            let lods = generator::generate_lods_grown(&scene.params, scene.lod_count, scene.growth);
+            let lods = generator::generate_lods_grown(
+                &scene.individual_params(),
+                scene.lod_count,
+                scene.growth,
+            );
             let billboard = if include_billboard {
                 Some(billboard::bake_with_settings(
                     &lods[0],
                     &scene.materials,
-                    scene.params.billboard_planes,
+                    scene.individual_params().billboard_planes,
                     billboard_settings,
                 )?)
             } else {
@@ -861,7 +1102,7 @@ pub fn export_scene_with_billboard(
             let billboard = billboard::bake_with_settings(
                 &tree,
                 &scene.materials,
-                scene.params.billboard_planes,
+                scene.individual_params().billboard_planes,
                 billboard_settings,
             )?;
             export::billboard::export_billboard(out, &billboard)?;

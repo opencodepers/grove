@@ -46,6 +46,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **A wgpu viewport.** Lit, unlit, wireframe, normals and alpha cutout modes, a ground grid, ambient occlusion, a collision proxy and seasons.
 - **Undo and redo.** Scene edits, zone edits and graph edits.
 - **Species and presets.** Save a plant once as a named species file and load it in the app, the CLI, MCP or Forest mode. The species list shows the eight built-in presets and your saved species together. Three example species are in `examples/species/`. Scenes save the whole plant as JSON.
+- **Variation.** One species makes many individual plants. A species holds a variation seed and a small range for trunk height, trunk radius, branch angle, branch count, foliage size, lean and twist. Use **Previous** and **Next** in the Variation panel to step through individuals, or **Row of 4** to see four side by side. The seed mode is **Fixed seed** or **Random per plant**. Forest mode applies the same ranges per tree and stays reproducible from the forest seed. CLI and MCP take `--variation-seed`, `--individual`, `--seed-mode` and the forest options.
 - **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples and a collision proxy.
 - **Engine support.** A Unity URP shader and an Unreal 5 material that bend the tree with the wind data inside the mesh.
 
@@ -368,7 +369,6 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - More billboard views, so the last level looks right from every direction.
 - More plant forms: palms, ferns, grasses, bushes and other vegetation.
 - A reusable species system for creating, editing and saving procedural vegetation definitions.
-- A variation engine with seeded random generation, adjustable variation ranges and unique individual plants.
 - Improved forest generation with multiple species, per-species settings, density controls, clustering and natural variation.
 - Reusable generation presets and species configurations.
 

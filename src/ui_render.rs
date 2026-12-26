@@ -69,6 +69,16 @@ pub struct RenderOptions {
     pub species: Option<String>,
     /// Open the Global properties window, so the species list is in the image.
     pub species_window: bool,
+    /// Show the variation ranges and controls from this species.
+    pub variation: Option<crate::species::Variation>,
+    /// Override the seed mode: fixed or random per plant.
+    pub seed_mode: Option<crate::species::SeedMode>,
+    /// The individual index the image shows.
+    pub variation_index: u64,
+    /// Show a row of four individuals of one species in the viewport.
+    pub variation_row: bool,
+    /// Open the small Variation window with every control in the image.
+    pub variation_window: bool,
 }
 
 impl Default for RenderOptions {
@@ -103,6 +113,11 @@ impl Default for RenderOptions {
             forest_demo: false,
             species: None,
             species_window: false,
+            variation: None,
+            seed_mode: None,
+            variation_index: 0,
+            variation_row: false,
+            variation_window: false,
         }
     }
 }
@@ -232,6 +247,26 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         };
         state.studio.rules = vec![colour, thin];
     }
+    if let Some(variation) = options.variation {
+        state.variation = variation.clamped();
+        state.params_changed();
+    }
+    if let Some(mode) = options.seed_mode {
+        state.seed_mode = mode;
+        state.params_changed();
+    }
+    state.variation_index = options.variation_index;
+    if options.variation_row {
+        state.variation_row = true;
+        state.params_changed();
+        let height = state.params.trunk_height.max(0.5);
+        state.camera.frame(height);
+        state.camera.distance = height * 4.0;
+        state.camera.target.y = height * 0.42;
+        state.camera.yaw = 0.18;
+        state.camera.pitch = 0.14;
+    }
+    state.variation_window = options.variation_window;
     state.select_node(Some(1));
     if options.settings {
         state.toggle_node_settings();

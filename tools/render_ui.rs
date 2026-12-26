@@ -51,6 +51,7 @@ fn print_help() {
          \x20         [--tab NAME] [--menu file] [--ao] [--back-own] [--rules]\n\
          \x20         [--spacing M] [--wind] [--wind-time SECONDS] [--gust] [--forest]\n\
          \x20         [--forest-demo] [--species FILE] [--species-window]\n\
+         \x20         [--variation-row] [--variation-window] [--individual N] [--seed-mode fixed|random]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, grass, fern, dead.\n\
          Pages: Materials, Material Sets, Meshes, Leaf, Masks, Displacements, Rules.\n\
@@ -82,6 +83,27 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             }
             "--species-window" => {
                 options.species_window = true;
+            }
+            "--variation-row" => {
+                options.variation_row = true;
+            }
+            "--variation-window" => {
+                options.variation_window = true;
+            }
+            "--individual" => {
+                index += 1;
+                let value = args.get(index).ok_or("--individual needs a number")?;
+                options.variation_index = value
+                    .parse::<u64>()
+                    .map_err(|_| format!("{value} is not a whole number"))?;
+            }
+            "--seed-mode" => {
+                index += 1;
+                let value = args.get(index).ok_or("--seed-mode needs fixed or random")?;
+                options.seed_mode = Some(
+                    grove::species::SeedMode::from_id(value)
+                        .ok_or_else(|| format!("{value} is not fixed or random"))?,
+                );
             }
             "--preset" => {
                 index += 1;

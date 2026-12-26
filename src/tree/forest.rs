@@ -14,6 +14,7 @@ use crate::generator;
 use crate::lod::{LOD_COUNT, billboard_screen_size};
 use crate::mesh::{Bounds, MeshData, TreeMesh};
 use crate::model::{TreeParams, Wind};
+use crate::species::{SeedMode, Variation};
 use crate::time::Instant;
 use crate::tree::terrain::{self, GroundKind, Heightfield};
 use crate::wind::PoseCache;
@@ -297,6 +298,48 @@ pub fn seed_for(base: u64, scatter: u64, offset: u64) -> u64 {
     base ^ mix64(scatter.wrapping_add(mix64(offset)))
 }
 
+/// How a forest turns species variation into per-tree differences.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ForestVariation {
+    /// The species variation ranges and whole-plant seed.
+    pub variation: Variation,
+    /// Fixed keeps the base seed for every tree. Random gives each tree its
+    /// own seed derived from the forest seed and the tree key.
+    pub seed_mode: SeedMode,
+    /// Added to every tree key, so an individual offset can select another
+    /// forest while the scatter seed stays the same.
+    pub individual_offset: u64,
+}
+
+impl ForestVariation {
+    /// The settings for one tree of the forest.
+    pub fn params_for(
+        &self,
+        params: &TreeParams,
+        scatter: u64,
+        instance: &TreeInstance,
+    ) -> TreeParams {
+        let key = instance.tree_seed(self.individual_offset, scatter);
+        self.variation.apply_individual(params, self.seed_mode, key)
+    }
+}
+
+/// Build one instance from species variation instead of the old per-tree seed
+/// jitter. The shape differs through the variation ranges, and in Random mode
+/// each tree also gets its own seed. The forest seed decides the layout and
+/// the key, so the same seed gives the same forest.
+fn build_one_varied(
+    params: &TreeParams,
+    scatter: u64,
+    variation: &ForestVariation,
+    instance: &TreeInstance,
+    level: usize,
+    growth: f32,
+) -> TreeMesh {
+    let seed_params = variation.params_for(params, scatter, instance);
+    generator::generate_level(&seed_params, level, growth)
+}
+
 /// A small deterministic random stream. No clock, no global state.
 struct Rng(u64);
 
@@ -551,6 +594,8 @@ pub struct ForestScene {
     /// The posed copy of each tree. Wind writes these; the meshes stay still.
     posed: Vec<TreeMesh>,
     caches: Vec<PoseCache>,
+    /// The species variation used to build the trees, when one was given.
+    variation: Option<ForestVariation>,
 }
 
 impl ForestScene {
@@ -610,6 +655,111 @@ impl ForestScene {
             trees,
             billboard,
             started.elapsed().as_secs_f64() * 1000.0,
+            None,
+        )
+    }
+
+    /// Build every tree from the species variation ranges and seed mode.
+    /// The old per-tree seed jitter is replaced by the variation draw, so a
+    /// forest from one species looks natural and stays reproducible from the
+    /// forest seed.
+    pub fn build_with_variation(
+        params: &TreeParams,
+        forest: &ForestParams,
+        variation: &ForestVariation,
+        growth: f32,
+        camera: &ForestCamera,
+        billboard: Option<&Billboard>,
+    ) -> Self {
+        let started = Instant::now();
+        let forest = forest.clamped();
+        let instances = instances(&forest);
+        let height = generator::generate_level(params, 0, growth)
+            .bounds
+            .size()
+            .y
+            .max(0.5);
+        let billboard = billboard.cloned();
+        let mut trees = Vec::with_capacity(instances.len());
+        for instance in instances {
+            let distance = camera.distance_to(&instance, height);
+            let level = camera.level_for(distance, height * instance.scale);
+            let mesh = if let Some(billboard) = &billboard {
+                if level >= BILLBOARD_LEVEL {
+                    let view = billboard
+                        .view_index_for_azimuth(camera_local_azimuth(&instance, camera.eye));
+                    billboard.view_mesh(view)
+                } else {
+                    build_one_varied(params, forest.seed, variation, &instance, level, growth)
+                }
+            } else {
+                build_one_varied(
+                    params,
+                    forest.seed,
+                    variation,
+                    &instance,
+                    level.min(LOD_COUNT as usize - 1),
+                    growth,
+                )
+            };
+            trees.push(ForestTree {
+                instance,
+                level,
+                mesh,
+            });
+        }
+        Self::from_trees(
+            params.clone(),
+            forest,
+            growth,
+            trees,
+            billboard,
+            started.elapsed().as_secs_f64() * 1000.0,
+            Some(*variation),
+        )
+    }
+
+    /// Build every tree at LOD0 from species variation, with no billboard.
+    pub fn build_export_with_variation(
+        params: &TreeParams,
+        forest: &ForestParams,
+        variation: &ForestVariation,
+        growth: f32,
+        level: usize,
+    ) -> Self {
+        Self::build_export_at_with_variation(params, forest, variation, growth, level)
+    }
+
+    /// Build every tree at one LOD from species variation, with no billboard.
+    pub fn build_export_at_with_variation(
+        params: &TreeParams,
+        forest: &ForestParams,
+        variation: &ForestVariation,
+        growth: f32,
+        level: usize,
+    ) -> Self {
+        let started = Instant::now();
+        let level = level.min(LOD_COUNT as usize - 1);
+        let forest = forest.clamped();
+        let trees = instances(&forest)
+            .into_iter()
+            .map(|instance| {
+                let seed_params = variation.params_for(params, forest.seed, &instance);
+                ForestTree {
+                    instance,
+                    level,
+                    mesh: generator::generate_level(&seed_params, level, growth),
+                }
+            })
+            .collect();
+        Self::from_trees(
+            params.clone(),
+            forest,
+            growth,
+            trees,
+            None,
+            started.elapsed().as_secs_f64() * 1000.0,
+            Some(*variation),
         )
     }
 
@@ -649,6 +799,7 @@ impl ForestScene {
             trees,
             None,
             started.elapsed().as_secs_f64() * 1000.0,
+            None,
         )
     }
 
@@ -659,6 +810,7 @@ impl ForestScene {
         trees: Vec<ForestTree>,
         billboard: Option<Billboard>,
         build_ms: f64,
+        variation: Option<ForestVariation>,
     ) -> Self {
         let mut cache: Vec<[Option<TreeMesh>; LOD_COUNT as usize]> = trees
             .iter()
@@ -683,6 +835,7 @@ impl ForestScene {
             billboard,
             posed,
             caches,
+            variation,
         };
         scene.count_levels();
         scene
@@ -709,6 +862,15 @@ impl ForestScene {
                     let view = billboard
                         .view_index_for_azimuth(camera_local_azimuth(&instance, camera.eye));
                     billboard.view_mesh(view)
+                } else if let Some(variation) = &self.variation {
+                    build_one_varied(
+                        &self.params,
+                        self.forest.seed,
+                        variation,
+                        &instance,
+                        LOD_COUNT as usize - 1,
+                        self.growth,
+                    )
                 } else {
                     build_one(
                         &self.params,
@@ -723,13 +885,24 @@ impl ForestScene {
                 match &slot[level] {
                     Some(mesh) => mesh.clone(),
                     None => {
-                        let mesh = build_one(
-                            &self.params,
-                            self.forest.seed,
-                            &instance,
-                            level,
-                            self.growth,
-                        );
+                        let mesh = if let Some(variation) = &self.variation {
+                            build_one_varied(
+                                &self.params,
+                                self.forest.seed,
+                                variation,
+                                &instance,
+                                level,
+                                self.growth,
+                            )
+                        } else {
+                            build_one(
+                                &self.params,
+                                self.forest.seed,
+                                &instance,
+                                level,
+                                self.growth,
+                            )
+                        };
                         slot[level] = Some(mesh.clone());
                         mesh
                     }

@@ -318,3 +318,78 @@ fn mcp_species_save_list_load_and_export() {
     let b = std::fs::read(&direct_glb).expect("read direct glb");
     assert_eq!(a, b, "two MCP exports of one species differ");
 }
+
+#[test]
+fn mcp_takes_a_variation_seed_and_individual_for_one_plant_and_a_forest() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut client = Client::start();
+    initialize(&mut client);
+    let species = std::path::Path::new("examples/species/meadow_oak.species.json");
+    let species_text = species.to_str().expect("species path");
+    let individual = |n: &str| -> String { dir.path().join(n).to_str().expect("path").to_owned() };
+
+    // Same individual twice is identical; two individuals differ.
+    for (name, index) in [("a.glb", 2), ("b.glb", 2), ("c.glb", 3)] {
+        let out = individual(name);
+        let text = client.call_tool(
+            20 + index,
+            "export",
+            json!({
+                "species": species_text,
+                "format": "glb",
+                "out": out,
+                "variation_seed": 99,
+                "individual": index,
+                "seed_mode": "random",
+            }),
+        );
+        assert!(text.contains(name), "export text: {text}");
+    }
+    let a = std::fs::read(individual("a.glb")).expect("a");
+    let b = std::fs::read(individual("b.glb")).expect("b");
+    let c = std::fs::read(individual("c.glb")).expect("c");
+    assert_eq!(a, b, "same MCP individual differs");
+    assert_ne!(a, c, "two MCP individuals are equal");
+
+    // Forest export is reproducible from the forest seed and varies by seed.
+    for (name, forest_seed, id) in [("f1.glb", 11, 31), ("f2.glb", 11, 32), ("f3.glb", 12, 33)] {
+        let out = individual(name);
+        let text = client.call_tool(
+            id,
+            "export",
+            json!({
+                "species": species_text,
+                "format": "glb",
+                "out": out,
+                "forest": true,
+                "forest_seed": forest_seed,
+                "forest_count": 3,
+                "variation_seed": 7,
+                "individual": 1,
+                "seed_mode": "random",
+            }),
+        );
+        assert!(text.contains("forest glTF"), "forest export text: {text}");
+    }
+    let f1 = std::fs::read(individual("f1.glb")).expect("f1");
+    let f2 = std::fs::read(individual("f2.glb")).expect("f2");
+    let f3 = std::fs::read(individual("f3.glb")).expect("f3");
+    assert_eq!(f1, f2, "same MCP forest seed differs");
+    assert_ne!(f1, f3, "another MCP forest seed gave the same forest");
+
+    // new_tree and load_species take the same options.
+    let text = client.call_tool(
+        40,
+        "new_tree",
+        json!({
+            "species": species_text,
+            "variation_seed": 123,
+            "individual": 4,
+            "seed_mode": "random",
+        }),
+    );
+    assert!(text.contains("Meadow oak"), "new tree text: {text}");
+    let params: Value =
+        serde_json::from_str(&client.call_tool(41, "get_params", json!({}))).expect("params JSON");
+    assert_eq!(params["form"], "tree");
+}

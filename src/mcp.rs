@@ -5,7 +5,7 @@
 
 use crate::agent;
 use crate::scene::{self, SceneFile};
-use crate::species::{self, SpeciesFile};
+use crate::species::{self, SeedMode, SpeciesFile};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -137,7 +137,21 @@ impl Server {
                 if let Some(seed) = optional_u64(args, "seed")? {
                     params.seed = seed;
                 }
-                let file = SpeciesFile::from_plant(name.clone(), &params, &scene.materials);
+                let mut file = SpeciesFile::from_plant(name.clone(), &params, &scene.materials);
+                if let Some(mode) =
+                    optional_str(args, "seed_mode").or_else(|| optional_str(args, "seed-mode"))
+                {
+                    let mode = SeedMode::from_id(&mode)
+                        .ok_or_else(|| format!("seed_mode must be fixed or random, not {mode}."))?;
+                    file.set_seed_mode(mode, params.seed);
+                }
+                if let Some(seed) = optional_u64(args, "variation_seed")
+                    .map_err(|e| format!("{e} (variation_seed)"))?
+                    .or(optional_u64(args, "variation-seed")
+                        .map_err(|e| format!("{e} (variation-seed)"))?)
+                {
+                    file.variation.seed = seed;
+                }
                 species::save_species_file(&out, &file)?;
                 Ok(format!(
                     "Saved species “{}” ({}, seed {}) to {}.",
@@ -150,7 +164,8 @@ impl Server {
             "load_species" => {
                 let path = PathBuf::from(require_str(args, "path")?);
                 let file = species::load_any_species_file(&path)?;
-                let scene = agent::scene_from_species(&path, None)?;
+                let options = scene_options(args)?;
+                let scene = agent::scene_from_species_with(&path, &options)?;
                 let text = format!(
                     "Loaded species “{}” ({}, seed {}) from {}.",
                     file.name,
@@ -168,14 +183,16 @@ impl Server {
                 if species_path.is_some() && preset.is_some() {
                     return Err("Use either preset or species, not both.".to_owned());
                 }
-                let seed = optional_u64(args, "seed")?;
+                let options = scene_options(args)?;
+                let seed = options.seed;
                 let (label, scene) = if let Some(species_path) = species_path {
                     let file = species::load_any_species_file(Path::new(&species_path))?;
-                    let scene = agent::scene_from_species(Path::new(&species_path), seed)?;
+                    let scene = agent::scene_from_species_with(Path::new(&species_path), &options)?;
                     (file.name, scene)
                 } else {
                     let preset = preset.ok_or_else(|| "Missing argument: preset.".to_owned())?;
-                    let scene = agent::new_scene(&preset, seed)?;
+                    let mut scene = agent::new_scene(&preset, seed)?;
+                    agent::apply_scene_options(&mut scene, &options);
                     (preset, scene)
                 };
                 let mut text = format!(
@@ -291,23 +308,75 @@ impl Server {
     /// The scene named by an optional `path` or `species` argument, or the one
     /// in memory.
     fn scene_for(&mut self, args: &Value) -> Result<&SceneFile, String> {
+        let options = scene_options(args)?;
         if let Some(species_path) = optional_str(args, "species") {
             let path = PathBuf::from(&species_path);
-            let scene = agent::scene_from_species(&path, None)?;
+            let scene = agent::scene_from_species_with(&path, &options)?;
             self.scene_path = Some(path);
             self.scene = Some(scene);
             return Ok(self.scene.as_ref().expect("scene just set"));
         }
         if let Some(path) = optional_str(args, "path").or_else(|| optional_str(args, "scene")) {
-            let scene = scene::load_scene(Path::new(&path))?;
+            let mut scene = scene::load_scene(Path::new(&path))?;
+            agent::apply_scene_options(&mut scene, &options);
             self.scene_path = Some(PathBuf::from(path));
             self.scene = Some(scene);
             return Ok(self.scene.as_ref().expect("scene just set"));
         }
-        self.scene
-            .as_ref()
-            .ok_or_else(|| "No tree in memory. Call new_tree or load_scene first.".to_owned())
+        let scene = self
+            .scene
+            .as_mut()
+            .ok_or_else(|| "No tree in memory. Call new_tree or load_scene first.".to_owned())?;
+        agent::apply_scene_options(scene, &options);
+        Ok(scene)
     }
+}
+
+fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
+    let mut options = agent::SceneOptions {
+        seed: optional_u64(args, "seed")?,
+        variation_seed: optional_u64(args, "variation_seed")
+            .map_err(|e| format!("{e} (variation_seed)"))?
+            .or(optional_u64(args, "variationSeed").map_err(|e| format!("{e} (variationSeed)"))?),
+        individual: optional_u64(args, "individual")?,
+        seed_mode: None,
+        forest: None,
+        forest_seed: optional_u64(args, "forest_seed")
+            .map_err(|e| format!("{e} (forest_seed)"))?
+            .or(optional_u64(args, "forestSeed").map_err(|e| format!("{e} (forestSeed)"))?),
+        forest_count: None,
+    };
+    if options.variation_seed.is_none() {
+        options.variation_seed =
+            optional_u64(args, "variation-seed").map_err(|e| format!("{e} (variation-seed)"))?;
+    }
+    if let Some(value) = optional_str(args, "seed_mode").or_else(|| optional_str(args, "seed-mode"))
+    {
+        options.seed_mode = Some(
+            SeedMode::from_id(&value)
+                .ok_or_else(|| format!("seed_mode must be fixed or random, not {value}."))?,
+        );
+    }
+    if let Some(value) = args.get("forest") {
+        options.forest = Some(match value {
+            Value::Bool(flag) => *flag,
+            Value::Number(number) => number.as_u64().is_some_and(|n| n != 0),
+            Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
+                "on" | "true" | "1" | "yes" => true,
+                "off" | "false" | "0" | "no" => false,
+                other => return Err(format!("forest must be true or false, not {other}.")),
+            },
+            Value::Null => false,
+            _ => return Err("forest must be true or false.".to_owned()),
+        });
+    }
+    if let Some(value) = optional_u64(args, "forest_count")
+        .map_err(|e| format!("{e} (forest_count)"))?
+        .or(optional_u64(args, "forestCount").map_err(|e| format!("{e} (forestCount)"))?)
+    {
+        options.forest_count = Some(value.min(u32::MAX as u64) as u32);
+    }
+    Ok(options)
 }
 
 fn preset_text() -> String {
@@ -345,7 +414,9 @@ fn tool_list() -> Vec<Value> {
                 "properties": {
                     "out": string_arg("Species file path to write, such as my_oak.species.json."),
                     "name": string_arg("Optional display name for the species."),
-                    "seed": { "type": "integer", "description": "Optional fixed seed to store." },
+                    "seed": { "type": "integer", "description": "Optional base seed to store." },
+                    "seed_mode": string_arg("Seed mode: fixed keeps one seed, random gives each individual its own."),
+                    "variation_seed": { "type": "integer", "description": "Optional whole-plant variation seed." },
                 },
                 "required": ["out"],
             },
@@ -355,7 +426,12 @@ fn tool_list() -> Vec<Value> {
             "description": "Load a species file into memory as the current plant and return a short summary.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "path": string_arg("Species file path to load.") },
+                "properties": {
+                    "path": string_arg("Species file path to load."),
+                    "variation_seed": { "type": "integer", "description": "Optional variation seed override." },
+                    "individual": { "type": "integer", "description": "Optional individual index to show." },
+                    "seed_mode": string_arg("Optional seed mode: fixed or random."),
+                },
                 "required": ["path"],
             },
         }),
@@ -367,7 +443,13 @@ fn tool_list() -> Vec<Value> {
                 "properties": {
                     "preset": string_arg("Preset id: oak, pine, birch, palm, bush, grass, fern or dead."),
                     "species": string_arg("Species file path. Use this instead of preset."),
-                    "seed": { "type": "integer", "description": "Random seed for the plant shape." },
+                    "seed": { "type": "integer", "description": "Base seed for the plant shape." },
+                    "variation_seed": { "type": "integer", "description": "Whole-plant variation seed override." },
+                    "individual": { "type": "integer", "description": "Individual index to build, starting at 0." },
+                    "seed_mode": string_arg("Seed mode: fixed or random per plant."),
+                    "forest": { "type": "boolean", "description": "Build a forest instead of a single plant." },
+                    "forest_seed": { "type": "integer", "description": "Forest scatter seed." },
+                    "forest_count": { "type": "integer", "description": "Number of trees in the forest." },
                     "out": string_arg("Optional scene file path to write, such as tree.json."),
                 },
             },
@@ -403,6 +485,12 @@ fn tool_list() -> Vec<Value> {
                     "out": string_arg("Output file path, or a folder for lod."),
                     "path": string_arg("Optional scene file to export instead of the tree in memory."),
                     "species": string_arg("Optional species file to export instead of the tree in memory."),
+                    "variation_seed": { "type": "integer", "description": "Optional variation seed override." },
+                    "individual": { "type": "integer", "description": "Optional individual index, or forest offset." },
+                    "seed_mode": string_arg("Optional seed mode: fixed or random."),
+                    "forest": { "type": "boolean", "description": "Export a forest with per-tree variation." },
+                    "forest_seed": { "type": "integer", "description": "Optional forest scatter seed." },
+                    "forest_count": { "type": "integer", "description": "Optional forest tree count." },
                 },
                 "required": ["format", "out"],
             },
@@ -418,6 +506,9 @@ fn tool_list() -> Vec<Value> {
                     "mode": string_arg("Render mode, default lit."),
                     "path": string_arg("Optional scene file to render instead of the tree in memory."),
                     "species": string_arg("Optional species file to render instead of the tree in memory."),
+                    "variation_seed": { "type": "integer", "description": "Optional variation seed override." },
+                    "individual": { "type": "integer", "description": "Optional individual index to render." },
+                    "seed_mode": string_arg("Optional seed mode: fixed or random."),
                 },
                 "required": ["out"],
             },

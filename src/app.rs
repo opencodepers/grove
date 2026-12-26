@@ -12,10 +12,13 @@ use crate::model::{DisplacementBake, Materials, TreeParams, Wind};
 use crate::presets::{self, Preset};
 use crate::renderer::{DisplayMode, MaterialSlot, Viewport};
 use crate::scene::{self, SceneFile};
-use crate::species::{self, SpeciesFile};
+use crate::species::{self, SeedMode, SpeciesFile, Variation};
 use crate::theme::{self, Theme, ThemeMode};
 use crate::time::Instant;
-use crate::tree::forest::{ForestCamera, ForestParams, ForestScene, LodCounts, SceneMode};
+use crate::tree::forest::{
+    ForestCamera, ForestParams, ForestScene, ForestVariation, LodCounts, SceneMode, TreeInstance,
+    compose,
+};
 use crate::tree::studio::RuleChange;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
@@ -424,6 +427,16 @@ pub struct AppState {
     pub(crate) pending_texture_slot: Option<MaterialSlot>,
     pub(crate) viewport: Viewport,
     pub(crate) params: TreeParams,
+    /// The variation ranges of the species: one whole-plant seed and a range
+    /// per shape setting. Missing ranges mean no variation.
+    pub variation: Variation,
+    /// Fixed keeps one seed; Random gives each individual its own seed.
+    pub seed_mode: SeedMode,
+    /// The individual plant index the single plant shows, or the forest offset.
+    pub variation_index: u64,
+    /// Show a row of four individuals in the viewport instead of one plant.
+    pub variation_row: bool,
+    pub(crate) built_variation: Option<(Variation, SeedMode, u64, bool)>,
     pub(crate) materials: Materials,
     pub(crate) wind: Wind,
     /// 0 is a sapling, 1 is the full tree.
@@ -500,6 +513,8 @@ pub struct AppState {
     /// The wind settings window and the scene settings window.
     pub(crate) wind_window: bool,
     pub(crate) scene_window: bool,
+    /// A small window that shows only the variation controls.
+    pub variation_window: bool,
     pub(crate) tool: Tool,
     pub(crate) tree_visible: bool,
     pub(crate) season: Season,
@@ -611,6 +626,14 @@ impl Status {
     }
 }
 
+/// Mix a small integer into a variation seed so Reseed always moves it.
+fn mix_variation_seed(seed: u64, step: u64) -> u64 {
+    seed.wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407)
+        .wrapping_add(step.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        & 0xFFFF_FFFF
+}
+
 fn default_game_export_path(folder: &str, scene_path: &str) -> String {
     let stem = Path::new(scene_path.trim())
         .file_stem()
@@ -664,8 +687,14 @@ impl AppState {
         };
         let lod_count = options.lod_count.clamp(1, LOD_COUNT);
         let growth = 1.0;
+        let mut variation = Variation::small();
+        variation.seed = params.seed;
+        let seed_mode = SeedMode::Fixed;
+        let variation_index = 0u64;
+        let variation_row = false;
+        let effective = variation.apply_individual(&params, seed_mode, variation_index);
         let started = Instant::now();
-        let lods = generator::generate_lods_grown(&params, lod_count, growth);
+        let lods = generator::generate_lods_grown(&effective, lod_count, growth);
         let generation_ms = started.elapsed().as_secs_f64() * 1000.0;
         let still_tree = lods[0].clone();
         let tree = still_tree.clone();
@@ -683,8 +712,8 @@ impl AppState {
             let _ = std::fs::create_dir_all(presets_dir());
         }
         let user_species = scan_user_species();
-        let graph = generator::node_graph(&params, growth);
-        let stats = generator::mesh_stats(&params, growth, 0);
+        let graph = generator::node_graph(&effective, growth);
+        let stats = generator::mesh_stats(&effective, growth, 0);
         let logged_status = status.message.clone();
         // The active material set holds the materials the tree starts with, so
         // the Material Sets row and the tree agree.
@@ -719,9 +748,14 @@ impl AppState {
             #[cfg(target_arch = "wasm32")]
             pending_texture_slot: None,
             viewport,
-            built_params: Some(params.clone()),
+            built_params: Some(effective.clone()),
             built_growth: Some(growth),
+            built_variation: Some((variation, seed_mode, variation_index, variation_row)),
             params,
+            variation,
+            seed_mode,
+            variation_index,
+            variation_row,
             materials,
             wind,
             growth,
@@ -779,6 +813,7 @@ impl AppState {
             },
             wind_window: false,
             scene_window: false,
+            variation_window: false,
             tool: Tool::Select,
             tree_visible: true,
             season: Season::Summer,
@@ -814,12 +849,76 @@ impl AppState {
         })
     }
 
+    /// The generator settings for the individual the single plant shows.
+    pub fn effective_params(&self) -> TreeParams {
+        self.variation
+            .apply_individual(&self.params, self.seed_mode, self.variation_index)
+    }
+
+    fn variation_key(&self) -> (Variation, SeedMode, u64, bool) {
+        (
+            self.variation.clamped(),
+            self.seed_mode,
+            self.variation_index,
+            self.variation_row,
+        )
+    }
+
+    /// Four individuals of the same species in one row, for the row view.
+    fn build_variation_row(&self) -> TreeMesh {
+        let base = self
+            .variation
+            .apply_individual(&self.params, self.seed_mode, 0);
+        let meshes: Vec<TreeMesh> = (0..4)
+            .map(|index| {
+                let params = if index == 0 {
+                    base.clone()
+                } else {
+                    self.variation.apply_individual(
+                        &self.params,
+                        self.seed_mode,
+                        self.variation_index + index,
+                    )
+                };
+                generator::generate_level(&params, 0, self.growth)
+            })
+            .collect();
+        let width = meshes
+            .iter()
+            .filter(|mesh| mesh.bounds.is_valid())
+            .map(|mesh| (mesh.bounds.max.x - mesh.bounds.min.x).max(0.5))
+            .fold(1.0f32, f32::max);
+        let spacing = width * 0.88;
+        let trees: Vec<crate::tree::forest::ForestTree> = (0..4)
+            .map(|index| crate::tree::forest::ForestTree {
+                instance: TreeInstance {
+                    index: index as u32,
+                    position: [(index as f32 - 1.5) * spacing, 0.0],
+                    ground_height: 0.0,
+                    rotation_degrees: 0.0,
+                    scale: 1.0,
+                    seed_offset: self.variation_index + index,
+                },
+                level: 0,
+                mesh: meshes[index as usize].clone(),
+            })
+            .collect();
+        let mut out = TreeMesh::default();
+        compose(&trees, &meshes, &mut out);
+        out
+    }
+
     fn rebuild_if_changed(&mut self) {
         if self.scene_mode.is_forest() {
             self.rebuild_forest();
             return;
         }
-        let tree_stale = self.built_params.as_ref() != Some(&self.params)
+        let key_variation = self.variation_key();
+        let effective =
+            self.variation
+                .apply_individual(&self.params, self.seed_mode, self.variation_index);
+        let tree_stale = self.built_params.as_ref() != Some(&effective)
+            || self.built_variation != Some(key_variation)
             || self.built_lod_count != Some(self.lod_count)
             || self.built_growth != Some(self.growth);
         let preview_stale = self.built_lod_preview != self.toggles.lod_preview;
@@ -829,18 +928,23 @@ impl AppState {
         }
         if tree_stale {
             let started = Instant::now();
-            self.lods = generator::generate_lods_grown(&self.params, self.lod_count, self.growth);
+            if self.variation_row {
+                self.lods = vec![self.build_variation_row()];
+            } else {
+                self.lods = generator::generate_lods_grown(&effective, self.lod_count, self.growth);
+            }
             self.still_tree = self.lods.first().cloned().unwrap_or_default();
             self.tree = self.still_tree.clone();
             self.tree_posed = false;
             // The baked wind terms belong to the old tree.
             self.pose_cache = crate::wind::PoseCache::default();
             self.generation_ms = started.elapsed().as_secs_f64() * 1000.0;
-            self.built_params = Some(self.params.clone());
+            self.built_params = Some(effective.clone());
+            self.built_variation = Some(key_variation);
             self.built_lod_count = Some(self.lod_count);
             self.built_growth = Some(self.growth);
-            self.graph = generator::node_graph(&self.params, self.growth);
-            self.stats = generator::mesh_stats(&self.params, self.growth, 0);
+            self.graph = generator::node_graph(&effective, self.growth);
+            self.stats = generator::mesh_stats(&effective, self.growth, 0);
             let shown = self.shown_tree().clone();
             self.viewport.upload_tree(&self.render_state, &shown);
             // The billboard is baked from the still tree, so a new tree makes
@@ -957,7 +1061,10 @@ impl AppState {
     /// changed, and re-level it when a zoom changed a tree's level.
     fn rebuild_forest(&mut self) {
         let billboard_settings = self.billboard_settings();
-        let stale = self.built_params.as_ref() != Some(&self.params)
+        let effective = self.effective_params();
+        let key_variation = self.variation_key();
+        let stale = self.built_params.as_ref() != Some(&effective)
+            || self.built_variation != Some(key_variation)
             || self.built_growth != Some(self.growth)
             || self.built_lod_count != Some(self.lod_count)
             || self.built_forest.as_ref() != Some(&self.forest)
@@ -1001,12 +1108,13 @@ impl AppState {
 
         let started = Instant::now();
         // The single tree is the source of the forest, so keep it current.
-        self.lods = generator::generate_lods_grown(&self.params, self.lod_count, self.growth);
+        self.lods = generator::generate_lods_grown(&effective, self.lod_count, self.growth);
         self.still_tree = self.lods.first().cloned().unwrap_or_default();
-        self.stats = generator::mesh_stats(&self.params, self.growth, 0);
-        self.graph = generator::node_graph(&self.params, self.growth);
+        self.stats = generator::mesh_stats(&effective, self.growth, 0);
+        self.graph = generator::node_graph(&effective, self.growth);
         self.pose_cache = crate::wind::PoseCache::default();
-        self.built_params = Some(self.params.clone());
+        self.built_params = Some(effective.clone());
+        self.built_variation = Some(key_variation);
         self.built_growth = Some(self.growth);
         self.built_lod_count = Some(self.lod_count);
         // The billboard of the single tree is shared by every far tree.
@@ -1026,9 +1134,14 @@ impl AppState {
             self.viewport
                 .load_card_texture(&self.render_state, &billboard.texture);
         }
-        self.forest_scene = Some(ForestScene::build(
+        self.forest_scene = Some(ForestScene::build_with_variation(
             &self.params,
             &self.forest,
+            &ForestVariation {
+                variation: self.variation.clamped(),
+                seed_mode: self.seed_mode,
+                individual_offset: self.variation_index,
+            },
             self.growth,
             &camera,
             billboard.as_ref(),
@@ -1190,7 +1303,14 @@ impl AppState {
         self.params.seed_zones();
         self.selected_zone = 0;
         self.growth = 1.0;
+        let mut variation = Variation::small();
+        variation.seed = self.params.seed;
+        self.variation = variation;
+        self.seed_mode = SeedMode::Fixed;
+        self.variation_index = 0;
+        self.variation_row = false;
         self.built_params = None;
+        self.built_variation = None;
         self.built_growth = None;
         self.rebuild_if_changed();
         self.camera.frame(self.params.trunk_height);
@@ -1285,6 +1405,133 @@ impl AppState {
             .size(self.theme.type_scale.label)
             .color(self.theme.palette.text_secondary),
         );
+        ui.separator();
+    }
+
+    /// Variation controls: the seed mode, the whole-plant seed, the individual
+    /// stepper and one range slider per shape setting. A change rebuilds the
+    /// plant in the same frame.
+    pub(crate) fn variation_section(&mut self, ui: &mut egui::Ui, heading: bool) {
+        let theme = self.theme;
+        let mut changed = false;
+        if heading {
+            theme::section_header(ui, "Variation");
+        }
+        ui.label(
+            egui::RichText::new(
+                "One species makes many plants. Ranges are how far each plant may differ; missing ranges mean no variation.",
+            )
+            .size(theme.type_scale.label)
+            .color(theme.palette.text_secondary),
+        );
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            let spacing = ui.spacing().item_spacing.x;
+            let width = ((ui.available_width() - spacing) * 0.5).max(70.0);
+            for mode in SeedMode::ALL {
+                if theme::preset_button(ui, mode.label(), self.seed_mode == mode, width)
+                    .on_hover_text(match mode {
+                        SeedMode::Fixed => "Every plant uses the same stored seed.",
+                        SeedMode::Random => {
+                            "Each plant gets its own seed from the base seed, the variation seed and the individual index."
+                        }
+                    })
+                    .clicked()
+                    && self.seed_mode != mode
+                {
+                    self.seed_mode = mode;
+                    changed = true;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Variation seed")
+                    .size(theme.type_scale.body)
+                    .color(theme.palette.text_primary),
+            );
+            let mut seed = self.variation.seed;
+            if ui.add(egui::DragValue::new(&mut seed).speed(1.0)).changed() {
+                self.variation.seed = seed;
+                changed = true;
+            }
+            if theme::button(ui, "Reseed", 58.0)
+                .on_hover_text("Pick a new whole-plant variation seed")
+                .clicked()
+            {
+                self.variation.seed = mix_variation_seed(self.variation.seed, self.variation_index);
+                changed = true;
+            }
+        });
+        ui.horizontal(|ui| {
+            let spacing = ui.spacing().item_spacing.x;
+            let width = ((ui.available_width() - spacing) / 3.0).max(64.0);
+            if theme::button(ui, "Previous", width).clicked() {
+                self.variation_index = self.variation_index.saturating_sub(1);
+                changed = true;
+            }
+            if theme::button(ui, "Next", width).clicked() {
+                self.variation_index = self.variation_index.saturating_add(1);
+                changed = true;
+            }
+            if theme::preset_button(ui, "Row of 4", self.variation_row, width)
+                .on_hover_text("Show four individuals side by side")
+                .clicked()
+            {
+                self.variation_row = !self.variation_row;
+                changed = true;
+            }
+        });
+        let individual = self.variation_index;
+        let effective_seed = self
+            .variation
+            .apply_individual(&self.params, self.seed_mode, individual)
+            .seed;
+        let readout = if self.variation_row {
+            format!(
+                "Row of 4 individuals · starts at {individual} · {}
+Variation seed {} · base seed {} · shape seed {}",
+                self.seed_mode.label(),
+                self.variation.seed,
+                self.params.seed,
+                effective_seed
+            )
+        } else {
+            format!(
+                "Individual {individual} · {}
+Variation seed {} · base seed {} · shape seed {}",
+                self.seed_mode.label(),
+                self.variation.seed,
+                self.params.seed,
+                effective_seed
+            )
+        };
+        ui.label(
+            egui::RichText::new(readout)
+                .size(theme.type_scale.label)
+                .strong()
+                .color(theme.palette.text_primary),
+        );
+        ui.add_space(2.0);
+        let mut v = self.variation.clamped();
+        theme::slider_f32(ui, &mut v.trunk_height, 0.0..=0.5, "Height range", "", 2);
+        theme::slider_f32(ui, &mut v.trunk_radius, 0.0..=0.5, "Radius range", "", 2);
+        if self.params.form == crate::model::PlantForm::Tree {
+            theme::slider_f32(ui, &mut v.branch_angle, 0.0..=0.5, "Branch angle", "", 2);
+            theme::slider_f32(ui, &mut v.branch_count, 0.0..=0.5, "Branch count", "", 2);
+        }
+        theme::slider_f32(ui, &mut v.foliage_size, 0.0..=0.5, "Foliage size", "", 2);
+        theme::slider_f32(ui, &mut v.lean, 0.0..=0.5, "Lean range", "", 2);
+        theme::slider_f32(ui, &mut v.twist, 0.0..=0.5, "Twist range", "", 2);
+        if v != self.variation {
+            self.variation = v;
+            changed = true;
+        }
+        if changed {
+            self.built_params = None;
+            self.built_variation = None;
+            self.rebuild_if_changed();
+        }
         ui.separator();
     }
 
@@ -1433,6 +1680,9 @@ impl AppState {
         scene.ao = self.show.ao;
         scene.mode = self.scene_mode;
         scene.forest = self.forest.clone();
+        scene.variation = self.variation.clamped();
+        scene.seed_mode = self.seed_mode;
+        scene.variation_index = self.variation_index;
         self.studio.store_active(&self.materials);
         scene.studio = self.studio.clone();
         scene
@@ -1461,6 +1711,10 @@ impl AppState {
         self.studio = scene.studio;
         self.scene_mode = scene.mode;
         self.forest = scene.forest;
+        self.variation = scene.variation;
+        self.seed_mode = scene.seed_mode;
+        self.variation_index = scene.variation_index;
+        self.variation_row = false;
         self.forest_scene = None;
         self.built_forest = None;
         self.built_forest_billboard = None;
@@ -1482,6 +1736,7 @@ impl AppState {
         self.selected_preset = None;
         self.selected_species = None;
         self.built_params = None;
+        self.built_variation = None;
         self.built_lod_count = None;
         self.built_growth = None;
         self.rebuild_if_changed();
@@ -1951,7 +2206,13 @@ impl AppState {
         } else {
             name
         };
-        let file = SpeciesFile::from_plant(name.clone(), &self.params, &self.materials);
+        let file = SpeciesFile::from_plant_with_variation(
+            name.clone(),
+            &self.params,
+            &self.materials,
+            self.seed_mode,
+            self.variation,
+        );
         match species::save_species_file(path, &file) {
             Ok(()) => {
                 self.refresh_user_species();
@@ -1980,6 +2241,10 @@ impl AppState {
             }
         };
         self.params = file.params();
+        self.variation = file.variation.clamped();
+        self.seed_mode = file.seed.mode;
+        self.variation_index = 0;
+        self.variation_row = false;
         self.materials = file.materials.clone();
         // A tree species carries its zones. One without zones gets the zones
         // its parameters describe, as an older scene does.
@@ -1998,6 +2263,7 @@ impl AppState {
         self.selected_species = Some(path.display().to_string());
         self.growth = 1.0;
         self.built_params = None;
+        self.built_variation = None;
         self.built_lod_count = None;
         self.built_growth = None;
         self.built_billboard = None;
@@ -2161,7 +2427,14 @@ impl AppState {
         self.selected_species = None;
         self.file_path = String::new();
         self.timeline = Timeline::default();
+        let mut variation = Variation::small();
+        variation.seed = self.params.seed;
+        self.variation = variation;
+        self.seed_mode = SeedMode::Fixed;
+        self.variation_index = 0;
+        self.variation_row = false;
         self.built_params = None;
+        self.built_variation = None;
         self.built_lod_count = None;
         self.built_growth = None;
         self.built_billboard = None;
@@ -2893,6 +3166,11 @@ impl AppState {
             },
             forest_lod: self.forest_export_lod.min(2),
             forest_shared: self.forest_export_shared,
+            forest_variation: ForestVariation {
+                variation: self.variation.clamped(),
+                seed_mode: self.seed_mode,
+                individual_offset: self.variation_index,
+            },
             params: self.params.clone(),
         };
         #[cfg(target_arch = "wasm32")]

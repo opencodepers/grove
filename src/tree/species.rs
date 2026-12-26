@@ -1,9 +1,10 @@
 //! Reusable plant species: one JSON file with the form, generator settings,
-//! materials, leaf settings and seed behaviour.
+//! materials, leaf settings, variation ranges and seed behaviour.
 //!
 //! A species file is plain text, so it diffs well and a person can read it.
 //! Unknown fields are ignored and missing fields take sensible defaults, so a
-//! file written by an older build still loads.
+//! file written by an older build still loads. Only the fields that apply to
+//! the plant form are written.
 
 use crate::model::{Materials, PlantForm, TreeParams};
 use crate::presets::PresetFile;
@@ -20,6 +21,16 @@ pub const SPECIES_DIR: &str = "grove_species";
 /// Folder with the example species shipped in the repository.
 pub const EXAMPLES_DIR: &str = "examples/species";
 
+/// Largest range a single variation setting may have. 0.5 is a half-range of
+/// 50 percent below or above the base value.
+pub const MAX_VARIATION_RANGE: f32 = 0.5;
+
+/// Full swing of the lean variation, in degrees.
+pub const LEAN_VARIATION_SPAN: f32 = 15.0;
+
+/// Full swing of the twist variation, in degrees.
+pub const TWIST_VARIATION_SPAN: f32 = 30.0;
+
 /// How a species picks its seed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,29 +39,47 @@ pub enum SeedMode {
     /// species always gives the same plant.
     #[default]
     Fixed,
-    /// Mix the stored seed with the scatter seed of a forest or population.
-    /// A single plant still uses the stored seed.
-    Varied,
+    /// Give each individual plant its own seed, derived from the base seed,
+    /// the variation seed and the individual index. The same index always
+    /// gives the same plant.
+    #[serde(alias = "varied")]
+    Random,
 }
 
 impl SeedMode {
-    pub const ALL: [SeedMode; 2] = [SeedMode::Fixed, SeedMode::Varied];
+    pub const ALL: [SeedMode; 2] = [SeedMode::Fixed, SeedMode::Random];
 
     pub fn label(self) -> &'static str {
         match self {
             SeedMode::Fixed => "Fixed seed",
-            SeedMode::Varied => "Vary by scatter seed",
+            SeedMode::Random => "Random per plant",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            SeedMode::Fixed => "fixed",
+            SeedMode::Random => "random",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "fixed" | "same" => Some(SeedMode::Fixed),
+            "random" | "varied" | "per_plant" | "per-plant" => Some(SeedMode::Random),
+            _ => None,
         }
     }
 }
 
-/// The seed the species grows from, and how a population uses it.
+/// The seed the species grows from, and how a plant picks it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SeedBehaviour {
-    /// Fixed uses the value as it is. Varied mixes it with a scatter seed.
+    /// Fixed uses the value as it is. Random gives each individual its own
+    /// seed derived from this value.
     pub mode: SeedMode,
-    /// The seed value, or the base seed in Varied mode.
+    /// The seed value, or the base seed in Random mode.
     pub value: u64,
 }
 
@@ -61,6 +90,193 @@ impl Default for SeedBehaviour {
             value: TreeParams::default().seed,
         }
     }
+}
+
+/// How much one individual may differ from the species base shape.
+///
+/// Every range is a fraction: 0.1 lets a setting move 10 percent each way.
+/// Lean and twist use their own full swing, in degrees. A range of 0 keeps
+/// that setting fixed, and a missing range is read as 0.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Variation {
+    /// Whole-plant seed for the variation draw. It is mixed with the base
+    /// seed, the seed mode and the individual index.
+    pub seed: u64,
+    /// Trunk height range, as a fraction of the base height.
+    pub trunk_height: f32,
+    /// Trunk radius range, as a fraction of the base radius.
+    pub trunk_radius: f32,
+    /// Branch angle range, as a fraction of the split angle.
+    pub branch_angle: f32,
+    /// Branch count range, as a fraction of the base count.
+    pub branch_count: f32,
+    /// Foliage size range, as a fraction of the leaf size.
+    pub foliage_size: f32,
+    /// Lean range, as a fraction of 15 degrees.
+    pub lean: f32,
+    /// Twist range, as a fraction of 30 degrees.
+    pub twist: f32,
+}
+
+impl Default for Variation {
+    fn default() -> Self {
+        Self {
+            seed: 0,
+            trunk_height: 0.0,
+            trunk_radius: 0.0,
+            branch_angle: 0.0,
+            branch_count: 0.0,
+            foliage_size: 0.0,
+            lean: 0.0,
+            twist: 0.0,
+        }
+    }
+}
+
+impl Variation {
+    /// No variation at all. A missing variation block reads as this.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Small default ranges for a new species, so it stays the same species
+    /// while its plants still look like individuals.
+    pub fn small() -> Self {
+        Self {
+            seed: 0,
+            trunk_height: 0.04,
+            trunk_radius: 0.04,
+            branch_angle: 0.04,
+            branch_count: 0.04,
+            foliage_size: 0.04,
+            lean: 0.04,
+            twist: 0.04,
+        }
+    }
+
+    /// Clamp every range to its limit. Negative ranges become 0.
+    pub fn clamped(self) -> Self {
+        Self {
+            seed: self.seed,
+            trunk_height: self.trunk_height.clamp(0.0, MAX_VARIATION_RANGE),
+            trunk_radius: self.trunk_radius.clamp(0.0, MAX_VARIATION_RANGE),
+            branch_angle: self.branch_angle.clamp(0.0, MAX_VARIATION_RANGE),
+            branch_count: self.branch_count.clamp(0.0, MAX_VARIATION_RANGE),
+            foliage_size: self.foliage_size.clamp(0.0, MAX_VARIATION_RANGE),
+            lean: self.lean.clamp(0.0, MAX_VARIATION_RANGE),
+            twist: self.twist.clamp(0.0, MAX_VARIATION_RANGE),
+        }
+    }
+
+    /// True when every range is zero, so no shape field changes.
+    pub fn is_zero(&self) -> bool {
+        self.trunk_height.abs() < 1e-6
+            && self.trunk_radius.abs() < 1e-6
+            && self.branch_angle.abs() < 1e-6
+            && self.branch_count.abs() < 1e-6
+            && self.foliage_size.abs() < 1e-6
+            && self.lean.abs() < 1e-6
+            && self.twist.abs() < 1e-6
+    }
+
+    /// The generator settings for one individual plant.
+    ///
+    /// The draw is deterministic: the seed, the variation seed, the seed mode
+    /// and `individual` fully decide the result. In Fixed mode the base seed
+    /// is kept; in Random mode each individual gets its own seed. Zero ranges
+    /// return the base settings unchanged.
+    pub fn apply_individual(
+        &self,
+        base: &TreeParams,
+        mode: SeedMode,
+        individual: u64,
+    ) -> TreeParams {
+        let variation = self.clamped();
+        let base = base.clamped();
+        let mut params = base.clone();
+        if mode == SeedMode::Random {
+            params.seed = crate::tree::forest::seed_for(base.seed, variation.seed, individual);
+        }
+        if variation.is_zero() {
+            return params.clamped();
+        }
+        let mut rng = SplitMix64::new(mix64(
+            variation
+                .seed
+                .wrapping_add(individual.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+        ));
+        let signed = |rng: &mut SplitMix64| rng.next_f32() * 2.0 - 1.0;
+
+        let r = signed(&mut rng);
+        params.trunk_height = base.trunk_height * (1.0 + r * variation.trunk_height);
+
+        let r = signed(&mut rng);
+        params.base_radius = base.base_radius * (1.0 + r * variation.trunk_radius);
+
+        let r = signed(&mut rng);
+        let angle_factor = 1.0 + r * variation.branch_angle;
+        params.split_angle = base.split_angle * angle_factor;
+        for level in params.level_overrides.iter_mut().flatten() {
+            level.angle *= angle_factor;
+        }
+
+        let r = signed(&mut rng);
+        let count_factor = (1.0 + r * variation.branch_count).max(0.0);
+        params.branch_count = ((base.branch_count as f32 * count_factor).round() as u32).min(24);
+        for level in params.level_overrides.iter_mut().flatten() {
+            level.count = ((level.count as f32 * count_factor).round() as u32).min(24);
+        }
+
+        let r = signed(&mut rng);
+        params.leaf_size = base.leaf_size * (1.0 + r * variation.foliage_size);
+
+        let r = signed(&mut rng);
+        params.lean_degrees = base.lean_degrees + r * variation.lean * LEAN_VARIATION_SPAN;
+
+        let r = signed(&mut rng);
+        let twist = base.forces.twist.strength + r * variation.twist * TWIST_VARIATION_SPAN;
+        params.forces.twist.strength = twist;
+        if variation.twist > 0.0 && twist.abs() > 1e-4 {
+            params.forces.twist.on = true;
+        }
+        params.clamped()
+    }
+
+    /// Apply the ranges to a live plant, keeping its materials as they are.
+    pub fn apply_to(&self, params: &mut TreeParams, mode: SeedMode, individual: u64) {
+        *params = self.apply_individual(params, mode, individual);
+    }
+}
+
+/// A tiny deterministic generator. Same seed, same numbers on every platform.
+struct SplitMix64 {
+    state: u64,
+}
+
+impl SplitMix64 {
+    fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// A number from 0 up to but not including 1.
+    fn next_f32(&mut self) -> f32 {
+        ((self.next_u64() >> 40) as f32) / ((1u32 << 24) as f32)
+    }
+}
+
+fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }
 
 fn default_version() -> u32 {
@@ -78,8 +294,10 @@ pub struct SpeciesFile {
     pub name: String,
     /// The plant form this species builds.
     pub form: PlantForm,
-    /// The seed and how a forest mixes it.
+    /// The seed and how each plant picks it.
     pub seed: SeedBehaviour,
+    /// The variation block: one whole-plant seed and the range per setting.
+    pub variation: Variation,
     /// The generator settings for the form, including the leaf geometry.
     pub generator: TreeParams,
     /// Bark and leaf colours, textures and maps.
@@ -93,6 +311,7 @@ impl Default for SpeciesFile {
             name: "Untitled species".to_owned(),
             form: PlantForm::Tree,
             seed: SeedBehaviour::default(),
+            variation: Variation::none(),
             generator: TreeParams::default(),
             materials: Materials::default(),
         }
@@ -101,8 +320,43 @@ impl Default for SpeciesFile {
 
 impl SpeciesFile {
     /// Build a species from a live plant. The form and the seed are copied into
-    /// the generator too, so a hand edit of the file keeps them in step.
+    /// the generator too, so a hand edit of the file keeps them in step. The
+    /// species gets small default variation ranges and a fixed seed.
     pub fn from_plant(name: impl Into<String>, params: &TreeParams, materials: &Materials) -> Self {
+        let mut variation = Variation::small();
+        variation.seed = params.seed;
+        let seed = SeedBehaviour {
+            mode: SeedMode::Fixed,
+            value: params.seed,
+        };
+        Self::from_plant_with(name, params, materials, seed, variation)
+    }
+
+    /// Build a species from a live plant, keeping its seed mode and variation.
+    pub fn from_plant_with_variation(
+        name: impl Into<String>,
+        params: &TreeParams,
+        materials: &Materials,
+        mode: SeedMode,
+        variation: Variation,
+    ) -> Self {
+        let mut seed = SeedBehaviour {
+            mode,
+            value: params.seed,
+        };
+        if seed.value == 0 {
+            seed.value = params.seed;
+        }
+        Self::from_plant_with(name, params, materials, seed, variation)
+    }
+
+    fn from_plant_with(
+        name: impl Into<String>,
+        params: &TreeParams,
+        materials: &Materials,
+        seed: SeedBehaviour,
+        variation: Variation,
+    ) -> Self {
         let name = name.into();
         let name = name.trim();
         let name = if name.is_empty() {
@@ -112,49 +366,90 @@ impl SpeciesFile {
         };
         let mut generator = params.clamped();
         generator.form = params.form;
-        generator.seed = params.seed;
+        generator.seed = seed.value;
+        let generator = tidy_generator(generator, params.form);
         Self {
             version: SPECIES_VERSION,
             name,
             form: params.form,
-            seed: SeedBehaviour {
-                mode: SeedMode::Fixed,
-                value: params.seed,
-            },
+            seed,
+            variation: variation.clamped(),
             generator,
             materials: materials.clone(),
         }
     }
 
-    /// The generator settings with the species form and seed applied.
+    /// The generator settings with the species form and seed applied. This is
+    /// the base plant, before any variation ranges are applied.
     pub fn params(&self) -> TreeParams {
-        self.params_with_scatter(None)
-    }
-
-    /// The same, with the seed mixed with `scatter` when the species uses
-    /// Varied mode. A single plant passes `None` and keeps the stored seed.
-    pub fn params_with_scatter(&self, scatter: Option<u64>) -> TreeParams {
         let mut params = self.generator.clamped();
         params.form = self.form;
-        params.seed = match (self.seed.mode, scatter) {
-            (SeedMode::Varied, Some(scatter)) => {
-                crate::tree::forest::seed_for(self.seed.value, scatter, 0)
-            }
-            _ => self.seed.value,
-        };
+        params.seed = self.seed.value;
         params.clamped()
     }
 
-    /// Copy the species into the live plant settings.
+    /// The settings for one individual plant, by index. Index 0 with a fixed
+    /// seed and zero ranges is the base shape.
+    pub fn individual_params(&self, index: u64) -> TreeParams {
+        self.variation
+            .apply_individual(&self.params(), self.seed.mode, index)
+    }
+
+    /// The same, keeping the old scatter seed behaviour: a forest passes a
+    /// per-tree scatter seed and gets a mixed seed in Random mode. Kept for
+    /// callers written before individual indices existed.
+    pub fn params_with_scatter(&self, scatter: Option<u64>) -> TreeParams {
+        let index = match (self.seed.mode, scatter) {
+            (SeedMode::Random, Some(scatter)) => crate::tree::forest::seed_for(0, scatter, 0),
+            _ => 0,
+        };
+        self.individual_params(index)
+    }
+
+    /// Copy the base species into the live plant settings.
     pub fn apply(&self, params: &mut TreeParams, materials: &mut Materials) {
         *params = self.params();
         *materials = self.materials.clone();
     }
 
-    /// Pretty JSON with a closing newline, so the file diffs cleanly.
+    /// Copy one individual of the species into the live plant settings.
+    pub fn apply_individual(&self, params: &mut TreeParams, materials: &mut Materials, index: u64) {
+        *params = self.individual_params(index);
+        *materials = self.materials.clone();
+    }
+
+    /// Set the seed mode and keep the base seed in step.
+    pub fn set_seed_mode(&mut self, mode: SeedMode, base_seed: u64) {
+        self.seed = SeedBehaviour {
+            mode,
+            value: base_seed,
+        };
+        self.generator.seed = base_seed;
+    }
+
+    /// Pretty JSON with a closing newline, so the file diffs cleanly. Only the
+    /// fields that apply to this plant form are kept.
     pub fn to_json(&self) -> Result<String, String> {
+        let mut value =
+            serde_json::to_value(self).map_err(|e| format!("Cannot write JSON: {e}"))?;
+        if let Some(generator) = value
+            .get_mut("generator")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            let allowed = generator_keys(self.form);
+            generator.retain(|key, _| allowed.contains(&key.as_str()));
+            generator.remove("form");
+            generator.remove("seed");
+        }
+        if let Some(variation) = value
+            .get_mut("variation")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            let allowed = variation_keys(self.form);
+            variation.retain(|key, _| allowed.contains(&key.as_str()));
+        }
         let mut json =
-            serde_json::to_string_pretty(self).map_err(|e| format!("Cannot write JSON: {e}"))?;
+            serde_json::to_string_pretty(&value).map_err(|e| format!("Cannot write JSON: {e}"))?;
         json.push('\n');
         Ok(json)
     }
@@ -177,15 +472,160 @@ impl SpeciesFile {
         let mut generator = species.generator.clamped();
         generator.form = species.form;
         generator.seed = species.seed.value;
+        let generator = tidy_generator(generator, species.form);
         Ok(Self {
             version: SPECIES_VERSION,
             name,
             form: species.form,
             seed: species.seed,
+            variation: species.variation.clamped(),
             generator,
             materials: species.materials,
         })
     }
+}
+
+/// Drop the fields that do not apply to a form and put their defaults back,
+/// so a built species and a reloaded one compare and build the same.
+fn tidy_generator(generator: TreeParams, form: PlantForm) -> TreeParams {
+    let Ok(mut value) = serde_json::to_value(&generator) else {
+        return generator.clamped();
+    };
+    if let Some(object) = value.as_object_mut() {
+        object.remove("form");
+        object.remove("seed");
+        let allowed = generator_keys(form);
+        object.retain(|key, _| allowed.contains(&key.as_str()));
+    }
+    let mut tidied: TreeParams = serde_json::from_value(value).unwrap_or_default();
+    tidied.form = form;
+    tidied.seed = generator.seed;
+    tidied.clamped()
+}
+
+const LEAF_KEYS: &[&str] = &[
+    "leaf_kind",
+    "leaf_cards",
+    "leaf_fold_degrees",
+    "leaf_card_width",
+    "leaf_card_height",
+    "leaf_back_spacing",
+    "leaf_shape_kind",
+    "leaf_form",
+    "leaf_thickness",
+    "leaf_stem",
+    "leaf_roll_degrees",
+    "leaf_pitch_degrees",
+    "leaf_scale_variation",
+    "leaf_tint_amount",
+    "leaf_placement",
+    "leaf_count_per_meter",
+    "leaf_offset",
+    "leaf_spread",
+    "leaf_density",
+    "leaf_size",
+    "leaf_aspect",
+    "leaf_mesh",
+];
+
+const OUTPUT_KEYS: &[&str] = &[
+    "radial_segments",
+    "segments_per_branch",
+    "cap",
+    "lod_switch",
+    "billboard_planes",
+    "cast_shadow",
+];
+
+const TREE_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "taper",
+    "curve",
+    "lean_degrees",
+    "stems",
+    "branch_count",
+    "branch_start",
+    "split_angle",
+    "spread",
+    "children_per_split",
+    "length_ratio",
+    "levels",
+    "crown_taper",
+    "branch_droop",
+    "gnarl",
+    "displacement_bakes",
+    "bend_curve",
+    "taper_curve",
+    "level_curves",
+    "level_bend_curves",
+    "level_overrides",
+    "zones",
+    "forces",
+    "prune",
+    "knots",
+];
+
+const GRASS_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "curve",
+    "lean_degrees",
+    "spread",
+    "branch_droop",
+];
+
+const FERN_KEYS: &[&str] = &["trunk_height", "base_radius", "spread", "branch_droop"];
+
+const BUSH_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "spread",
+    "branch_droop",
+    "gnarl",
+];
+
+const PALM_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "taper",
+    "curve",
+    "lean_degrees",
+    "spread",
+    "branch_droop",
+];
+
+/// The generator keys that apply to one plant form.
+pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
+    let form_keys: &[&str] = match form {
+        PlantForm::Tree => TREE_KEYS,
+        PlantForm::Grass => GRASS_KEYS,
+        PlantForm::Fern => FERN_KEYS,
+        PlantForm::Bush => BUSH_KEYS,
+        PlantForm::Palm => PALM_KEYS,
+    };
+    let mut keys = Vec::new();
+    keys.extend_from_slice(form_keys);
+    keys.extend_from_slice(LEAF_KEYS);
+    keys.extend_from_slice(OUTPUT_KEYS);
+    keys
+}
+
+/// The variation keys that apply to one plant form.
+pub fn variation_keys(form: PlantForm) -> Vec<&'static str> {
+    let mut keys = vec![
+        "seed",
+        "trunk_height",
+        "trunk_radius",
+        "foliage_size",
+        "lean",
+        "twist",
+    ];
+    if form == PlantForm::Tree {
+        keys.push("branch_angle");
+        keys.push("branch_count");
+    }
+    keys
 }
 
 /// A saved species found on disk.
@@ -326,6 +766,6 @@ pub fn list_text(extra: Option<&Path>) -> String {
 fn seed_text(seed: SeedBehaviour) -> String {
     match seed.mode {
         SeedMode::Fixed => "fixed".to_owned(),
-        SeedMode::Varied => "varied".to_owned(),
+        SeedMode::Random => "random".to_owned(),
     }
 }

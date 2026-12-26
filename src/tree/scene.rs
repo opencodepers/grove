@@ -4,7 +4,8 @@ use crate::app::Season;
 use crate::graph::GraphDoc;
 use crate::lod::LOD_COUNT;
 use crate::model::{Materials, SCENE_VERSION, TreeParams, Wind};
-use crate::tree::forest::{ForestParams, SceneMode};
+use crate::species::{SeedMode, Variation};
+use crate::tree::forest::{ForestParams, ForestVariation, SceneMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -42,6 +43,18 @@ pub struct SceneFile {
     /// back to Forest gives the same forest again.
     #[serde(default)]
     pub forest: ForestParams,
+    /// The species variation ranges saved with the scene. Older scenes have
+    /// none, so they load as zero ranges with a fixed seed.
+    #[serde(default)]
+    pub variation: Variation,
+    /// Fixed keeps one seed for the plant; Random gives each individual its
+    /// own seed derived from the base seed, the variation seed and the index.
+    #[serde(default)]
+    pub seed_mode: SeedMode,
+    /// The individual plant index the scene shows. In Forest mode it is the
+    /// forest individual offset.
+    #[serde(default)]
+    pub variation_index: u64,
 }
 
 fn default_lod_count() -> u32 {
@@ -73,6 +86,25 @@ impl SceneFile {
             studio: crate::tree::studio::Studio::default(),
             mode: SceneMode::SingleTree,
             forest: ForestParams::default(),
+            variation: Variation::none(),
+            seed_mode: SeedMode::Fixed,
+            variation_index: 0,
+        }
+    }
+
+    /// The generator settings for the individual this scene shows.
+    pub fn individual_params(&self) -> TreeParams {
+        self.variation
+            .apply_individual(&self.params, self.seed_mode, self.variation_index)
+    }
+
+    /// The forest variation: the same ranges and seed mode, with the scene's
+    /// individual index as the forest offset.
+    pub fn forest_variation(&self) -> ForestVariation {
+        ForestVariation {
+            variation: self.variation,
+            seed_mode: self.seed_mode,
+            individual_offset: self.variation_index,
         }
     }
 
@@ -104,6 +136,9 @@ impl SceneFile {
             studio: scene.studio,
             mode: scene.mode,
             forest: scene.forest.clamped(),
+            variation: scene.variation.clamped(),
+            seed_mode: scene.seed_mode,
+            variation_index: scene.variation_index,
         })
     }
 }

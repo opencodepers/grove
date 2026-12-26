@@ -14,6 +14,7 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 - A SpeedTree Modeler-style interface with Generation, Properties, Materials, Output and a Timeline.
 - More plant forms: palm, fern, grass tuft and bush, each with its own builder, preset and export support.
 - A reusable species system: JSON species files with form, generator settings, materials, leaf settings and seed behaviour. Save and load in the app, a combined species list of presets and saved species, `grove species save|list`, `--species` for new/export/render, MCP tools, Forest mode species loading and three example species files.
+- A variation engine: species hold a variation seed and ranges for trunk height, radius, branch angle, branch count, foliage size, lean and twist; fixed or random per-plant seed modes; Variation panel with previous/next individual, clear readout and a row of four; per-tree variation in Forest mode; CLI and MCP `--variation-seed` and `--individual` for one plant and forest; tidy form-specific species files; proof tests and screenshots in `docs/shots/variation/`.
 
 ## Next
 
@@ -21,7 +22,6 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 - A Unity and Unreal importer that reads `lod.json` and builds the LOD group.
 - Bake a wind cycle into glTF animations, so an engine can play it with no code.
 - More billboard views, so the last level looks right from every direction.
-- A variation engine with seeded random generation, adjustable variation ranges and unique individual plants.
 - Improved forest generation with multiple species, per-species settings, density controls, clustering and natural variation.
 
 ## Later

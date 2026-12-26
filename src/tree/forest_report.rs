@@ -1,7 +1,7 @@
 //! Triangle and mesh counts of a forest export, before any file is written.
 
 use crate::model::TreeParams;
-use crate::tree::forest::{ForestParams, ForestScene};
+use crate::tree::forest::{ForestParams, ForestScene, ForestVariation};
 
 /// What a forest export at one LOD holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +51,22 @@ pub fn report_at(
     lod: usize,
 ) -> ForestReport {
     let scene = ForestScene::build_export_at(params, forest, growth, lod);
+    report_scene(scene, lod)
+}
+
+/// The same, with species variation applied to every tree.
+pub fn report_at_with_variation(
+    params: &TreeParams,
+    forest: &ForestParams,
+    variation: &ForestVariation,
+    growth: f32,
+    lod: usize,
+) -> ForestReport {
+    let scene = ForestScene::build_export_at_with_variation(params, forest, variation, growth, lod);
+    report_scene(scene, lod)
+}
+
+fn report_scene(scene: crate::tree::forest::ForestScene, lod: usize) -> ForestReport {
     let mut bark_triangles = 0;
     let mut leaf_triangles = 0;
     let mut separate_meshes = 0;

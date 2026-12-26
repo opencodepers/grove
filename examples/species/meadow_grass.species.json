@@ -1,156 +1,89 @@
 {
-  "version": 1,
-  "name": "Meadow grass",
   "form": "grass",
+  "generator": {
+    "base_radius": 0.03999999910593033,
+    "billboard_planes": 2,
+    "branch_droop": 0.550000011920929,
+    "cap": "Flat",
+    "cast_shadow": true,
+    "curve": 0.15000000596046448,
+    "leaf_aspect": 0.1599999964237213,
+    "leaf_back_spacing": 0.0,
+    "leaf_card_height": 1.0,
+    "leaf_card_width": 1.0,
+    "leaf_cards": 1,
+    "leaf_count_per_meter": 42.0,
+    "leaf_density": 0.75,
+    "leaf_fold_degrees": 0.0,
+    "leaf_form": "Folded",
+    "leaf_kind": "Cards",
+    "leaf_mesh": true,
+    "leaf_offset": 0.0,
+    "leaf_pitch_degrees": 15.0,
+    "leaf_placement": "Mixed",
+    "leaf_roll_degrees": 25.0,
+    "leaf_scale_variation": 0.20000000298023224,
+    "leaf_shape_kind": "Oval",
+    "leaf_size": 0.550000011920929,
+    "leaf_spread": 0.0,
+    "leaf_stem": 0.15000000596046448,
+    "leaf_thickness": 0.0,
+    "leaf_tint_amount": 0.15000000596046448,
+    "lean_degrees": 2.0,
+    "lod_switch": [
+      0.6000000238418579,
+      0.30000001192092896,
+      0.11999999731779099
+    ],
+    "radial_segments": 5,
+    "segments_per_branch": 6,
+    "spread": 0.6000000238418579,
+    "trunk_height": 1.0
+  },
+  "materials": {
+    "atlas_cell": null,
+    "back_color": [
+      0.2199999988079071,
+      0.4000000059604645,
+      0.1599999964237213
+    ],
+    "back_own": false,
+    "back_spacing": 0.0,
+    "bark_color": [
+      0.20000000298023224,
+      0.27000001072883606,
+      0.12999999523162842
+    ],
+    "bark_texture": "",
+    "bark_tiling": 1.0,
+    "cutout": 0.6000000238418579,
+    "gloss": 0.30000001192092896,
+    "height": 1.0,
+    "leaf_color": [
+      0.36000001430511475,
+      0.5799999833106995,
+      0.20000000298023224
+    ],
+    "leaf_normal": 1.0,
+    "leaf_roughness": 1.0,
+    "leaf_texture": "",
+    "leaf_tiling": 1.0,
+    "subsurface": 0.4000000059604645,
+    "two_sided": true,
+    "uv_rect": null
+  },
+  "name": "Meadow grass",
   "seed": {
     "mode": "fixed",
     "value": 4242
   },
-  "generator": {
-    "form": "grass",
+  "variation": {
     "seed": 4242,
-    "trunk_height": 1.0,
-    "base_radius": 0.04,
-    "taper": 0.9,
-    "curve": 0.15,
-    "lean_degrees": 2.0,
-    "stems": 1,
-    "branch_count": 12,
-    "branch_start": 0.26,
-    "split_angle": 42.0,
-    "spread": 0.6,
-    "children_per_split": 2,
-    "length_ratio": 0.62,
-    "levels": 4,
-    "crown_taper": 0.2,
-    "branch_droop": 0.55,
-    "gnarl": 0.3,
-    "leaf_density": 0.75,
-    "leaf_size": 0.55,
-    "leaf_aspect": 0.16,
-    "leaf_kind": "Cards",
-    "leaf_cards": 1,
-    "leaf_fold_degrees": 0.0,
-    "leaf_card_width": 1.0,
-    "leaf_card_height": 1.0,
-    "leaf_back_spacing": 0.0,
-    "leaf_shape_kind": "Oval",
-    "leaf_form": "Folded",
-    "leaf_thickness": 0.0,
-    "leaf_stem": 0.15,
-    "leaf_roll_degrees": 25.0,
-    "leaf_pitch_degrees": 15.0,
-    "leaf_scale_variation": 0.2,
-    "leaf_tint_amount": 0.15,
-    "leaf_placement": "Mixed",
-    "leaf_count_per_meter": 42.0,
-    "leaf_offset": 0.0,
-    "leaf_spread": 0.0,
-    "displacement_bakes": [],
-    "bend_curve": null,
-    "taper_curve": null,
-    "level_curves": [],
-    "level_bend_curves": [],
-    "radial_segments": 5,
-    "segments_per_branch": 6,
-    "level_overrides": [],
-    "leaf_mesh": true,
-    "cap": "Flat",
-    "lod_switch": [
-      0.6,
-      0.3,
-      0.12
-    ],
-    "billboard_planes": 2,
-    "cast_shadow": true,
-    "zones": [],
-    "forces": {
-      "bend": {
-        "on": false,
-        "strength": 0.5,
-        "direction": 0.0,
-        "curve": [
-          [
-            0.0,
-            0.0
-          ],
-          [
-            1.0,
-            1.0
-          ]
-        ]
-      },
-      "twist": {
-        "on": false,
-        "strength": 0.5,
-        "direction": 0.0,
-        "curve": [
-          [
-            0.0,
-            0.0
-          ],
-          [
-            1.0,
-            1.0
-          ]
-        ]
-      },
-      "gravity": {
-        "on": false,
-        "strength": 0.5,
-        "direction": 0.0,
-        "curve": [
-          [
-            0.0,
-            0.0
-          ],
-          [
-            1.0,
-            1.0
-          ]
-        ]
-      }
-    },
-    "prune": {
-      "on": false,
-      "height": 0.0,
-      "radius": 0.0
-    },
-    "knots": {
-      "on": true,
-      "size": 0.12
-    }
+    "trunk_height": 0.25,
+    "trunk_radius": 0.12,
+    "foliage_size": 0.2,
+    "lean": 0.3,
+    "twist": 0.1
   },
-  "materials": {
-    "bark_color": [
-      0.2,
-      0.27,
-      0.13
-    ],
-    "leaf_color": [
-      0.36,
-      0.58,
-      0.2
-    ],
-    "bark_texture": "",
-    "leaf_texture": "",
-    "bark_tiling": 1.0,
-    "leaf_tiling": 1.0,
-    "atlas_cell": null,
-    "cutout": 0.6,
-    "gloss": 0.3,
-    "subsurface": 0.4,
-    "height": 1.0,
-    "two_sided": true,
-    "back_color": [
-      0.22,
-      0.4,
-      0.16
-    ],
-    "back_own": false,
-    "back_spacing": 0.0,
-    "uv_rect": null,
-    "leaf_normal": 1.0,
-    "leaf_roughness": 1.0
-  }
+  "version": 1
 }
