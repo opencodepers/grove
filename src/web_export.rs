@@ -144,20 +144,27 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
     match kind {
         ExportKind::Obj => {
             if let Some(forest) = &input.forest {
-                let trees = crate::tree::forest::ForestScene::build_export_at(
+                let trees = crate::tree::forest::ForestScene::build_export_at_with_variation(
                     &input.params,
                     forest,
+                    &input.forest_variation,
                     input.growth,
                     input.forest_lod as usize,
                 );
                 let mtl_name = "forest.mtl";
                 let text = export::forest::forest_obj_text(&trees.trees, mtl_name);
                 let mtl = export::obj::mtl_text(&input.materials, None, None);
+                let json = export::forest::forest_json_text(&trees.trees)?;
                 download("forest.obj", "text/plain", text.as_bytes())?;
                 download(mtl_name, "text/plain", mtl.as_bytes())?;
+                download("forest.json", "application/json", json.as_bytes())?;
                 return Ok(downloaded(
                     "OBJ",
-                    &["forest.obj".to_owned(), mtl_name.to_owned()],
+                    &[
+                        "forest.obj".to_owned(),
+                        mtl_name.to_owned(),
+                        "forest.json".to_owned(),
+                    ],
                 ));
             }
             let files = export_obj(name, &input.tree, &input.materials)?;
@@ -171,9 +178,10 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                             .to_owned(),
                     );
                 }
-                let trees = crate::tree::forest::ForestScene::build_export_at(
+                let trees = crate::tree::forest::ForestScene::build_export_at_with_variation(
                     &input.params,
                     forest,
+                    &input.forest_variation,
                     input.growth,
                     input.forest_lod as usize,
                 );
@@ -183,8 +191,13 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     export::forest::build_forest_gltf(&trees.trees, &input.materials)?
                 };
                 let bytes = export::gltf::to_glb(&document, &bin)?;
+                let json = export::forest::forest_json_text(&trees.trees)?;
                 download("forest.glb", "model/gltf-binary", &bytes)?;
-                return Ok(downloaded("glTF", &["forest.glb".to_owned()]));
+                download("forest.json", "application/json", json.as_bytes())?;
+                return Ok(downloaded(
+                    "glTF",
+                    &["forest.glb".to_owned(), "forest.json".to_owned()],
+                ));
             }
             let file = export_gltf_with(
                 name,

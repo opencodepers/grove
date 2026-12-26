@@ -48,6 +48,7 @@ fn main() -> Result<(), String> {
         slope_min: 0.0,
         slope_max: 28.0,
         spacing: 3.2,
+        ..ForestParams::default()
     };
 
     let base = grove::generator::generate_level(&tree, 0, 1.0);

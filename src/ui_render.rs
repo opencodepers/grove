@@ -79,6 +79,22 @@ pub struct RenderOptions {
     pub variation_row: bool,
     /// Open the small Variation window with every control in the image.
     pub variation_window: bool,
+    /// Mixed-forest species entries shown in the Forest panel and viewport.
+    pub forest_species: Vec<crate::tree::forest::ForestSpecies>,
+    /// Cluster strength override for a forest image.
+    pub forest_cluster: Option<f32>,
+    /// Cluster patch size override for a forest image.
+    pub forest_cluster_size: Option<f32>,
+    /// Tilt override for a forest image.
+    pub forest_tilt: Option<f32>,
+    /// Density override for a forest image.
+    pub forest_density: Option<f32>,
+    /// Spacing override for a forest image.
+    pub forest_spacing: Option<f32>,
+    /// Forest area width override.
+    pub forest_width: Option<f32>,
+    /// Forest area depth override.
+    pub forest_depth: Option<f32>,
 }
 
 impl Default for RenderOptions {
@@ -118,6 +134,14 @@ impl Default for RenderOptions {
             variation_index: 0,
             variation_row: false,
             variation_window: false,
+            forest_species: Vec::new(),
+            forest_cluster: None,
+            forest_cluster_size: None,
+            forest_tilt: None,
+            forest_density: None,
+            forest_spacing: None,
+            forest_width: None,
+            forest_depth: None,
         }
     }
 }
@@ -176,6 +200,43 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
             forest.hill_height = 8.0;
             forest.hill_scale = 46.0;
             forest.slope_max = 34.0;
+        }
+        {
+            let forest = state.forest_mut();
+            if !options.forest_species.is_empty() {
+                forest.species = options.forest_species.clone();
+                for entry in &mut forest.species {
+                    if entry.name.trim().is_empty()
+                        && let Ok(file) = crate::species::load_any_species_file(
+                            std::path::Path::new(entry.species.trim()),
+                        )
+                    {
+                        entry.name = file.name;
+                    }
+                }
+            }
+            if let Some(value) = options.forest_cluster {
+                forest.cluster_strength = value;
+            }
+            if let Some(value) = options.forest_cluster_size {
+                forest.cluster_size = value;
+            }
+            if let Some(value) = options.forest_tilt {
+                forest.tilt_degrees = value;
+            }
+            if let Some(value) = options.forest_density {
+                forest.placement = crate::tree::forest::ScatterMode::Density;
+                forest.density = value;
+            }
+            if let Some(value) = options.forest_spacing {
+                forest.spacing = value;
+            }
+            if let Some(value) = options.forest_width {
+                forest.width = value;
+            }
+            if let Some(value) = options.forest_depth {
+                forest.depth = value;
+            }
         }
         state.set_scene_mode(crate::tree::forest::SceneMode::Forest);
     }

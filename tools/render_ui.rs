@@ -52,6 +52,8 @@ fn print_help() {
          \x20         [--spacing M] [--wind] [--wind-time SECONDS] [--gust] [--forest]\n\
          \x20         [--forest-demo] [--species FILE] [--species-window]\n\
          \x20         [--variation-row] [--variation-window] [--individual N] [--seed-mode fixed|random]\n\
+         \x20         [--forest-species FILE[:SHARE]] [--forest-cluster F] [--forest-cluster-size M]\n\
+         \x20         [--forest-tilt DEG] [--forest-density N] [--forest-spacing M]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, grass, fern, dead.\n\
          Pages: Materials, Material Sets, Meshes, Leaf, Masks, Displacements, Rules.\n\
@@ -83,6 +85,48 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             }
             "--species-window" => {
                 options.species_window = true;
+            }
+            "--forest-species" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or("--forest-species needs a file path, optionally :share")?;
+                let (path, share) = match value.rsplit_once(':') {
+                    Some((path, share)) if !path.trim().is_empty() => {
+                        match share.trim().parse::<f32>() {
+                            Ok(number) if number.is_finite() => (path.trim(), number),
+                            _ => (value.as_str(), 1.0),
+                        }
+                    }
+                    _ => (value.as_str(), 1.0),
+                };
+                options
+                    .forest_species
+                    .push(grove::tree::forest::ForestSpecies::from_file(path, share));
+            }
+            "--forest-cluster"
+            | "--forest-cluster-size"
+            | "--forest-tilt"
+            | "--forest-density"
+            | "--forest-spacing"
+            | "--forest-width"
+            | "--forest-depth" => {
+                let key = args[index].clone();
+                index += 1;
+                let value = args.get(index).ok_or(format!("{key} needs a number"))?;
+                let number = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("{value} is not a number"))?;
+                match key.as_str() {
+                    "--forest-cluster" => options.forest_cluster = Some(number),
+                    "--forest-cluster-size" => options.forest_cluster_size = Some(number),
+                    "--forest-tilt" => options.forest_tilt = Some(number),
+                    "--forest-density" => options.forest_density = Some(number),
+                    "--forest-spacing" => options.forest_spacing = Some(number),
+                    "--forest-width" => options.forest_width = Some(number),
+                    "--forest-depth" => options.forest_depth = Some(number),
+                    _ => {}
+                }
             }
             "--variation-row" => {
                 options.variation_row = true;

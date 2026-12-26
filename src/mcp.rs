@@ -6,6 +6,7 @@
 use crate::agent;
 use crate::scene::{self, SceneFile};
 use crate::species::{self, SeedMode, SpeciesFile};
+use crate::tree::forest::ForestSpecies;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -192,7 +193,7 @@ impl Server {
                 } else {
                     let preset = preset.ok_or_else(|| "Missing argument: preset.".to_owned())?;
                     let mut scene = agent::new_scene(&preset, seed)?;
-                    agent::apply_scene_options(&mut scene, &options);
+                    agent::apply_scene_options(&mut scene, &options)?;
                     (preset, scene)
                 };
                 let mut text = format!(
@@ -318,7 +319,7 @@ impl Server {
         }
         if let Some(path) = optional_str(args, "path").or_else(|| optional_str(args, "scene")) {
             let mut scene = scene::load_scene(Path::new(&path))?;
-            agent::apply_scene_options(&mut scene, &options);
+            agent::apply_scene_options(&mut scene, &options)?;
             self.scene_path = Some(PathBuf::from(path));
             self.scene = Some(scene);
             return Ok(self.scene.as_ref().expect("scene just set"));
@@ -327,7 +328,7 @@ impl Server {
             .scene
             .as_mut()
             .ok_or_else(|| "No tree in memory. Call new_tree or load_scene first.".to_owned())?;
-        agent::apply_scene_options(scene, &options);
+        agent::apply_scene_options(scene, &options)?;
         Ok(scene)
     }
 }
@@ -345,6 +346,15 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
             .map_err(|e| format!("{e} (forest_seed)"))?
             .or(optional_u64(args, "forestSeed").map_err(|e| format!("{e} (forestSeed)"))?),
         forest_count: None,
+        forest_species: Vec::new(),
+        forest_file: None,
+        forest_density: None,
+        forest_spacing: None,
+        forest_cluster: None,
+        forest_cluster_size: None,
+        forest_tilt: None,
+        forest_width: None,
+        forest_depth: None,
     };
     if options.variation_seed.is_none() {
         options.variation_seed =
@@ -374,9 +384,136 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         .map_err(|e| format!("{e} (forest_count)"))?
         .or(optional_u64(args, "forestCount").map_err(|e| format!("{e} (forestCount)"))?)
     {
-        options.forest_count = Some(value.min(u32::MAX as u64) as u32);
+        options.forest_count = Some(value.min(255_000_000u64) as u32);
     }
+    for key in ["forest_species", "forestSpecies", "species_list"] {
+        if let Some(value) = args.get(key) {
+            options.forest_species = parse_forest_species_list(value)?;
+            if !options.forest_species.is_empty() {
+                options.forest = Some(true);
+            }
+            break;
+        }
+    }
+    options.forest_file =
+        optional_str(args, "forest_file").or_else(|| optional_str(args, "forestFile"));
+    if let Some(path) = &options.forest_file {
+        options.forest = Some(true);
+        let _ = path;
+    }
+    options.forest_density =
+        optional_f32(args, "forest_density")?.or(optional_f32(args, "forestDensity")?);
+    options.forest_spacing =
+        optional_f32(args, "forest_spacing")?.or(optional_f32(args, "forestSpacing")?);
+    options.forest_cluster =
+        optional_f32(args, "forest_cluster")?.or(optional_f32(args, "forestCluster")?);
+    options.forest_cluster_size =
+        optional_f32(args, "forest_cluster_size")?.or(optional_f32(args, "forestClusterSize")?);
+    options.forest_tilt = optional_f32(args, "forest_tilt")?.or(optional_f32(args, "forestTilt")?);
+    options.forest_width =
+        optional_f32(args, "forest_width")?.or(optional_f32(args, "forestWidth")?);
+    options.forest_depth =
+        optional_f32(args, "forest_depth")?.or(optional_f32(args, "forestDepth")?);
     Ok(options)
+}
+
+fn optional_f32(args: &Value, key: &str) -> Result<Option<f32>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .map(|value| Some(value as f32))
+            .ok_or_else(|| format!("Argument {key} must be a number.")),
+        Some(Value::String(text)) => text
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map(Some)
+            .ok_or_else(|| format!("Argument {key} must be a number.")),
+        Some(_) => Err(format!("Argument {key} must be a number.")),
+    }
+}
+
+fn parse_forest_species_list(value: &Value) -> Result<Vec<ForestSpecies>, String> {
+    let entries: Vec<&Value> = match value {
+        Value::Array(list) => list.iter().collect(),
+        Value::String(_) | Value::Object(_) => vec![value],
+        Value::Null => Vec::new(),
+        _ => {
+            return Err(
+                "forest_species must be a list of species files or {species, share} objects."
+                    .to_owned(),
+            );
+        }
+    };
+    let mut out = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match entry {
+            Value::String(text) => {
+                let text = text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                let (path, share) = match text.rsplit_once(':') {
+                    Some((path, share)) if !path.trim().is_empty() => {
+                        match share.trim().parse::<f32>() {
+                            Ok(number) if number.is_finite() => (path.trim(), number),
+                            _ => (text, 1.0),
+                        }
+                    }
+                    _ => (text, 1.0),
+                };
+                out.push(ForestSpecies::from_file(path, share));
+            }
+            Value::Object(map) => {
+                let path = map
+                    .get("species")
+                    .or_else(|| map.get("path"))
+                    .or_else(|| map.get("file"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let share = map
+                    .get("share")
+                    .or_else(|| map.get("weight"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0) as f32;
+                let mut species = ForestSpecies::from_file(&path, share);
+                if let Some(name) = map.get("name").and_then(Value::as_str) {
+                    species.name = name.to_owned();
+                }
+                if let Some(value) = map.get("scale_min").and_then(Value::as_f64) {
+                    species.scale_min = value as f32;
+                }
+                if let Some(value) = map.get("scale_max").and_then(Value::as_f64) {
+                    species.scale_max = value as f32;
+                }
+                if let Some(value) = map.get("lod").and_then(Value::as_u64) {
+                    species.lod = value.min(u32::MAX as u64) as u32;
+                }
+                if let Some(value) = map.get("billboards").and_then(Value::as_bool) {
+                    species.billboards = value;
+                }
+                if let Some(tint) = map.get("tint").and_then(Value::as_array) {
+                    for (slot, value) in tint.iter().take(3).enumerate() {
+                        if let Some(number) = value.as_f64() {
+                            species.tint[slot] = number as f32;
+                        }
+                    }
+                }
+                out.push(species);
+            }
+            _ => {
+                return Err(
+                    "Each forest_species entry must be a file path or a {species, share} object."
+                        .to_owned(),
+                );
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn preset_text() -> String {
@@ -450,6 +587,13 @@ fn tool_list() -> Vec<Value> {
                     "forest": { "type": "boolean", "description": "Build a forest instead of a single plant." },
                     "forest_seed": { "type": "integer", "description": "Forest scatter seed." },
                     "forest_count": { "type": "integer", "description": "Number of trees in the forest." },
+                    "forest_species": { "type": "array", "description": "Mixed forest species: file paths like 'oak.species.json:60' or objects with species, share, scale_min, scale_max, lod, billboards and tint.", "items": {} },
+                    "forest_file": string_arg("Optional forest JSON file with species, density and cluster settings."),
+                    "forest_density": { "type": "number", "description": "Trees per 100 square meters when placement is density." },
+                    "forest_spacing": { "type": "number", "description": "Minimum trunk spacing in meters." },
+                    "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1; 0 keeps the even spread." },
+                    "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
+                    "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
                     "out": string_arg("Optional scene file path to write, such as tree.json."),
                 },
             },
@@ -491,6 +635,13 @@ fn tool_list() -> Vec<Value> {
                     "forest": { "type": "boolean", "description": "Export a forest with per-tree variation." },
                     "forest_seed": { "type": "integer", "description": "Optional forest scatter seed." },
                     "forest_count": { "type": "integer", "description": "Optional forest tree count." },
+                    "forest_species": { "type": "array", "description": "Mixed forest species: file paths like 'oak.species.json:60' or objects with species, share, scale_min, scale_max, lod, billboards and tint.", "items": {} },
+                    "forest_file": string_arg("Optional forest JSON file with species, density and cluster settings."),
+                    "forest_density": { "type": "number", "description": "Trees per 100 square meters when placement is density." },
+                    "forest_spacing": { "type": "number", "description": "Minimum trunk spacing in meters." },
+                    "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1; 0 keeps the even spread." },
+                    "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
+                    "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
                 },
                 "required": ["format", "out"],
             },
@@ -509,6 +660,16 @@ fn tool_list() -> Vec<Value> {
                     "variation_seed": { "type": "integer", "description": "Optional variation seed override." },
                     "individual": { "type": "integer", "description": "Optional individual index to render." },
                     "seed_mode": string_arg("Optional seed mode: fixed or random."),
+                    "forest": { "type": "boolean", "description": "Render a forest preview instead of a single plant." },
+                    "forest_seed": { "type": "integer", "description": "Optional forest scatter seed." },
+                    "forest_count": { "type": "integer", "description": "Optional forest tree count." },
+                    "forest_species": { "type": "array", "description": "Mixed forest species: file paths or {species, share} objects.", "items": {} },
+                    "forest_file": string_arg("Optional forest JSON file with species, density and cluster settings."),
+                    "forest_density": { "type": "number", "description": "Trees per 100 square meters when placement is density." },
+                    "forest_spacing": { "type": "number", "description": "Minimum trunk spacing in meters." },
+                    "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1." },
+                    "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
+                    "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
                 },
                 "required": ["out"],
             },

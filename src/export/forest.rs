@@ -13,6 +13,7 @@ use crate::model::Materials;
 use crate::tree::forest::{ForestTree, compose};
 use glam::Quat;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -21,6 +22,32 @@ use std::path::Path;
 /// characters wide, well inside the 64 a game engine allows.
 pub fn tree_name(index: usize) -> String {
     format!("tree_{:04}", index + 1)
+}
+
+/// The node name of tree `index` with its species appended. A single
+/// implicit species keeps the short `tree_0001` name, so old exports and the
+/// existing tests stay the same. A mixed forest gets `tree_0001_oak`.
+pub fn tree_name_for(index: usize, species: &str) -> String {
+    let base = tree_name(index);
+    let species = species.trim();
+    if species.is_empty() {
+        return base;
+    }
+    let mut slug = String::new();
+    for character in species.chars() {
+        if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+            slug.push(character.to_ascii_lowercase());
+        } else if !slug.ends_with('_') {
+            slug.push('_');
+        }
+    }
+    let slug = slug.trim_matches('_');
+    if slug.is_empty() {
+        return base;
+    }
+    let room = 63usize.saturating_sub(base.len() + 1);
+    let slug: String = slug.chars().take(room).collect();
+    format!("{base}_{slug}")
 }
 
 /// Write every tree as a node of one `.glb`. Returns the bytes written.
@@ -64,7 +91,7 @@ pub fn build_forest_gltf(
     let mut roots: Vec<usize> = Vec::new();
 
     for (index, tree) in trees.iter().enumerate() {
-        let name = tree_name(index);
+        let name = tree_name_for(index, &tree.species_name);
         let primitives = tree_primitives(&mut bin, &mut buffer_views, &mut accessors, &tree.mesh);
         if primitives.is_empty() {
             continue;
@@ -97,23 +124,40 @@ pub fn build_forest_gltf_shared(
     trees: &[ForestTree],
     materials: &Materials,
 ) -> Result<(Value, Vec<u8>), String> {
-    let Some(first) = trees.first() else {
+    if trees.is_empty() {
         return Err("The forest holds no tree, so there is nothing to write.".to_owned());
-    };
+    }
     let mut bin: Vec<u8> = Vec::new();
     let mut buffer_views: Vec<Value> = Vec::new();
     let mut accessors: Vec<Value> = Vec::new();
-
-    let primitives = tree_primitives(&mut bin, &mut buffer_views, &mut accessors, &first.mesh);
-    if primitives.is_empty() {
-        return Err("The tree holds no triangle, so there is nothing to write.".to_owned());
+    let mut meshes: Vec<Value> = Vec::new();
+    let mut mesh_for_species: HashMap<String, usize> = HashMap::new();
+    let mut nodes: Vec<Value> = Vec::with_capacity(trees.len());
+    for (index, tree) in trees.iter().enumerate() {
+        let mesh_index = if let Some(index) = mesh_for_species.get(&tree.species_name) {
+            *index
+        } else {
+            let slot = meshes.len();
+            let primitives =
+                tree_primitives(&mut bin, &mut buffer_views, &mut accessors, &tree.mesh);
+            if primitives.is_empty() {
+                return Err("The tree holds no triangle, so there is nothing to write.".to_owned());
+            }
+            let label = if tree.species_name.trim().is_empty() {
+                "tree".to_owned()
+            } else {
+                tree.species_name.clone()
+            };
+            meshes.push(json!({ "name": label, "primitives": primitives }));
+            mesh_for_species.insert(tree.species_name.clone(), slot);
+            slot
+        };
+        nodes.push(tree_node(
+            tree,
+            &tree_name_for(index, &tree.species_name),
+            mesh_index,
+        ));
     }
-    let meshes = vec![json!({ "name": "tree", "primitives": primitives })];
-    let nodes: Vec<Value> = trees
-        .iter()
-        .enumerate()
-        .map(|(index, tree)| tree_node(tree, &tree_name(index), 0))
-        .collect();
     let roots: Vec<usize> = (0..nodes.len()).collect();
     Ok(finish_forest(
         nodes,
@@ -166,8 +210,10 @@ fn tree_primitives(
 
 /// One tree node: its name, its mesh and its place on the ground.
 fn tree_node(tree: &ForestTree, name: &str, mesh_index: usize) -> Value {
-    // The turn is about Y, the axis the tree stands on.
-    let quaternion = Quat::from_rotation_y(tree.instance.rotation_degrees.to_radians());
+    // The turn is about Y, plus any tilt away from vertical.
+    let quaternion = Quat::from_rotation_y(tree.instance.rotation_degrees.to_radians())
+        * Quat::from_rotation_x(tree.instance.tilt_degrees[0].to_radians())
+        * Quat::from_rotation_z(tree.instance.tilt_degrees[1].to_radians());
     let scale = tree.instance.scale;
     json!({
         "name": name,
@@ -281,7 +327,7 @@ pub fn forest_obj_text(trees: &[ForestTree], mtl_name: &str) -> String {
         if world.bark.is_empty() && world.leaves.is_empty() {
             continue;
         }
-        let _ = writeln!(out, "o {}", tree_name(index));
+        let _ = writeln!(out, "o {}", tree_name_for(index, &tree.species_name));
         vertex_offset = write_obj_part(&mut out, "Bark", &world.bark, vertex_offset);
         vertex_offset = write_obj_part(&mut out, "Leaves", &world.leaves, vertex_offset);
     }
@@ -310,6 +356,73 @@ fn write_obj_part(out: &mut String, material: &str, data: &MeshData, offset: u32
         let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
     }
     offset + data.vertex_count() as u32
+}
+
+/// One JSON document with every tree: its name, species, position, rotation
+/// and scale. This is the companion to `forest.glb` and `forest.obj`.
+pub fn forest_json_text(trees: &[ForestTree]) -> Result<String, String> {
+    let entries: Vec<Value> = trees
+        .iter()
+        .enumerate()
+        .map(|(index, tree)| {
+            let instance = &tree.instance;
+            let quaternion = Quat::from_rotation_y(instance.rotation_degrees.to_radians())
+                * Quat::from_rotation_x(instance.tilt_degrees[0].to_radians())
+                * Quat::from_rotation_z(instance.tilt_degrees[1].to_radians());
+            let species = if tree.species_name.trim().is_empty() {
+                "current".to_owned()
+            } else {
+                tree.species_name.clone()
+            };
+            json!({
+                "name": tree_name_for(index, &tree.species_name),
+                "species": species,
+                "position": [
+                    instance.position[0],
+                    instance.ground_height,
+                    instance.position[1]
+                ],
+                "rotation": [quaternion.x, quaternion.y, quaternion.z, quaternion.w],
+                "rotation_degrees": instance.rotation_degrees,
+                "tilt_degrees": instance.tilt_degrees,
+                "scale": instance.scale,
+                "seed_offset": instance.seed_offset,
+            })
+        })
+        .collect();
+    let document = json!({
+        "version": 1,
+        "units": "meters, Y up",
+        "tree_count": trees.len(),
+        "trees": entries,
+    });
+    let mut text = serde_json::to_string_pretty(&document)
+        .map_err(|error| format!("Cannot write forest JSON: {error}"))?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// Write `forest.json` next to a forest model. Returns the bytes written.
+pub fn export_forest_json(path: &Path, trees: &[ForestTree]) -> Result<u64, String> {
+    let text = forest_json_text(trees)?;
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+    }
+    fs::write(path, &text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    Ok(text.len() as u64)
+}
+
+/// Write `forest.json` in the same folder as a forest model path.
+pub fn export_forest_json_beside(model: &Path, trees: &[ForestTree]) -> Result<u64, String> {
+    let folder = model
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    export_forest_json(&folder.join("forest.json"), trees)
 }
 
 /// The names of every object a forest OBJ holds, in order. The export test

@@ -4,7 +4,7 @@ use super::widgets::*;
 use crate::app::{AppState, LogLevel, Panel, SceneObject};
 use crate::generator::GraphKind;
 use crate::theme::{self, Theme};
-use crate::tree::forest::{ForestParams, ScatterMode, SceneMode};
+use crate::tree::forest::{ForestParams, ForestSpecies, ScatterMode, SceneMode};
 use crate::tree::terrain::GroundKind;
 use eframe::egui;
 use egui::{Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -392,13 +392,208 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             forest_heading(ui, &theme, "SPECIES");
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new(format!("Trees: {}", state.current_species_label()))
-                        .size(11.0)
-                        .color(theme.palette.text_secondary),
-                );
-            });
+            let fallback_label = state.current_species_label();
+            if forest.species.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Current tree · {}", fallback_label))
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    ui.label(
+                        egui::RichText::new("100%")
+                            .size(11.0)
+                            .strong()
+                            .color(theme.palette.text_primary),
+                    );
+                });
+            } else {
+                let total_share: f32 = forest
+                    .species
+                    .iter()
+                    .map(|entry| entry.share.max(0.0))
+                    .sum();
+                let names: Vec<(String, String)> = state
+                    .user_species
+                    .iter()
+                    .map(|entry| (entry.name.clone(), entry.path.display().to_string()))
+                    .collect();
+                let count = forest.species.len();
+                let mut remove = None;
+                for index in 0..count {
+                    let name = forest.species[index].label(&fallback_label);
+                    let share = forest.species[index].share.max(0.0);
+                    let percent = if total_share > 0.0 {
+                        share / total_share * 100.0
+                    } else {
+                        0.0
+                    };
+                    ui.horizontal(|ui| {
+                        let editing = state.forest_species_edit == Some(index);
+                        if theme::button(ui, if editing { "Close" } else { "Edit" }, 44.0).clicked() {
+                            state.forest_species_edit = if editing {
+                                None
+                            } else {
+                                Some(index)
+                            };
+                        }
+                        let shown = if name.chars().count() > 18 {
+                            format!("{}…", name.chars().take(17).collect::<String>())
+                        } else {
+                            name.clone()
+                        };
+                        ui.add_sized(
+                            [ui.available_width() - 58.0, 16.0],
+                            egui::Label::new(
+                                egui::RichText::new(&shown)
+                                    .size(11.0)
+                                    .color(theme.palette.text_primary),
+                            )
+                            .truncate(),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("{percent:.0}%"))
+                                .size(11.0)
+                                .strong()
+                                .color(theme.palette.text_primary),
+                        );
+                        if ui.small_button("×").on_hover_text("Remove species").clicked() {
+                            remove = Some(index);
+                        }
+                    });
+                    if state.forest_species_edit == Some(index) {
+                        ui.indent(("species_edit", index), |ui| {
+                            let entry = &mut forest.species[index];
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut entry.share, 0.0..=10.0)
+                                        .text("Share")
+                                        .fixed_decimals(2),
+                                )
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Scale")
+                                        .size(10.0)
+                                        .color(theme.palette.text_secondary),
+                                );
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut entry.scale_min)
+                                            .speed(0.01)
+                                            .range(0.4..=2.0)
+                                            .prefix("min "),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut entry.scale_max)
+                                            .speed(0.01)
+                                            .range(0.4..=2.0)
+                                            .prefix("max "),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("LOD")
+                                        .size(10.0)
+                                        .color(theme.palette.text_secondary),
+                                );
+                                for level in 0..=2u32 {
+                                    let label = if entry.lod == level {
+                                        format!("[{level}]")
+                                    } else {
+                                        format!("{level}")
+                                    };
+                                    if ui
+                                        .selectable_label(entry.lod == level, label)
+                                        .on_hover_text("Highest LOD level this species uses.")
+                                        .clicked()
+                                    {
+                                        entry.lod = level;
+                                        changed = true;
+                                    }
+                                }
+                                let mut billboards = entry.billboards;
+                                if ui
+                                    .checkbox(&mut billboards, "Billboards")
+                                    .on_hover_text("Let far trees of this species drop to the billboard.")
+                                    .changed()
+                                {
+                                    entry.billboards = billboards;
+                                    changed = true;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Tint")
+                                        .size(10.0)
+                                        .color(theme.palette.text_secondary),
+                                );
+                                if ui.color_edit_button_rgb(&mut entry.tint).changed() {
+                                    changed = true;
+                                }
+                            });
+                        });
+                    }
+                }
+                if let Some(index) = remove {
+                    forest.species.remove(index);
+                    state.forest_species_edit = if count <= 1 {
+                        None
+                    } else if index < state.forest_species_edit.unwrap_or(usize::MAX) {
+                        state.forest_species_edit.map(|value| value - 1)
+                    } else if state.forest_species_edit == Some(index) {
+                        None
+                    } else {
+                        state.forest_species_edit
+                    };
+                    changed = true;
+                }
+                let mut add: Option<ForestSpecies> = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.menu_button("+ Add species", |ui| {
+                        if ui
+                            .button(format!("Current tree · {fallback_label}"))
+                            .clicked()
+                        {
+                            add = Some(ForestSpecies {
+                                share: 1.0,
+                                scale_min: forest.scale_min,
+                                scale_max: forest.scale_max,
+                                ..ForestSpecies::default()
+                            });
+                            ui.close();
+                        }
+                        if !names.is_empty() {
+                            ui.separator();
+                        }
+                        for (name, path) in &names {
+                            if ui.button(name).clicked() {
+                                let mut entry = ForestSpecies::from_file(path, 1.0);
+                                entry.scale_min = forest.scale_min;
+                                entry.scale_max = forest.scale_max;
+                                add = Some(entry);
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                if let Some(entry) = add {
+                    forest.species.push(entry);
+                    changed = true;
+                }
+            }
             ui.horizontal(|ui| {
                 let spacing = ui.spacing().item_spacing.x;
                 let width = ((ui.available_width() - spacing) * 0.5).max(60.0);
@@ -474,6 +669,30 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 "Spacing m",
                 &mut forest.spacing,
                 ForestParams::SPACING,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Cluster",
+                &mut forest.cluster_strength,
+                ForestParams::CLUSTER_STRENGTH,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Patch m",
+                &mut forest.cluster_size,
+                ForestParams::CLUSTER_SIZE,
+                &mut started,
+                &mut changed,
+            );
+            slider_row(
+                ui,
+                "Tilt °",
+                &mut forest.tilt_degrees,
+                ForestParams::TILT,
                 &mut started,
                 &mut changed,
             );

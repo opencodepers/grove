@@ -567,6 +567,8 @@ pub struct AppState {
     /// Write one tree mesh and instance it in the file, instead of one mesh
     /// per tree.
     pub(crate) forest_export_shared: bool,
+    /// The mixed-forest species row whose settings are open in the panel.
+    pub forest_species_edit: Option<usize>,
 }
 
 /// What the billboard was baked from. A change here bakes it again.
@@ -597,9 +599,9 @@ impl BillboardKey {
 
 #[derive(Clone, Debug)]
 pub(crate) struct UserSpecies {
-    path: PathBuf,
-    name: String,
-    summary: String,
+    pub(crate) path: PathBuf,
+    pub(crate) name: String,
+    pub(crate) summary: String,
 }
 
 pub(crate) struct Status {
@@ -846,6 +848,7 @@ impl AppState {
             forest_cards: TreeMesh::default(),
             forest_export_lod: 0,
             forest_export_shared: true,
+            forest_species_edit: None,
         })
     }
 
@@ -898,9 +901,13 @@ impl AppState {
                     rotation_degrees: 0.0,
                     scale: 1.0,
                     seed_offset: self.variation_index + index,
+                    species: 0,
+                    tint: [1.0, 1.0, 1.0],
+                    tilt_degrees: [0.0, 0.0],
                 },
                 level: 0,
                 mesh: meshes[index as usize].clone(),
+                species_name: String::new(),
             })
             .collect();
         let mut out = TreeMesh::default();

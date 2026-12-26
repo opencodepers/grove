@@ -393,3 +393,83 @@ fn mcp_takes_a_variation_seed_and_individual_for_one_plant_and_a_forest() {
         serde_json::from_str(&client.call_tool(41, "get_params", json!({}))).expect("params JSON");
     assert_eq!(params["form"], "tree");
 }
+
+#[test]
+fn mcp_exports_and_renders_a_mixed_forest() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut client = Client::start();
+    initialize(&mut client);
+
+    let glb_path = dir.path().join("forest.glb");
+    let exported = client.call_tool(
+        2,
+        "export",
+        json!({
+            "format": "glb",
+            "out": glb_path.to_str().expect("path"),
+            "species": "examples/species/meadow_oak.species.json",
+            "forest_species": [
+                "examples/species/meadow_oak.species.json:60",
+                { "species": "examples/species/island_palm.species.json", "share": 40, "scale_min": 0.8, "scale_max": 1.2, "lod": 1, "billboards": false, "tint": [1.0, 0.9, 0.7] }
+            ],
+            "forest_width": 30.0,
+            "forest_depth": 20.0,
+            "forest_density": 2.0,
+            "forest_spacing": 2.0,
+            "forest_cluster": 0.8,
+            "forest_cluster_size": 10.0,
+            "forest_tilt": 4.0,
+            "forest_seed": 19
+        }),
+    );
+    assert!(exported.contains("forest.glb"), "export text: {exported}");
+    let json_path = dir.path().join("forest.json");
+    assert!(
+        json_path.exists(),
+        "MCP forest export must write forest.json"
+    );
+    let json: Value =
+        serde_json::from_str(&std::fs::read_to_string(&json_path).expect("read json"))
+            .expect("forest json parses");
+    let trees = json["trees"].as_array().expect("trees");
+    assert_eq!(trees.len(), 12, "density 2.0 over 30x20 m");
+    let species: std::collections::BTreeSet<&str> = trees
+        .iter()
+        .map(|entry| entry["species"].as_str().expect("species"))
+        .collect();
+    assert!(species.contains("Meadow oak"));
+    assert!(species.contains("Island palm"));
+    let document = gltf::Gltf::open(&glb_path).expect("open glb");
+    let node_names: std::collections::BTreeSet<String> = document
+        .document
+        .nodes()
+        .map(|node| node.name().unwrap_or("").to_owned())
+        .collect();
+    assert_eq!(node_names.len(), trees.len());
+    assert!(node_names.iter().any(|name| name.ends_with("meadow_oak")));
+    assert!(node_names.iter().any(|name| name.ends_with("island_palm")));
+
+    let png_path = dir.path().join("forest.png");
+    let rendered = client.call_tool(
+        3,
+        "render_preview",
+        json!({
+            "out": png_path.to_str().expect("path"),
+            "size": "320x200",
+            "mode": "lit",
+            "species": "examples/species/meadow_oak.species.json",
+            "forest": true,
+            "forest_species": [
+                "examples/species/meadow_oak.species.json:50",
+                "examples/species/island_palm.species.json:50"
+            ],
+            "forest_count": 5,
+            "forest_cluster": 0.8,
+            "forest_cluster_size": 9.0,
+            "forest_seed": 5
+        }),
+    );
+    assert!(rendered.contains("forest.png"), "render text: {rendered}");
+    let image = image::open(&png_path).expect("open forest preview PNG");
+    assert_eq!((image.width(), image.height()), (320, 200));
+}

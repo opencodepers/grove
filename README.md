@@ -46,6 +46,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **A wgpu viewport.** Lit, unlit, wireframe, normals and alpha cutout modes, a ground grid, ambient occlusion, a collision proxy and seasons.
 - **Undo and redo.** Scene edits, zone edits and graph edits.
 - **Species and presets.** Save a plant once as a named species file and load it in the app, the CLI, MCP or Forest mode. The species list shows the eight built-in presets and your saved species together. Three example species are in `examples/species/`. Scenes save the whole plant as JSON.
+- **Mixed forests.** Forest mode builds from a list of species, each with its own share, scale range, LOD cap, billboard switch and colour tint. Density, a spacing floor, cluster strength and cluster size shape the stand, and position jitter, rotation, scale and tilt add natural variation from the forest seed. The Forest panel lists each species with its share and compact add, remove and edit controls. Forest export writes `forest.glb`, `forest.obj` and a companion `forest.json`, with the species in every tree node name. CLI and MCP take a forest file or repeated `--forest-species`, and both `render` commands draw a forest headless. See screenshots in `docs/shots/forest-species/`.
 - **Variation.** One species makes many individual plants. A species holds a variation seed and a small range for trunk height, trunk radius, branch angle, branch count, foliage size, lean and twist. Use **Previous** and **Next** in the Variation panel to step through individuals, or **Row of 4** to see four side by side. The seed mode is **Fixed seed** or **Random per plant**. Forest mode applies the same ranges per tree and stays reproducible from the forest seed. CLI and MCP take `--variation-seed`, `--individual`, `--seed-mode` and the forest options.
 - **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples and a collision proxy.
 - **Engine support.** A Unity URP shader and an Unreal 5 material that bend the tree with the wind data inside the mesh.
@@ -369,7 +370,6 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - More billboard views, so the last level looks right from every direction.
 - More plant forms: palms, ferns, grasses, bushes and other vegetation.
 - A reusable species system for creating, editing and saving procedural vegetation definitions.
-- Improved forest generation with multiple species, per-species settings, density controls, clustering and natural variation.
 - Reusable generation presets and species configurations.
 
 ## Limits
@@ -381,7 +381,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **The LOD import is script only.** `grove import-lods` writes a Unity C# or Unreal Python editor script from `lod.json`; there is still no `.unitypackage` and no `.uasset`, and the scripts were not run inside a Unity or Unreal editor when they were written. They also do not create wind materials or collision.
 - **The viewport draws LOD0.** Levels are for the export and the counts, not for distance switching in the app.
 - **No roots below ground.** The trunk has a flared base only.
-- **One plant per scene.** Forest mode scatters one plant at a time, and the plant library is the eight built-in presets plus your own preset files.
+- **Forests share one viewport atlas.** A mixed forest uses one baked billboard atlas and one viewport material set; per-species colour tints and the geometry from each species file still differ, but every species shares the base materials. The plant library is the eight built-in presets plus your own preset files.
 - **The camera and the display mode are not saved** in the scene file.
 - **Preset files store colors, not textures.** Load the image again after you move a preset to another machine.
 - **No shadow map.** The ground shadow is a blob, and the viewport has no MSAA.

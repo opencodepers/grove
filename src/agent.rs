@@ -14,7 +14,7 @@ use crate::presets;
 use crate::preview;
 use crate::scene::{self, SceneFile};
 use crate::species::{self, SeedMode, SpeciesFile};
-use crate::tree::forest::{ForestScene, SceneMode};
+use crate::tree::forest::{ForestParams, ForestScene, ForestSpecies, SceneMode};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -82,6 +82,8 @@ pub fn usage() -> String {
         "  grove export --species oak.species.json --format glb --out forest.glb --forest --forest-seed 12 --forest-count 20",
         "         variation options: --variation-seed N, --individual N, --seed-mode fixed|random",
         "         forest options: --forest [on|off], --forest-seed N, --forest-count N",
+        "         mixed forest: --forest-species FILE[:SHARE] (repeat), --forest-file FILE,",
+        "         --forest-density N, --forest-spacing M, --forest-cluster 0..1, --forest-cluster-size M, --forest-tilt DEG",
     ]
     .join("\n")
 }
@@ -161,6 +163,14 @@ impl Parsed {
             .rev()
             .find(|(name, _)| name == key)
             .map(|(_, value)| value.as_str())
+    }
+
+    fn options_all(&self, key: &str) -> Vec<&str> {
+        self.options
+            .iter()
+            .filter(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+            .collect()
     }
 
     fn require(&self, key: &str) -> Result<&str, String> {
@@ -322,6 +332,24 @@ pub struct SceneOptions {
     pub forest_seed: Option<u64>,
     /// Overrides the number of trees in the forest.
     pub forest_count: Option<u32>,
+    /// Mixed-forest species entries, in order.
+    pub forest_species: Vec<ForestSpecies>,
+    /// A JSON file with forest settings, or a scene file with a forest block.
+    pub forest_file: Option<String>,
+    /// Turns on Density placement and sets trees per 100 square meters.
+    pub forest_density: Option<f32>,
+    /// Minimum distance between tree trunks, in meters.
+    pub forest_spacing: Option<f32>,
+    /// Cluster strength from 0 to 1.
+    pub forest_cluster: Option<f32>,
+    /// Cluster patch size in meters.
+    pub forest_cluster_size: Option<f32>,
+    /// Tilt away from vertical in degrees.
+    pub forest_tilt: Option<f32>,
+    /// Width of the forest area in meters.
+    pub forest_width: Option<f32>,
+    /// Depth of the forest area in meters.
+    pub forest_depth: Option<f32>,
 }
 
 impl SceneOptions {
@@ -361,12 +389,85 @@ impl SceneOptions {
                 .map_err(|_| format!("Cannot read --forest-count '{value}' as a whole number."))?;
             options.forest_count = Some(count);
         }
+        for value in parsed.options_all("forest-species") {
+            options.forest_species.push(parse_forest_species(value)?);
+        }
+        options.forest_file = parsed.option("forest-file").map(str::to_owned);
+        options.forest_density = parsed
+            .option("forest-density")
+            .map(|value| parse_f32(value, "forest-density"))
+            .transpose()?;
+        options.forest_spacing = parsed
+            .option("forest-spacing")
+            .map(|value| parse_f32(value, "forest-spacing"))
+            .transpose()?;
+        options.forest_cluster = parsed
+            .option("forest-cluster")
+            .map(|value| parse_f32(value, "forest-cluster"))
+            .transpose()?;
+        options.forest_cluster_size = parsed
+            .option("forest-cluster-size")
+            .map(|value| parse_f32(value, "forest-cluster-size"))
+            .transpose()?;
+        options.forest_tilt = parsed
+            .option("forest-tilt")
+            .map(|value| parse_f32(value, "forest-tilt"))
+            .transpose()?;
+        options.forest_width = parsed
+            .option("forest-width")
+            .map(|value| parse_f32(value, "forest-width"))
+            .transpose()?;
+        options.forest_depth = parsed
+            .option("forest-depth")
+            .map(|value| parse_f32(value, "forest-depth"))
+            .transpose()?;
         Ok(options)
     }
 }
 
+/// Read a floating point option, with a clear error.
+fn parse_f32(value: &str, name: &str) -> Result<f32, String> {
+    value
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|number| number.is_finite())
+        .ok_or_else(|| format!("Cannot read --{name} '{value}' as a number."))
+}
+
+/// Split `path:share` into a species entry. A path with no numeric suffix
+/// gets share 1.0. A path that contains a colon works as long as the part
+/// after the last colon is not a number.
+fn parse_forest_species(value: &str) -> Result<ForestSpecies, String> {
+    let text = value.trim();
+    if text.is_empty() {
+        return Err("--forest-species needs a species file path.".to_owned());
+    }
+    let (path, share) = match text.rsplit_once(':') {
+        Some((path, share)) if !path.trim().is_empty() => match share.trim().parse::<f32>() {
+            Ok(number) if number.is_finite() => (path.trim(), number),
+            _ => (text, 1.0),
+        },
+        _ => (text, 1.0),
+    };
+    Ok(ForestSpecies::from_file(path, share))
+}
+
+/// Load forest settings from a JSON file. It may hold ForestParams directly,
+/// or a scene file with a `forest` block.
+pub fn load_forest_file(path: &Path) -> Result<ForestParams, String> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("{}: cannot read forest JSON: {e}", path.display()))?;
+    let target = value.get("forest").cloned().unwrap_or(value);
+    let forest: ForestParams = serde_json::from_value(target)
+        .map_err(|e| format!("{}: cannot read forest settings: {e}", path.display()))?;
+    Ok(forest.clamped())
+}
+
 /// Apply variation and forest options to a scene in place.
-pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) {
+pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Result<(), String> {
     if let Some(seed) = options.seed {
         scene.params.seed = seed;
     }
@@ -392,9 +493,58 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) {
     if let Some(count) = options.forest_count {
         scene.forest.count = count;
     }
+    if let Some(path) = &options.forest_file {
+        let loaded = load_forest_file(Path::new(path))?;
+        scene.forest = loaded;
+        scene.mode = SceneMode::Forest;
+    }
+    if !options.forest_species.is_empty() {
+        scene.forest.species = options.forest_species.clone();
+        scene.mode = SceneMode::Forest;
+    }
+    if let Some(density) = options.forest_density {
+        scene.forest.placement = crate::tree::forest::ScatterMode::Density;
+        scene.forest.density = density;
+        scene.mode = if options.forest == Some(false) {
+            SceneMode::SingleTree
+        } else {
+            SceneMode::Forest
+        };
+    }
+    if let Some(spacing) = options.forest_spacing {
+        scene.forest.spacing = spacing;
+        if options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
+    }
+    if let Some(cluster) = options.forest_cluster {
+        scene.forest.cluster_strength = cluster;
+        if options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
+    }
+    if let Some(size) = options.forest_cluster_size {
+        scene.forest.cluster_size = size;
+        if options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
+    }
+    if let Some(tilt) = options.forest_tilt {
+        scene.forest.tilt_degrees = tilt;
+        if options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
+    }
+    if let Some(width) = options.forest_width {
+        scene.forest.width = width;
+    }
+    if let Some(depth) = options.forest_depth {
+        scene.forest.depth = depth;
+    }
     scene.params = scene.params.clamped();
     scene.variation = scene.variation.clamped();
     scene.forest = scene.forest.clamped();
+    Ok(())
 }
 
 /// Build a scene from a species file. The same plant the app shows, ready for
@@ -424,7 +574,7 @@ pub fn scene_from_species_with(path: &Path, options: &SceneOptions) -> Result<Sc
     scene.season = crate::app::Season::Summer;
     scene.variation = species.variation;
     scene.seed_mode = species.seed.mode;
-    apply_scene_options(&mut scene, options);
+    apply_scene_options(&mut scene, options)?;
     Ok(scene)
 }
 
@@ -439,13 +589,13 @@ fn species_scene(parsed: &Parsed, command: &str) -> Result<SceneFile, String> {
         (None, Some(species_path)) => scene_from_species_with(Path::new(species_path), &options)?,
         (Some(path), None) => {
             let mut scene = scene::load_scene(Path::new(path))?;
-            apply_scene_options(&mut scene, &options);
+            apply_scene_options(&mut scene, &options)?;
             scene
         }
         (None, None) => {
             if let Some(preset) = parsed.option("preset") {
                 let mut scene = new_scene(preset, None)?;
-                apply_scene_options(&mut scene, &options);
+                apply_scene_options(&mut scene, &options)?;
                 scene
             } else {
                 return Err(format!(
@@ -473,6 +623,15 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "forest",
         "forest-seed",
         "forest-count",
+        "forest-species",
+        "forest-file",
+        "forest-density",
+        "forest-spacing",
+        "forest-cluster",
+        "forest-cluster-size",
+        "forest-tilt",
+        "forest-width",
+        "forest-depth",
     ])?;
     if !parsed.positionals.is_empty() {
         return Err(
@@ -496,7 +655,7 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
     } else {
         let preset = parsed.require("preset")?;
         let mut scene = new_scene(preset, seed)?;
-        apply_scene_options(&mut scene, &options);
+        apply_scene_options(&mut scene, &options)?;
         (scene_preset_name(preset), scene)
     };
     save_to(&out, &scene)?;
@@ -555,6 +714,15 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "forest",
         "forest-seed",
         "forest-count",
+        "forest-species",
+        "forest-file",
+        "forest-density",
+        "forest-spacing",
+        "forest-cluster",
+        "forest-cluster-size",
+        "forest-tilt",
+        "forest-width",
+        "forest-depth",
     ])?;
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
@@ -632,6 +800,15 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "forest",
         "forest-seed",
         "forest-count",
+        "forest-species",
+        "forest-file",
+        "forest-density",
+        "forest-spacing",
+        "forest-cluster",
+        "forest-cluster-size",
+        "forest-tilt",
+        "forest-width",
+        "forest-depth",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let size = parsed.option("size").unwrap_or("1280x800");
@@ -970,23 +1147,26 @@ pub fn export_scene_with_billboard(
             scene.growth,
             0,
         );
+        let json_bytes = export::export_forest_json_beside(out, &trees.trees)?;
         let summary = if format == "obj" {
             export::export_forest_obj(out, &trees.trees, &scene.materials)?;
             format!(
-                "Exported {} as a forest OBJ ({} trees, {} triangles, {} bytes).",
+                "Exported {} as a forest OBJ ({} trees, {} triangles, {} bytes, forest.json {} bytes).",
                 out.display(),
                 trees.len(),
                 trees.triangles,
-                file_size(out)
+                file_size(out),
+                json_bytes
             )
         } else {
             let bytes = export::export_forest_glb(out, &trees.trees, &scene.materials)?;
             format!(
-                "Exported {} as a forest glTF ({} trees, {} triangles, {} bytes).",
+                "Exported {} as a forest glTF ({} trees, {} triangles, {} bytes, forest.json {} bytes).",
                 out.display(),
                 trees.len(),
                 trees.triangles,
-                bytes
+                bytes,
+                json_bytes
             )
         };
         return Ok(summary);
@@ -1170,6 +1350,9 @@ pub fn render_scene(
         fs::create_dir_all(parent)
             .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
     }
+    if scene.mode.is_forest() {
+        return render_forest_preview(scene, out, width, height);
+    }
     let tree = tree_for(scene);
     if !tree.bounds.is_valid() {
         return Err("The tree has no bounds, so it cannot be rendered.".to_owned());
@@ -1193,4 +1376,121 @@ pub fn render_scene(
         tree.triangle_count(),
         file_size(out)
     ))
+}
+
+/// Render a whole forest headless with the software renderer. Every tree is
+/// built at LOD0 with the same species, density, cluster and variation rules
+/// the export uses, then drawn into one frame.
+fn render_forest_preview(
+    scene: &SceneFile,
+    out: &Path,
+    width: u32,
+    height: u32,
+) -> Result<String, String> {
+    let built = ForestScene::build_export_at_with_variation(
+        &scene.params,
+        &scene.forest,
+        &scene.forest_variation(),
+        scene.growth,
+        0,
+    );
+    if built.is_empty() {
+        return Err("The forest holds no tree, so it cannot be rendered.".to_owned());
+    }
+    let soup = forest_soup(&built, scene);
+    let bounds = built.bounds();
+    let size = bounds.size();
+    let target = glam::Vec3::new(
+        bounds.center().x,
+        bounds.min.y + size.y * 0.38,
+        bounds.center().z,
+    );
+    let span = size.x.max(size.z).max(size.y * 1.6).max(4.0);
+    let distance = span * 0.95;
+    let direction = glam::Vec3::new(0.42, 0.48, 1.0).normalize();
+    let camera = preview::SoupCamera {
+        eye: target + direction * distance,
+        target,
+        fov_degrees: 42.0,
+    };
+    let image = preview::render_soup(&soup, None, width as usize, height as usize, &camera);
+    image
+        .save(out)
+        .map_err(|e| format!("Cannot save {}: {e}", out.display()))?;
+    Ok(format!(
+        "Rendered {}x{} lit forest preview to {} ({} trees, {} triangles, {} bytes).",
+        width,
+        height,
+        out.display(),
+        built.len(),
+        built.triangles,
+        file_size(out)
+    ))
+}
+
+/// Convert a built forest into one triangle list with per-tree species tint.
+fn forest_soup(scene: &ForestScene, document: &SceneFile) -> Vec<preview::SoupTriangle> {
+    let mut out = Vec::with_capacity(scene.triangles + 128);
+    let mut world = crate::mesh::TreeMesh::default();
+    let bark = document.materials.bark_color;
+    let leaves = document.materials.leaf_color;
+    let ground = scene.bounds();
+    // A simple ground quad gives the trees a floor and a horizon.
+    if ground.is_valid() {
+        let color = [0.22 * 0.55, 0.24 * 0.55, 0.20 * 0.55];
+        let y = ground.min.y - 0.02;
+        let margin = 4.0;
+        let corners = [
+            glam::Vec3::new(ground.min.x - margin, y, ground.min.z - margin),
+            glam::Vec3::new(ground.max.x + margin, y, ground.min.z - margin),
+            glam::Vec3::new(ground.max.x + margin, y, ground.max.z + margin),
+            glam::Vec3::new(ground.min.x - margin, y, ground.max.z + margin),
+        ];
+        for triangle in [[0, 1, 2], [0, 2, 3]] {
+            out.push(preview::SoupTriangle {
+                points: triangle.map(|slot| corners[slot]),
+                uvs: None,
+                color,
+                lit: true,
+            });
+        }
+    }
+    for (index, tree) in scene.trees.iter().enumerate() {
+        let Some(mesh) = scene.posed_tree(index) else {
+            continue;
+        };
+        crate::tree::forest::compose(
+            std::slice::from_ref(tree),
+            std::slice::from_ref(mesh),
+            &mut world,
+        );
+        for (data, base) in [(&world.bark, bark), (&world.leaves, leaves)] {
+            for triangle in data.indices.chunks_exact(3) {
+                let mut points = [glam::Vec3::ZERO; 3];
+                let mut tint = [0.0f32; 3];
+                let mut visible = true;
+                for slot in 0..3 {
+                    let vertex = triangle[slot] as usize;
+                    match data.positions.get(vertex) {
+                        Some(position) => points[slot] = glam::Vec3::from_array(*position),
+                        None => visible = false,
+                    }
+                    let color = data.colors.get(vertex).copied().unwrap_or([1.0; 3]);
+                    for channel in 0..3 {
+                        tint[channel] += color[channel] / 3.0;
+                    }
+                }
+                if !visible {
+                    continue;
+                }
+                out.push(preview::SoupTriangle {
+                    points,
+                    uvs: None,
+                    color: [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2]],
+                    lit: true,
+                });
+            }
+        }
+    }
+    out
 }

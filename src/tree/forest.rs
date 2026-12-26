@@ -18,7 +18,7 @@ use crate::species::{SeedMode, Variation};
 use crate::time::Instant;
 use crate::tree::terrain::{self, GroundKind, Heightfield};
 use crate::wind::PoseCache;
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -77,6 +77,106 @@ impl ScatterMode {
     }
 }
 
+/// One species in a mixed forest, with its share and its own settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForestSpecies {
+    /// Path to a species file. Empty uses the current tree.
+    pub species: String,
+    /// Relative share of the trees. Shares are normalized across the list.
+    pub share: f32,
+    /// Smallest instance scale for this species.
+    pub scale_min: f32,
+    /// Largest instance scale for this species.
+    pub scale_max: f32,
+    /// Highest LOD level this species may use, 0 to 3.
+    pub lod: u32,
+    /// True lets far trees of this species drop to the billboard.
+    pub billboards: bool,
+    /// Colour multiplier for bark and leaves of this species.
+    pub tint: [f32; 3],
+    /// Optional display name. Empty reads the name from the file.
+    pub name: String,
+}
+
+impl Default for ForestSpecies {
+    fn default() -> Self {
+        Self {
+            species: String::new(),
+            share: 1.0,
+            scale_min: 0.8,
+            scale_max: 1.25,
+            lod: LOD_COUNT - 1,
+            billboards: true,
+            tint: [1.0, 1.0, 1.0],
+            name: String::new(),
+        }
+    }
+}
+
+impl ForestSpecies {
+    /// A species entry for one file with a default share and settings.
+    pub fn from_file(path: &str, share: f32) -> Self {
+        let name = std::path::Path::new(path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(path)
+            .trim_end_matches(".species")
+            .to_owned();
+        let _ = name;
+        Self {
+            species: path.to_owned(),
+            share,
+            name: String::new(),
+            ..Self::default()
+        }
+    }
+
+    /// Keep every value inside the ranges the controls allow.
+    pub fn clamped(&self) -> Self {
+        let scale_min = self
+            .scale_min
+            .clamp(*ForestParams::SCALE.start(), *ForestParams::SCALE.end());
+        let scale_max = self
+            .scale_max
+            .clamp(*ForestParams::SCALE.start(), *ForestParams::SCALE.end())
+            .max(scale_min);
+        Self {
+            species: self.species.trim().to_owned(),
+            share: if self.share.is_finite() {
+                self.share.clamp(0.0, 1000.0)
+            } else {
+                0.0
+            },
+            scale_min,
+            scale_max,
+            lod: self.lod.min(LOD_COUNT - 1),
+            billboards: self.billboards,
+            tint: [
+                self.tint[0].clamp(0.0, 2.0),
+                self.tint[1].clamp(0.0, 2.0),
+                self.tint[2].clamp(0.0, 2.0),
+            ],
+            name: self.name.trim().to_owned(),
+        }
+    }
+
+    /// A short label for the panel and the export.
+    pub fn label(&self, fallback: &str) -> String {
+        if !self.name.trim().is_empty() {
+            return self.name.trim().to_owned();
+        }
+        if self.species.trim().is_empty() {
+            return fallback.to_owned();
+        }
+        let stem = std::path::Path::new(self.species.trim())
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(self.species.trim());
+        stem.trim_end_matches(".species").to_owned()
+    }
+}
+
 /// Everything Forest mode scatters, saved in the scene.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -115,6 +215,14 @@ pub struct ForestParams {
     pub slope_max: f32,
     /// Smallest distance between two tree bases, in meters. 0 turns it off.
     pub spacing: f32,
+    /// Species in a mixed forest. Empty uses the current tree alone.
+    pub species: Vec<ForestSpecies>,
+    /// How strongly trees pull into clusters, 0 to 1. 0 keeps the even grid.
+    pub cluster_strength: f32,
+    /// Size of one cluster patch, in meters.
+    pub cluster_size: f32,
+    /// Largest tilt away from vertical, in degrees. 0 keeps trees upright.
+    pub tilt_degrees: f32,
 }
 
 impl Default for ForestParams {
@@ -137,6 +245,10 @@ impl Default for ForestParams {
             slope_min: 0.0,
             slope_max: 90.0,
             spacing: 1.0,
+            species: Vec::new(),
+            cluster_strength: 0.0,
+            cluster_size: 14.0,
+            tilt_degrees: 0.0,
         }
     }
 }
@@ -164,6 +276,12 @@ impl ForestParams {
     pub const SLOPE: std::ops::RangeInclusive<f32> = 0.0..=90.0;
     /// The range of the minimum spacing, in meters.
     pub const SPACING: std::ops::RangeInclusive<f32> = 0.0..=20.0;
+    /// The range of the cluster strength.
+    pub const CLUSTER_STRENGTH: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+    /// The range of the cluster size, in meters.
+    pub const CLUSTER_SIZE: std::ops::RangeInclusive<f32> = 4.0..=80.0;
+    /// The range of the tilt, in degrees.
+    pub const TILT: std::ops::RangeInclusive<f32> = 0.0..=25.0;
 
     /// Keep every value inside the ranges the controls allow.
     pub fn clamped(&self) -> Self {
@@ -213,6 +331,27 @@ impl ForestParams {
             spacing: self
                 .spacing
                 .clamp(*Self::SPACING.start(), *Self::SPACING.end()),
+            species: self.species.iter().map(ForestSpecies::clamped).collect(),
+            cluster_strength: if self.cluster_strength.is_finite() {
+                self.cluster_strength.clamp(
+                    *Self::CLUSTER_STRENGTH.start(),
+                    *Self::CLUSTER_STRENGTH.end(),
+                )
+            } else {
+                0.0
+            },
+            cluster_size: if self.cluster_size.is_finite() {
+                self.cluster_size
+                    .clamp(*Self::CLUSTER_SIZE.start(), *Self::CLUSTER_SIZE.end())
+            } else {
+                14.0
+            },
+            tilt_degrees: if self.tilt_degrees.is_finite() {
+                self.tilt_degrees
+                    .clamp(*Self::TILT.start(), *Self::TILT.end())
+            } else {
+                0.0
+            },
         }
     }
 
@@ -277,6 +416,12 @@ pub struct TreeInstance {
     pub scale: f32,
     /// The seed step this tree adds. No two trees share one.
     pub seed_offset: u64,
+    /// Species entry this tree belongs to, from 0.
+    pub species: u32,
+    /// Colour multiplier of the species, applied to every vertex.
+    pub tint: [f32; 3],
+    /// Tilt away from vertical about X and Z, in degrees.
+    pub tilt_degrees: [f32; 2],
 }
 
 impl TreeInstance {
@@ -324,22 +469,6 @@ impl ForestVariation {
     }
 }
 
-/// Build one instance from species variation instead of the old per-tree seed
-/// jitter. The shape differs through the variation ranges, and in Random mode
-/// each tree also gets its own seed. The forest seed decides the layout and
-/// the key, so the same seed gives the same forest.
-fn build_one_varied(
-    params: &TreeParams,
-    scatter: u64,
-    variation: &ForestVariation,
-    instance: &TreeInstance,
-    level: usize,
-    growth: f32,
-) -> TreeMesh {
-    let seed_params = variation.params_for(params, scatter, instance);
-    generator::generate_level(&seed_params, level, growth)
-}
-
 /// A small deterministic random stream. No clock, no global state.
 struct Rng(u64);
 
@@ -373,6 +502,165 @@ fn mix64(mut value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
+/// Pick one species index for every tree, in a deterministic shuffled order
+/// that follows the shares. Shares are normalized and rounded to exact counts
+/// with the largest remainder, so a two-species 60/40 split gives those shares
+/// closely even for a small forest.
+fn species_assignment(forest: &ForestParams, count: u32) -> Vec<u32> {
+    let count = count as usize;
+    if forest.species.is_empty() {
+        return vec![0; count];
+    }
+    let entries: Vec<(usize, f32)> = forest
+        .species
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.share > 0.0)
+        .map(|(index, entry)| (index, entry.share))
+        .collect();
+    if entries.is_empty() {
+        return vec![0; count];
+    }
+    if entries.len() == 1 {
+        return vec![entries[0].0 as u32; count];
+    }
+    let total: f32 = entries.iter().map(|(_, share)| *share).sum();
+    let raw: Vec<f32> = entries
+        .iter()
+        .map(|(_, share)| share / total * count as f32)
+        .collect();
+    let mut counts: Vec<usize> = raw.iter().map(|value| value.floor() as usize).collect();
+    let assigned: usize = counts.iter().sum();
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by(|&a, &b| {
+        let fa = raw[a] - raw[a].floor();
+        let fb = raw[b] - raw[b].floor();
+        fb.partial_cmp(&fa).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for slot in 0..count.saturating_sub(assigned) {
+        counts[order[slot % order.len()]] += 1;
+    }
+    let mut list: Vec<u32> = Vec::with_capacity(count);
+    for (slot, &number) in counts.iter().enumerate() {
+        for _ in 0..number {
+            list.push(entries[slot].0 as u32);
+        }
+    }
+    // Shuffle with a stream separate from the per-tree scatter draws, so the
+    // old single-species layout keeps its exact random values.
+    let mut rng = Rng::new(forest.seed ^ 0x51ED_5EED_0F_5EEDu64);
+    for index in (1..list.len()).rev() {
+        let swap = (rng.next() % (index as u64 + 1)) as usize;
+        list.swap(index, swap);
+    }
+    list
+}
+
+/// The scale range of one species entry. An empty species list keeps the
+/// forest-wide scale range, as before.
+fn species_scale_range(forest: &ForestParams, species: u32) -> (f32, f32) {
+    match forest.species.get(species as usize) {
+        Some(entry) => (entry.scale_min, entry.scale_max),
+        None => (forest.scale_min, forest.scale_max),
+    }
+}
+
+/// The species tint of one entry. The implicit single species is white.
+fn species_tint(forest: &ForestParams, species: u32) -> [f32; 3] {
+    forest
+        .species
+        .get(species as usize)
+        .map(|entry| entry.tint)
+        .unwrap_or([1.0, 1.0, 1.0])
+}
+
+/// Deterministic cluster centres on a coarse grid. A tree is pulled toward
+/// its nearest cluster centre by the cluster strength, which leaves clearings
+/// between the patches. Strength 0 never builds this field.
+struct ClusterField {
+    centres: Vec<[f32; 2]>,
+    columns: usize,
+    rows: usize,
+    size: f32,
+    strength: f32,
+    half_width: f32,
+    half_depth: f32,
+}
+
+impl ClusterField {
+    fn new(forest: &ForestParams) -> Option<Self> {
+        let strength = forest.cluster_strength;
+        if strength <= 0.0 {
+            return None;
+        }
+        let size = forest.cluster_size.max(1.0);
+        let columns = ((forest.width / size).ceil() as usize).max(1);
+        let rows = ((forest.depth / size).ceil() as usize).max(1);
+        let cell_width = forest.width / columns as f32;
+        let cell_depth = forest.depth / rows as f32;
+        let mut rng = Rng::new(forest.seed ^ 0xC1A5_7E12_9B4D_0F31u64);
+        let mut centres = Vec::with_capacity(columns * rows);
+        for row in 0..rows {
+            for column in 0..columns {
+                let x = -forest.width * 0.5
+                    + (column as f32 + 0.5) * cell_width
+                    + rng.signed() * size * 0.22;
+                let z = -forest.depth * 0.5
+                    + (row as f32 + 0.5) * cell_depth
+                    + rng.signed() * size * 0.22;
+                centres.push([
+                    x.clamp(-forest.width * 0.5, forest.width * 0.5),
+                    z.clamp(-forest.depth * 0.5, forest.depth * 0.5),
+                ]);
+            }
+        }
+        Some(Self {
+            centres,
+            columns,
+            rows,
+            size,
+            strength,
+            half_width: forest.width * 0.5,
+            half_depth: forest.depth * 0.5,
+        })
+    }
+
+    /// Blend a grid position toward its nearest cluster centre.
+    fn pull(&self, x: f32, z: f32) -> (f32, f32) {
+        let cell_width = (self.half_width * 2.0) / self.columns as f32;
+        let cell_depth = (self.half_depth * 2.0) / self.rows as f32;
+        let column = ((x + self.half_width) / cell_width)
+            .floor()
+            .clamp(0.0, self.columns as f32 - 1.0) as i32;
+        let row = ((z + self.half_depth) / cell_depth)
+            .floor()
+            .clamp(0.0, self.rows as f32 - 1.0) as i32;
+        let mut best = [x, z];
+        let mut best_distance = f32::INFINITY;
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let c = (column + dx).clamp(0, self.columns as i32 - 1) as usize;
+                let r = (row + dz).clamp(0, self.rows as i32 - 1) as usize;
+                let centre = self.centres[r * self.columns + c];
+                let distance = (centre[0] - x).powi(2) + (centre[1] - z).powi(2);
+                if distance < best_distance {
+                    best_distance = distance;
+                    best = centre;
+                }
+            }
+        }
+        // Leave a small spread inside each patch so trees do not stand on one
+        // point, while still clearing the ground between patches.
+        let pull = (self.strength * 0.82).clamp(0.0, 0.95);
+        let nx = x + (best[0] - x) * pull;
+        let nz = z + (best[1] - z) * pull;
+        (
+            nx.clamp(-self.half_width, self.half_width),
+            nz.clamp(-self.half_depth, self.half_depth),
+        )
+    }
+}
+
 /// Place trees on a jittered grid across the area, with density, ground
 /// height, slope limits and a minimum spacing rule.
 ///
@@ -381,6 +669,10 @@ fn mix64(mut value: u64) -> u64 {
 /// grid itself follows the resolved count and the area, because the trees spread
 /// over the whole ground. A tree that breaks a slope limit or the spacing rule
 /// tries another spot before it is left out.
+///
+/// A species list mixes the trees by share before the per-tree variation is
+/// applied. Cluster strength 0 keeps the exact even grid; a positive strength
+/// pulls each tree toward a patch centre and leaves clearings between patches.
 pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
     let forest = forest.clamped();
     let count = forest.resolved_count();
@@ -396,16 +688,39 @@ pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
     let grid_size = spacing.max(0.001);
     let mut occupied: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
     let mut placed: Vec<TreeInstance> = Vec::with_capacity(count as usize);
+    let assignment = species_assignment(&forest, count);
+    let cluster = ClusterField::new(&forest);
 
     for index in 0..count {
+        let species = assignment.get(index as usize).copied().unwrap_or(0);
         let mut base = Rng::new(forest.seed ^ mix64(index as u64 + 1));
         let offset_x = base.signed();
         let offset_z = base.signed();
         let scale_t = base.unit();
         let turn = base.unit();
-        let scale = forest.scale_min + (forest.scale_max - forest.scale_min) * scale_t;
+        let (min_scale, max_scale) = species_scale_range(&forest, species);
+        let scale = min_scale + (max_scale - min_scale) * scale_t;
         let rotation_degrees = turn * forest.rotation_degrees;
+        let tilt_degrees = if forest.tilt_degrees > 0.0 {
+            [
+                base.signed() * forest.tilt_degrees,
+                base.signed() * forest.tilt_degrees,
+            ]
+        } else {
+            [0.0, 0.0]
+        };
         let seed_offset = index as u64 * step;
+        let column = index % columns;
+        let row = index / columns;
+        let grid_x = (-forest.width * 0.5
+            + (column as f32 + 0.5) * cell_width
+            + offset_x * cell_width * 0.5 * forest.jitter)
+            .clamp(-forest.width * 0.5, forest.width * 0.5);
+        let grid_z = (-forest.depth * 0.5
+            + (row as f32 + 0.5) * cell_depth
+            + offset_z * cell_depth * 0.5 * forest.jitter)
+            .clamp(-forest.depth * 0.5, forest.depth * 0.5);
+        let anchor = cluster.as_ref().map(|field| field.pull(grid_x, grid_z));
 
         let mut accepted = None;
         for attempt in 0..64u64 {
@@ -414,17 +729,18 @@ pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
                     ^ mix64(index as u64 + 1)
                     ^ mix64(attempt.wrapping_mul(0x9E37_79B9_7F4A_7C15) + 17),
             );
-            let (mut x, mut z) = if attempt == 0 {
-                let column = index % columns;
-                let row = index / columns;
-                (
-                    -forest.width * 0.5
-                        + (column as f32 + 0.5) * cell_width
-                        + offset_x * cell_width * 0.5 * forest.jitter,
-                    -forest.depth * 0.5
-                        + (row as f32 + 0.5) * cell_depth
-                        + offset_z * cell_depth * 0.5 * forest.jitter,
-                )
+            let (mut x, mut z) = if let Some((ax, az)) = anchor {
+                if attempt == 0 {
+                    (ax, az)
+                } else {
+                    let reach = cluster
+                        .as_ref()
+                        .map(|field| field.size * 0.55)
+                        .unwrap_or(1.0);
+                    (ax + rng.signed() * reach, az + rng.signed() * reach)
+                }
+            } else if attempt == 0 {
+                (grid_x, grid_z)
             } else {
                 (
                     -forest.width * 0.5 + rng.unit() * forest.width,
@@ -467,6 +783,9 @@ pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
                 rotation_degrees,
                 scale,
                 seed_offset,
+                species,
+                tint: species_tint(&forest, species),
+                tilt_degrees,
             });
             break;
         }
@@ -566,12 +885,146 @@ pub struct ForestTree {
     pub level: usize,
     /// The tree at its level, around the origin and with Y from the ground.
     pub mesh: TreeMesh,
+    /// Species name for the export, empty for the single implicit species.
+    pub species_name: String,
 }
 
 impl ForestTree {
     pub fn is_billboard(&self) -> bool {
         self.level >= BILLBOARD_LEVEL
     }
+}
+
+/// The generator settings of one species in a built forest.
+#[derive(Clone)]
+struct SpeciesSetup {
+    params: TreeParams,
+    /// Variation ranges and seed mode, when variation is applied.
+    variation: Option<(Variation, SeedMode)>,
+    name: String,
+    /// Highest LOD level this species may use.
+    lod: u32,
+    /// True lets far trees drop to the billboard.
+    billboards: bool,
+}
+
+/// Resolve the species list of a forest. An empty list keeps the single
+/// current tree and its old behaviour. An entry with an empty path also uses
+/// the current tree. A file entry loads its own generator, variation, seed
+/// mode, LOD cap and billboard switch.
+fn resolve_species(
+    base: &TreeParams,
+    forest: &ForestParams,
+    global: Option<&ForestVariation>,
+    apply_global_to_base: bool,
+) -> Vec<SpeciesSetup> {
+    let fallback = SpeciesSetup {
+        params: base.clone(),
+        variation: global
+            .filter(|_| apply_global_to_base)
+            .map(|value| (value.variation, value.seed_mode)),
+        name: String::new(),
+        lod: LOD_COUNT - 1,
+        billboards: true,
+    };
+    if forest.species.is_empty() {
+        return vec![fallback];
+    }
+    forest
+        .species
+        .iter()
+        .map(|entry| {
+            let path = entry.species.trim();
+            if path.is_empty() {
+                return SpeciesSetup {
+                    name: entry.name.trim().to_owned(),
+                    lod: entry.lod,
+                    billboards: entry.billboards,
+                    ..fallback.clone()
+                };
+            }
+            match crate::species::load_any_species_file(std::path::Path::new(path)) {
+                Ok(file) => {
+                    let name = if entry.name.trim().is_empty() {
+                        file.name.clone()
+                    } else {
+                        entry.name.trim().to_owned()
+                    };
+                    SpeciesSetup {
+                        params: file.params(),
+                        variation: Some((file.variation, file.seed.mode)),
+                        name,
+                        lod: entry.lod,
+                        billboards: entry.billboards,
+                    }
+                }
+                Err(_) => SpeciesSetup {
+                    name: entry.label("Current tree"),
+                    lod: entry.lod,
+                    billboards: entry.billboards,
+                    ..fallback.clone()
+                },
+            }
+        })
+        .collect()
+}
+
+/// Build one tree of one species from its species setup.
+fn build_species_tree(
+    setup: &SpeciesSetup,
+    forest_seed: u64,
+    instance: &TreeInstance,
+    level: usize,
+    growth: f32,
+    global: Option<&ForestVariation>,
+) -> TreeMesh {
+    if let Some((variation, seed_mode)) = setup.variation {
+        let settings = ForestVariation {
+            variation,
+            seed_mode,
+            individual_offset: global.map(|value| value.individual_offset).unwrap_or(0),
+        };
+        let seed_params = settings.params_for(&setup.params, forest_seed, instance);
+        generator::generate_level(&seed_params, level, growth)
+    } else {
+        let mut seed_params = setup.params.clone();
+        seed_params.seed = instance.tree_seed(setup.params.seed, forest_seed);
+        generator::generate_level(&seed_params, level, growth)
+    }
+}
+
+/// Choose the level and mesh of one tree from the camera and its species
+/// LOD and billboard settings. A species with billboards off keeps its
+/// coarsest allowed mesh when a billboard would otherwise take over.
+#[allow(clippy::too_many_arguments)]
+fn choose_tree(
+    setup: &SpeciesSetup,
+    forest_seed: u64,
+    instance: &TreeInstance,
+    raw_level: usize,
+    growth: f32,
+    billboard: Option<&Billboard>,
+    eye: Vec3,
+    global: Option<&ForestVariation>,
+) -> (usize, TreeMesh) {
+    if raw_level >= BILLBOARD_LEVEL && setup.billboards {
+        if let Some(billboard) = billboard {
+            let view = billboard.view_index_for_azimuth(camera_local_azimuth(instance, eye));
+            return (BILLBOARD_LEVEL, billboard.view_mesh(view));
+        }
+        let mesh_level = (setup.lod as usize).min(LOD_COUNT as usize - 1);
+        return (
+            BILLBOARD_LEVEL,
+            build_species_tree(setup, forest_seed, instance, mesh_level, growth, global),
+        );
+    }
+    let level = raw_level
+        .min(setup.lod as usize)
+        .min(LOD_COUNT as usize - 1);
+    (
+        level,
+        build_species_tree(setup, forest_seed, instance, level, growth, global),
+    )
 }
 
 /// A whole forest: the instances, their meshes and their level counts.
@@ -583,8 +1036,6 @@ pub struct ForestScene {
     pub triangles: usize,
     /// Milliseconds the build took.
     pub build_ms: f64,
-    /// The tree parameters every instance is built from.
-    params: TreeParams,
     growth: f32,
     /// The meshes already built for a tree, by level. A camera move builds
     /// only the levels that tree now needs, so a zoom is cheap.
@@ -596,6 +1047,8 @@ pub struct ForestScene {
     caches: Vec<PoseCache>,
     /// The species variation used to build the trees, when one was given.
     variation: Option<ForestVariation>,
+    /// The resolved species of the forest, in the same order as the entries.
+    species: Vec<SpeciesSetup>,
 }
 
 impl ForestScene {
@@ -620,42 +1073,41 @@ impl ForestScene {
             .y
             .max(0.5);
         let billboard = billboard.cloned();
+        let species = resolve_species(params, &forest, None, false);
         let mut trees = Vec::with_capacity(instances.len());
         for instance in instances {
-            let distance = camera.distance_to(&instance, height);
-            let level = camera.level_for(distance, height * instance.scale);
-            let mesh = if let Some(billboard) = &billboard {
-                if level >= BILLBOARD_LEVEL {
-                    let view = billboard
-                        .view_index_for_azimuth(camera_local_azimuth(&instance, camera.eye));
-                    billboard.view_mesh(view)
-                } else {
-                    build_one(params, forest.seed, &instance, level, growth)
-                }
-            } else {
-                // With no baked billboard a far tree keeps the coarsest mesh.
-                build_one(
-                    params,
-                    forest.seed,
-                    &instance,
-                    level.min(LOD_COUNT as usize - 1),
-                    growth,
-                )
-            };
+            let raw_level = camera.level_for(
+                camera.distance_to(&instance, height),
+                height * instance.scale,
+            );
+            let setup = species
+                .get(instance.species as usize)
+                .unwrap_or(&species[0]);
+            let (level, mesh) = choose_tree(
+                setup,
+                forest.seed,
+                &instance,
+                raw_level,
+                growth,
+                billboard.as_ref(),
+                camera.eye,
+                None,
+            );
             trees.push(ForestTree {
                 instance,
                 level,
                 mesh,
+                species_name: setup.name.clone(),
             });
         }
         Self::from_trees(
-            params.clone(),
             forest,
             growth,
             trees,
             billboard,
             started.elapsed().as_secs_f64() * 1000.0,
             None,
+            species,
         )
     }
 
@@ -680,42 +1132,41 @@ impl ForestScene {
             .y
             .max(0.5);
         let billboard = billboard.cloned();
+        let species = resolve_species(params, &forest, Some(variation), true);
         let mut trees = Vec::with_capacity(instances.len());
         for instance in instances {
-            let distance = camera.distance_to(&instance, height);
-            let level = camera.level_for(distance, height * instance.scale);
-            let mesh = if let Some(billboard) = &billboard {
-                if level >= BILLBOARD_LEVEL {
-                    let view = billboard
-                        .view_index_for_azimuth(camera_local_azimuth(&instance, camera.eye));
-                    billboard.view_mesh(view)
-                } else {
-                    build_one_varied(params, forest.seed, variation, &instance, level, growth)
-                }
-            } else {
-                build_one_varied(
-                    params,
-                    forest.seed,
-                    variation,
-                    &instance,
-                    level.min(LOD_COUNT as usize - 1),
-                    growth,
-                )
-            };
+            let raw_level = camera.level_for(
+                camera.distance_to(&instance, height),
+                height * instance.scale,
+            );
+            let setup = species
+                .get(instance.species as usize)
+                .unwrap_or(&species[0]);
+            let (level, mesh) = choose_tree(
+                setup,
+                forest.seed,
+                &instance,
+                raw_level,
+                growth,
+                billboard.as_ref(),
+                camera.eye,
+                Some(variation),
+            );
             trees.push(ForestTree {
                 instance,
                 level,
                 mesh,
+                species_name: setup.name.clone(),
             });
         }
         Self::from_trees(
-            params.clone(),
             forest,
             growth,
             trees,
             billboard,
             started.elapsed().as_secs_f64() * 1000.0,
             Some(*variation),
+            species,
         )
     }
 
@@ -741,25 +1192,37 @@ impl ForestScene {
         let started = Instant::now();
         let level = level.min(LOD_COUNT as usize - 1);
         let forest = forest.clamped();
+        let species = resolve_species(params, &forest, Some(variation), true);
         let trees = instances(&forest)
             .into_iter()
             .map(|instance| {
-                let seed_params = variation.params_for(params, forest.seed, &instance);
+                let setup = species
+                    .get(instance.species as usize)
+                    .unwrap_or(&species[0]);
+                let tree_level = level.min(setup.lod as usize);
                 ForestTree {
                     instance,
-                    level,
-                    mesh: generator::generate_level(&seed_params, level, growth),
+                    level: tree_level,
+                    mesh: build_species_tree(
+                        setup,
+                        forest.seed,
+                        &instance,
+                        tree_level,
+                        growth,
+                        Some(variation),
+                    ),
+                    species_name: setup.name.clone(),
                 }
             })
             .collect();
         Self::from_trees(
-            params.clone(),
             forest,
             growth,
             trees,
             None,
             started.elapsed().as_secs_f64() * 1000.0,
             Some(*variation),
+            species,
         )
     }
 
@@ -780,37 +1243,49 @@ impl ForestScene {
         let started = Instant::now();
         let level = level.min(LOD_COUNT as usize - 1);
         let forest = forest.clamped();
+        let species = resolve_species(params, &forest, None, false);
         let trees = instances(&forest)
             .into_iter()
             .map(|instance| {
-                let mut seed_params = params.clone();
-                seed_params.seed = instance.tree_seed(params.seed, forest.seed);
+                let setup = species
+                    .get(instance.species as usize)
+                    .unwrap_or(&species[0]);
+                let tree_level = level.min(setup.lod as usize);
                 ForestTree {
                     instance,
-                    level,
-                    mesh: generator::generate_level(&seed_params, level, growth),
+                    level: tree_level,
+                    mesh: build_species_tree(
+                        setup,
+                        forest.seed,
+                        &instance,
+                        tree_level,
+                        growth,
+                        None,
+                    ),
+                    species_name: setup.name.clone(),
                 }
             })
             .collect();
         Self::from_trees(
-            params.clone(),
             forest,
             growth,
             trees,
             None,
             started.elapsed().as_secs_f64() * 1000.0,
             None,
+            species,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn from_trees(
-        params: TreeParams,
         forest: ForestParams,
         growth: f32,
         trees: Vec<ForestTree>,
         billboard: Option<Billboard>,
         build_ms: f64,
         variation: Option<ForestVariation>,
+        species: Vec<SpeciesSetup>,
     ) -> Self {
         let mut cache: Vec<[Option<TreeMesh>; LOD_COUNT as usize]> = trees
             .iter()
@@ -829,13 +1304,13 @@ impl ForestScene {
             counts: LodCounts::default(),
             triangles: 0,
             build_ms,
-            params,
             growth,
             cache,
             billboard,
             posed,
             caches,
             variation,
+            species,
         };
         scene.count_levels();
         scene
@@ -852,32 +1327,42 @@ impl ForestScene {
         for index in 0..self.trees.len() {
             let instance = self.trees[index].instance;
             let distance = camera.distance_to(&instance, height);
-            let level = camera.level_for(distance, height);
+            let raw_level = camera.level_for(distance, height);
+            let setup = self
+                .species
+                .get(instance.species as usize)
+                .unwrap_or(&self.species[0])
+                .clone();
+            let uses_billboard = raw_level >= BILLBOARD_LEVEL && setup.billboards;
+            let level = if uses_billboard {
+                if self.billboard.is_some() {
+                    BILLBOARD_LEVEL
+                } else {
+                    BILLBOARD_LEVEL
+                }
+            } else {
+                raw_level
+                    .min(setup.lod as usize)
+                    .min(LOD_COUNT as usize - 1)
+            };
             let same_level = level == self.trees[index].level;
-            if same_level && level < BILLBOARD_LEVEL {
+            if same_level && !uses_billboard {
                 continue;
             }
-            let mesh = if level >= BILLBOARD_LEVEL {
+            let mesh = if uses_billboard {
                 if let Some(billboard) = &self.billboard {
                     let view = billboard
                         .view_index_for_azimuth(camera_local_azimuth(&instance, camera.eye));
                     billboard.view_mesh(view)
-                } else if let Some(variation) = &self.variation {
-                    build_one_varied(
-                        &self.params,
-                        self.forest.seed,
-                        variation,
-                        &instance,
-                        LOD_COUNT as usize - 1,
-                        self.growth,
-                    )
                 } else {
-                    build_one(
-                        &self.params,
+                    let mesh_level = (setup.lod as usize).min(LOD_COUNT as usize - 1);
+                    build_species_tree(
+                        &setup,
                         self.forest.seed,
                         &instance,
-                        LOD_COUNT as usize - 1,
+                        mesh_level,
                         self.growth,
+                        self.variation.as_ref(),
                     )
                 }
             } else {
@@ -885,24 +1370,14 @@ impl ForestScene {
                 match &slot[level] {
                     Some(mesh) => mesh.clone(),
                     None => {
-                        let mesh = if let Some(variation) = &self.variation {
-                            build_one_varied(
-                                &self.params,
-                                self.forest.seed,
-                                variation,
-                                &instance,
-                                level,
-                                self.growth,
-                            )
-                        } else {
-                            build_one(
-                                &self.params,
-                                self.forest.seed,
-                                &instance,
-                                level,
-                                self.growth,
-                            )
-                        };
+                        let mesh = build_species_tree(
+                            &setup,
+                            self.forest.seed,
+                            &instance,
+                            level,
+                            self.growth,
+                            self.variation.as_ref(),
+                        );
                         slot[level] = Some(mesh.clone());
                         mesh
                     }
@@ -998,6 +1473,7 @@ impl ForestScene {
         out.leaves.positions.clear();
         out.leaves.normals.clear();
         out.leaves.uvs.clear();
+        out.leaves.colors.clear();
         out.leaves.indices.clear();
         out.leaves.sway.clear();
         out.leaves.phase.clear();
@@ -1061,28 +1537,13 @@ fn camera_local_azimuth(instance: &TreeInstance, eye: Vec3) -> f32 {
     (dx.atan2(dz).to_degrees() - instance.rotation_degrees).rem_euclid(360.0)
 }
 
-/// Build one instance at one level, from the tree parameters. This is the
-/// single tree generator, with the instance seed and the level it needs.
-fn build_one(
-    params: &TreeParams,
-    scatter: u64,
-    instance: &TreeInstance,
-    level: usize,
-    growth: f32,
-) -> TreeMesh {
-    let mut seed_params = params.clamped();
-    seed_params.seed = instance.tree_seed(params.seed, scatter);
-    generator::generate_level(&seed_params, level, growth)
-}
-
-/// Copy `meshes` into `out`, each one moved to its instance place.
-///
 /// The instance turns a tree about Y, scales it and stands it on its ground
 /// point. Normals are turned only, because the scale is the same on every axis.
 pub fn compose(trees: &[ForestTree], meshes: &[TreeMesh], out: &mut TreeMesh) {
     out.bark.positions.clear();
     out.bark.normals.clear();
     out.bark.uvs.clear();
+    out.bark.colors.clear();
     out.bark.indices.clear();
     out.bark.sway.clear();
     out.bark.phase.clear();
@@ -1091,6 +1552,7 @@ pub fn compose(trees: &[ForestTree], meshes: &[TreeMesh], out: &mut TreeMesh) {
     out.leaves.positions.clear();
     out.leaves.normals.clear();
     out.leaves.uvs.clear();
+    out.leaves.colors.clear();
     out.leaves.indices.clear();
     out.leaves.sway.clear();
     out.leaves.phase.clear();
@@ -1112,7 +1574,16 @@ fn append(target: &mut MeshData, source: &MeshData, instance: &TreeInstance) {
     let (sin, cos) = instance.rotation_degrees.to_radians().sin_cos();
     let scale = instance.scale;
     let origin = instance.origin();
-    let turn = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
+    let tilted = instance.tilt_degrees[0].abs() > 1e-6 || instance.tilt_degrees[1].abs() > 1e-6;
+    let rotation = tilted.then(|| {
+        Quat::from_rotation_y(instance.rotation_degrees.to_radians())
+            * Quat::from_rotation_x(instance.tilt_degrees[0].to_radians())
+            * Quat::from_rotation_z(instance.tilt_degrees[1].to_radians())
+    });
+    let turn = |v: Vec3| match rotation {
+        Some(rotation) => rotation * v,
+        None => Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos),
+    };
     target.positions.reserve(source.positions.len());
     for position in &source.positions {
         let point = turn(Vec3::from_array(*position)) * scale + origin;
@@ -1122,6 +1593,15 @@ fn append(target: &mut MeshData, source: &MeshData, instance: &TreeInstance) {
         target
             .normals
             .push(turn(Vec3::from_array(*normal)).to_array());
+    }
+    target.colors.reserve(source.positions.len());
+    for index in 0..source.positions.len() {
+        let color = source.colors.get(index).copied().unwrap_or([1.0; 3]);
+        target.colors.push([
+            color[0] * instance.tint[0],
+            color[1] * instance.tint[1],
+            color[2] * instance.tint[2],
+        ]);
     }
     target.uvs.extend_from_slice(&source.uvs);
     target.sway.extend_from_slice(&source.sway);

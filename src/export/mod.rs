@@ -10,7 +10,10 @@ pub mod obj;
 pub mod wind_bake;
 
 pub use billboard::export_billboard;
-pub use forest::{export_forest_glb, export_forest_glb_shared, export_forest_obj};
+pub use forest::{
+    export_forest_glb, export_forest_glb_shared, export_forest_json, export_forest_json_beside,
+    export_forest_obj,
+};
 pub use gltf::{export_gltf, export_gltf_with};
 pub use lods::{LodManifest, export_lod_set};
 pub use obj::export_obj;

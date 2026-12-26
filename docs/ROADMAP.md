@@ -15,6 +15,7 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 - More plant forms: palm, fern, grass tuft and bush, each with its own builder, preset and export support.
 - A reusable species system: JSON species files with form, generator settings, materials, leaf settings and seed behaviour. Save and load in the app, a combined species list of presets and saved species, `grove species save|list`, `--species` for new/export/render, MCP tools, Forest mode species loading and three example species files.
 - A variation engine: species hold a variation seed and ranges for trunk height, radius, branch angle, branch count, foliage size, lean and twist; fixed or random per-plant seed modes; Variation panel with previous/next individual, clear readout and a row of four; per-tree variation in Forest mode; CLI and MCP `--variation-seed` and `--individual` for one plant and forest; tidy form-specific species files; proof tests and screenshots in `docs/shots/variation/`.
+- Improved forest generation: a mixed forest is a list of species entries, each with a share, its own scale range, LOD cap, billboard switch and colour tint. Density controls give count or trees per 100 m² plus a spacing floor, and the same seed gives the same forest. Cluster strength and cluster size group trees into patches with clearings; zero strength keeps the exact old even grid. Position jitter, rotation, scale and tilt all come from the forest seed and apply after species mixing. The Forest panel lists species with percentages and compact add, remove and edit controls. CLI and MCP take `--forest-file`, repeated `--forest-species FILE[:SHARE]`, density, spacing, cluster and tilt options. Forest export writes `forest.json` next to the model, with per-tree species, position, rotation and scale, and puts the species in each GLB node name. CLI `render` and MCP `render_preview` draw a whole forest headless. Proof tests are in `tests/forest_species.rs`, and screenshots are in `docs/shots/forest-species/`.
 
 ## Next
 
@@ -22,7 +23,6 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 - A Unity and Unreal importer that reads `lod.json` and builds the LOD group.
 - Bake a wind cycle into glTF animations, so an engine can play it with no code.
 - More billboard views, so the last level looks right from every direction.
-- Improved forest generation with multiple species, per-species settings, density controls, clustering and natural variation.
 
 ## Later
 
