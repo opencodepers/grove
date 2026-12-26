@@ -95,6 +95,10 @@ pub struct RenderOptions {
     pub forest_width: Option<f32>,
     /// Forest area depth override.
     pub forest_depth: Option<f32>,
+    /// Show saved demo presets in the library list.
+    pub preset_library: bool,
+    /// Load a reusable library preset by name before the image is drawn.
+    pub library_preset: Option<String>,
 }
 
 impl Default for RenderOptions {
@@ -142,6 +146,8 @@ impl Default for RenderOptions {
             forest_spacing: None,
             forest_width: None,
             forest_depth: None,
+            preset_library: false,
+            library_preset: None,
         }
     }
 }
@@ -239,6 +245,37 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
             }
         }
         state.set_scene_mode(crate::tree::forest::SceneMode::Forest);
+    }
+    if options.preset_library {
+        state.set_demo_library();
+        let saved = state
+            .library_saved
+            .iter()
+            .find(|entry| entry.preset.kind == crate::reuse::PresetKind::Forest)
+            .map(|entry| entry.preset.clone());
+        if let Some(preset) = saved {
+            state.load_setup(&preset)?;
+        }
+    }
+    if let Some(name) = &options.library_preset {
+        let builtin = crate::reuse::builtin_setups()
+            .into_iter()
+            .find(|preset| preset.name.eq_ignore_ascii_case(name));
+        let saved = state
+            .library_saved
+            .iter()
+            .find(|entry| entry.preset.name.eq_ignore_ascii_case(name))
+            .map(|entry| entry.preset.clone());
+        if let Some(preset) = builtin.or(saved) {
+            state.load_setup(&preset)?;
+        } else if let Some(preset) = crate::reuse::builtin_setups()
+            .into_iter()
+            .find(|preset| preset.name.to_lowercase().contains(&name.to_lowercase()))
+        {
+            state.load_setup(&preset)?;
+        } else {
+            return Err(format!("No reusable preset named {name}."));
+        }
     }
     if let Some(materials) = &options.materials {
         *state.materials_mut() = materials.clone();

@@ -13,6 +13,7 @@ pub mod lod;
 pub mod mesh;
 pub mod model;
 pub mod presets;
+pub mod reuse;
 pub mod scene;
 pub mod species;
 pub mod studio;

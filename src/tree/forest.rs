@@ -13,7 +13,7 @@ use crate::billboard::Billboard;
 use crate::generator;
 use crate::lod::{LOD_COUNT, billboard_screen_size};
 use crate::mesh::{Bounds, MeshData, TreeMesh};
-use crate::model::{TreeParams, Wind};
+use crate::model::{Materials, TreeParams, Wind};
 use crate::species::{SeedMode, Variation};
 use crate::time::Instant;
 use crate::tree::terrain::{self, GroundKind, Heightfield};
@@ -97,6 +97,10 @@ pub struct ForestSpecies {
     pub tint: [f32; 3],
     /// Optional display name. Empty reads the name from the file.
     pub name: String,
+    /// An embedded species definition. When present it is used instead of
+    /// the file path, so a preset opens the same way on any machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<crate::species::SpeciesFile>,
 }
 
 impl Default for ForestSpecies {
@@ -110,6 +114,7 @@ impl Default for ForestSpecies {
             billboards: true,
             tint: [1.0, 1.0, 1.0],
             name: String::new(),
+            definition: None,
         }
     }
 }
@@ -128,6 +133,18 @@ impl ForestSpecies {
             species: path.to_owned(),
             share,
             name: String::new(),
+            ..Self::default()
+        }
+    }
+
+    /// A species entry that embeds its full definition.
+    pub fn from_definition(definition: crate::species::SpeciesFile, share: f32) -> Self {
+        let name = definition.name.clone();
+        Self {
+            species: String::new(),
+            share,
+            name,
+            definition: Some(definition),
             ..Self::default()
         }
     }
@@ -158,6 +175,7 @@ impl ForestSpecies {
                 self.tint[2].clamp(0.0, 2.0),
             ],
             name: self.name.trim().to_owned(),
+            definition: self.definition.clone(),
         }
     }
 
@@ -167,6 +185,9 @@ impl ForestSpecies {
             return self.name.trim().to_owned();
         }
         if self.species.trim().is_empty() {
+            if let Some(definition) = &self.definition {
+                return definition.name.clone();
+            }
             return fallback.to_owned();
         }
         let stem = std::path::Path::new(self.species.trim())
@@ -887,6 +908,8 @@ pub struct ForestTree {
     pub mesh: TreeMesh,
     /// Species name for the export, empty for the single implicit species.
     pub species_name: String,
+    /// Bark and leaf materials of this tree's species.
+    pub materials: Materials,
 }
 
 impl ForestTree {
@@ -895,7 +918,7 @@ impl ForestTree {
     }
 }
 
-/// The generator settings of one species in a built forest.
+/// The generator settings and materials of one species in a built forest.
 #[derive(Clone)]
 struct SpeciesSetup {
     params: TreeParams,
@@ -906,14 +929,40 @@ struct SpeciesSetup {
     lod: u32,
     /// True lets far trees drop to the billboard.
     billboards: bool,
+    /// Bark and leaf colours, textures and maps of this species.
+    materials: Materials,
+}
+
+impl SpeciesSetup {
+    fn from_file(
+        file: &crate::species::SpeciesFile,
+        entry: &ForestSpecies,
+        use_variation: bool,
+    ) -> Self {
+        let name = if entry.name.trim().is_empty() {
+            file.name.clone()
+        } else {
+            entry.name.trim().to_owned()
+        };
+        Self {
+            params: file.params(),
+            variation: use_variation.then_some((file.variation, file.seed.mode)),
+            name,
+            lod: entry.lod,
+            billboards: entry.billboards,
+            materials: file.materials.clone(),
+        }
+    }
 }
 
 /// Resolve the species list of a forest. An empty list keeps the single
-/// current tree and its old behaviour. An entry with an empty path also uses
-/// the current tree. A file entry loads its own generator, variation, seed
-/// mode, LOD cap and billboard switch.
+/// current tree and its old behaviour. An entry with an embedded definition
+/// uses that copy first, so a preset needs no files. A file entry loads its
+/// own generator, variation, seed mode, materials, LOD cap and billboard
+/// switch.
 fn resolve_species(
     base: &TreeParams,
+    materials: &Materials,
     forest: &ForestParams,
     global: Option<&ForestVariation>,
     apply_global_to_base: bool,
@@ -926,6 +975,7 @@ fn resolve_species(
         name: String::new(),
         lod: LOD_COUNT - 1,
         billboards: true,
+        materials: materials.clone(),
     };
     if forest.species.is_empty() {
         return vec![fallback];
@@ -934,6 +984,9 @@ fn resolve_species(
         .species
         .iter()
         .map(|entry| {
+            if let Some(file) = &entry.definition {
+                return SpeciesSetup::from_file(file, entry, true);
+            }
             let path = entry.species.trim();
             if path.is_empty() {
                 return SpeciesSetup {
@@ -944,20 +997,7 @@ fn resolve_species(
                 };
             }
             match crate::species::load_any_species_file(std::path::Path::new(path)) {
-                Ok(file) => {
-                    let name = if entry.name.trim().is_empty() {
-                        file.name.clone()
-                    } else {
-                        entry.name.trim().to_owned()
-                    };
-                    SpeciesSetup {
-                        params: file.params(),
-                        variation: Some((file.variation, file.seed.mode)),
-                        name,
-                        lod: entry.lod,
-                        billboards: entry.billboards,
-                    }
-                }
+                Ok(file) => SpeciesSetup::from_file(&file, entry, true),
                 Err(_) => SpeciesSetup {
                     name: entry.label("Current tree"),
                     lod: entry.lod,
@@ -965,6 +1005,26 @@ fn resolve_species(
                     ..fallback.clone()
                 },
             }
+        })
+        .collect()
+}
+
+/// One representative still tree and its materials for every species of a
+/// forest. The app bakes one billboard image per species from these, so far
+/// trees of different species do not share one atlas.
+pub fn species_billboard_sources(
+    params: &TreeParams,
+    materials: &Materials,
+    forest: &ForestParams,
+    growth: f32,
+) -> Vec<(String, TreeMesh, Materials)> {
+    let forest = forest.clamped();
+    let setups = resolve_species(params, materials, &forest, None, false);
+    setups
+        .iter()
+        .map(|setup| {
+            let mesh = generator::generate_level(&setup.params, 0, growth);
+            (setup.name.clone(), mesh, setup.materials.clone())
         })
         .collect()
 }
@@ -1040,8 +1100,8 @@ pub struct ForestScene {
     /// The meshes already built for a tree, by level. A camera move builds
     /// only the levels that tree now needs, so a zoom is cheap.
     cache: Vec<[Option<TreeMesh>; LOD_COUNT as usize]>,
-    /// The billboard every far tree shares, when one was baked.
-    billboard: Option<Billboard>,
+    /// One baked billboard per species, when one was baked for it.
+    billboards: Vec<Option<Billboard>>,
     /// The posed copy of each tree. Wind writes these; the meshes stay still.
     posed: Vec<TreeMesh>,
     caches: Vec<PoseCache>,
@@ -1051,12 +1111,22 @@ pub struct ForestScene {
     species: Vec<SpeciesSetup>,
 }
 
+/// The billboard for one species index, when one was baked.
+fn billboard_for(billboards: &[Option<Billboard>], index: usize) -> Option<&Billboard> {
+    billboards.get(index).and_then(Option::as_ref).or_else(|| {
+        if billboards.len() == 1 {
+            billboards.first().and_then(Option::as_ref)
+        } else {
+            None
+        }
+    })
+}
+
 impl ForestScene {
     /// Build every tree at the level its distance asks for.
     ///
-    /// `billboard` is the baked billboard of the single tree. It is shared by
-    /// every tree that dropped to a billboard, which is how a forest atlas
-    /// works; the instance still turns and scales it.
+    /// `billboard` is the baked billboard of the single tree. It is used by
+    /// every tree that dropped to a billboard when the forest has one species.
     pub fn build(
         params: &TreeParams,
         forest: &ForestParams,
@@ -1064,50 +1134,15 @@ impl ForestScene {
         camera: &ForestCamera,
         billboard: Option<&Billboard>,
     ) -> Self {
-        let started = Instant::now();
-        let forest = forest.clamped();
-        let instances = instances(&forest);
-        let height = generator::generate_level(params, 0, growth)
-            .bounds
-            .size()
-            .y
-            .max(0.5);
-        let billboard = billboard.cloned();
-        let species = resolve_species(params, &forest, None, false);
-        let mut trees = Vec::with_capacity(instances.len());
-        for instance in instances {
-            let raw_level = camera.level_for(
-                camera.distance_to(&instance, height),
-                height * instance.scale,
-            );
-            let setup = species
-                .get(instance.species as usize)
-                .unwrap_or(&species[0]);
-            let (level, mesh) = choose_tree(
-                setup,
-                forest.seed,
-                &instance,
-                raw_level,
-                growth,
-                billboard.as_ref(),
-                camera.eye,
-                None,
-            );
-            trees.push(ForestTree {
-                instance,
-                level,
-                mesh,
-                species_name: setup.name.clone(),
-            });
-        }
-        Self::from_trees(
+        Self::build_full(
+            params,
+            &Materials::default(),
             forest,
-            growth,
-            trees,
-            billboard,
-            started.elapsed().as_secs_f64() * 1000.0,
             None,
-            species,
+            false,
+            growth,
+            camera,
+            &[billboard.cloned()],
         )
     }
 
@@ -1123,6 +1158,54 @@ impl ForestScene {
         camera: &ForestCamera,
         billboard: Option<&Billboard>,
     ) -> Self {
+        Self::build_full(
+            params,
+            &Materials::default(),
+            forest,
+            Some(variation),
+            true,
+            growth,
+            camera,
+            &[billboard.cloned()],
+        )
+    }
+
+    /// Build every tree from variation, with the base materials and one
+    /// billboard per species. The app uses this so each species draws with its
+    /// own bark, leaves and billboard image.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_variation_and_materials(
+        params: &TreeParams,
+        materials: &Materials,
+        forest: &ForestParams,
+        variation: &ForestVariation,
+        growth: f32,
+        camera: &ForestCamera,
+        billboards: &[Option<Billboard>],
+    ) -> Self {
+        Self::build_full(
+            params,
+            materials,
+            forest,
+            Some(variation),
+            true,
+            growth,
+            camera,
+            billboards,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_full(
+        params: &TreeParams,
+        materials: &Materials,
+        forest: &ForestParams,
+        variation: Option<&ForestVariation>,
+        apply_global_to_base: bool,
+        growth: f32,
+        camera: &ForestCamera,
+        billboards: &[Option<Billboard>],
+    ) -> Self {
         let started = Instant::now();
         let forest = forest.clamped();
         let instances = instances(&forest);
@@ -1131,41 +1214,41 @@ impl ForestScene {
             .size()
             .y
             .max(0.5);
-        let billboard = billboard.cloned();
-        let species = resolve_species(params, &forest, Some(variation), true);
+        let species = resolve_species(params, materials, &forest, variation, apply_global_to_base);
         let mut trees = Vec::with_capacity(instances.len());
         for instance in instances {
             let raw_level = camera.level_for(
                 camera.distance_to(&instance, height),
                 height * instance.scale,
             );
-            let setup = species
-                .get(instance.species as usize)
-                .unwrap_or(&species[0]);
+            let index = (instance.species as usize).min(species.len() - 1);
+            let setup = &species[index];
+            let billboard = billboard_for(billboards, index);
             let (level, mesh) = choose_tree(
                 setup,
                 forest.seed,
                 &instance,
                 raw_level,
                 growth,
-                billboard.as_ref(),
+                billboard,
                 camera.eye,
-                Some(variation),
+                variation,
             );
             trees.push(ForestTree {
                 instance,
                 level,
                 mesh,
                 species_name: setup.name.clone(),
+                materials: setup.materials.clone(),
             });
         }
         Self::from_trees(
             forest,
             growth,
             trees,
-            billboard,
+            billboards.to_vec(),
             started.elapsed().as_secs_f64() * 1000.0,
-            Some(*variation),
+            variation.copied(),
             species,
         )
     }
@@ -1189,10 +1272,41 @@ impl ForestScene {
         growth: f32,
         level: usize,
     ) -> Self {
+        Self::build_export_full(
+            params,
+            &Materials::default(),
+            forest,
+            variation,
+            growth,
+            level,
+        )
+    }
+
+    /// Build every tree at one LOD from variation, with the base materials
+    /// used only by an entry that names no species.
+    pub fn build_export_at_with_variation_and_materials(
+        params: &TreeParams,
+        materials: &Materials,
+        forest: &ForestParams,
+        variation: &ForestVariation,
+        growth: f32,
+        level: usize,
+    ) -> Self {
+        Self::build_export_full(params, materials, forest, variation, growth, level)
+    }
+
+    fn build_export_full(
+        params: &TreeParams,
+        materials: &Materials,
+        forest: &ForestParams,
+        variation: &ForestVariation,
+        growth: f32,
+        level: usize,
+    ) -> Self {
         let started = Instant::now();
         let level = level.min(LOD_COUNT as usize - 1);
         let forest = forest.clamped();
-        let species = resolve_species(params, &forest, Some(variation), true);
+        let species = resolve_species(params, materials, &forest, Some(variation), true);
         let trees = instances(&forest)
             .into_iter()
             .map(|instance| {
@@ -1212,6 +1326,7 @@ impl ForestScene {
                         Some(variation),
                     ),
                     species_name: setup.name.clone(),
+                    materials: setup.materials.clone(),
                 }
             })
             .collect();
@@ -1219,7 +1334,7 @@ impl ForestScene {
             forest,
             growth,
             trees,
-            None,
+            Vec::new(),
             started.elapsed().as_secs_f64() * 1000.0,
             Some(*variation),
             species,
@@ -1243,7 +1358,7 @@ impl ForestScene {
         let started = Instant::now();
         let level = level.min(LOD_COUNT as usize - 1);
         let forest = forest.clamped();
-        let species = resolve_species(params, &forest, None, false);
+        let species = resolve_species(params, &Materials::default(), &forest, None, false);
         let trees = instances(&forest)
             .into_iter()
             .map(|instance| {
@@ -1263,6 +1378,7 @@ impl ForestScene {
                         None,
                     ),
                     species_name: setup.name.clone(),
+                    materials: setup.materials.clone(),
                 }
             })
             .collect();
@@ -1270,7 +1386,7 @@ impl ForestScene {
             forest,
             growth,
             trees,
-            None,
+            Vec::new(),
             started.elapsed().as_secs_f64() * 1000.0,
             None,
             species,
@@ -1282,7 +1398,7 @@ impl ForestScene {
         forest: ForestParams,
         growth: f32,
         trees: Vec<ForestTree>,
-        billboard: Option<Billboard>,
+        billboards: Vec<Option<Billboard>>,
         build_ms: f64,
         variation: Option<ForestVariation>,
         species: Vec<SpeciesSetup>,
@@ -1306,7 +1422,7 @@ impl ForestScene {
             build_ms,
             growth,
             cache,
-            billboard,
+            billboards,
             posed,
             caches,
             variation,
@@ -1335,22 +1451,19 @@ impl ForestScene {
                 .clone();
             let uses_billboard = raw_level >= BILLBOARD_LEVEL && setup.billboards;
             let level = if uses_billboard {
-                if self.billboard.is_some() {
-                    BILLBOARD_LEVEL
-                } else {
-                    BILLBOARD_LEVEL
-                }
+                BILLBOARD_LEVEL
             } else {
                 raw_level
                     .min(setup.lod as usize)
                     .min(LOD_COUNT as usize - 1)
             };
+            let billboard = billboard_for(&self.billboards, instance.species as usize);
             let same_level = level == self.trees[index].level;
             if same_level && !uses_billboard {
                 continue;
             }
             let mesh = if uses_billboard {
-                if let Some(billboard) = &self.billboard {
+                if let Some(billboard) = billboard {
                     let view = billboard
                         .view_index_for_azimuth(camera_local_azimuth(&instance, camera.eye));
                     billboard.view_mesh(view)
@@ -1488,6 +1601,66 @@ impl ForestScene {
         out.bounds = Bounds::from_meshes(&[&out.leaves]);
     }
 
+    /// The materials of every resolved species, in entry order.
+    pub fn species_materials(&self) -> Vec<Materials> {
+        self.species
+            .iter()
+            .map(|setup| setup.materials.clone())
+            .collect()
+    }
+
+    /// The billboard textures of every resolved species, when one was baked.
+    pub fn species_billboard_textures(&self) -> Vec<Option<image::RgbaImage>> {
+        (0..self.species.len())
+            .map(|index| {
+                billboard_for(&self.billboards, index).map(|billboard| billboard.texture.clone())
+            })
+            .collect()
+    }
+
+    /// Split the posed forest into one draw group per species. Each group
+    /// carries its own bark and leaf meshes, its billboard cards, its
+    /// materials and its billboard image, so a mixed forest draws every
+    /// species with its own look.
+    pub fn compose_groups(&self) -> Vec<SpeciesDraw> {
+        let textures = self.species_billboard_textures();
+        let mut groups: Vec<SpeciesDraw> = (0..self.species.len())
+            .map(|index| SpeciesDraw {
+                species: index,
+                name: self
+                    .species
+                    .get(index)
+                    .map(|setup| setup.name.clone())
+                    .unwrap_or_default(),
+                materials: self
+                    .species
+                    .get(index)
+                    .map(|setup| setup.materials.clone())
+                    .unwrap_or_default(),
+                mesh: TreeMesh::default(),
+                cards: TreeMesh::default(),
+                card_texture: textures.get(index).cloned().flatten(),
+            })
+            .collect();
+        for (tree, mesh) in self.trees.iter().zip(&self.posed) {
+            let index = (tree.instance.species as usize).min(groups.len().saturating_sub(1));
+            let Some(group) = groups.get_mut(index) else {
+                continue;
+            };
+            if tree.is_billboard() {
+                append(&mut group.cards.leaves, &mesh.leaves, &tree.instance);
+            } else {
+                append(&mut group.mesh.bark, &mesh.bark, &tree.instance);
+                append(&mut group.mesh.leaves, &mesh.leaves, &tree.instance);
+            }
+        }
+        for group in &mut groups {
+            group.mesh.bounds = Bounds::from_meshes(&[&group.mesh.bark, &group.mesh.leaves]);
+            group.cards.bounds = Bounds::from_meshes(&[&group.cards.leaves]);
+        }
+        groups
+    }
+
     /// The forest with no wind at all.
     pub fn compose_still(&self, out: &mut TreeMesh) {
         let still: Vec<TreeMesh> = self.trees.iter().map(|tree| tree.mesh.clone()).collect();
@@ -1535,6 +1708,16 @@ fn camera_local_azimuth(instance: &TreeInstance, eye: Vec3) -> f32 {
         return 0.0;
     }
     (dx.atan2(dz).to_degrees() - instance.rotation_degrees).rem_euclid(360.0)
+}
+
+/// One species of a posed forest, ready to draw with its own materials.
+pub struct SpeciesDraw {
+    pub species: usize,
+    pub name: String,
+    pub materials: Materials,
+    pub mesh: TreeMesh,
+    pub cards: TreeMesh,
+    pub card_texture: Option<image::RgbaImage>,
 }
 
 /// The instance turns a tree about Y, scales it and stands it on its ground

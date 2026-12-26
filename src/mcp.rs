@@ -110,6 +110,85 @@ impl Server {
     fn call_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
         match name {
             "list_presets" => Ok(preset_text()),
+            "preset_list" | "list_setup_presets" => {
+                let dir = optional_str(args, "dir")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(crate::reuse::PRESET_DIR));
+                let mut lines = Vec::new();
+                for preset in crate::reuse::builtin_setups() {
+                    lines.push(format!(
+                        "built-in\t{}\t{}\t{}",
+                        preset.kind.label().to_lowercase(),
+                        preset.name,
+                        preset.summary()
+                    ));
+                }
+                for saved in crate::reuse::saved_setups(&dir) {
+                    lines.push(format!(
+                        "saved\t{}\t{}\t{}",
+                        saved.preset.kind.label().to_lowercase(),
+                        saved.preset.name,
+                        saved.path.display()
+                    ));
+                }
+                Ok(lines.join("\n"))
+            }
+            "preset_save" | "save_preset" => {
+                let out = PathBuf::from(require_str(args, "out")?);
+                let options = scene_options(args)?;
+                let mut scene = if let Some(path) = &options.preset_file {
+                    crate::reuse::load_setup_file(Path::new(path))?.to_scene()?
+                } else if let Some(scene) = self.scene.clone() {
+                    scene
+                } else {
+                    agent::new_scene("oak", None)?
+                };
+                if options.preset_file.is_none() {
+                    agent::apply_scene_options(&mut scene, &options)?;
+                }
+                let kind = match optional_str(args, "kind")
+                    .map(|value| value.to_ascii_lowercase())
+                    .as_deref()
+                {
+                    Some("plant") => crate::reuse::PresetKind::Plant,
+                    Some("forest") => crate::reuse::PresetKind::Forest,
+                    Some("project") => crate::reuse::PresetKind::Project,
+                    Some(other) => {
+                        return Err(format!(
+                            "kind must be plant, forest or project, not {other}."
+                        ));
+                    }
+                    None => {
+                        if scene.mode.is_forest() {
+                            crate::reuse::PresetKind::Forest
+                        } else {
+                            crate::reuse::PresetKind::Plant
+                        }
+                    }
+                };
+                if kind == crate::reuse::PresetKind::Forest && !scene.mode.is_forest() {
+                    scene.mode = crate::tree::forest::SceneMode::Forest;
+                }
+                let name = optional_str(args, "name").unwrap_or_else(|| {
+                    out.file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("preset")
+                        .trim_end_matches(".preset.json")
+                        .trim_end_matches(".json")
+                        .to_owned()
+                });
+                let camera = crate::camera::OrbitCamera::default();
+                let preset = crate::reuse::preset_from_scene(kind, &name, &scene, &camera);
+                crate::reuse::write_setup_file(&out, &preset)?;
+                self.scene = Some(scene);
+                Ok(format!(
+                    "Saved {} preset “{}” to {} ({} species).",
+                    kind.label().to_lowercase(),
+                    preset.name,
+                    out.display(),
+                    preset.species.len()
+                ))
+            }
             "list_species" => {
                 let extra = optional_str(args, "dir").map(PathBuf::from);
                 Ok(species::list_text(extra.as_deref()))
@@ -186,7 +265,15 @@ impl Server {
                 }
                 let options = scene_options(args)?;
                 let seed = options.seed;
-                let (label, scene) = if let Some(species_path) = species_path {
+                let (label, scene) = if let Some(preset_path) = &options.preset_file {
+                    if species_path.is_some() || preset.is_some() {
+                        return Err("Use preset_file alone, not with preset or species.".to_owned());
+                    }
+                    let preset = crate::reuse::load_setup_file(Path::new(preset_path))?;
+                    let mut scene = preset.to_scene()?;
+                    agent::apply_scene_options(&mut scene, &options)?;
+                    (preset.name, scene)
+                } else if let Some(species_path) = species_path {
                     let file = species::load_any_species_file(Path::new(&species_path))?;
                     let scene = agent::scene_from_species_with(Path::new(&species_path), &options)?;
                     (file.name, scene)
@@ -310,6 +397,14 @@ impl Server {
     /// in memory.
     fn scene_for(&mut self, args: &Value) -> Result<&SceneFile, String> {
         let options = scene_options(args)?;
+        if let Some(preset_path) = &options.preset_file {
+            let preset = crate::reuse::load_setup_file(Path::new(preset_path))?;
+            let mut scene = preset.to_scene()?;
+            agent::apply_scene_options(&mut scene, &options)?;
+            self.scene_path = Some(PathBuf::from(preset_path));
+            self.scene = Some(scene);
+            return Ok(self.scene.as_ref().expect("scene just set"));
+        }
         if let Some(species_path) = optional_str(args, "species") {
             let path = PathBuf::from(&species_path);
             let scene = agent::scene_from_species_with(&path, &options)?;
@@ -355,6 +450,7 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         forest_tilt: None,
         forest_width: None,
         forest_depth: None,
+        preset_file: None,
     };
     if options.variation_seed.is_none() {
         options.variation_seed =
@@ -414,6 +510,8 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         optional_f32(args, "forest_width")?.or(optional_f32(args, "forestWidth")?);
     options.forest_depth =
         optional_f32(args, "forest_depth")?.or(optional_f32(args, "forestDepth")?);
+    options.preset_file =
+        optional_str(args, "preset_file").or_else(|| optional_str(args, "presetFile"));
     Ok(options)
 }
 
@@ -531,6 +629,34 @@ fn string_arg(description: &str) -> Value {
 fn tool_list() -> Vec<Value> {
     vec![
         json!({
+            "name": "preset_list",
+            "description": "List built-in reusable presets and saved presets in the library folder.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "dir": string_arg("Optional preset folder to scan.") },
+            },
+        }),
+        json!({
+            "name": "preset_save",
+            "description": "Save the plant, forest or project in memory as a reusable preset file. Supports the same forest and seed options as new_tree.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "out": string_arg("Preset file path to write, such as woodland.preset.json."),
+                    "name": string_arg("Display name of the preset."),
+                    "kind": string_arg("Preset kind: plant, forest or project."),
+                    "preset_file": string_arg("Optional base preset file to load first."),
+                    "seed": { "type": "integer", "description": "Base seed." },
+                    "forest_species": { "type": "array", "description": "Species list with shares.", "items": {} },
+                    "forest_density": { "type": "number", "description": "Trees per 100 square meters." },
+                    "forest_spacing": { "type": "number", "description": "Minimum trunk spacing." },
+                    "forest_cluster": { "type": "number", "description": "Cluster strength." },
+                    "forest_cluster_size": { "type": "number", "description": "Cluster patch size." },
+                },
+                "required": ["out"],
+            },
+        }),
+        json!({
             "name": "list_presets",
             "description": "List the eight built-in plant presets with a one-line description.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
@@ -580,6 +706,7 @@ fn tool_list() -> Vec<Value> {
                 "properties": {
                     "preset": string_arg("Preset id: oak, pine, birch, palm, bush, grass, fern or dead."),
                     "species": string_arg("Species file path. Use this instead of preset."),
+                    "preset_file": string_arg("Reusable preset file to build from: plant, forest or project."),
                     "seed": { "type": "integer", "description": "Base seed for the plant shape." },
                     "variation_seed": { "type": "integer", "description": "Whole-plant variation seed override." },
                     "individual": { "type": "integer", "description": "Individual index to build, starting at 0." },
@@ -642,6 +769,7 @@ fn tool_list() -> Vec<Value> {
                     "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1; 0 keeps the even spread." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
+                    "preset_file": string_arg("Optional reusable preset file to export. Use preset_file alone."),
                 },
                 "required": ["format", "out"],
             },
@@ -657,6 +785,7 @@ fn tool_list() -> Vec<Value> {
                     "mode": string_arg("Render mode, default lit."),
                     "path": string_arg("Optional scene file to render instead of the tree in memory."),
                     "species": string_arg("Optional species file to render instead of the tree in memory."),
+                    "preset_file": string_arg("Optional reusable preset file to render. Use preset_file alone."),
                     "variation_seed": { "type": "integer", "description": "Optional variation seed override." },
                     "individual": { "type": "integer", "description": "Optional individual index to render." },
                     "seed_mode": string_arg("Optional seed mode: fixed or random."),

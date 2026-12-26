@@ -141,6 +141,28 @@ struct MaterialGpu {
     rough: wgpu::Texture,
 }
 
+/// One species of a drawn forest: its posed meshes, its materials and its
+/// own billboard texture. The app builds one group per species, so a mixed
+/// forest never falls back to one shared material set.
+#[derive(Clone)]
+pub struct ForestGroup {
+    pub bark: MeshData,
+    pub leaves: MeshData,
+    pub cards: MeshData,
+    pub materials: Materials,
+    pub card_texture: Option<image::RgbaImage>,
+}
+
+struct GpuForestGroup {
+    bark: MaterialGpu,
+    leaves: MaterialGpu,
+    cards: MaterialGpu,
+    bark_mesh: Option<GpuMesh>,
+    leaf_mesh: Option<GpuMesh>,
+    card_mesh: Option<GpuMesh>,
+    materials: Materials,
+}
+
 // GPU state for the 3D viewport.
 
 /// What the renderer draws behind the tree.
@@ -184,6 +206,9 @@ pub struct SceneRenderer {
     bark_mesh: Option<GpuMesh>,
     leaf_mesh: Option<GpuMesh>,
     card_mesh: Option<GpuMesh>,
+    /// One material group per species of the current mixed forest. Empty
+    /// draws the single tree.
+    forest_groups: Vec<GpuForestGroup>,
 
     grid: wgpu::Buffer,
     /// The grid in world space, before the frustum clip of each frame.
@@ -616,6 +641,7 @@ impl SceneRenderer {
             bark_mesh: None,
             leaf_mesh: None,
             card_mesh: None,
+            forest_groups: Vec::new(),
             grid,
             grid_lines: grid_data,
             terrain,
@@ -651,6 +677,27 @@ impl SceneRenderer {
         if !reuse_mesh(&self.card_mesh, queue, &cards.leaves) {
             self.upload_cards(device, queue, cards);
         }
+    }
+
+    /// Replace every per-species draw group of the current forest. An empty
+    /// slice returns to the single-tree draw path.
+    pub fn upload_forest(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        groups: &[ForestGroup],
+    ) {
+        self.forest_groups = groups
+            .iter()
+            .map(|group| {
+                GpuForestGroup::new(device, queue, &self.material_layout, &self.sampler, group)
+            })
+            .collect();
+    }
+
+    /// Drop the forest groups, so the next frame draws the single tree again.
+    pub fn clear_forest(&mut self) {
+        self.forest_groups.clear();
     }
 
     /// Replace the heightfield wire grid the forest stands on. An empty slice
@@ -839,6 +886,84 @@ impl SceneRenderer {
             }),
         );
 
+        for group in &self.forest_groups {
+            let bark = group.materials.linear_bark();
+            let leaves = group.materials.linear_leaves();
+            queue.write_buffer(
+                &group.bark.uniform,
+                0,
+                bytemuck::bytes_of(&MaterialUniform {
+                    color: [bark[0], bark[1], bark[2], 1.0],
+                    params: [
+                        group.materials.bark_tiling.max(0.01),
+                        -1.0,
+                        mode.code(),
+                        group.materials.gloss.clamp(0.0, 1.0),
+                    ],
+                    extra: [0.0, group.materials.height.clamp(0.0, 1.0), 1.0, 0.0],
+                    back: [bark[0], bark[1], bark[2], 0.0],
+                    uv_rect: [0.0, 0.0, 0.0, 0.0],
+                    maps: [0.0, 0.0, 0.0, 0.0],
+                }),
+            );
+            queue.write_buffer(
+                &group.leaves.uniform,
+                0,
+                bytemuck::bytes_of(&MaterialUniform {
+                    color: [leaves[0], leaves[1], leaves[2], 1.0],
+                    params: [
+                        group.materials.leaf_tiling.max(0.01),
+                        group.materials.atlas_cell.map_or(-1.0, |cell| cell as f32),
+                        mode.code(),
+                        group.materials.cutout.clamp(0.05, 1.0),
+                    ],
+                    extra: [
+                        group.materials.subsurface.clamp(0.0, 1.0),
+                        group.materials.height.clamp(0.0, 1.0),
+                        if group.materials.two_sided { 1.0 } else { 0.0 },
+                        0.0,
+                    ],
+                    back: {
+                        let back = if group.materials.back_own {
+                            group.materials.back_color.map(crate::model::srgb_to_linear)
+                        } else {
+                            leaves
+                        };
+                        [
+                            back[0],
+                            back[1],
+                            back[2],
+                            if group.materials.back_own { 1.0 } else { 0.0 },
+                        ]
+                    },
+                    uv_rect: match group.materials.uv_rect {
+                        Some(rect) if rect[2] > rect[0] && rect[3] > rect[1] => {
+                            [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]]
+                        }
+                        _ => [0.0, 0.0, 0.0, 0.0],
+                    },
+                    maps: [
+                        group.materials.leaf_normal.clamp(0.0, 2.0),
+                        group.materials.leaf_roughness.clamp(0.0, 1.0),
+                        0.0,
+                        0.0,
+                    ],
+                }),
+            );
+            queue.write_buffer(
+                &group.cards.uniform,
+                0,
+                bytemuck::bytes_of(&MaterialUniform {
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    params: [1.0, -2.0, mode.code(), 0.5],
+                    extra: [0.0, 0.0, 1.0, 1.0],
+                    back: [1.0, 1.0, 1.0, 0.0],
+                    uv_rect: [0.0, 0.0, 0.0, 0.0],
+                    maps: [0.0, 0.0, 0.0, 0.0],
+                }),
+            );
+        }
+
         let clear = match backdrop {
             Backdrop::Transparent => wgpu::Color {
                 r: 0.0,
@@ -942,7 +1067,45 @@ impl SceneRenderer {
                 pass.draw(0..vertices.len() as u32, 0..1);
             }
 
-            if tree_visible {
+            if tree_visible && !self.forest_groups.is_empty() {
+                match mode {
+                    DisplayMode::Wireframe => {
+                        pass.set_pipeline(&self.line_pipeline);
+                        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                        pass.set_bind_group(1, &self.wire.bind_group, &[]);
+                        for group in &self.forest_groups {
+                            for mesh in [&group.bark_mesh, &group.leaf_mesh, &group.card_mesh]
+                                .into_iter()
+                                .flatten()
+                            {
+                                mesh.draw_lines(&mut pass);
+                            }
+                        }
+                    }
+                    _ => {
+                        for group in &self.forest_groups {
+                            if let Some(mesh) = &group.bark_mesh {
+                                pass.set_pipeline(&self.bark_pipeline);
+                                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                                pass.set_bind_group(1, &group.bark.bind_group, &[]);
+                                mesh.draw(&mut pass);
+                            }
+                            if let Some(mesh) = &group.leaf_mesh {
+                                pass.set_pipeline(&self.leaf_pipeline);
+                                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                                pass.set_bind_group(1, &group.leaves.bind_group, &[]);
+                                mesh.draw(&mut pass);
+                            }
+                            if let Some(mesh) = &group.card_mesh {
+                                pass.set_pipeline(&self.leaf_pipeline);
+                                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                                pass.set_bind_group(1, &group.cards.bind_group, &[]);
+                                mesh.draw(&mut pass);
+                            }
+                        }
+                    }
+                }
+            } else if tree_visible {
                 match mode {
                     DisplayMode::Wireframe => {
                         pass.set_pipeline(&self.line_pipeline);
@@ -1074,6 +1237,16 @@ impl Viewport {
         self.renderer.upload_terrain(&rs.device, &rs.queue, lines);
     }
 
+    /// Upload one draw group per species of the current forest.
+    pub fn upload_forest(&mut self, rs: &RenderState, groups: &[ForestGroup]) {
+        self.renderer.upload_forest(&rs.device, &rs.queue, groups);
+    }
+
+    /// Return to the single-tree draw path.
+    pub fn clear_forest(&mut self) {
+        self.renderer.clear_forest();
+    }
+
     /// Load the baked billboard image into the card material.
     pub fn load_card_texture(&mut self, rs: &RenderState, image: &image::RgbaImage) {
         self.renderer
@@ -1177,6 +1350,65 @@ impl Viewport {
         self.color_view = color_view;
         self.depth_view = depth_view;
         self.size = size;
+    }
+}
+
+impl GpuForestGroup {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        group: &ForestGroup,
+    ) -> Self {
+        let mut bark = MaterialGpu::new(device, queue, layout, sampler);
+        let bark_path = group.materials.bark_texture.trim();
+        if !bark_path.is_empty()
+            && let Ok(image) = crate::assets::read_rgba(bark_path)
+        {
+            let (texture, _) = upload_texture(device, queue, &image);
+            let (normal, _) = flat_normal_texture(device, queue);
+            let (rough, _) = white_texture(device, queue);
+            bark.texture = texture;
+            bark.normal = normal;
+            bark.rough = rough;
+            bark.rebuild(device, layout, sampler);
+        }
+        let mut leaves = MaterialGpu::new(device, queue, layout, sampler);
+        let leaf_path = group.materials.leaf_texture.trim();
+        if !leaf_path.is_empty()
+            && let Ok(atlas) = crate::tree::leaf_atlas::LeafAtlas::from_path(leaf_path)
+        {
+            let (texture, _) = upload_texture(device, queue, &atlas.image);
+            let (normal, _) = upload_linear_texture(device, queue, &atlas.normal);
+            let (rough, _) = upload_linear_texture(device, queue, &atlas.roughness);
+            leaves.texture = texture;
+            leaves.normal = normal;
+            leaves.rough = rough;
+            leaves.rebuild(device, layout, sampler);
+        }
+        let mut cards = MaterialGpu::new(device, queue, layout, sampler);
+        if let Some(image) = &group.card_texture {
+            let (texture, _) = upload_texture(device, queue, image);
+            let (normal, _) = flat_normal_texture(device, queue);
+            let (rough, _) = white_texture(device, queue);
+            cards.texture = texture;
+            cards.normal = normal;
+            cards.rough = rough;
+            cards.rebuild(device, layout, sampler);
+        }
+        let bark_mesh = GpuMesh::new(device, queue, "forest bark", &group.bark);
+        let leaf_mesh = GpuMesh::new(device, queue, "forest leaves", &group.leaves);
+        let card_mesh = GpuMesh::new(device, queue, "forest cards", &group.cards);
+        Self {
+            bark,
+            leaves,
+            cards,
+            bark_mesh,
+            leaf_mesh,
+            card_mesh,
+            materials: group.materials.clone(),
+        }
     }
 }
 

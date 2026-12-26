@@ -54,6 +54,7 @@ fn print_help() {
          \x20         [--variation-row] [--variation-window] [--individual N] [--seed-mode fixed|random]\n\
          \x20         [--forest-species FILE[:SHARE]] [--forest-cluster F] [--forest-cluster-size M]\n\
          \x20         [--forest-tilt DEG] [--forest-density N] [--forest-spacing M]\n\
+         \x20         [--preset-library] [--library-preset NAME]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, grass, fern, dead.\n\
          Pages: Materials, Material Sets, Meshes, Leaf, Masks, Displacements, Rules.\n\
@@ -85,6 +86,17 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             }
             "--species-window" => {
                 options.species_window = true;
+            }
+            "--preset-library" => {
+                options.preset_library = true;
+            }
+            "--library-preset" => {
+                index += 1;
+                options.library_preset = Some(
+                    args.get(index)
+                        .ok_or("--library-preset needs a preset name")?
+                        .to_owned(),
+                );
             }
             "--forest-species" => {
                 index += 1;

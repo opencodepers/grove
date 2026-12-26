@@ -48,6 +48,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Species and presets.** Save a plant once as a named species file and load it in the app, the CLI, MCP or Forest mode. The species list shows the eight built-in presets and your saved species together. Three example species are in `examples/species/`. Scenes save the whole plant as JSON.
 - **Mixed forests.** Forest mode builds from a list of species, each with its own share, scale range, LOD cap, billboard switch and colour tint. Density, a spacing floor, cluster strength and cluster size shape the stand, and position jitter, rotation, scale and tilt add natural variation from the forest seed. The Forest panel lists each species with its share and compact add, remove and edit controls. Forest export writes `forest.glb`, `forest.obj` and a companion `forest.json`, with the species in every tree node name. CLI and MCP take a forest file or repeated `--forest-species`, and both `render` commands draw a forest headless. See screenshots in `docs/shots/forest-species/`.
 - **Variation.** One species makes many individual plants. A species holds a variation seed and a small range for trunk height, trunk radius, branch angle, branch count, foliage size, lean and twist. Use **Previous** and **Next** in the Variation panel to step through individuals, or **Row of 4** to see four side by side. The seed mode is **Fixed seed** or **Random per plant**. Forest mode applies the same ranges per tree and stays reproducible from the forest seed. CLI and MCP take `--variation-seed`, `--individual`, `--seed-mode` and the forest options.
+- **Reusable presets.** Save a plant, a forest or a whole project under a name and load it again with its materials, leaf settings, seeds and camera. One versioned JSON format holds all three kinds and embeds every species it needs, so it works on another machine; old species files and old plant presets still load. The compact Preset library sits at the top of the Generation panel, with built-in examples first and saved presets below; save, load, rename, delete and Reset all work there without covering Materials. Browser builds show the built-in and in-tab saved presets, and Save downloads the preset file. Screenshots are in `docs/shots/presets/`.
 - **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples and a collision proxy.
 - **Engine support.** A Unity URP shader and an Unreal 5 material that bend the tree with the wind data inside the mesh.
 
@@ -278,14 +279,14 @@ The Presets list shows the eight built-in presets:
 
 The palm, bush, grass tuft and fern use their own plant builders. Zones, branches, pruning and knots hide for them in Properties and the Generation panel, while the shape controls, LODs, billboards, wind bake and export still work. The form screenshots are in [`docs/shots/forms/`](docs/shots/forms/).
 
-A preset sets the shape and the two colors. The seed still varies each result: **Randomize** or **Dice** grows a new version of the same shape.
-**Reset to preset** in the Properties panel puts the selected preset back.
+A built-in plant preset sets the shape and the two colors. The seed still varies each result: **Randomize** or **Dice** grows a new version of the same shape.
+**Reset to preset** in the Properties panel puts the selected built-in or loaded library preset back.
 
 `examples/` holds two ready scenes: [`oak_scene.json`](examples/oak_scene.json) and [`pine_scene.json`](examples/pine_scene.json).
 Open one with **Open…** in the Properties panel or with **File**.
 
-**Save preset** stores the current shape and colors as a `.json` file. **Load preset** brings it back.
-Grove also reads the preset files in `grove_presets/` at startup.
+**Preset library** at the top of the Generation panel saves a plant, a forest or a project as one reusable `.preset.json` file and loads it back with its materials, leaf settings, seeds and camera. Built-in examples sit at the top of the list and saved presets below; rename and delete work on saved rows. A loaded preset can be reset from the Properties panel, and **Load preset file…** opens old species files and old plant presets too.
+The CLI and MCP also read and write the same presets: `grove preset save out.preset.json --kind forest ...`, `grove preset list`, and `--preset-file out.preset.json` for `new`, `export` and `render`.
 
 ## Export to Unity and Unreal
 
@@ -370,7 +371,6 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - More billboard views, so the last level looks right from every direction.
 - More plant forms: palms, ferns, grasses, bushes and other vegetation.
 - A reusable species system for creating, editing and saving procedural vegetation definitions.
-- Reusable generation presets and species configurations.
 
 ## Limits
 
@@ -381,9 +381,9 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **The LOD import is script only.** `grove import-lods` writes a Unity C# or Unreal Python editor script from `lod.json`; there is still no `.unitypackage` and no `.uasset`, and the scripts were not run inside a Unity or Unreal editor when they were written. They also do not create wind materials or collision.
 - **The viewport draws LOD0.** Levels are for the export and the counts, not for distance switching in the app.
 - **No roots below ground.** The trunk has a flared base only.
-- **Forests share one viewport atlas.** A mixed forest uses one baked billboard atlas and one viewport material set; per-species colour tints and the geometry from each species file still differ, but every species shares the base materials. The plant library is the eight built-in presets plus your own preset files.
+- **Forest billboards are per species, not per tree.** Each species in a mixed forest gets its own baked billboard image and its own viewport materials, but every tree of that species shares the one atlas. The plant library is the eight built-in presets plus your own preset files.
 - **The camera and the display mode are not saved** in the scene file.
-- **Preset files store colors, not textures.** Load the image again after you move a preset to another machine.
+- **Preset files embed species data, not texture images.** A preset carries its species definitions, colours, material settings and texture paths, but image files must travel with it or be loaded again on another machine.
 - **No shadow map.** The ground shadow is a blob, and the viewport has no MSAA.
 - **The measurements come from one card.** The frame times are from an Intel Iris Xe. Another GPU will give other numbers.
 

@@ -144,13 +144,15 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
     match kind {
         ExportKind::Obj => {
             if let Some(forest) = &input.forest {
-                let trees = crate::tree::forest::ForestScene::build_export_at_with_variation(
-                    &input.params,
-                    forest,
-                    &input.forest_variation,
-                    input.growth,
-                    input.forest_lod as usize,
-                );
+                let trees =
+                    crate::tree::forest::ForestScene::build_export_at_with_variation_and_materials(
+                        &input.params,
+                        &input.materials,
+                        forest,
+                        &input.forest_variation,
+                        input.growth,
+                        input.forest_lod as usize,
+                    );
                 let mtl_name = "forest.mtl";
                 let text = export::forest::forest_obj_text(&trees.trees, mtl_name);
                 let mtl = export::obj::mtl_text(&input.materials, None, None);
@@ -178,13 +180,15 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                             .to_owned(),
                     );
                 }
-                let trees = crate::tree::forest::ForestScene::build_export_at_with_variation(
-                    &input.params,
-                    forest,
-                    &input.forest_variation,
-                    input.growth,
-                    input.forest_lod as usize,
-                );
+                let trees =
+                    crate::tree::forest::ForestScene::build_export_at_with_variation_and_materials(
+                        &input.params,
+                        &input.materials,
+                        forest,
+                        &input.forest_variation,
+                        input.growth,
+                        input.forest_lod as usize,
+                    );
                 let (document, bin) = if input.forest_shared {
                     export::forest::build_forest_gltf_shared(&trees.trees, &input.materials)?
                 } else {

@@ -473,3 +473,102 @@ fn mcp_exports_and_renders_a_mixed_forest() {
     let image = image::open(&png_path).expect("open forest preview PNG");
     assert_eq!((image.width(), image.height()), (320, 200));
 }
+
+#[test]
+fn mcp_preset_save_list_and_preset_file_export_are_repeatable() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut client = Client::start();
+    initialize(&mut client);
+
+    let preset_path = dir.path().join("mcp_wood.preset.json");
+    let saved = client.call_tool(
+        2,
+        "preset_save",
+        json!({
+            "out": preset_path.to_str().expect("path"),
+            "name": "MCP wood",
+            "kind": "forest",
+            "preset": "oak",
+            "forest_species": [
+                "examples/species/meadow_oak.species.json:60",
+                "examples/species/island_palm.species.json:40"
+            ],
+            "forest_count": 6,
+            "forest_width": 24.0,
+            "forest_depth": 20.0,
+            "forest_spacing": 2.0,
+            "forest_cluster": 0.7,
+            "forest_cluster_size": 9.0
+        }),
+    );
+    assert!(saved.contains("Saved forest preset"), "save text: {saved}");
+    assert!(preset_path.exists());
+    let preset = grove::reuse::load_setup_file(&preset_path).expect("load saved preset");
+    assert_eq!(preset.name, "MCP wood");
+    assert_eq!(preset.species.len(), 2);
+    assert!(
+        preset
+            .species
+            .iter()
+            .all(|entry| entry.definition.is_some())
+    );
+
+    let listed = client.call_tool(
+        3,
+        "preset_list",
+        json!({ "dir": dir.path().to_str().expect("dir") }),
+    );
+    assert!(listed.contains("built-in"), "list text:\n{listed}");
+    assert!(listed.contains("saved"), "list text:\n{listed}");
+    assert!(listed.contains("MCP wood"), "list text:\n{listed}");
+
+    // Build a scene from the preset with no source files needed.
+    let scene_path = dir.path().join("mcp_scene.json");
+    let built = client.call_tool(
+        4,
+        "new_tree",
+        json!({
+            "preset_file": preset_path.to_str().expect("preset"),
+            "out": scene_path.to_str().expect("scene")
+        }),
+    );
+    assert!(built.contains("MCP wood"), "new_tree text: {built}");
+    let scene = grove::scene::load_scene(&scene_path).expect("load scene");
+    assert_eq!(scene.forest.count, 6);
+    assert_eq!(scene.forest.species.len(), 2);
+
+    let mut bytes = Vec::new();
+    for (id, name) in [(5, "a.glb"), (6, "b.glb")] {
+        let out = dir.path().join(name);
+        let exported = client.call_tool(
+            id,
+            "export",
+            json!({
+                "preset_file": preset_path.to_str().expect("preset"),
+                "format": "glb",
+                "out": out.to_str().expect("out")
+            }),
+        );
+        assert!(exported.contains(name), "export text: {exported}");
+        bytes.push(std::fs::read(&out).expect("read glb"));
+        assert!(dir.path().join("forest.json").exists());
+    }
+    assert_eq!(bytes[0], bytes[1], "MCP preset export bytes differ");
+
+    let png = dir.path().join("mcp_forest.png");
+    let rendered = client.call_tool(
+        7,
+        "render_preview",
+        json!({
+            "preset_file": preset_path.to_str().expect("preset"),
+            "out": png.to_str().expect("png"),
+            "size": "320x200"
+        }),
+    );
+    assert!(
+        rendered.contains("mcp_forest.png"),
+        "render text: {rendered}"
+    );
+    let image = image::open(&png).expect("open rendered preset forest");
+    assert_eq!((image.width(), image.height()), (320, 200));
+}

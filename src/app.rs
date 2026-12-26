@@ -11,6 +11,7 @@ use crate::mesh::TreeMesh;
 use crate::model::{DisplacementBake, Materials, TreeParams, Wind};
 use crate::presets::{self, Preset};
 use crate::renderer::{DisplayMode, MaterialSlot, Viewport};
+use crate::reuse::{self, PresetKind, SavedSetup, SetupPreset};
 use crate::scene::{self, SceneFile};
 use crate::species::{self, SeedMode, SpeciesFile, Variation};
 use crate::theme::{self, Theme, ThemeMode};
@@ -569,6 +570,18 @@ pub struct AppState {
     pub(crate) forest_export_shared: bool,
     /// The mixed-forest species row whose settings are open in the panel.
     pub forest_species_edit: Option<usize>,
+    /// Saved presets shown below the built-ins in the library list.
+    pub(crate) library_saved: Vec<SavedSetup>,
+    /// The library preset that was last loaded, for Reset and the selected row.
+    pub(crate) loaded_setup: Option<SetupPreset>,
+    /// Name of the loaded library preset, if one is active.
+    pub(crate) selected_setup: Option<String>,
+    /// The name typed in the Save row of the library.
+    pub(crate) library_name: String,
+    /// A saved row being renamed: its index and the text in the field.
+    pub(crate) library_rename: Option<(usize, String)>,
+    /// Whether the preset library list is open under its header.
+    pub(crate) library_open: bool,
 }
 
 /// What the billboard was baked from. A change here bakes it again.
@@ -849,6 +862,12 @@ impl AppState {
             forest_export_lod: 0,
             forest_export_shared: true,
             forest_species_edit: None,
+            library_saved: scan_library(),
+            loaded_setup: None,
+            selected_setup: None,
+            library_name: String::new(),
+            library_rename: None,
+            library_open: false,
         })
     }
 
@@ -908,6 +927,7 @@ impl AppState {
                 level: 0,
                 mesh: meshes[index as usize].clone(),
                 species_name: String::new(),
+                materials: self.materials.clone(),
             })
             .collect();
         let mut out = TreeMesh::default();
@@ -1105,6 +1125,7 @@ impl AppState {
                     self.viewport.upload_tree(&self.render_state, &self.tree);
                     self.viewport
                         .upload_cards(&self.render_state, &self.forest_cards);
+                    self.upload_forest_groups();
                 }
                 self.built_forest_eye = eye.to_array();
                 self.built_forest_fov = self.camera.fov_degrees;
@@ -1124,25 +1145,33 @@ impl AppState {
         self.built_variation = Some(key_variation);
         self.built_growth = Some(self.growth);
         self.built_lod_count = Some(self.lod_count);
-        // The billboard of the single tree is shared by every far tree.
-        let billboard = crate::billboard::bake_with_settings(
-            &self.still_tree,
+        // One billboard for every species. Each far tree draws the image of
+        // its own species, so bark and leaf colours stay different in the far
+        // stand too.
+        let sources = crate::tree::forest::species_billboard_sources(
+            &self.params,
             &self.materials,
-            self.params.billboard_planes,
-            billboard_settings,
-        )
-        .ok();
+            &self.forest,
+            self.growth,
+        );
+        let billboards: Vec<Option<crate::billboard::Billboard>> = sources
+            .iter()
+            .map(|(_, mesh, materials)| {
+                crate::billboard::bake_with_settings(
+                    mesh,
+                    materials,
+                    self.params.billboard_planes,
+                    billboard_settings,
+                )
+                .ok()
+            })
+            .collect();
         self.built_billboard = None;
         self.built_forest_billboard =
             Some((billboard_settings.views, billboard_settings.atlas_size));
-        // A far tree draws the baked image on a card of its own, so the card
-        // gets its own material, texture slot and mesh.
-        if let Some(billboard) = &billboard {
-            self.viewport
-                .load_card_texture(&self.render_state, &billboard.texture);
-        }
-        self.forest_scene = Some(ForestScene::build_with_variation(
+        self.forest_scene = Some(ForestScene::build_with_variation_and_materials(
             &self.params,
+            &self.materials,
             &self.forest,
             &ForestVariation {
                 variation: self.variation.clamped(),
@@ -1151,7 +1180,7 @@ impl AppState {
             },
             self.growth,
             &camera,
-            billboard.as_ref(),
+            &billboards,
         ));
         self.generation_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.built_forest = Some(self.forest.clone());
@@ -1166,8 +1195,30 @@ impl AppState {
         self.viewport.upload_tree(&self.render_state, &self.tree);
         self.viewport
             .upload_cards(&self.render_state, &self.forest_cards);
+        self.upload_forest_groups();
         let terrain = self.forest.terrain_wire_lines();
         self.viewport.upload_terrain(&self.render_state, &terrain);
+    }
+
+    /// Send one draw group per forest species to the viewport, each with its
+    /// own bark, leaf and billboard materials. An empty scene returns to the
+    /// single-tree draw path.
+    pub(crate) fn upload_forest_groups(&mut self) {
+        let groups: Vec<crate::renderer::ForestGroup> = match &self.forest_scene {
+            Some(scene) if self.scene_mode.is_forest() => scene
+                .compose_groups()
+                .into_iter()
+                .map(|draw| crate::renderer::ForestGroup {
+                    bark: draw.mesh.bark,
+                    leaves: draw.mesh.leaves,
+                    cards: draw.cards.leaves,
+                    materials: draw.materials,
+                    card_texture: draw.card_texture,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        self.viewport.upload_forest(&self.render_state, &groups);
     }
 
     /// Pose every tree in the forest from the same time and show the result.
@@ -1188,10 +1239,7 @@ impl AppState {
         scene.compose_cards(&mut self.forest_cards);
         self.wind_pose_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.tree_posed = wind_on;
-        self.viewport
-            .update_vertices(&self.render_state, &self.tree);
-        self.viewport
-            .update_cards(&self.render_state, &self.forest_cards);
+        self.upload_forest_groups();
         if wind_on && self.timeline.playing {
             ui.ctx().request_repaint();
         }
@@ -1240,6 +1288,7 @@ impl AppState {
         self.built_forest_distance = 0.0;
         self.tree_posed = false;
         if mode.is_forest() {
+            self.library_open = true;
             let area = self.forest.width.max(self.forest.depth).max(2.0);
             self.camera.target = glam::Vec3::new(0.0, self.params.trunk_height * 0.4, 0.0);
             // Close enough that the near trees keep their bark; a zoom out
@@ -1259,6 +1308,7 @@ impl AppState {
             self.forest_cards = TreeMesh::default();
             self.viewport
                 .upload_cards(&self.render_state, &self.forest_cards);
+            self.viewport.clear_forest();
             self.viewport.upload_terrain(&self.render_state, &[]);
             self.camera.frame(self.params.trunk_height);
             self.status.ok(format!("{} mode.", mode.label()));
@@ -1305,6 +1355,8 @@ impl AppState {
         self.redo.clear();
         self.selected_preset = Some(preset.id.to_owned());
         self.selected_species = None;
+        self.loaded_setup = None;
+        self.selected_setup = None;
         // Every preset carries the zones a tree needs: the trunk, a zone per
         // branch level and the leaves. A zone keeps the preset's numbers.
         self.params.seed_zones();
@@ -1322,6 +1374,406 @@ impl AppState {
         self.rebuild_if_changed();
         self.camera.frame(self.params.trunk_height);
         self.status.ok(format!("Loaded preset “{}”.", preset.name));
+    }
+
+    /// A species file for the plant on screen, used when a preset saves the
+    /// current plant or an entry with no file path.
+    pub fn current_species_file(&self, name: &str) -> SpeciesFile {
+        SpeciesFile::from_plant_with_variation(
+            name,
+            &self.params,
+            &self.materials,
+            self.seed_mode,
+            self.variation,
+        )
+    }
+
+    /// Save the current plant, forest or whole project under a name. On the
+    /// desktop this writes a file in `grove_presets`; in the browser it adds
+    /// the preset to the list and downloads the file.
+    pub fn save_setup(&mut self, kind: PresetKind, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Type a name for the preset first.".to_owned());
+        }
+        let preset = match kind {
+            PresetKind::Plant => {
+                let species = self.current_species_file(name);
+                SetupPreset::from_species(name, species)
+            }
+            PresetKind::Forest => {
+                let current = self.current_species_file("Current tree");
+                SetupPreset::from_forest(name, &self.forest, &current)
+            }
+            PresetKind::Project => {
+                let scene = self.scene_document();
+                SetupPreset::from_project(name, &scene, &self.camera)
+            }
+        };
+        self.store_setup(preset)?;
+        self.status.ok(format!(
+            "Saved {} preset “{name}”.",
+            kind.label().to_lowercase()
+        ));
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn store_setup(&mut self, preset: SetupPreset) -> Result<(), String> {
+        reuse::save_setup_file(Path::new(reuse::PRESET_DIR), &preset)?;
+        self.refresh_library();
+        Ok(())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn store_setup(&mut self, preset: SetupPreset) -> Result<(), String> {
+        let file = format!("{}.preset.json", reuse::slug(&preset.name));
+        let json = preset.to_json()?;
+        crate::web::download(&file, "application/json", json.as_bytes())?;
+        if let Some(existing) = self
+            .library_saved
+            .iter_mut()
+            .find(|entry| entry.preset.name.eq_ignore_ascii_case(&preset.name))
+        {
+            existing.preset = preset;
+            existing.path = PathBuf::from(file);
+        } else {
+            self.library_saved.push(SavedSetup {
+                path: PathBuf::from(file),
+                preset,
+            });
+        }
+        self.library_saved
+            .sort_by_cached_key(|entry| entry.preset.name.to_lowercase());
+        Ok(())
+    }
+
+    /// Read the saved presets folder again.
+    pub fn refresh_library(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.library_saved = reuse::saved_setups(Path::new(reuse::PRESET_DIR));
+        }
+    }
+
+    /// Load a reusable preset into the app. Plant, forest and project presets
+    /// all go through a scene, so materials, leaf settings, seeds, species and
+    /// camera come back exactly.
+    pub fn load_setup(&mut self, preset: &SetupPreset) -> Result<(), String> {
+        let scene = preset.to_scene()?;
+        let text = scene.to_json()?;
+        let label = preset.name.clone();
+        self.open_scene_text(&label, &text)?;
+        self.library_open = true;
+        if scene.mode.is_forest() {
+            let area = scene.forest.width.max(scene.forest.depth).max(2.0);
+            self.camera.target = glam::Vec3::new(
+                0.0,
+                scene.params.trunk_height * 0.4,
+                scene.forest.hill_height * 0.25,
+            );
+            self.camera.distance = (area * 0.8).max(8.0);
+            self.layout.generation_height = self.layout.generation_height.max(620.0);
+        }
+        if let Some(camera) = preset.camera() {
+            self.camera = camera;
+        }
+        self.built_forest_eye = [0.0; 3];
+        self.loaded_setup = Some(preset.clone());
+        self.selected_setup = Some(preset.name.clone());
+        self.selected_preset = None;
+        self.rebuild_if_changed();
+        self.status.ok(format!(
+            "Loaded {} preset “{label}”.",
+            preset.kind.label().to_lowercase()
+        ));
+        Ok(())
+    }
+
+    /// Read a preset file from disk and load it. Old species files and old
+    /// plant presets load too.
+    pub fn open_setup_from(&mut self, path: &Path) -> Result<(), String> {
+        let preset = reuse::load_setup_file(path)?;
+        self.load_setup(&preset)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn load_setup_dialog(&mut self) {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("Grove preset", &["json"])
+            .set_file_name("my_preset.preset.json");
+        let directory = PathBuf::from(reuse::PRESET_DIR);
+        if directory.is_dir() {
+            dialog = dialog.set_directory(directory);
+        }
+        let Some(path) = dialog.pick_file() else {
+            return;
+        };
+        if let Err(error) = self.open_setup_from(&path) {
+            self.status.error(error);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn load_setup_dialog(&mut self) {
+        crate::web::pick_scene_file();
+        self.status
+            .ok("Choose a preset or scene file in the browser picker.");
+    }
+
+    /// Rename one saved preset and update its file.
+    pub fn rename_saved_setup(&mut self, index: usize, new_name: &str) -> Result<(), String> {
+        let new_name = new_name.trim();
+        if new_name.is_empty() {
+            return Err("Type a new name first.".to_owned());
+        }
+        let Some(entry) = self.library_saved.get(index).cloned() else {
+            return Err("That saved preset is no longer in the list.".to_owned());
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let path = reuse::rename_setup_file(&entry.path, &entry.preset, new_name)?;
+        #[cfg(target_arch = "wasm32")]
+        let path = PathBuf::from(format!("{}.preset.json", reuse::slug(new_name)));
+        let mut preset = entry.preset.clone();
+        preset.name = new_name.to_owned();
+        if self.loaded_setup.as_ref().map(|p| p.name.as_str()) == Some(entry.preset.name.as_str()) {
+            self.loaded_setup = Some(preset.clone());
+            self.selected_setup = Some(preset.name.clone());
+        }
+        if let Some(slot) = self.library_saved.get_mut(index) {
+            slot.path = path;
+            slot.preset = preset;
+        }
+        self.library_saved
+            .sort_by_cached_key(|item| item.preset.name.to_lowercase());
+        self.refresh_library();
+        self.status.ok(format!("Renamed preset to “{new_name}”."));
+        Ok(())
+    }
+
+    /// Delete one saved preset.
+    pub fn delete_saved_setup(&mut self, index: usize) -> Result<(), String> {
+        let Some(entry) = self.library_saved.get(index).cloned() else {
+            return Ok(());
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        reuse::delete_setup_file(&entry.path)?;
+        self.library_saved.remove(index);
+        if matches!(&self.library_rename, Some((row, _)) if *row == index) {
+            self.library_rename = None;
+        }
+        if self.loaded_setup.as_ref().map(|p| p.name.as_str()) == Some(entry.preset.name.as_str()) {
+            self.loaded_setup = None;
+            self.selected_setup = None;
+        }
+        self.refresh_library();
+        self.status
+            .ok(format!("Deleted preset “{}”.", entry.preset.name));
+        Ok(())
+    }
+
+    /// The compact preset library shown in the Generation panel: built-in
+    /// examples first, saved presets below. Save, load, rename and delete all
+    /// work here; nothing opens over the Materials panel.
+    pub(crate) fn preset_library_section(&mut self, ui: &mut egui::Ui) {
+        if !self.library_open {
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Preset library")
+                    .size(self.theme.type_scale.header)
+                    .strong()
+                    .color(self.theme.palette.text_primary),
+            );
+            if ui
+                .small_button("Hide")
+                .on_hover_text("Show or hide the preset library list.")
+                .clicked()
+            {
+                self.library_open = false;
+            }
+        });
+        ui.label(
+            egui::RichText::new("Built-in")
+                .size(10.0)
+                .color(self.theme.palette.text_secondary),
+        );
+        let mut load: Option<SetupPreset> = None;
+        for preset in reuse::builtin_setups() {
+            let selected = self.selected_setup.as_deref() == Some(preset.name.as_str());
+            let kind = preset.kind.label();
+            let summary = preset.summary();
+            ui.horizontal(|ui| {
+                let width = (ui.available_width() - 46.0).max(80.0);
+                if theme::preset_button(ui, &preset.name, selected, width)
+                    .on_hover_text(format!("{kind} · {summary}"))
+                    .clicked()
+                {
+                    load = Some(preset.clone());
+                }
+                ui.label(
+                    egui::RichText::new(kind)
+                        .size(9.5)
+                        .color(self.theme.palette.text_secondary),
+                );
+            });
+        }
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new("Saved")
+                .size(10.0)
+                .color(self.theme.palette.text_secondary),
+        );
+        if self.library_saved.is_empty() {
+            ui.label(
+                egui::RichText::new("No saved presets yet.")
+                    .size(10.5)
+                    .color(self.theme.palette.text_secondary),
+            );
+        }
+        let mut rename_action: Option<(usize, String)> = None;
+        let mut delete_action: Option<usize> = None;
+        let mut cancel_rename = false;
+        let count = self.library_saved.len();
+        for index in 0..count {
+            let preset = self.library_saved[index].preset.clone();
+            if let Some((row, text)) = &mut self.library_rename
+                && *row == index
+            {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(text)
+                            .desired_width((ui.available_width() - 86.0).max(60.0)),
+                    );
+                    if ui.small_button("Save").clicked() {
+                        rename_action = Some((index, text.clone()));
+                    }
+                    if ui.small_button("Cancel").clicked() {
+                        cancel_rename = true;
+                    }
+                });
+                continue;
+            }
+            let selected = self.selected_setup.as_deref() == Some(preset.name.as_str());
+            let summary = preset.summary();
+            ui.horizontal(|ui| {
+                let width = (ui.available_width() - 72.0).max(70.0);
+                if theme::preset_button(ui, &preset.name, selected, width)
+                    .on_hover_text(format!("{} · {summary}", preset.kind.label()))
+                    .clicked()
+                {
+                    load = Some(preset.clone());
+                }
+                if ui
+                    .small_button("Ren")
+                    .on_hover_text("Rename this saved preset.")
+                    .clicked()
+                {
+                    self.library_rename = Some((index, preset.name.clone()));
+                }
+                if ui
+                    .small_button("×")
+                    .on_hover_text("Delete this saved preset.")
+                    .clicked()
+                {
+                    delete_action = Some(index);
+                }
+            });
+        }
+        if cancel_rename {
+            self.library_rename = None;
+        }
+        if let Some((index, text)) = rename_action {
+            self.library_rename = None;
+            if let Err(error) = self.rename_saved_setup(index, &text) {
+                self.status.error(error);
+            }
+        }
+        if let Some(index) = delete_action
+            && let Err(error) = self.delete_saved_setup(index)
+        {
+            self.status.error(error);
+        }
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.library_name)
+                    .hint_text("Preset name")
+                    .desired_width((ui.available_width() - 8.0).max(80.0)),
+            );
+        });
+        let mut save_kind: Option<PresetKind> = None;
+        ui.horizontal(|ui| {
+            let spacing = ui.spacing().item_spacing.x;
+            let width = ((ui.available_width() - spacing * 2.0) / 3.0).max(52.0);
+            for kind in [PresetKind::Plant, PresetKind::Forest, PresetKind::Project] {
+                let label = match kind {
+                    PresetKind::Plant => "Save plant",
+                    PresetKind::Forest => "Save forest",
+                    PresetKind::Project => "Save project",
+                };
+                if theme::button(ui, label, width)
+                    .on_hover_text(format!(
+                        "Save the current setup as a {} preset.",
+                        kind.label().to_lowercase()
+                    ))
+                    .clicked()
+                {
+                    save_kind = Some(kind);
+                }
+            }
+        });
+        if let Some(kind) = save_kind {
+            let name = self.library_name.clone();
+            if let Err(error) = self.save_setup(kind, &name) {
+                self.status.error(error);
+            }
+        }
+        if ui
+            .button("Load preset file…")
+            .on_hover_text("Open a .preset.json file. Old species files also load.")
+            .clicked()
+        {
+            self.load_setup_dialog();
+        }
+        if let Some(preset) = load {
+            if let Err(error) = self.load_setup(&preset) {
+                self.status.error(error);
+            }
+        }
+    }
+
+    /// Show two saved presets in the library. The offscreen screenshots use
+    /// this so the Saved group is full without touching a real preset folder.
+    pub fn set_demo_library(&mut self) {
+        let builtins = reuse::builtin_setups();
+        let mut saved = Vec::new();
+        if let Some(preset) = builtins.first() {
+            let mut plant = preset.clone();
+            plant.name = "My meadow oak".to_owned();
+            saved.push(SavedSetup {
+                path: PathBuf::from("grove_presets/my_meadow_oak.preset.json"),
+                preset: plant,
+            });
+        }
+        if let Some(preset) = builtins.get(1) {
+            let mut forest = preset.clone();
+            forest.name = "North grove".to_owned();
+            saved.push(SavedSetup {
+                path: PathBuf::from("grove_presets/north_grove.preset.json"),
+                preset: forest,
+            });
+        }
+        if let Some(preset) = builtins.get(2) {
+            let mut project = preset.clone();
+            project.name = "Three-species woodland".to_owned();
+            saved.push(SavedSetup {
+                path: PathBuf::from("grove_presets/three_species_woodland.preset.json"),
+                preset: project,
+            });
+        }
+        self.library_saved = saved;
     }
 
     /// The species list: the eight built-in presets and the saved species in
@@ -1729,6 +2181,7 @@ Variation seed {} · base seed {} · shape seed {}",
         self.forest_cards = TreeMesh::default();
         self.viewport
             .upload_cards(&self.render_state, &self.forest_cards);
+        self.viewport.clear_forest();
         self.viewport.upload_terrain(&self.render_state, &[]);
         self.sync_materials_from_studio();
         // A scene carries its own graph. An older scene gets the graph that
@@ -1742,6 +2195,8 @@ Variation seed {} · base seed {} · shape seed {}",
         self.selected_link = None;
         self.selected_preset = None;
         self.selected_species = None;
+        self.selected_setup = None;
+        self.loaded_setup = None;
         self.built_params = None;
         self.built_variation = None;
         self.built_lod_count = None;
@@ -2476,8 +2931,19 @@ impl AppState {
         self.built_params = None;
     }
 
-    /// Put the current preset's values back, as one undo step.
+    /// Put the current preset's values back. A loaded library preset is
+    /// restored exactly, including per-species materials and the camera.
     pub fn reset_to_preset(&mut self) {
+        if let Some(preset) = self.loaded_setup.clone() {
+            match self.load_setup(&preset) {
+                Ok(()) => {
+                    self.status
+                        .ok(format!("Reset to the {} preset.", preset.name));
+                }
+                Err(error) => self.status.error(error),
+            }
+            return;
+        }
         let Some(id) = self.selected_preset.clone() else {
             self.status
                 .error("No preset is selected, so there is nothing to reset to.");
@@ -2505,6 +2971,9 @@ impl AppState {
 
     /// The name of the preset the tree came from, if any.
     pub fn selected_preset_name(&self) -> Option<String> {
+        if let Some(name) = &self.selected_setup {
+            return Some(name.clone());
+        }
         let id = self.selected_preset.as_deref()?;
         crate::presets::find_builtin(id).map(|preset| preset.name.to_owned())
     }
@@ -3214,7 +3683,12 @@ impl AppState {
         for picked in crate::web::take_picked() {
             match picked {
                 crate::web::Picked::Scene { name, text } => {
-                    match self.open_scene_text(&name, &text) {
+                    let result = if text.contains("\"kind\"") {
+                        reuse::load_setup_text(&text).and_then(|preset| self.load_setup(&preset))
+                    } else {
+                        self.open_scene_text(&name, &text)
+                    };
+                    match result {
                         Ok(()) => {
                             let line = format!("Opened {name} from the browser picker.");
                             self.status.ok(line.clone());
@@ -3466,6 +3940,40 @@ fn dialog_open(current: &str, filter: &str, extensions: &[&str]) -> Option<PathB
 #[cfg(not(target_arch = "wasm32"))]
 fn presets_dir() -> PathBuf {
     PathBuf::from(PRESETS_DIR)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn scan_library() -> Vec<SavedSetup> {
+    // Example presets bundled into the browser build, so the saved list is
+    // never empty before the first save in this tab.
+    const BUNDLED: &[(&str, &str)] = &[
+        (
+            "grove_presets/meadow_oak.preset.json",
+            include_str!("../examples/presets/meadow_oak.preset.json"),
+        ),
+        (
+            "grove_presets/north_grove.preset.json",
+            include_str!("../examples/presets/north_grove.preset.json"),
+        ),
+        (
+            "grove_presets/north_grove_project.preset.json",
+            include_str!("../examples/presets/north_grove_project.preset.json"),
+        ),
+    ];
+    BUNDLED
+        .iter()
+        .filter_map(|(path, text)| {
+            reuse::load_setup_text(text).ok().map(|preset| SavedSetup {
+                path: PathBuf::from(path),
+                preset,
+            })
+        })
+        .collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn scan_library() -> Vec<SavedSetup> {
+    reuse::saved_setups(Path::new(reuse::PRESET_DIR))
 }
 
 #[cfg(target_arch = "wasm32")]

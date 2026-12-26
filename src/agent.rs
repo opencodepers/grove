@@ -19,8 +19,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The command names the agent interface answers to.
-pub const COMMANDS: [&str; 7] = [
+pub const COMMANDS: [&str; 8] = [
     "presets",
+    "preset",
     "species",
     "new",
     "set",
@@ -63,6 +64,12 @@ pub fn usage() -> String {
         "  grove                                  Open the window",
         "  grove --mcp                            Run the MCP server over stdio",
         "  grove presets                          List the eight presets",
+        "  grove preset list [--dir DIR]          List reusable built-in and saved presets",
+        "  grove preset save out.preset.json --kind forest --species oak.species.json --forest-density 1.6",
+        "         kinds: plant, forest, project (default: forest for Forest mode, else plant)",
+        "  grove new --preset-file woodland.preset.json --out forest.json",
+        "  grove export --preset-file woodland.preset.json --format glb --out forest.glb",
+        "  grove render --preset-file woodland.preset.json --out forest.png",
         "  grove species list                     List built-in and saved species",
         "  grove species save oak.species.json --preset oak --name \"Meadow oak\"",
         "  grove species save my.species.json --scene tree.json",
@@ -100,6 +107,7 @@ pub fn one_line(text: &str) -> String {
 fn run_cli(args: &[String]) -> Result<(), String> {
     match args[0].as_str() {
         "presets" => cmd_presets(args),
+        "preset" => cmd_preset(args),
         "species" => cmd_species(args),
         "new" => cmd_new(args),
         "set" => cmd_set(args),
@@ -350,6 +358,8 @@ pub struct SceneOptions {
     pub forest_width: Option<f32>,
     /// Depth of the forest area in meters.
     pub forest_depth: Option<f32>,
+    /// A reusable preset file used as the base scene for new, export or render.
+    pub preset_file: Option<String>,
 }
 
 impl SceneOptions {
@@ -421,6 +431,7 @@ impl SceneOptions {
             .option("forest-depth")
             .map(|value| parse_f32(value, "forest-depth"))
             .transpose()?;
+        options.preset_file = parsed.option("preset-file").map(str::to_owned);
         Ok(options)
     }
 }
@@ -580,33 +591,48 @@ pub fn scene_from_species_with(path: &Path, options: &SceneOptions) -> Result<Sc
 
 fn species_scene(parsed: &Parsed, command: &str) -> Result<SceneFile, String> {
     let options = SceneOptions::from_parsed(parsed)?;
-    let mut scene = match (parsed.positionals.first(), parsed.option("species")) {
-        (Some(_), Some(_)) => {
+    let mut scene = if let Some(path) = parsed.option("preset-file") {
+        if parsed.positionals.first().is_some()
+            || parsed.option("species").is_some()
+            || parsed.option("preset").is_some()
+        {
             return Err(format!(
-                "{command}: use either a scene file or --species, not both."
+                "{command}: use --preset-file alone, not with a scene file, --species or --preset."
             ));
         }
-        (None, Some(species_path)) => scene_from_species_with(Path::new(species_path), &options)?,
-        (Some(path), None) => {
-            let mut scene = scene::load_scene(Path::new(path))?;
-            apply_scene_options(&mut scene, &options)?;
-            scene
-        }
-        (None, None) => {
-            if let Some(preset) = parsed.option("preset") {
-                let mut scene = new_scene(preset, None)?;
+        let preset = crate::reuse::load_setup_file(Path::new(path))?;
+        let mut scene = preset.to_scene()?;
+        apply_scene_options(&mut scene, &options)?;
+        scene
+    } else {
+        match (parsed.positionals.first(), parsed.option("species")) {
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "{command}: use either a scene file or --species, not both."
+                ));
+            }
+            (None, Some(species_path)) => {
+                scene_from_species_with(Path::new(species_path), &options)?
+            }
+            (Some(path), None) => {
+                let mut scene = scene::load_scene(Path::new(path))?;
                 apply_scene_options(&mut scene, &options)?;
                 scene
-            } else {
-                return Err(format!(
-                    "{command} needs a scene file or --species <file>, for example: grove {command} --species examples/species/meadow_oak.species.json"
-                ));
+            }
+            (None, None) => {
+                if let Some(preset) = parsed.option("preset") {
+                    let mut scene = new_scene(preset, None)?;
+                    apply_scene_options(&mut scene, &options)?;
+                    scene
+                } else {
+                    return Err(format!(
+                        "{command} needs a scene file, --preset-file or --species <file>, for example: grove {command} --species examples/species/meadow_oak.species.json"
+                    ));
+                }
             }
         }
     };
-    if command == "export" || command == "render" {
-        let _ = &mut scene;
-    }
+    let _ = &mut scene;
     Ok(scene)
 }
 
@@ -632,6 +658,7 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "forest-tilt",
         "forest-width",
         "forest-depth",
+        "preset-file",
     ])?;
     if !parsed.positionals.is_empty() {
         return Err(
@@ -642,7 +669,15 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
     let options = SceneOptions::from_parsed(&parsed)?;
     let seed = options.seed;
     let out = PathBuf::from(parsed.require("out")?);
-    let (label, scene) = if let Some(species_path) = parsed.option("species") {
+    let (label, scene) = if let Some(preset_path) = parsed.option("preset-file") {
+        if parsed.option("preset").is_some() || parsed.option("species").is_some() {
+            return Err("new: use --preset-file alone, not with --preset or --species.".to_owned());
+        }
+        let preset = crate::reuse::load_setup_file(Path::new(preset_path))?;
+        let mut scene = preset.to_scene()?;
+        apply_scene_options(&mut scene, &options)?;
+        (preset.name, scene)
+    } else if let Some(species_path) = parsed.option("species") {
         if parsed.option("preset").is_some() {
             return Err("new: use either --preset or --species, not both.".to_owned());
         }
@@ -723,6 +758,7 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "forest-tilt",
         "forest-width",
         "forest-depth",
+        "preset-file",
     ])?;
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
@@ -809,6 +845,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "forest-tilt",
         "forest-width",
         "forest-depth",
+        "preset-file",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let size = parsed.option("size").unwrap_or("1280x800");
@@ -818,6 +855,143 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
     let summary = render_scene(&scene, &out, width, height, mode)?;
     println!("{summary}");
     Ok(())
+}
+
+fn cmd_preset(args: &[String]) -> Result<(), String> {
+    let sub = args.get(1).map(String::as_str).unwrap_or("list");
+    match sub {
+        "list" => {
+            let parsed = parse_args(&args[2..])?;
+            parsed.reject_unknown(&["dir"])?;
+            if !parsed.positionals.is_empty() {
+                return Err("preset list takes options only, for example: grove preset list --dir grove_presets".to_owned());
+            }
+            let mut lines = Vec::new();
+            for preset in crate::reuse::builtin_setups() {
+                lines.push(format!(
+                    "built-in\t{}\t{}\t{}",
+                    preset.kind.label().to_lowercase(),
+                    preset.name,
+                    preset.summary()
+                ));
+            }
+            let dir = parsed
+                .option("dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(crate::reuse::PRESET_DIR));
+            for saved in crate::reuse::saved_setups(&dir) {
+                lines.push(format!(
+                    "saved\t{}\t{}\t{}",
+                    saved.preset.kind.label().to_lowercase(),
+                    saved.preset.name,
+                    saved.path.display()
+                ));
+            }
+            println!("{}", lines.join("\n"));
+            Ok(())
+        }
+        "save" => {
+            let parsed = parse_args(&args[2..])?;
+            parsed.reject_unknown(&[
+                "name",
+                "kind",
+                "scene",
+                "species",
+                "preset",
+                "preset-file",
+                "seed",
+                "variation-seed",
+                "individual",
+                "seed-mode",
+                "forest",
+                "forest-seed",
+                "forest-count",
+                "forest-species",
+                "forest-file",
+                "forest-density",
+                "forest-spacing",
+                "forest-cluster",
+                "forest-cluster-size",
+                "forest-tilt",
+                "forest-width",
+                "forest-depth",
+            ])?;
+            let out = match parsed.positionals.first() {
+                Some(path) => PathBuf::from(path),
+                None => return Err("preset save needs an output file, for example: grove preset save woodland.preset.json --kind forest --forest-species oak.species.json:60 --forest-species birch.species.json:40".to_owned()),
+            };
+            if parsed.positionals.len() > 1 {
+                return Err("preset save takes one output file.".to_owned());
+            }
+            let options = SceneOptions::from_parsed(&parsed)?;
+            let mut scene = if let Some(path) = parsed.option("preset-file") {
+                if parsed.option("scene").is_some()
+                    || parsed.option("species").is_some()
+                    || parsed.option("preset").is_some()
+                {
+                    return Err("preset save: use --preset-file alone, not with --scene, --species or --preset.".to_owned());
+                }
+                let preset = crate::reuse::load_setup_file(Path::new(path))?;
+                preset.to_scene()?
+            } else if let Some(path) = parsed.option("scene") {
+                scene::load_scene(Path::new(path))?
+            } else if let Some(species_path) = parsed.option("species") {
+                scene_from_species_with(Path::new(species_path), &options)?
+            } else if let Some(id) = parsed.option("preset") {
+                new_scene(id, options.seed)?
+            } else {
+                new_scene("oak", options.seed)?
+            };
+            apply_scene_options(&mut scene, &options)?;
+            let kind = match parsed
+                .option("kind")
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("plant") => crate::reuse::PresetKind::Plant,
+                Some("forest") => crate::reuse::PresetKind::Forest,
+                Some("project") => crate::reuse::PresetKind::Project,
+                Some(other) => {
+                    return Err(format!(
+                        "Cannot read --kind '{other}'. Use plant, forest or project."
+                    ));
+                }
+                None => {
+                    if scene.mode.is_forest() {
+                        crate::reuse::PresetKind::Forest
+                    } else {
+                        crate::reuse::PresetKind::Plant
+                    }
+                }
+            };
+            if kind == crate::reuse::PresetKind::Forest && !scene.mode.is_forest() {
+                scene.mode = SceneMode::Forest;
+            }
+            let name = parsed.option("name").map(str::to_owned).unwrap_or_else(|| {
+                let stem = out
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("preset")
+                    .trim_end_matches(".preset.json")
+                    .trim_end_matches(".json");
+                stem.to_owned()
+            });
+            let camera = crate::camera::OrbitCamera::default();
+            let preset = crate::reuse::preset_from_scene(kind, &name, &scene, &camera);
+            crate::reuse::write_setup_file(&out, &preset)?;
+            println!(
+                "Saved {} preset “{}” to {} ({} species).",
+                kind.label().to_lowercase(),
+                preset.name,
+                out.display(),
+                preset.species.len()
+            );
+            Ok(())
+        }
+        other => Err(format!(
+            "Unknown preset command '{other}'. Use preset save or preset list."
+        )),
+    }
 }
 
 fn cmd_import_lods(args: &[String]) -> Result<(), String> {
@@ -1140,8 +1314,9 @@ pub fn export_scene_with_billboard(
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
         }
-        let trees = ForestScene::build_export_at_with_variation(
+        let trees = ForestScene::build_export_at_with_variation_and_materials(
             &scene.params,
+            &scene.materials,
             &scene.forest,
             &scene.forest_variation(),
             scene.growth,
@@ -1387,8 +1562,9 @@ fn render_forest_preview(
     width: u32,
     height: u32,
 ) -> Result<String, String> {
-    let built = ForestScene::build_export_at_with_variation(
+    let built = ForestScene::build_export_at_with_variation_and_materials(
         &scene.params,
+        &scene.materials,
         &scene.forest,
         &scene.forest_variation(),
         scene.growth,
@@ -1429,11 +1605,9 @@ fn render_forest_preview(
 }
 
 /// Convert a built forest into one triangle list with per-tree species tint.
-fn forest_soup(scene: &ForestScene, document: &SceneFile) -> Vec<preview::SoupTriangle> {
+fn forest_soup(scene: &ForestScene, _document: &SceneFile) -> Vec<preview::SoupTriangle> {
     let mut out = Vec::with_capacity(scene.triangles + 128);
     let mut world = crate::mesh::TreeMesh::default();
-    let bark = document.materials.bark_color;
-    let leaves = document.materials.leaf_color;
     let ground = scene.bounds();
     // A simple ground quad gives the trees a floor and a horizon.
     if ground.is_valid() {
@@ -1464,6 +1638,8 @@ fn forest_soup(scene: &ForestScene, document: &SceneFile) -> Vec<preview::SoupTr
             std::slice::from_ref(mesh),
             &mut world,
         );
+        let bark = tree.materials.bark_color;
+        let leaves = tree.materials.leaf_color;
         for (data, base) in [(&world.bark, bark), (&world.leaves, leaves)] {
             for triangle in data.indices.chunks_exact(3) {
                 let mut points = [glam::Vec3::ZERO; 3];

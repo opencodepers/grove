@@ -336,3 +336,64 @@ fn the_stats_line_reports_the_mesh_triangle_count() {
     );
     assert!(stats.contains("ms"), "{stats}");
 }
+
+#[test]
+fn a_loaded_library_preset_resets_to_its_saved_values() {
+    let _gpu = gpu_guard();
+    let Ok(render_state) = gpu::headless_render_state() else {
+        return;
+    };
+    let mut state = AppState::new(render_state, UiOptions::showcase()).expect("state");
+    let builtins = grove::reuse::builtin_setups();
+    let preset = builtins
+        .iter()
+        .find(|preset| preset.kind == grove::reuse::PresetKind::Forest)
+        .expect("built-in forest preset")
+        .clone();
+    state.load_setup(&preset).expect("load preset");
+    assert_eq!(state.scene_mode(), SceneMode::Forest);
+    assert_eq!(
+        state.selected_preset_name().as_deref(),
+        Some(preset.name.as_str())
+    );
+    let params = state.params().clone();
+    let materials = state.materials().clone();
+    let forest = state.forest_params().clone();
+    let camera = state.camera().clone();
+    assert_eq!(forest.species.len(), 2);
+    // Both species carry their own material colours after the load.
+    let oak = forest.species[0]
+        .definition
+        .as_ref()
+        .expect("embedded oak")
+        .materials
+        .clone();
+    let birch = forest.species[1]
+        .definition
+        .as_ref()
+        .expect("embedded birch")
+        .materials
+        .clone();
+    assert_ne!(oak.bark_color, birch.bark_color);
+    assert_ne!(oak.leaf_color, birch.leaf_color);
+
+    state.params_mut().trunk_height += 3.0;
+    state.materials_mut().bark_color = [1.0, 0.0, 1.0];
+    state.forest_mut().count = 2;
+    state.camera_mut().distance = 999.0;
+    state.params_changed();
+    state.reset_to_preset();
+
+    assert_eq!(state.params(), &params, "reset did not restore the plant");
+    assert_eq!(
+        state.materials(),
+        &materials,
+        "reset did not restore materials"
+    );
+    assert_eq!(
+        state.forest_params(),
+        &forest,
+        "reset did not restore the forest"
+    );
+    assert_eq!(state.camera(), &camera, "reset did not restore the camera");
+}

@@ -2,7 +2,7 @@
 
 use glam::{Mat4, Vec3};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OrbitCamera {
     pub target: Vec3,
     pub distance: f32,

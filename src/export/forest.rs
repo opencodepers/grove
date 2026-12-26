@@ -90,9 +90,17 @@ pub fn build_forest_gltf(
     let mut nodes: Vec<Value> = Vec::new();
     let mut roots: Vec<usize> = Vec::new();
 
+    let (entries, slots) = forest_materials(trees, materials);
     for (index, tree) in trees.iter().enumerate() {
         let name = tree_name_for(index, &tree.species_name);
-        let primitives = tree_primitives(&mut bin, &mut buffer_views, &mut accessors, &tree.mesh);
+        let base = slots.get(material_key(tree)).copied().unwrap_or(0) * 2;
+        let primitives = tree_primitives(
+            &mut bin,
+            &mut buffer_views,
+            &mut accessors,
+            &tree.mesh,
+            base,
+        );
         if primitives.is_empty() {
             continue;
         }
@@ -113,7 +121,7 @@ pub fn build_forest_gltf(
         accessors,
         buffer_views,
         bin,
-        materials,
+        &entries,
     ))
 }
 
@@ -133,13 +141,20 @@ pub fn build_forest_gltf_shared(
     let mut meshes: Vec<Value> = Vec::new();
     let mut mesh_for_species: HashMap<String, usize> = HashMap::new();
     let mut nodes: Vec<Value> = Vec::with_capacity(trees.len());
+    let (entries, slots) = forest_materials(trees, materials);
     for (index, tree) in trees.iter().enumerate() {
         let mesh_index = if let Some(index) = mesh_for_species.get(&tree.species_name) {
             *index
         } else {
             let slot = meshes.len();
-            let primitives =
-                tree_primitives(&mut bin, &mut buffer_views, &mut accessors, &tree.mesh);
+            let base = slots.get(material_key(tree)).copied().unwrap_or(0) * 2;
+            let primitives = tree_primitives(
+                &mut bin,
+                &mut buffer_views,
+                &mut accessors,
+                &tree.mesh,
+                base,
+            );
             if primitives.is_empty() {
                 return Err("The tree holds no triangle, so there is nothing to write.".to_owned());
             }
@@ -166,8 +181,49 @@ pub fn build_forest_gltf_shared(
         accessors,
         buffer_views,
         bin,
-        materials,
+        &entries,
     ))
+}
+
+/// One material key per species. An empty key is the implicit single species.
+fn material_key(tree: &ForestTree) -> &str {
+    tree.species_name.trim()
+}
+
+/// One bark and leaf material pair per species, plus the slot of every key.
+/// A single implicit species keeps the old `bark` and `leaves` names.
+fn forest_materials(
+    trees: &[ForestTree],
+    fallback: &Materials,
+) -> (Vec<(String, Materials)>, HashMap<String, usize>) {
+    let mut entries: Vec<(String, Materials)> = Vec::new();
+    let mut slots: HashMap<String, usize> = HashMap::new();
+    for tree in trees {
+        let key = material_key(tree).to_owned();
+        if slots.contains_key(&key) {
+            continue;
+        }
+        let slot = entries.len();
+        slots.insert(key, slot);
+        entries.push((tree.species_name.trim().to_owned(), tree.materials.clone()));
+    }
+    if entries.is_empty() {
+        slots.insert(String::new(), 0);
+        entries.push((String::new(), fallback.clone()));
+    }
+    (entries, slots)
+}
+
+fn material_slug(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_owned()
 }
 
 /// The two primitives of one tree: bark, then leaves. The wind channels and
@@ -177,9 +233,13 @@ fn tree_primitives(
     buffer_views: &mut Vec<Value>,
     accessors: &mut Vec<Value>,
     mesh: &TreeMesh,
+    material_base: usize,
 ) -> Vec<Value> {
     let mut primitives: Vec<Value> = Vec::new();
-    for (data, material_index) in [(&mesh.bark, 0usize), (&mesh.leaves, 1usize)] {
+    for (data, material_index) in [
+        (&mesh.bark, material_base),
+        (&mesh.leaves, material_base + 1),
+    ] {
         if data.is_empty() {
             continue;
         }
@@ -237,8 +297,44 @@ fn finish_forest(
     accessors: Vec<Value>,
     buffer_views: Vec<Value>,
     bin: Vec<u8>,
-    materials: &Materials,
+    materials: &[(String, Materials)],
 ) -> (Value, Vec<u8>) {
+    let names: Vec<String> = materials.iter().map(|(name, _)| name.clone()).collect();
+    let single = materials.len() == 1 && names[0].is_empty();
+    let mut material_json: Vec<Value> = Vec::new();
+    for (name, materials) in materials {
+        let (bark_name, leaf_name) = if single {
+            ("bark".to_owned(), "leaves".to_owned())
+        } else {
+            let slug = material_slug(name);
+            let slug = if slug.is_empty() {
+                "tree".to_owned()
+            } else {
+                slug
+            };
+            (format!("{slug}_bark"), format!("{slug}_leaves"))
+        };
+        material_json.push(json!({
+            "name": bark_name,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": color_factor(materials.linear_bark()),
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.9,
+            },
+            "doubleSided": false,
+        }));
+        material_json.push(json!({
+            "name": leaf_name,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": color_factor(materials.linear_leaves()),
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.75,
+            },
+            "doubleSided": true,
+            "alphaMode": "MASK",
+            "alphaCutoff": 0.5,
+        }));
+    }
     let document = json!({
         "asset": {
             "version": "2.0",
@@ -248,28 +344,7 @@ fn finish_forest(
         "scenes": [{ "nodes": roots }],
         "nodes": nodes,
         "meshes": meshes,
-        "materials": [
-            {
-                "name": "bark",
-                "pbrMetallicRoughness": {
-                    "baseColorFactor": color_factor(materials.linear_bark()),
-                    "metallicFactor": 0.0,
-                    "roughnessFactor": 0.9,
-                },
-                "doubleSided": false,
-            },
-            {
-                "name": "leaves",
-                "pbrMetallicRoughness": {
-                    "baseColorFactor": color_factor(materials.linear_leaves()),
-                    "metallicFactor": 0.0,
-                    "roughnessFactor": 0.75,
-                },
-                "doubleSided": true,
-                "alphaMode": "MASK",
-                "alphaCutoff": 0.5,
-            },
-        ],
+        "materials": material_json,
         "accessors": accessors,
         "bufferViews": buffer_views,
         "buffers": [{ "byteLength": bin.len() }],

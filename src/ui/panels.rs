@@ -350,15 +350,27 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
 /// every other two-way choice in the app.
 fn mode_switch(ui: &mut egui::Ui, state: &mut AppState) {
     let mut chosen = None;
+    let mut open_library = false;
     ui.horizontal(|ui| {
         let spacing = ui.spacing().item_spacing.x;
-        let width = ((ui.available_width() - spacing) * 0.5).max(70.0);
+        let buttons = if state.library_open { 2.0 } else { 3.0 };
+        let width = ((ui.available_width() - spacing * (buttons - 1.0)) / buttons).max(56.0);
+        if !state.library_open
+            && theme::button(ui, "Presets", width)
+                .on_hover_text("Open the preset library.")
+                .clicked()
+        {
+            open_library = true;
+        }
         for mode in SceneMode::ALL {
             if theme::preset_button(ui, mode.label(), state.scene_mode() == mode, width).clicked() {
                 chosen = Some(mode);
             }
         }
     });
+    if open_library {
+        state.library_open = true;
+    }
     if let Some(mode) = chosen {
         state.set_scene_mode(mode);
     }
@@ -509,7 +521,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                         .size(10.0)
                                         .color(theme.palette.text_secondary),
                                 );
-                                for level in 0..=2u32 {
+                                for level in 0..=3u32 {
                                     let label = if entry.lod == level {
                                         format!("[{level}]")
                                     } else {
@@ -968,7 +980,10 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             state.toggle_node_settings();
         }
 
-        // Single tree or Forest, at the very top of the column.
+        // Reusable presets sit at the top of the panel, never over Materials.
+        state.preset_library_section(ui);
+        ui.add_space(4.0);
+        // Single tree or Forest, below the library.
         mode_switch(ui, state);
         if state.scene_mode().is_forest() {
             // Forest mode fills the column with the scatter. The zones and the

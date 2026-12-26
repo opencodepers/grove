@@ -155,13 +155,15 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         ExportKind::Obj => {
             if let Some(forest) = &input.forest {
                 // Forest mode: one object per tree, in one file.
-                let trees = crate::tree::forest::ForestScene::build_export_at_with_variation(
-                    &input.params,
-                    forest,
-                    &input.forest_variation,
-                    input.growth,
-                    input.forest_lod as usize,
-                );
+                let trees =
+                    crate::tree::forest::ForestScene::build_export_at_with_variation_and_materials(
+                        &input.params,
+                        &input.materials,
+                        forest,
+                        &input.forest_variation,
+                        input.growth,
+                        input.forest_lod as usize,
+                    );
                 let path = input.folder.join("forest.obj");
                 export::export_forest_obj(&path, &trees.trees, &input.materials)?;
                 let json_path = input.folder.join("forest.json");
@@ -186,13 +188,15 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                             .to_owned(),
                     );
                 }
-                let trees = crate::tree::forest::ForestScene::build_export_at_with_variation(
-                    &input.params,
-                    forest,
-                    &input.forest_variation,
-                    input.growth,
-                    input.forest_lod as usize,
-                );
+                let trees =
+                    crate::tree::forest::ForestScene::build_export_at_with_variation_and_materials(
+                        &input.params,
+                        &input.materials,
+                        forest,
+                        &input.forest_variation,
+                        input.growth,
+                        input.forest_lod as usize,
+                    );
                 let path = input.folder.join("forest.glb");
                 let bytes = if input.forest_shared {
                     export::export_forest_glb_shared(&path, &trees.trees, &input.materials)?
