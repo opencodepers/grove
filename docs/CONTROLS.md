@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 139 controls work, 0 is disabled.
+Totals: 142 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -24,7 +24,7 @@ Totals: 139 controls work, 0 is disabled.
 | Toolbar | Freehand | works | Draws a freehand branch stroke in the viewport. |
 | Toolbar | Add | works | Adds a branch level to the tree. |
 | Toolbar | Visibility | works | Hides or shows the whole tree. |
-| Toolbar | Season | works | Opens the four seasons. |
+| Toolbar | Season | works | Opens the season choices and the Season window. |
 | Toolbar | LOD | works | Shows the last LOD in the viewport. |
 | Toolbar | Scene Objects | works | Picks the tree or the camera. |
 | Toolbar | Wind | works | Turns the wind off and on. |
@@ -42,6 +42,9 @@ Totals: 139 controls work, 0 is disabled.
 | Show | Stats line | works | Shows and hides the polygon box. |
 | Show | Ambient occlusion | works | The AO switch, in the Show menu as well as on the toolbar. |
 | Mode | Light / Unlit / Wireframe / Normals / Alpha Cutout | works | The five viewport display modes. |
+| Generation | Season | works | Segmented control: Spring, Summer, Autumn or Winter. Applies the season's leaf colour, leaf density, bark tint and snow. |
+| Generation | Season amount | works | Blends from the previous season (0) to the selected season (1). |
+| Generation | Season window | works | Opens the Season window with the same tree in all four seasons, drawn by the real renderer. |
 | Generation | + Add | works | Menu: branch level, fronds and leaf mesh. |
 | Generation | Actions | works | Menu: delete, cut, tidy graph, undo and redo. |
 | Generation | Randomize | works | Reseeds the tree. |

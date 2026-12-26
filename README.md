@@ -21,7 +21,7 @@ The license is MIT, so you can use it and its output in a commercial game.
 Grove builds a tree, shows it in a real GPU viewport, poses wind on it, makes up to four levels of detail and an optional billboard, and exports meshes that you can import into Unity or Unreal.
 The shaders in [`engine/`](engine/) run the same wind maths as the app, on the GPU.
 
-Version 0.7.0. It adds grass, ferns, bushes and palms, saved species files, seeded plant variation, mixed forests with density, spacing, clusters and clearings, per-species forest materials and billboards, and reusable presets. After 0.7.0 it also bakes a forest's bark and leaf textures into one atlas per type. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.7.0. It adds grass, ferns, bushes and palms, saved species files, seeded plant variation, mixed forests with density, spacing, clusters and clearings, per-species forest materials and billboards, and reusable presets. After 0.7.0 it also bakes a forest's bark and leaf textures into one atlas per type and adds seasons. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
 ## What is in 0.3.0
@@ -42,13 +42,14 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Resolution and levels of detail.** 1 to 4 LODs from one tree, with the screen height where each level takes over, and a triangle count for each level.
 - **Wind.** Strength, speed, direction, gusts, trunk sway and leaf flutter. A wind panel, a wizard and a timeline with a gust curve.
 - **Materials.** Bark, frond and leaf rows with a color, a tiling and an image slot. A leaf atlas, cutouts, a back material, leaf meshes, displacements and rules.
-- **A wgpu viewport.** Lit, unlit, wireframe, normals and alpha cutout modes, a ground grid, ambient occlusion, a collision proxy and seasons.
+- **A wgpu viewport.** Lit, unlit, wireframe, normals and alpha cutout modes, a ground grid, ambient occlusion, a collision proxy and seasonal leaf colour, density and snow.
 - **Undo and redo.** Scene edits, zone edits and graph edits.
 - **Species and presets.** Save a plant once as a named species file and load it in the app, the CLI, MCP or Forest mode. The species list shows the eight built-in presets and your saved species together. Three example species are in `examples/species/`. Scenes save the whole plant as JSON.
 - **Mixed forests.** Forest mode builds from a list of species, each with its own share, scale range, LOD cap, billboard switch and colour tint. Density, a spacing floor, cluster strength and cluster size shape the stand, and position jitter, rotation, scale and tilt add natural variation from the forest seed. The Forest panel lists each species with its share and compact add, remove and edit controls. Forest export writes `forest.glb`, `forest.obj` and a companion `forest.json`, with the species in every tree node name. CLI and MCP take a forest file or repeated `--forest-species`, and both `render` commands draw a forest headless. See screenshots in `docs/shots/forest-species/`.
 - **Variation.** One species makes many individual plants. A species holds a variation seed and a small range for trunk height, trunk radius, branch angle, branch count, foliage size, lean and twist. Use **Previous** and **Next** in the Variation panel to step through individuals, or **Row of 4** to see four side by side. The seed mode is **Fixed seed** or **Random per plant**. Forest mode applies the same ranges per tree and stays reproducible from the forest seed. CLI and MCP take `--variation-seed`, `--individual`, `--seed-mode` and the forest options.
 - **Reusable presets.** Save a plant, a forest or a whole project under a name and load it again with its materials, leaf settings, seeds and camera. One versioned JSON format holds all three kinds and embeds every species it needs, so it works on another machine; old species files and old plant presets still load. The compact Preset library sits at the top of the Generation panel, with built-in examples first and saved presets below; save, load, rename, delete and Reset all work there without covering Materials. Browser builds show the built-in and in-tab saved presets, and Save downloads the preset file. Screenshots are in `docs/shots/presets/`.
 - **Texture atlas baker.** Forest mode bakes every bark texture into one bark atlas and every leaf texture into one leaf atlas. Tiles pack with padding that repeats the edge pixels, so mipmaps do not bleed between tiles. Every tree's UVs move into its tile, and the baked forest writes one `bark` material and one `leaves` material with the two atlas images, `atlas.json` and `forest.json`. Press **Bake atlas** in the Output panel to bake the current forest with progress lines and a Forest atlas window, run `grove atlas forest.json --out folder`, or add `--atlas on` to a forest `export`. The plain export is unchanged when you do not bake. See screenshots in `docs/shots/atlas/`.
+- **Seasons.** Give a tree, a species or a forest a season. Spring, Summer, Autumn and Winter each set leaf colour tints, leaf density, bark tint and a snow amount; Winter drops most leaves and adds snow to upward-facing leaf cards and branches. A per-season colour override lets an oak and a maple differ in autumn. The **Season** row at the top of the Generation panel has Spring, Summer, Autumn and Winter, an **Amount** slider from 0 (the previous season) to 1 (the selected season) and a **Season window** that shows the same tree in all four seasons side by side with the real renderer. The viewport, glTF/GLB, OBJ/MTL, billboards and browser build show the same season, and season fields save in species, presets, scenes and `forest.json`. CLI: `grove render --season autumn --season-amount 0.7`; docs in [`docs/SEASONS.md`](docs/SEASONS.md). See screenshots in `docs/shots/seasons/`.
 - **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples, a collision proxy and a baked forest atlas.
 - **Engine support.** A Unity URP shader and an Unreal 5 material that bend the tree with the wind data inside the mesh.
 
@@ -104,7 +105,7 @@ cargo run --release --bin measure 1600 900
 cargo run --release --bin bench_wind
 ```
 
-`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `wind_samples` and `make_examples` work the same way.
+`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `wind_samples` and `make_examples` work the same way.
 `render_ui` and `render_presets` draw the app without a window.
 
 ## Interface tour
@@ -288,6 +289,21 @@ Open one with **Open…** in the Properties panel or with **File**.
 **Preset library** at the top of the Generation panel saves a plant, a forest or a project as one reusable `.preset.json` file and loads it back with its materials, leaf settings, seeds and camera. Built-in examples sit at the top of the list and saved presets below; rename and delete work on saved rows. A loaded preset can be reset from the Properties panel, and **Load preset file…** opens old species files and old plant presets too.
 The CLI and MCP also read and write the same presets: `grove preset save out.preset.json --kind forest ...`, `grove preset list`, and `--preset-file out.preset.json` for `new`, `export` and `render`.
 
+## Seasons
+
+![The same oak in Spring, Summer, Autumn and Winter, drawn by the real renderer](docs/shots/seasons/season-comparison.png)
+
+Open the **Season** row at the top of the Generation panel, or the Season menu in the toolbar, and pick Spring, Summer, Autumn or Winter. The **Amount** slider blends from the previous season (0) to the selected one (1). **Season window** shows the same tree in all four seasons side by side, drawn by the real wgpu viewport pipeline; the window in the app also shows the selected season and blend.
+
+Season colours multiply the base leaf and bark colours; leaf density multiplies the base leaf density; Winter snow lands on upward-facing leaf cards and branches. Per-season `season_colors` overrides let species differ (an oak and a maple in autumn). The season carries through to the viewport, software render, billboards, glTF/GLB (a `snow` material and snowy primitives when snow is present) and OBJ/MTL (`Snow` material). Species, scene, preset and forest files keep the season and palette, and a forest species can override them.
+
+```sh
+grove render tree.json --season autumn --season-amount 0.7 --out oak.png
+grove export tree.json --format glb --season winter --out oak_winter.glb
+```
+
+Season looks, the blend, overrides, file fields and parity between desktop, CLI, exports and the browser are in [`docs/SEASONS.md`](docs/SEASONS.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/seasons/`](docs/shots/seasons/).
+
 ## Export to Unity and Unreal
 
 Type an export folder in the Output panel and run a row, or press **Export…** in the Properties panel to run all rows.
@@ -386,6 +402,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **The camera and the display mode are not saved** in the scene file.
 - **Preset files embed species data, not texture images.** A preset carries its species definitions, colours, material settings and texture paths, but image files must travel with it or be loaded again on another machine.
 - **No shadow map.** The ground shadow is a blob, and the viewport has no MSAA.
+- **The Season window's four previews are desktop only.** The browser build shows the selected season in the viewport and browser exports carry it, but the Season window there explains that the four previews render on the desktop build.
 - **The measurements come from one card.** The frame times are from an Intel Iris Xe. Another GPU will give other numbers.
 
 ## Contributing
@@ -395,6 +412,7 @@ Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first.
 - The tests are `cargo test --all-targets`, and formatting is `cargo fmt --check`.
 - [`docs/CONTROLS.md`](docs/CONTROLS.md) lists every control and the state it is in.
 - [`docs/WIND.md`](docs/WIND.md) explains the wind weights and the formulas.
+- [`docs/SEASONS.md`](docs/SEASONS.md) explains the season looks, blends, overrides and files; [`docs/PARITY.md`](docs/PARITY.md) records what each surface supports.
 - [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) has the numbers and how to reproduce them.
 - A control either works or is absent. Do not add a greyed-out button without a reason.
 

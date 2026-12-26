@@ -1,0 +1,65 @@
+# Parity
+
+This page records what each Grove surface does, what is shared, and where a
+surface differs or has not been verified. A feature is not called at parity
+just because the desktop implementation exists.
+
+## Surfaces
+
+- **Desktop app** — the Grove window with the wgpu viewport, panels and Season
+  window.
+- **CLI and headless renders** — `grove new`, `grove export`, `grove atlas`,
+  `grove render`, and the `grove --mcp` tools.
+- **Exports** — OBJ/MTL, glTF/GLB, LOD sets, billboards, forest models,
+  `forest.json` and baked atlases.
+- **Browser build** — the wasm/WebGL2 window built by `tools/build-web.sh` and
+  deployed to Pages.
+
+## Seasons
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Pick Spring, Summer, Autumn or Winter | Generation **Season** row and toolbar **Season** menu | `--season`, MCP `season` | n/a (stored in files) | Same app controls; shared season data |
+| Blend 0 to 1 between neighbouring seasons | **Amount** slider | `--season-amount`, MCP `season_amount` / `seasonAmount` | n/a | Same slider; shared blend math |
+| Leaf colour and bark tint | Viewport shader | Software preview and file writers | glTF/GLB materials, OBJ/MTL `Kd` | Viewport shader and browser downloads share the same code |
+| Leaf density | Generator uses blended density | Generator uses blended density | Fewer leaf triangles in glTF/GLB/OBJ | Same generator |
+| Snow on upward-facing cards and branches | Viewport shader mixes snow in linear light | Software preview and billboards mix snow | glTF/GLB `snow` material and snowy primitives; OBJ `usemtl Snow` / `newmtl Snow`; billboard pixels | Viewport shader; browser OBJ/glTF use the same exporters |
+| Per-species and per-season colour overrides | `season_colors` on materials | Species, scene, forest and preset files | Idle palettes travel into forest materials | Shared data and UI |
+| Forest season and per-entry season overrides | Forest panel and generation uses resolved season | `--season` with forest files, MCP forest options | Per-tree seasonal models and `forest.json` season fields | Shared forest builders |
+| Season window with the same tree in four seasons | Real wgpu pipeline previews, cached by base state | n/a (`--season-window` renders the window into UI shots) | n/a | **Differences:** the window shows a message that the four previews render on the desktop build and the viewport shows the selected season |
+| Files round-trip season fields | Open and save keep season and base colours | `new`, `export`, `render` read the flags and write files | `forest.json` carries season top-level and per tree | Shared file parsing and saving |
+
+### What is verified
+
+- `tests/seasons.rs` checks the season look and blend math, tint clamping,
+  palette overrides, leaf density at 0 and 1, round-trips in species, scene,
+  preset and forest files, glTF/OBJ and forest exports, billboard snow, the CLI
+  flags and errors, one headless render per season, `gpu::render_seasons`, the
+  Season window previews and the app's save/reopen state.
+- `docs/shots/seasons/` holds the 1440x900 and 1280x800 app screenshots with
+  the Season window open, the four-season comparison strip drawn by the real
+  GPU renderer, and `scene.json`. All three images were opened and checked.
+- CI runs the full test suite, the desktop release build, and the wasm32
+  browser build. The Pages workflow rebuilds and deploys the browser site from
+  the same commit.
+
+### What is not verified here
+
+- **Browser runtime.** The browser build is compiled by CI, not exercised by an
+  automated browser test in this repository, and it was not run in this
+  environment. Its season viewport, Season row and exports rely on the shared
+  Rust code listed above. The four-preview Season window is the known
+  intentional difference and is explained in the window itself.
+- **Pixel-for-pixel equality.** The GPU viewport, the software preview and the
+  billboard rasteriser use the same season inputs and snow formula, but their
+  lighting and sampling differ, so images are not identical pixels. The season
+  colours, leaf counts and snow placement are the same rules.
+- **Engine shaders.** The Unity and Unreal wind shaders are unchanged and have
+  no season switch. Snow is carried by the exported `snow` material and extra
+  triangles (or OBJ `Snow` material), not by an engine-side seasonal blend.
+
+## Related docs
+
+- [`SEASONS.md`](SEASONS.md) — season looks, overrides, files, CLI and proofs.
+- [`AI.md`](AI.md) — command line and MCP reference.
+- [`ROADMAP.md`](ROADMAP.md) — what is done and what is next.

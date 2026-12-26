@@ -15,6 +15,7 @@ pub mod model;
 pub mod presets;
 pub mod reuse;
 pub mod scene;
+pub mod season;
 pub mod species;
 pub mod studio;
 pub mod terrain;

@@ -144,6 +144,18 @@ pub fn start(input: ExportInput, kinds: Vec<ExportKind>) -> ExportJob {
 }
 
 fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
+    // In Forest mode the app hands over the base materials, because the
+    // species builder applies the season to each species. Single-tree rows
+    // read the season materials here so a billboard or OBJ from Forest mode
+    // still shows the forest season.
+    let single_materials = match &input.forest {
+        Some(forest) => crate::tree::season::seasonal_materials(
+            &input.materials,
+            forest.season,
+            forest.season_amount,
+        ),
+        None => input.materials.clone(),
+    };
     std::fs::create_dir_all(&input.folder)
         .map_err(|error| format!("cannot make the folder {}: {error}", input.folder.display()))?;
     let shadow = if input.cast_shadow {
@@ -177,7 +189,7 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 ));
             }
             let path = input.folder.join(format!("{}.obj", input.name));
-            export::export_obj(&path, &input.tree, &input.materials)?;
+            export::export_obj(&path, &input.tree, &single_materials)?;
             Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))
         }
         ExportKind::Gltf => {
@@ -220,7 +232,7 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
             export::export_gltf_with(
                 &path,
                 &input.tree,
-                &input.materials,
+                &single_materials,
                 &input.wind,
                 &input.wind_bake,
             )?;
@@ -231,7 +243,7 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 &input.folder,
                 &input.name,
                 &input.lods,
-                &input.materials,
+                &single_materials,
                 input.billboard.as_ref(),
             )?;
             // The collision proxy goes in the same folder and in lod.json.
@@ -240,7 +252,7 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 &input.folder.join(&collision),
                 &input.tree,
                 &input.params,
-                &input.materials,
+                &single_materials,
             )?;
             export::lods::add_collision(&input.folder, &collision)?;
             Ok(format!(
@@ -258,7 +270,7 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 None => {
                     baked = crate::billboard::bake_with_settings(
                         &input.tree,
-                        &input.materials,
+                        &single_materials,
                         input.billboard_planes.clamp(1, 3),
                         crate::billboard::BillboardSettings {
                             views: input.billboard_views,

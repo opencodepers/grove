@@ -9,7 +9,7 @@
 //! Meshes, UV Areas), the five Settings groups and the twelve map slots.
 
 use super::widgets::{header, panel, text_width};
-use crate::app::{AppState, LogLevel, Panel, Season};
+use crate::app::{AppState, LogLevel, Panel};
 use crate::theme::{self, Theme};
 use crate::tree::studio::{
     DisplacementSlot, DisplacementTarget, MaskSlot, MaterialTab, RuleChange, RuleCondition,
@@ -39,7 +39,6 @@ pub(super) fn materials_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rec
         if close {
             state.layout.set_visible(Panel::Materials, false);
         }
-        season_row(ui, &theme, state);
         page_tabs(ui, &theme, state);
 
         let mut changed = false;
@@ -56,44 +55,6 @@ pub(super) fn materials_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rec
             state.sync_materials_from_studio();
         }
     });
-}
-
-// ---- season row ------------------------------------------------------------
-
-/// The season at the top of the column. It changes the leaf tint and the leaf
-/// density through the same call the Season toolbar button uses.
-fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
-    ui.add_space(3.0);
-    ui.horizontal(|ui| {
-        ui.add_space(10.0);
-        ui.spacing_mut().item_spacing.x = 5.0;
-        ui.label(
-            egui::RichText::new("Season")
-                .size(11.0)
-                .font(FontId::new(11.0, theme::semibold()))
-                .color(theme.palette.text_muted),
-        );
-        ui.add_space(2.0);
-        for season in Season::ALL {
-            let selected = state.season == season;
-            let (tint, fraction) = season.look();
-            let hint = format!(
-                "{} leaves: {:.0} % of the summer density, tinted {:.2} {:.2} {:.2}.",
-                season.label(),
-                fraction * 100.0,
-                tint[0],
-                tint[1],
-                tint[2]
-            );
-            let response = ui
-                .selectable_label(selected, egui::RichText::new(season.label()).size(11.0))
-                .on_hover_text(hint);
-            if response.clicked() && !selected {
-                state.set_season(season);
-            }
-        }
-    });
-    ui.add_space(4.0);
 }
 
 // ---- tab strips ------------------------------------------------------------
@@ -479,25 +440,6 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 {
                     state.studio.two_sided = two_sided;
                     *changed = true;
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("Season")
-                        .size(11.0)
-                        .color(theme.palette.text_secondary),
-                );
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for season in Season::ALL {
-                    let selected = state.season == season;
-                    if ui
-                        .selectable_label(selected, egui::RichText::new(season.label()).size(11.0))
-                        .clicked()
-                        && !selected
-                    {
-                        state.set_season(season);
-                    }
                 }
             });
 
@@ -1534,11 +1476,11 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         });
 
     if let Some(index) = activate {
-        state.studio.store_active(&state.materials);
+        let base = state.season_base_materials();
+        state.studio.store_active(&base);
         let materials = state.studio.material_sets[index].materials.clone();
         state.studio.active_set = index;
-        state.materials = materials;
-        state.adopt_leaf_colour();
+        state.adopt_materials(materials);
         state.sync_materials_from_studio();
         state.reload_textures();
         state.log(
@@ -1554,8 +1496,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     .active()
                     .map(|set| set.materials.clone())
                     .unwrap_or_default();
-                state.materials = materials;
-                state.adopt_leaf_colour();
+                state.adopt_materials(materials);
                 state.sync_materials_from_studio();
                 state.reload_textures();
                 state.log(LogLevel::Info, "Deleted the material set.");
@@ -2030,8 +1971,14 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         .size(11.0)
                         .color(theme.palette.text_secondary),
                 );
-                ui.color_edit_button_rgb(&mut state.materials.leaf_color)
-                    .on_hover_text("The leaf colour, multiplied with the leaf atlas.");
+                let mut leaf = state.season_base_leaf;
+                if ui
+                    .color_edit_button_rgb(&mut leaf)
+                    .on_hover_text("The leaf colour, multiplied with the leaf atlas.")
+                    .changed()
+                {
+                    state.set_leaf_colour(leaf);
+                }
                 for (label, colour) in [
                     ("Fresh", [0.42, 0.68, 0.24]),
                     ("Summer", [0.31, 0.55, 0.22]),
@@ -2046,7 +1993,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         .on_hover_text(format!("Set the leaf colour to {label}."))
                         .clicked()
                     {
-                        state.materials.leaf_color = colour;
+                        state.set_leaf_colour(colour);
                     }
                 }
             });

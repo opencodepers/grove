@@ -8,6 +8,7 @@ pub mod gltf;
 pub mod job;
 pub mod lods;
 pub mod obj;
+pub mod snow;
 pub mod wind_bake;
 
 pub use atlas::{

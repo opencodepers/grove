@@ -91,6 +91,10 @@ pub fn build_forest_gltf(
     let mut roots: Vec<usize> = Vec::new();
 
     let (entries, slots) = forest_materials(trees, materials);
+    let snow_material = trees
+        .iter()
+        .any(|tree| tree.materials.snow > 0.0)
+        .then_some(entries.len() * 2);
     for (index, tree) in trees.iter().enumerate() {
         let name = tree_name_for(index, &tree.species_name);
         let base = slots.get(material_key(tree)).copied().unwrap_or(0) * 2;
@@ -100,6 +104,8 @@ pub fn build_forest_gltf(
             &mut accessors,
             &tree.mesh,
             base,
+            tree.materials.snow,
+            snow_material,
         );
         if primitives.is_empty() {
             continue;
@@ -122,6 +128,7 @@ pub fn build_forest_gltf(
         buffer_views,
         bin,
         &entries,
+        snow_material.is_some(),
     ))
 }
 
@@ -142,6 +149,10 @@ pub fn build_forest_gltf_shared(
     let mut mesh_for_species: HashMap<String, usize> = HashMap::new();
     let mut nodes: Vec<Value> = Vec::with_capacity(trees.len());
     let (entries, slots) = forest_materials(trees, materials);
+    let snow_material = trees
+        .iter()
+        .any(|tree| tree.materials.snow > 0.0)
+        .then_some(entries.len() * 2);
     for (index, tree) in trees.iter().enumerate() {
         let mesh_index = if let Some(index) = mesh_for_species.get(&tree.species_name) {
             *index
@@ -154,6 +165,8 @@ pub fn build_forest_gltf_shared(
                 &mut accessors,
                 &tree.mesh,
                 base,
+                tree.materials.snow,
+                snow_material,
             );
             if primitives.is_empty() {
                 return Err("The tree holds no triangle, so there is nothing to write.".to_owned());
@@ -182,6 +195,7 @@ pub fn build_forest_gltf_shared(
         buffer_views,
         bin,
         &entries,
+        snow_material.is_some(),
     ))
 }
 
@@ -234,6 +248,8 @@ pub(crate) fn tree_primitives(
     accessors: &mut Vec<Value>,
     mesh: &TreeMesh,
     material_base: usize,
+    snow: f32,
+    snow_material: Option<usize>,
 ) -> Vec<Value> {
     let mut primitives: Vec<Value> = Vec::new();
     for (data, material_index) in [
@@ -251,19 +267,38 @@ pub(crate) fn tree_primitives(
         let wind2 = push_vec2_values(bin, buffer_views, accessors, &wind2);
         let wind3 = push_vec2_values(bin, buffer_views, accessors, &wind3);
         let indices = push_indices(bin, buffer_views, accessors, &data.indices);
+        let attributes = json!({
+            "POSITION": position,
+            "NORMAL": normal,
+            "TEXCOORD_0": texcoord,
+            "TEXCOORD_1": wind1,
+            "TEXCOORD_2": wind2,
+            "TEXCOORD_3": wind3,
+        });
         primitives.push(json!({
-            "attributes": {
-                "POSITION": position,
-                "NORMAL": normal,
-                "TEXCOORD_0": texcoord,
-                "TEXCOORD_1": wind1,
-                "TEXCOORD_2": wind2,
-                "TEXCOORD_3": wind3,
-            },
+            "attributes": attributes.clone(),
             "indices": indices,
             "material": material_index,
             "mode": 4,
         }));
+        if let Some(snow_index) = snow_material {
+            let snowy: Vec<u32> = data
+                .indices
+                .chunks_exact(3)
+                .filter(|tri| crate::export::snow::triangle_snowy(data, tri, snow))
+                .flatten()
+                .copied()
+                .collect();
+            if !snowy.is_empty() {
+                let snow_accessor = push_indices(bin, buffer_views, accessors, &snowy);
+                primitives.push(json!({
+                    "attributes": attributes,
+                    "indices": snow_accessor,
+                    "material": snow_index,
+                    "mode": 4,
+                }));
+            }
+        }
     }
     primitives
 }
@@ -298,6 +333,7 @@ fn finish_forest(
     buffer_views: Vec<Value>,
     bin: Vec<u8>,
     materials: &[(String, Materials)],
+    snow: bool,
 ) -> (Value, Vec<u8>) {
     let names: Vec<String> = materials.iter().map(|(name, _)| name.clone()).collect();
     let single = materials.len() == 1 && names[0].is_empty();
@@ -334,6 +370,9 @@ fn finish_forest(
             "alphaMode": "MASK",
             "alphaCutoff": 0.5,
         }));
+    }
+    if snow {
+        material_json.push(crate::export::snow::snow_material_json());
     }
     let document = json!({
         "asset": {
@@ -377,7 +416,11 @@ pub fn export_forest_obj(
     let mtl_path = path.with_file_name(&mtl_name);
     let text = forest_obj_text(trees, &mtl_name);
     fs::write(path, &text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
-    let mtl = crate::export::obj::mtl_text(materials, None, None);
+    let snow = trees
+        .iter()
+        .map(|tree| tree.materials.snow)
+        .fold(materials.snow, f32::max);
+    let mtl = crate::export::obj::mtl_text_with_snow(materials, None, None, snow);
     fs::write(&mtl_path, &mtl).map_err(|e| format!("Cannot write {}: {e}", mtl_path.display()))?;
     Ok((text.len() + mtl.len()) as u64)
 }
@@ -403,13 +446,20 @@ pub fn forest_obj_text(trees: &[ForestTree], mtl_name: &str) -> String {
             continue;
         }
         let _ = writeln!(out, "o {}", tree_name_for(index, &tree.species_name));
-        vertex_offset = write_obj_part(&mut out, "Bark", &world.bark, vertex_offset);
-        vertex_offset = write_obj_part(&mut out, "Leaves", &world.leaves, vertex_offset);
+        let snow = tree.materials.snow;
+        vertex_offset = write_obj_part(&mut out, "Bark", &world.bark, vertex_offset, snow);
+        vertex_offset = write_obj_part(&mut out, "Leaves", &world.leaves, vertex_offset, snow);
     }
     out
 }
 
-fn write_obj_part(out: &mut String, material: &str, data: &MeshData, offset: u32) -> u32 {
+fn write_obj_part(
+    out: &mut String,
+    material: &str,
+    data: &MeshData,
+    offset: u32,
+    snow: f32,
+) -> u32 {
     if data.is_empty() {
         return offset;
     }
@@ -424,7 +474,17 @@ fn write_obj_part(out: &mut String, material: &str, data: &MeshData, offset: u32
     }
     let _ = writeln!(out, "usemtl {material}");
     let _ = writeln!(out, "s 1");
+    let mut current = material;
     for tri in data.indices.chunks_exact(3) {
+        let next = if crate::export::snow::triangle_snowy(data, tri, snow) {
+            "Snow"
+        } else {
+            material
+        };
+        if next != current {
+            let _ = writeln!(out, "usemtl {next}");
+            current = next;
+        }
         let a = tri[0] + offset + 1;
         let b = tri[1] + offset + 1;
         let c = tri[2] + offset + 1;
@@ -462,13 +522,20 @@ pub fn forest_json_text(trees: &[ForestTree]) -> Result<String, String> {
                 "tilt_degrees": instance.tilt_degrees,
                 "scale": instance.scale,
                 "seed_offset": instance.seed_offset,
+                "season": tree.season.id(),
+                "season_amount": tree.season_amount,
             })
         })
         .collect();
+    let first = trees.first();
+    let season = first.map(|tree| tree.season).unwrap_or_default();
+    let season_amount = first.map(|tree| tree.season_amount).unwrap_or(1.0);
     let document = json!({
         "version": 1,
         "units": "meters, Y up",
         "tree_count": trees.len(),
+        "season": season.id(),
+        "season_amount": season_amount,
         "trees": entries,
     });
     let mut text = serde_json::to_string_pretty(&document)

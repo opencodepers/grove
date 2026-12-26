@@ -62,14 +62,72 @@ pub fn render_tree(
     height: usize,
     framing: Bounds,
 ) -> RgbImage {
-    render_tree_view(
-        tree,
+    let materials = crate::model::Materials {
         bark_color,
         leaf_color,
+        ..Default::default()
+    };
+    render_tree_materials(tree, &materials, width, height, framing)
+}
+
+/// Render `tree` with the full materials: bark and leaf colours, and snow or
+/// frost on upward-facing bark and leaf triangles. The CLI preview uses this,
+/// so `grove render --season winter` shows the same white cover as the app.
+pub fn render_tree_materials(
+    tree: &TreeMesh,
+    materials: &crate::model::Materials,
+    width: usize,
+    height: usize,
+    framing: Bounds,
+) -> RgbImage {
+    let mut triangles = Vec::with_capacity(tree.triangle_count());
+    let snow = materials.snow;
+    let snow_color = crate::tree::season::snow_color();
+    for (mesh, base) in [
+        (&tree.bark, materials.bark_color),
+        (&tree.leaves, materials.leaf_color),
+    ] {
+        for triangle in mesh.indices.chunks_exact(3) {
+            let point = |slot: u32| {
+                mesh.positions
+                    .get(slot as usize)
+                    .map(|p| Vec3::from_array(*p))
+                    .unwrap_or(Vec3::ZERO)
+            };
+            let tint = triangle_tint(mesh, triangle);
+            let mut color = [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2]];
+            let normal_y = triangle
+                .iter()
+                .map(|index| {
+                    mesh.normals
+                        .get(*index as usize)
+                        .map(|normal| normal[1])
+                        .unwrap_or(0.0)
+                })
+                .sum::<f32>()
+                / 3.0;
+            let cover = crate::tree::season::snow_cover(normal_y, snow);
+            if cover > 0.0 {
+                for channel in 0..3 {
+                    color[channel] += (snow_color[channel] - color[channel]) * cover;
+                }
+            }
+            triangles.push(Triangle {
+                points: [point(triangle[0]), point(triangle[1]), point(triangle[2])],
+                uvs: None,
+                color,
+                lit: true,
+            });
+        }
+    }
+    rasterize(
+        triangles,
+        None,
         width,
         height,
         framing,
         DEFAULT_AZIMUTH,
+        false,
     )
 }
 

@@ -10,7 +10,6 @@
 //! Old species files and old `.preset.json` plant files still load. They are
 //! converted to a plant preset on read.
 
-use crate::app::Season;
 use crate::camera::OrbitCamera;
 use crate::lod::LOD_COUNT;
 use crate::model::{Materials, Wind};
@@ -202,7 +201,8 @@ impl SetupPreset {
             &scene.materials,
             scene.seed_mode,
             scene.variation,
-        );
+        )
+        .with_season(scene.season, scene.season_amount);
         if !scene.forest.species.is_empty() {
             scene.forest.species = scene
                 .forest
@@ -311,7 +311,8 @@ impl SetupPreset {
                     LOD_COUNT,
                     1.0,
                 );
-                scene.season = Season::Summer;
+                scene.season = file.season;
+                scene.season_amount = file.season_amount;
                 scene.variation = file.variation;
                 scene.seed_mode = file.seed.mode;
                 Ok(scene)
@@ -329,13 +330,15 @@ impl SetupPreset {
                     LOD_COUNT,
                     1.0,
                 );
-                scene.season = Season::Summer;
                 scene.variation = first.variation;
                 scene.seed_mode = first.seed.mode;
                 scene.mode = SceneMode::Forest;
                 let mut forest = self.forest.clone().unwrap_or_default();
                 forest.species = self.species.clone();
-                scene.forest = forest.clamped();
+                let forest = forest.clamped();
+                scene.season = forest.season;
+                scene.season_amount = forest.season_amount;
+                scene.forest = forest;
                 Ok(scene)
             }
             PresetKind::Project => {
@@ -396,6 +399,11 @@ impl SetupPreset {
             scene.wind = scene.wind.clamped();
             scene.lod_count = scene.lod_count.clamp(1, LOD_COUNT);
             scene.growth = scene.growth.clamp(0.0, 1.0);
+            scene.season_amount = if scene.season_amount.is_finite() {
+                scene.season_amount.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
             scene.forest = scene.forest.clamped();
             scene.variation = scene.variation.clamped();
         }
@@ -528,7 +536,8 @@ pub fn preset_from_scene(
         &scene.materials,
         scene.seed_mode,
         scene.variation,
-    );
+    )
+    .with_season(scene.season, scene.season_amount);
     match kind {
         PresetKind::Plant => {
             let mut file = current;

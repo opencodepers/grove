@@ -873,6 +873,21 @@ pub struct Materials {
     /// How strongly the Lit leaf shader uses the leaf roughness map. 0 is off.
     #[serde(default = "one")]
     pub leaf_roughness: f32,
+    /// Per-season colour overrides. Empty keeps the tinted base colours.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::season::SeasonPalette::is_default"
+    )]
+    pub season_colors: crate::tree::season::SeasonPalette,
+    /// Snow or frost cover on upward-facing surfaces, 0 to 1. The renderer,
+    /// the OBJ and glTF writers and the previews all read this value. It is
+    /// filled from the season, so the base materials keep it at 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub snow: f32,
+}
+
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
 }
 
 fn default_cutout() -> f32 {
@@ -920,6 +935,8 @@ impl Default for Materials {
             uv_rect: None,
             leaf_normal: 1.0,
             leaf_roughness: 1.0,
+            season_colors: crate::tree::season::SeasonPalette::default(),
+            snow: 0.0,
         }
     }
 }

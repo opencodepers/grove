@@ -1,11 +1,14 @@
 //! Plain JSON scene files with a version field.
 
-use crate::app::Season;
 use crate::graph::GraphDoc;
 use crate::lod::LOD_COUNT;
 use crate::model::{Materials, SCENE_VERSION, TreeParams, Wind};
 use crate::species::{SeedMode, Variation};
 use crate::tree::forest::{ForestParams, ForestVariation, SceneMode};
+use crate::tree::season::{
+    Season, SeasonLook, default_amount, seasonal_leaf_density, seasonal_materials, seasonal_params,
+    seasonal_snow,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -29,6 +32,9 @@ pub struct SceneFile {
     /// The season. Older scenes load as Summer.
     #[serde(default)]
     pub season: Season,
+    /// Blend amount between the previous season (0) and `season` (1).
+    #[serde(default = "default_amount")]
+    pub season_amount: f32,
     /// The ambient occlusion switch. Older scenes load with it off.
     #[serde(default)]
     pub ao: bool,
@@ -82,6 +88,7 @@ impl SceneFile {
             growth: growth.clamp(0.0, 1.0),
             graph: None,
             season: Season::default(),
+            season_amount: default_amount(),
             ao: false,
             studio: crate::tree::studio::Studio::default(),
             mode: SceneMode::SingleTree,
@@ -96,6 +103,52 @@ impl SceneFile {
     pub fn individual_params(&self) -> TreeParams {
         self.variation
             .apply_individual(&self.params, self.seed_mode, self.variation_index)
+    }
+
+    /// The season look at the scene's blend amount.
+    pub fn season_look(&self) -> SeasonLook {
+        self.season.look_at(self.season_amount)
+    }
+
+    /// True when the season leaves the base colours and density unchanged.
+    pub fn season_is_neutral(&self) -> bool {
+        self.season == Season::Summer && self.season_amount >= 1.0
+    }
+
+    /// The generator settings for the individual this scene shows, with the
+    /// season's leaf density applied.
+    pub fn seasonal_params(&self) -> TreeParams {
+        let params = self.individual_params();
+        let mut seasonal = params.clone();
+        seasonal.leaf_density =
+            seasonal_leaf_density(params.leaf_density, self.season, self.season_amount);
+        seasonal
+    }
+
+    /// The materials with the season's leaf colour, bark colour and snow.
+    pub fn seasonal_materials(&self) -> Materials {
+        seasonal_materials(&self.materials, self.season, self.season_amount)
+    }
+
+    /// A copy of the scene with the season applied to its materials and leaf
+    /// density. Exporters write this copy, so the glTF, OBJ, LODs, billboards
+    /// and atlases all show the same plant as the app.
+    pub fn season_applied(&self) -> SceneFile {
+        let mut scene = self.clone();
+        scene.params.leaf_density =
+            seasonal_leaf_density(self.params.leaf_density, self.season, self.season_amount);
+        scene.materials = self.seasonal_materials();
+        scene
+    }
+
+    /// The snow or frost amount at the scene's blend amount.
+    pub fn seasonal_snow(&self) -> f32 {
+        seasonal_snow(self.season, self.season_amount)
+    }
+
+    /// The generator settings for one forest species with the season applied.
+    pub fn seasonal_forest_params(&self) -> TreeParams {
+        seasonal_params(&self.params, self.season, self.season_amount)
     }
 
     /// The forest variation: the same ranges and seed mode, with the scene's
@@ -132,6 +185,11 @@ impl SceneFile {
             growth: scene.growth.clamp(0.0, 1.0),
             graph: scene.graph,
             season: scene.season,
+            season_amount: if scene.season_amount.is_finite() {
+                scene.season_amount.clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
             ao: scene.ao,
             studio: scene.studio,
             mode: scene.mode,

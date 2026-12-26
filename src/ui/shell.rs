@@ -79,7 +79,9 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
             let share = if state.scene_mode().is_forest() {
                 0.72
             } else {
-                0.45
+                // The Season row sits above the graph, so the tree mode keeps
+                // a little more of the left column for the Generation panel.
+                0.55
             };
             let height = state
                 .layout
@@ -870,6 +872,11 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                                 state.set_season(season);
                                 ui.close();
                             }
+                        }
+                        ui.separator();
+                        if ui.button("Season window…").clicked() {
+                            state.season_window = true;
+                            ui.close();
                         }
                     }
                     ToolAction::SceneObjects => {
@@ -1835,6 +1842,21 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
+    if state.season_window {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        egui::Window::new("Season")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(932.0)
+            .default_pos(pos2((screen.max.x - 956.0).max(320.0), 86.0))
+            .open(&mut open)
+            .show(&ctx, |ui| season_window(ui, state));
+        if !open {
+            state.season_window = false;
+        }
+    }
+
     if state.variation_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
@@ -2041,7 +2063,16 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                                     .size(theme.type_scale.body)
                                     .color(theme.palette.text_primary),
                             );
-                            ui.color_edit_button_rgb(&mut state.materials.bark_color);
+                            let mut bark = state.season_base_bark;
+                            if ui
+                                .color_edit_button_rgb(&mut bark)
+                                .on_hover_text(
+                                    "The authored bark colour; the season tint is applied over it.",
+                                )
+                                .changed()
+                            {
+                                state.set_bark_colour(bark);
+                            }
                         });
                         ui.horizontal(|ui| {
                             ui.label(
@@ -2049,7 +2080,16 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                                     .size(theme.type_scale.body)
                                     .color(theme.palette.text_primary),
                             );
-                            ui.color_edit_button_rgb(&mut state.materials.leaf_color);
+                            let mut leaf = state.season_base_leaf;
+                            if ui
+                                .color_edit_button_rgb(&mut leaf)
+                                .on_hover_text(
+                                    "The authored leaf colour; the season tint is applied over it.",
+                                )
+                                .changed()
+                            {
+                                state.set_leaf_colour(leaf);
+                            }
                         });
                         state.texture_row(ui, "Bark texture", MaterialSlot::Bark);
                         state.texture_row(ui, "Leaf texture", MaterialSlot::Leaves);
@@ -2096,6 +2136,110 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
 
 /// The Forest atlas window: the bark and leaf atlas images, their sizes and
 /// the files the bake wrote.
+/// The Season window: the same tree in all four seasons side by side. Every
+/// picture comes from the real viewport pipeline at the base tree and base
+/// materials, so leaf colour, leaf density, bark tint and snow are the same
+/// values the viewport and the exports use.
+fn season_window(ui: &mut egui::Ui, state: &mut AppState) {
+    let theme = state.theme;
+    if state.season_thumb_texture_revision != state.season_thumb_revision {
+        let mut textures = Vec::new();
+        for (index, (_, image)) in state.season_thumbs.iter().enumerate() {
+            let color = egui::ColorImage::from_rgba_unmultiplied(
+                [image.width() as usize, image.height() as usize],
+                image.as_raw(),
+            );
+            textures.push(Some(ui.ctx().load_texture(
+                format!("grove_season_preview_{index}"),
+                color,
+                egui::TextureOptions::LINEAR,
+            )));
+        }
+        state.season_thumb_textures = textures;
+        state.season_thumb_texture_revision = state.season_thumb_revision;
+    }
+    if let Some(error) = &state.season_window_error {
+        ui.label(
+            egui::RichText::new(error)
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        );
+        if state.season_thumbs.is_empty() {
+            return;
+        }
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (index, season) in Season::ALL.iter().enumerate() {
+            let season = *season;
+            ui.vertical(|ui| {
+                ui.set_width(216.0);
+                let (rect, _) = ui.allocate_exact_size(vec2(216.0, 252.0), Sense::hover());
+                if let Some(Some(texture)) = state.season_thumb_textures.get(index) {
+                    ui.painter().image(
+                        texture.id(),
+                        rect,
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                } else {
+                    ui.painter().rect_filled(
+                        rect,
+                        egui::CornerRadius::same(4),
+                        theme.palette.bg_raised,
+                    );
+                }
+                let selected = state.season == season;
+                if selected {
+                    ui.painter().rect_stroke(
+                        rect,
+                        egui::CornerRadius::same(4),
+                        Stroke::new(2.0, theme.palette.accent_default),
+                        StrokeKind::Inside,
+                    );
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.label(
+                        egui::RichText::new(season.label())
+                            .size(13.0)
+                            .strong()
+                            .color(if selected {
+                                theme.palette.accent_default
+                            } else {
+                                theme.palette.text_primary
+                            }),
+                    );
+                    let look = season.look();
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Leaves {}% · Snow {}%",
+                            (look.leaf_density * 100.0).round() as i32,
+                            (look.snow * 100.0).round() as i32
+                        ))
+                        .size(10.0)
+                        .color(theme.palette.text_secondary),
+                    );
+                });
+            });
+        }
+    });
+    ui.add_space(4.0);
+    let previous = state.season.previous();
+    ui.label(
+        egui::RichText::new(format!(
+            "Same tree and base colours in all four seasons. Each view is the full season drawn by the real Grove renderer. Current: {} at {:.0}% (0 is {}, 1 is {}).",
+            state.season.label(),
+            state.season_amount * 100.0,
+            previous.label(),
+            state.season.label()
+        ))
+        .size(10.5)
+        .color(theme.palette.text_secondary),
+    );
+}
+
 fn atlas_window(ui: &mut egui::Ui, state: &mut AppState) {
     let theme = state.theme;
     if state.atlas_bark_texture.is_none()

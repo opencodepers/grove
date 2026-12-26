@@ -101,6 +101,12 @@ pub struct ForestSpecies {
     /// the file path, so a preset opens the same way on any machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<crate::species::SpeciesFile>,
+    /// Per-species season override. None uses the forest season.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season: Option<crate::tree::season::Season>,
+    /// Per-species blend amount. None uses the forest amount.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season_amount: Option<f32>,
 }
 
 impl Default for ForestSpecies {
@@ -115,6 +121,8 @@ impl Default for ForestSpecies {
             tint: [1.0, 1.0, 1.0],
             name: String::new(),
             definition: None,
+            season: None,
+            season_amount: None,
         }
     }
 }
@@ -176,6 +184,14 @@ impl ForestSpecies {
             ],
             name: self.name.trim().to_owned(),
             definition: self.definition.clone(),
+            season: self.season,
+            season_amount: self.season_amount.map(|amount| {
+                if amount.is_finite() {
+                    amount.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                }
+            }),
         }
     }
 
@@ -244,6 +260,13 @@ pub struct ForestParams {
     pub cluster_size: f32,
     /// Largest tilt away from vertical, in degrees. 0 keeps trees upright.
     pub tilt_degrees: f32,
+    /// The forest season. Every species follows it unless its entry overrides
+    /// the season.
+    #[serde(default)]
+    pub season: crate::tree::season::Season,
+    /// Blend amount between the previous season (0) and `season` (1).
+    #[serde(default = "crate::tree::season::default_amount")]
+    pub season_amount: f32,
 }
 
 impl Default for ForestParams {
@@ -270,6 +293,8 @@ impl Default for ForestParams {
             cluster_strength: 0.0,
             cluster_size: 14.0,
             tilt_degrees: 0.0,
+            season: crate::tree::season::Season::Summer,
+            season_amount: crate::tree::season::default_amount(),
         }
     }
 }
@@ -372,6 +397,12 @@ impl ForestParams {
                     .clamp(*Self::TILT.start(), *Self::TILT.end())
             } else {
                 0.0
+            },
+            season: self.season,
+            season_amount: if self.season_amount.is_finite() {
+                self.season_amount.clamp(0.0, 1.0)
+            } else {
+                1.0
             },
         }
     }
@@ -908,8 +939,12 @@ pub struct ForestTree {
     pub mesh: TreeMesh,
     /// Species name for the export, empty for the single implicit species.
     pub species_name: String,
-    /// Bark and leaf materials of this tree's species.
+    /// Bark and leaf materials of this tree's species, with the season applied.
     pub materials: Materials,
+    /// The season this tree was built in.
+    pub season: crate::tree::season::Season,
+    /// The blend amount of the tree's season.
+    pub season_amount: f32,
 }
 
 impl ForestTree {
@@ -929,8 +964,13 @@ struct SpeciesSetup {
     lod: u32,
     /// True lets far trees drop to the billboard.
     billboards: bool,
-    /// Bark and leaf colours, textures and maps of this species.
+    /// Bark and leaf colours, textures and maps of this species, with the
+    /// season applied.
     materials: Materials,
+    /// The season this species was resolved in.
+    season: crate::tree::season::Season,
+    /// The blended amount of the season.
+    season_amount: f32,
 }
 
 impl SpeciesSetup {
@@ -951,6 +991,8 @@ impl SpeciesSetup {
             lod: entry.lod,
             billboards: entry.billboards,
             materials: file.materials.clone(),
+            season: crate::tree::season::Season::Summer,
+            season_amount: crate::tree::season::default_amount(),
         }
     }
 }
@@ -976,35 +1018,56 @@ fn resolve_species(
         lod: LOD_COUNT - 1,
         billboards: true,
         materials: materials.clone(),
+        season: crate::tree::season::Season::Summer,
+        season_amount: crate::tree::season::default_amount(),
+    };
+    let apply_season = |setup: &mut SpeciesSetup, entry: Option<&ForestSpecies>| {
+        let season = entry
+            .and_then(|entry| entry.season)
+            .unwrap_or(forest.season);
+        let amount = entry
+            .and_then(|entry| entry.season_amount)
+            .unwrap_or(forest.season_amount);
+        setup.season = season;
+        setup.season_amount = amount;
+        setup.params.leaf_density =
+            crate::tree::season::seasonal_leaf_density(setup.params.leaf_density, season, amount);
+        setup.materials = crate::tree::season::seasonal_materials(&setup.materials, season, amount);
     };
     if forest.species.is_empty() {
+        let mut fallback = fallback;
+        apply_season(&mut fallback, None);
         return vec![fallback];
     }
     forest
         .species
         .iter()
         .map(|entry| {
-            if let Some(file) = &entry.definition {
-                return SpeciesSetup::from_file(file, entry, true);
-            }
-            let path = entry.species.trim();
-            if path.is_empty() {
-                return SpeciesSetup {
-                    name: entry.name.trim().to_owned(),
-                    lod: entry.lod,
-                    billboards: entry.billboards,
-                    ..fallback.clone()
-                };
-            }
-            match crate::species::load_any_species_file(std::path::Path::new(path)) {
-                Ok(file) => SpeciesSetup::from_file(&file, entry, true),
-                Err(_) => SpeciesSetup {
-                    name: entry.label("Current tree"),
-                    lod: entry.lod,
-                    billboards: entry.billboards,
-                    ..fallback.clone()
-                },
-            }
+            let mut setup = if let Some(file) = &entry.definition {
+                SpeciesSetup::from_file(file, entry, true)
+            } else {
+                let path = entry.species.trim();
+                if path.is_empty() {
+                    SpeciesSetup {
+                        name: entry.name.trim().to_owned(),
+                        lod: entry.lod,
+                        billboards: entry.billboards,
+                        ..fallback.clone()
+                    }
+                } else {
+                    match crate::species::load_any_species_file(std::path::Path::new(path)) {
+                        Ok(file) => SpeciesSetup::from_file(&file, entry, true),
+                        Err(_) => SpeciesSetup {
+                            name: entry.label("Current tree"),
+                            lod: entry.lod,
+                            billboards: entry.billboards,
+                            ..fallback.clone()
+                        },
+                    }
+                }
+            };
+            apply_season(&mut setup, Some(entry));
+            setup
         })
         .collect()
 }
@@ -1254,6 +1317,8 @@ impl ForestScene {
                 mesh,
                 species_name: setup.name.clone(),
                 materials: setup.materials.clone(),
+                season: setup.season,
+                season_amount: setup.season_amount,
             });
         }
         Self::from_trees(
@@ -1341,6 +1406,8 @@ impl ForestScene {
                     ),
                     species_name: setup.name.clone(),
                     materials: setup.materials.clone(),
+                    season: setup.season,
+                    season_amount: setup.season_amount,
                 }
             })
             .collect();
@@ -1393,6 +1460,8 @@ impl ForestScene {
                     ),
                     species_name: setup.name.clone(),
                     materials: setup.materials.clone(),
+                    season: setup.season,
+                    season_amount: setup.season_amount,
                 }
             })
             .collect();

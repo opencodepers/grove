@@ -128,6 +128,7 @@ fn build_gltf_impl(
     let mut meshes: Vec<Value> = Vec::new();
     let mut child_nodes: Vec<Value> = Vec::new();
     let mut children: Vec<usize> = Vec::new();
+    let mut snow_used = false;
 
     for (name, data, material_index, joints) in [
         ("bark", &mesh.bark, 0usize, &mesh.skeleton.bark_joints),
@@ -170,14 +171,35 @@ fn build_gltf_impl(
             attributes["JOINTS_0"] = json!(joint_accessor);
             attributes["WEIGHTS_0"] = json!(weight_accessor);
         }
-        let primitive = json!({
-            "attributes": attributes,
+        let snow_indices: Vec<u32> = if materials.snow > 0.0 {
+            data.indices
+                .chunks_exact(3)
+                .filter(|tri| crate::export::snow::triangle_snowy(data, tri, materials.snow))
+                .flatten()
+                .copied()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut primitives = vec![json!({
+            "attributes": attributes.clone(),
             "indices": indices,
             "material": material_index,
             "mode": 4,
-        });
+        })];
+        if !snow_indices.is_empty() {
+            let snow_accessor =
+                push_indices(&mut bin, &mut buffer_views, &mut accessors, &snow_indices);
+            primitives.push(json!({
+                "attributes": attributes,
+                "indices": snow_accessor,
+                "material": 2,
+                "mode": 4,
+            }));
+            snow_used = true;
+        }
         let mesh_index = meshes.len();
-        meshes.push(json!({ "name": name, "primitives": [primitive] }));
+        meshes.push(json!({ "name": name, "primitives": primitives }));
         let node_index = 1 + child_nodes.len();
         children.push(node_index);
         let mut node = json!({ "name": name, "mesh": mesh_index });
@@ -375,6 +397,23 @@ fn build_gltf_impl(
     nodes.extend(child_nodes);
     nodes.extend(joint_nodes);
 
+    let mut material_json = vec![
+        json!({
+            "name": "bark",
+            "pbrMetallicRoughness": bark_pbr,
+            "doubleSided": false,
+        }),
+        json!({
+            "name": "leaves",
+            "pbrMetallicRoughness": leaf_pbr,
+            "doubleSided": true,
+            "alphaMode": "MASK",
+            "alphaCutoff": 0.5,
+        }),
+    ];
+    if snow_used {
+        material_json.push(crate::export::snow::snow_material_json());
+    }
     let mut root = json!({
         "asset": {
             "version": "2.0",
@@ -384,20 +423,7 @@ fn build_gltf_impl(
         "scenes": [{ "nodes": [0] }],
         "nodes": nodes,
         "meshes": meshes,
-        "materials": [
-            {
-                "name": "bark",
-                "pbrMetallicRoughness": bark_pbr,
-                "doubleSided": false,
-            },
-            {
-                "name": "leaves",
-                "pbrMetallicRoughness": leaf_pbr,
-                "doubleSided": true,
-                "alphaMode": "MASK",
-                "alphaCutoff": 0.5,
-            },
-        ],
+        "materials": material_json,
         "accessors": accessors,
         "bufferViews": buffer_views,
         "images": images,

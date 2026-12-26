@@ -64,10 +64,15 @@ pub fn export_obj(name: &str, tree: &TreeMesh, materials: &Materials) -> Result<
         Some(file)
     };
 
-    let obj = export::obj::obj_text(tree, &mtl_name);
+    let obj = export::obj::obj_text_with_snow(tree, &mtl_name, materials.snow);
     download(&format!("{name}.obj"), "text/plain", obj.as_bytes())?;
     files.push(format!("{name}.obj"));
-    let mtl = export::obj::mtl_text(materials, bark_map.as_deref(), leaf_map.as_deref());
+    let mtl = export::obj::mtl_text_with_snow(
+        materials,
+        bark_map.as_deref(),
+        leaf_map.as_deref(),
+        materials.snow,
+    );
     download(&mtl_name, "text/plain", mtl.as_bytes())?;
     files.push(mtl_name);
     Ok(files.join(", "))
@@ -141,6 +146,14 @@ fn downloaded(label: &str, files: &[String]) -> String {
 
 fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
     let name = &input.name;
+    let single_materials = match &input.forest {
+        Some(forest) => crate::tree::season::seasonal_materials(
+            &input.materials,
+            forest.season,
+            forest.season_amount,
+        ),
+        None => input.materials.clone(),
+    };
     match kind {
         ExportKind::Obj => {
             if let Some(forest) = &input.forest {
@@ -155,7 +168,12 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     );
                 let mtl_name = "forest.mtl";
                 let text = export::forest::forest_obj_text(&trees.trees, mtl_name);
-                let mtl = export::obj::mtl_text(&input.materials, None, None);
+                let snow = trees
+                    .trees
+                    .iter()
+                    .map(|tree| tree.materials.snow)
+                    .fold(input.materials.snow, f32::max);
+                let mtl = export::obj::mtl_text_with_snow(&input.materials, None, None, snow);
                 let json = export::forest::forest_json_text(&trees.trees)?;
                 download("forest.obj", "text/plain", text.as_bytes())?;
                 download(mtl_name, "text/plain", mtl.as_bytes())?;
@@ -169,7 +187,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     ],
                 ));
             }
-            let files = export_obj(name, &input.tree, &input.materials)?;
+            let files = export_obj(name, &input.tree, &single_materials)?;
             Ok(format!("OBJ: downloaded {files}."))
         }
         ExportKind::Gltf => {

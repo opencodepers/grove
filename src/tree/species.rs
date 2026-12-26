@@ -302,6 +302,12 @@ pub struct SpeciesFile {
     pub generator: TreeParams,
     /// Bark and leaf colours, textures and maps.
     pub materials: Materials,
+    /// The season this species was saved with. Older files load as Summer.
+    #[serde(default)]
+    pub season: crate::tree::season::Season,
+    /// Blend amount between the previous season (0) and `season` (1).
+    #[serde(default = "crate::tree::season::default_amount")]
+    pub season_amount: f32,
 }
 
 impl Default for SpeciesFile {
@@ -314,6 +320,8 @@ impl Default for SpeciesFile {
             variation: Variation::none(),
             generator: TreeParams::default(),
             materials: Materials::default(),
+            season: crate::tree::season::Season::Summer,
+            season_amount: crate::tree::season::default_amount(),
         }
     }
 }
@@ -376,7 +384,35 @@ impl SpeciesFile {
             variation: variation.clamped(),
             generator,
             materials: materials.clone(),
+            season: crate::tree::season::Season::Summer,
+            season_amount: crate::tree::season::default_amount(),
         }
+    }
+
+    /// Set the species season and blend amount, clamped to range.
+    pub fn with_season(mut self, season: crate::tree::season::Season, amount: f32) -> Self {
+        self.season = season;
+        self.season_amount = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self
+    }
+
+    /// The season look at the species' blend amount.
+    pub fn season_look(&self) -> crate::tree::season::SeasonLook {
+        self.season.look_at(self.season_amount)
+    }
+
+    /// The species materials with the season applied.
+    pub fn seasonal_materials(&self) -> Materials {
+        crate::tree::season::seasonal_materials(&self.materials, self.season, self.season_amount)
+    }
+
+    /// The species generator settings with the season leaf density applied.
+    pub fn seasonal_params(&self) -> TreeParams {
+        crate::tree::season::seasonal_params(&self.params(), self.season, self.season_amount)
     }
 
     /// The generator settings with the species form and seed applied. This is
@@ -481,6 +517,12 @@ impl SpeciesFile {
             variation: species.variation.clamped(),
             generator,
             materials: species.materials,
+            season: species.season,
+            season_amount: if species.season_amount.is_finite() {
+                species.season_amount.clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
         })
     }
 }

@@ -53,6 +53,53 @@ pub fn render(
     render_with_backends(tree, materials, view_proj, size, backdrop, backends())
 }
 
+/// Draw the same tree in all four seasons with the real viewport pipeline.
+///
+/// `params` and `materials` are the base plant, before any season. Every
+/// scene shares one framing, taken from the largest of the four trees, so the
+/// four pictures sit side by side and the winter tree is the same tree with
+/// most leaves gone.
+pub fn render_seasons(
+    params: &crate::model::TreeParams,
+    materials: &Materials,
+    growth: f32,
+    size: [u32; 2],
+) -> Result<Vec<(crate::tree::season::Season, RgbaImage)>, String> {
+    use crate::tree::season::{Season, seasonal_materials, seasonal_params};
+    let mut built = Vec::new();
+    for season in Season::ALL {
+        let seasonal = seasonal_params(params, season, 1.0);
+        let mesh = crate::tree::generator::generate_level(&seasonal, 0, growth);
+        let seasonal_materials = seasonal_materials(materials, season, 1.0);
+        built.push((season, mesh, seasonal_materials));
+    }
+    let mut bounds: Option<crate::mesh::Bounds> = None;
+    for (_, mesh, _) in &built {
+        if mesh.bounds.is_valid() {
+            match &mut bounds {
+                Some(bounds) => {
+                    bounds.add(mesh.bounds.min);
+                    bounds.add(mesh.bounds.max);
+                }
+                None => bounds = Some(mesh.bounds),
+            }
+        }
+    }
+    let bounds = bounds.ok_or("The tree has no bounds, so it cannot be rendered.")?;
+    let view = crate::preview::view_projection(
+        bounds,
+        size[0] as usize,
+        size[1] as usize,
+        crate::preview::DEFAULT_AZIMUTH,
+    );
+    let mut frames = Vec::with_capacity(Season::ALL.len());
+    for (season, mesh, seasonal_materials) in built {
+        let frame = render(&mesh, &seasonal_materials, view, size, Backdrop::Scene)?;
+        frames.push((season, frame.image));
+    }
+    Ok(frames)
+}
+
 /// Create the wgpu state that egui needs, with no window and no surface.
 ///
 /// The same adapter path as the tree renderer is used, so a machine with a

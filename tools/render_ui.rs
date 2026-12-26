@@ -56,6 +56,7 @@ fn print_help() {
          \x20         [--forest-tilt DEG] [--forest-density N] [--forest-spacing M]\n\
          \x20         [--preset-library] [--library-preset NAME]\n\
          \x20         [--atlas-preview] [--export-folder DIR]\n\
+         \x20         [--season NAME] [--season-amount F] [--season-window]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, grass, fern, dead.\n\
          Pages: Materials, Material Sets, Meshes, Leaf, Masks, Displacements, Rules.\n\
@@ -93,6 +94,32 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             }
             "--atlas-preview" => {
                 options.atlas_preview = true;
+            }
+            "--season" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or("--season needs spring, summer, autumn or winter")?;
+                options.season = Some(
+                    grove::tree::season::Season::parse(value)
+                        .ok_or_else(|| format!("Unknown season {value}"))?,
+                );
+            }
+            "--season-amount" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or("--season-amount needs a number from 0 to 1")?;
+                let amount: f32 = value
+                    .parse()
+                    .map_err(|_| format!("Cannot read --season-amount {value}"))?;
+                if !(0.0..=1.0).contains(&amount) {
+                    return Err(format!("--season-amount {value} is outside 0 to 1"));
+                }
+                options.season_amount = Some(amount);
+            }
+            "--season-window" => {
+                options.season_window = true;
             }
             "--export-folder" => {
                 index += 1;

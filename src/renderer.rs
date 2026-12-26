@@ -104,7 +104,8 @@ struct MaterialUniform {
     /// A free rectangle of the atlas: xy is its corner, zw its size. A zero
     /// size means the shader uses the atlas cell or the whole image.
     uv_rect: [f32; 4],
-    /// x is the leaf normal map strength, y the roughness map strength.
+    /// x is the leaf normal map strength, y the roughness map strength, z the
+    /// snow or frost amount on upward-facing surfaces.
     maps: [f32; 4],
 }
 
@@ -821,7 +822,7 @@ impl SceneRenderer {
                 // The bark has one material on both faces.
                 back: [bark[0], bark[1], bark[2], 0.0],
                 uv_rect: [0.0, 0.0, 0.0, 0.0],
-                maps: [0.0, 0.0, 0.0, 0.0],
+                maps: [0.0, 0.0, materials.snow.clamp(0.0, 1.0), 0.0],
             }),
         );
         queue.write_buffer(
@@ -865,7 +866,7 @@ impl SceneRenderer {
                 maps: [
                     materials.leaf_normal.clamp(0.0, 2.0),
                     materials.leaf_roughness.clamp(0.0, 1.0),
-                    0.0,
+                    materials.snow.clamp(0.0, 1.0),
                     0.0,
                 ],
             }),
@@ -903,7 +904,7 @@ impl SceneRenderer {
                     extra: [0.0, group.materials.height.clamp(0.0, 1.0), 1.0, 0.0],
                     back: [bark[0], bark[1], bark[2], 0.0],
                     uv_rect: [0.0, 0.0, 0.0, 0.0],
-                    maps: [0.0, 0.0, 0.0, 0.0],
+                    maps: [0.0, 0.0, group.materials.snow.clamp(0.0, 1.0), 0.0],
                 }),
             );
             queue.write_buffer(
@@ -945,7 +946,7 @@ impl SceneRenderer {
                     maps: [
                         group.materials.leaf_normal.clamp(0.0, 2.0),
                         group.materials.leaf_roughness.clamp(0.0, 1.0),
-                        0.0,
+                        group.materials.snow.clamp(0.0, 1.0),
                         0.0,
                     ],
                 }),
@@ -1951,7 +1952,8 @@ struct Material {
     back: vec4<f32>,
     // xy: the corner of a free UV rectangle, zw: its size. Zero size: none.
     uv_rect: vec4<f32>,
-    // x: leaf normal map strength, y: leaf roughness map strength.
+    // x: leaf normal map strength, y: leaf roughness map strength,
+    // z: snow or frost amount.
     maps: vec4<f32>,
 };
 
@@ -2006,6 +2008,24 @@ fn shade(base: vec3<f32>, normal: vec3<f32>, front: bool) -> vec3<f32> {
     return base * (diffuse * 0.85 + sky * 0.45);
 }
 
+// Snow or frost settles on upward-facing surfaces. The threshold and the
+// colour match `season::snow_cover` and the OBJ/glTF snow material.
+fn snow_layer(base: vec3<f32>, normal: vec3<f32>, face_up: bool, snow: f32) -> vec3<f32> {
+    if (snow <= 0.0) {
+        return base;
+    }
+    var n = normalize(normal);
+    if (!face_up) {
+        n = -n;
+    }
+    let up = clamp(n.y, 0.0, 1.0);
+    let t = clamp((up - 0.20) / (0.85 - 0.20), 0.0, 1.0);
+    let curve = t * t * (3.0 - 2.0 * t);
+    let cover = clamp(curve * clamp(snow, 0.0, 1.0) * 0.88, 0.0, 1.0);
+    let snow_color = vec3<f32>(0.787, 0.848, 0.955);
+    return mix(base, snow_color, cover);
+}
+
 // Tile the texture, and cut the 4x4 atlas cell when one is chosen.
 fn surface_uv(uv: vec2<f32>) -> vec2<f32> {
     let tiled = uv * material.params.x;
@@ -2030,7 +2050,12 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         return vec4<f32>(normalize(in.normal) * 0.5 + vec3<f32>(0.5), 1.0);
     }
     let texel = textureSample(material_texture, material_sampler, surface_uv(in.uv));
-    let base = material.color.rgb * texel.rgb * in.color;
+    let base = snow_layer(
+        material.color.rgb * texel.rgb * in.color,
+        in.normal,
+        front,
+        material.maps.z,
+    );
     if (mode > 0.5 && mode < 1.5) {
         return vec4<f32>(encode(base), 1.0);
     }
@@ -2122,6 +2147,9 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (texel.a < cut) {
         discard;
     }
+    // The Two-sided tick: off, the back of a card is shaded as a back face.
+    let face = front || material.extra.z > 0.5;
+    base = snow_layer(base, in.normal, face, material.maps.z);
     if (mode > 0.5 && mode < 1.5) {
         return vec4<f32>(encode(base), 1.0);
     }
@@ -2129,8 +2157,6 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (material.extra.w > 0.5) {
         return vec4<f32>(encode(base), 1.0);
     }
-    // The Two-sided tick: off, the back of a card is shaded as a back face.
-    let face = front || material.extra.z > 0.5;
     // The leaf normal and roughness maps shape the Lit leaf.
     let normal_sample = textureSample(normal_map, material_sampler, uv).rgb;
     let rough = textureSample(roughness_map, material_sampler, uv).r;

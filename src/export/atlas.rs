@@ -507,6 +507,11 @@ pub fn bake_forest_atlas_with(
         leaf_tiling: 1.0,
         atlas_cell: None,
         uv_rect: None,
+        season_colors: Default::default(),
+        snow: trees
+            .iter()
+            .map(|tree| tree.materials.snow)
+            .fold(0.0f32, f32::max),
         ..base
     };
 
@@ -1064,13 +1069,18 @@ pub fn atlas_manifest_text(atlas: &ForestAtlas, stem: &str) -> Result<String, St
             })).collect::<Vec<_>>(),
         })
     };
+    let snow = atlas.trees.iter().any(|tree| tree.materials.snow > 0.0);
     let document = json!({
         "version": 1,
         "units": "pixels; top-left origin; UVs are 0..1 with V down from the image top",
         "padding": atlas.padding(),
         "trees": atlas.trees.len(),
         "remapped_uvs": atlas.remapped_vertices,
-        "materials": ["bark", "leaves"],
+        "materials": if snow {
+            json!(["bark", "leaves", "snow"])
+        } else {
+            json!(["bark", "leaves"])
+        },
         "bark": atlas.bark.as_ref().map(|baked| section(baked, format!("{stem}_bark_atlas.png"))),
         "leaf": atlas.leaf.as_ref().map(|baked| section(baked, format!("{stem}_leaf_atlas.png"))),
     });
@@ -1091,10 +1101,22 @@ pub fn build_baked_forest_gltf(atlas: &ForestAtlas) -> Result<(Value, Vec<u8>), 
     let mut accessors: Vec<Value> = Vec::new();
     let mut meshes: Vec<Value> = Vec::new();
     let mut nodes: Vec<Value> = Vec::new();
+    let snow_material = atlas
+        .trees
+        .iter()
+        .any(|tree| tree.materials.snow > 0.0)
+        .then_some(2usize);
     for (index, tree) in atlas.trees.iter().enumerate() {
         let name = tree_name_for(index, &tree.species_name);
-        let primitives =
-            tree_primitives(&mut bin, &mut buffer_views, &mut accessors, &tree.mesh, 0);
+        let primitives = tree_primitives(
+            &mut bin,
+            &mut buffer_views,
+            &mut accessors,
+            &tree.mesh,
+            0,
+            tree.materials.snow,
+            snow_material,
+        );
         if primitives.is_empty() {
             continue;
         }
@@ -1160,6 +1182,23 @@ pub fn build_baked_forest_gltf(atlas: &ForestAtlas) -> Result<(Value, Vec<u8>), 
     }
 
     let roots: Vec<usize> = (0..nodes.len()).collect();
+    let mut baked_materials = vec![
+        json!({
+            "name": "bark",
+            "pbrMetallicRoughness": bark_pbr,
+            "doubleSided": false,
+        }),
+        json!({
+            "name": "leaves",
+            "pbrMetallicRoughness": leaf_pbr,
+            "doubleSided": true,
+            "alphaMode": "MASK",
+            "alphaCutoff": 0.5,
+        }),
+    ];
+    if snow_material.is_some() {
+        baked_materials.push(crate::export::snow::snow_material_json());
+    }
     let mut document = json!({
         "asset": {
             "version": "2.0",
@@ -1169,20 +1208,7 @@ pub fn build_baked_forest_gltf(atlas: &ForestAtlas) -> Result<(Value, Vec<u8>), 
         "scenes": [{ "nodes": roots }],
         "nodes": nodes,
         "meshes": meshes,
-        "materials": [
-            {
-                "name": "bark",
-                "pbrMetallicRoughness": bark_pbr,
-                "doubleSided": false,
-            },
-            {
-                "name": "leaves",
-                "pbrMetallicRoughness": leaf_pbr,
-                "doubleSided": true,
-                "alphaMode": "MASK",
-                "alphaCutoff": 0.5,
-            },
-        ],
+        "materials": baked_materials,
         "accessors": accessors,
         "bufferViews": buffer_views,
         "buffers": [{ "byteLength": bin.len() }],
@@ -1221,8 +1247,9 @@ pub fn baked_forest_obj_text(atlas: &ForestAtlas, mtl_name: &str) -> String {
             continue;
         }
         let _ = writeln!(out, "o {}", tree_name_for(index, &tree.species_name));
-        vertex_offset = write_obj_part(&mut out, "bark", &world.bark, vertex_offset);
-        vertex_offset = write_obj_part(&mut out, "leaves", &world.leaves, vertex_offset);
+        let snow = tree.materials.snow;
+        vertex_offset = write_obj_part(&mut out, "bark", &world.bark, vertex_offset, snow);
+        vertex_offset = write_obj_part(&mut out, "leaves", &world.leaves, vertex_offset, snow);
     }
     out
 }
@@ -1232,6 +1259,7 @@ fn write_obj_part(
     material: &str,
     data: &crate::mesh::MeshData,
     offset: u32,
+    snow: f32,
 ) -> u32 {
     if data.is_empty() {
         return offset;
@@ -1247,7 +1275,17 @@ fn write_obj_part(
     }
     let _ = writeln!(out, "usemtl {material}");
     let _ = writeln!(out, "s 1");
+    let mut current = material;
     for tri in data.indices.chunks_exact(3) {
+        let next = if crate::export::snow::triangle_snowy(data, tri, snow) {
+            "Snow"
+        } else {
+            material
+        };
+        if next != current {
+            let _ = writeln!(out, "usemtl {next}");
+            current = next;
+        }
         let a = tri[0] + offset + 1;
         let b = tri[1] + offset + 1;
         let c = tri[2] + offset + 1;
@@ -1279,6 +1317,16 @@ fn baked_mtl_text(atlas: &ForestAtlas, stem: &str) -> String {
     if atlas.leaf.is_some() {
         let _ = writeln!(out, "map_Kd {stem}_leaf_atlas.png");
         let _ = writeln!(out, "map_d {stem}_leaf_atlas.png");
+    }
+    if atlas.trees.iter().any(|tree| tree.materials.snow > 0.0) {
+        let colour = crate::export::snow::snow_srgb();
+        let _ = writeln!(out, "newmtl Snow");
+        let _ = writeln!(out, "Kd {:.5} {:.5} {:.5}", colour[0], colour[1], colour[2]);
+        let _ = writeln!(out, "Ka 0.0 0.0 0.0");
+        let _ = writeln!(out, "Ks 0.05 0.05 0.05");
+        let _ = writeln!(out, "Ns 16.0");
+        let _ = writeln!(out, "d 1.0");
+        let _ = writeln!(out, "illum 2");
     }
     out
 }

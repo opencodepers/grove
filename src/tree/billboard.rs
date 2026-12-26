@@ -454,6 +454,13 @@ fn render_view(
                             ];
                         }
                     }
+                    let cover = crate::tree::season::snow_cover(normal.y, materials.snow);
+                    if cover > 0.0 {
+                        let snow = crate::tree::season::snow_color();
+                        for channel in 0..3 {
+                            rgb[channel] += (snow[channel] - rgb[channel]) * cover;
+                        }
+                    }
                     depth[slot] = z;
                     let pixel = [
                         (rgb[0] * shade * 255.0).clamp(0.0, 255.0) as u8,

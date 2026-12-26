@@ -103,6 +103,12 @@ pub struct RenderOptions {
     pub export_folder: Option<String>,
     /// Bake the forest atlas before the image is drawn and open its window.
     pub atlas_preview: bool,
+    /// Season shown in the image, by name: spring, summer, autumn or winter.
+    pub season: Option<crate::tree::season::Season>,
+    /// Season blend amount, 0 to 1.
+    pub season_amount: Option<f32>,
+    /// Open the Season window with the four real-renderer previews.
+    pub season_window: bool,
 }
 
 impl Default for RenderOptions {
@@ -154,6 +160,9 @@ impl Default for RenderOptions {
             library_preset: None,
             export_folder: None,
             atlas_preview: false,
+            season: None,
+            season_amount: None,
+            season_window: false,
         }
     }
 }
@@ -165,6 +174,8 @@ pub struct RenderedUi {
     pub adapter: String,
     /// The forest atlas baked for the image, when `atlas_preview` was on.
     pub atlas: Option<crate::export::atlas::AtlasView>,
+    /// The four season previews drawn for the Season window, when it was open.
+    pub season_previews: Vec<(crate::tree::season::Season, RgbaImage)>,
 }
 
 /// Draw the interface offscreen at the asked size.
@@ -286,7 +297,7 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         }
     }
     if let Some(materials) = &options.materials {
-        *state.materials_mut() = materials.clone();
+        state.adopt_materials(materials.clone());
     }
     if let Some(page) = &options.page {
         match crate::tree::studio::StudioPage::from_label(page) {
@@ -388,6 +399,13 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     if options.atlas_preview {
         state.bake_atlas_now()?;
     }
+    if let Some(season) = options.season {
+        state.set_season(season);
+    }
+    if let Some(amount) = options.season_amount {
+        state.set_season_amount(amount);
+    }
+    state.season_window = options.season_window;
 
     let raw_input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -494,9 +512,11 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         [width, height],
     )?;
     let atlas = state.atlas_view.clone();
+    let season_previews = state.season_thumbs.clone();
     Ok(RenderedUi {
         image,
         adapter,
         atlas,
+        season_previews,
     })
 }

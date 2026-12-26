@@ -1,7 +1,7 @@
 //! The five panels: Generation, Properties, Timeline, Materials and Output.
 
 use super::widgets::*;
-use crate::app::{AppState, LogLevel, Panel, SceneObject};
+use crate::app::{AppState, LogLevel, Panel, SceneObject, Season};
 use crate::generator::GraphKind;
 use crate::theme::{self, Theme};
 use crate::tree::forest::{ForestParams, ForestSpecies, ScatterMode, SceneMode};
@@ -958,6 +958,94 @@ fn form_generation_note(ui: &mut egui::Ui, theme: &Theme, state: &AppState) {
     });
 }
 
+/// The Season row of the Generation panel: the four seasons as a segmented
+/// control, the blend amount slider and the button that opens the Season
+/// window. It changes the same state the Season toolbar button changes.
+fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    ui.add_space(3.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.label(
+            egui::RichText::new("Season")
+                .size(10.0)
+                .font(FontId::new(10.0, theme::semibold()))
+                .color(theme.palette.text_muted),
+        );
+        ui.add_space(2.0);
+        let room = (ui.available_width() - 6.0).max(120.0);
+        let button_width = ((room - 6.0) / 4.0).max(38.0);
+        for season in Season::ALL {
+            let selected = state.season() == season;
+            let look = season.look();
+            let hint = format!(
+                "{}: leaves {:.0}% of the base density, leaf tint {:.2} {:.2} {:.2}, bark tint {:.2} {:.2} {:.2}, snow {:.0}%.",
+                season.label(),
+                look.leaf_density * 100.0,
+                look.leaf_tint[0],
+                look.leaf_tint[1],
+                look.leaf_tint[2],
+                look.bark_tint[0],
+                look.bark_tint[1],
+                look.bark_tint[2],
+                look.snow * 100.0
+            );
+            if theme::preset_button(ui, season.label(), selected, button_width)
+                .on_hover_text(hint)
+                .clicked()
+                && !selected
+            {
+                state.set_season(season);
+            }
+        }
+    });
+    ui.add_space(3.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.spacing_mut().slider_width = 128.0;
+        let mut amount = state.season_amount();
+        ui.label(
+            egui::RichText::new("Amount")
+                .size(10.0)
+                .color(theme.palette.text_secondary),
+        );
+        let response = ui
+            .add(
+                egui::Slider::new(&mut amount, 0.0..=1.0)
+                    .show_value(false)
+                    .trailing_fill(true),
+            )
+            .on_hover_text(format!(
+                "Blend from {} (0) to {} (1).",
+                state.season().previous().label(),
+                state.season().label()
+            ));
+        if response.changed() {
+            state.set_season_amount(amount);
+        }
+        ui.label(
+            egui::RichText::new(format!("{:.2}", state.season_amount()))
+                .size(10.0)
+                .color(theme.palette.text_secondary),
+        );
+    });
+    ui.add_space(3.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        let width = (ui.available_width() - 9.0).max(80.0);
+        if theme::preset_button(ui, "Season window", state.season_window, width)
+            .on_hover_text(
+                "Show the same tree in all four seasons side by side, drawn by the real renderer.",
+            )
+            .clicked()
+        {
+            state.season_window = !state.season_window;
+        }
+    });
+    ui.add_space(3.0);
+}
+
 pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
     let forest_mode = state.scene_mode().is_forest();
@@ -980,6 +1068,10 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             state.toggle_node_settings();
         }
 
+        // The Season row works in both modes and every plant form, so the
+        // season is always one click away.
+        season_row(ui, &theme, state);
+        ui.add_space(2.0);
         // Reusable presets sit at the top of the panel, never over Materials.
         state.preset_library_section(ui);
         ui.add_space(4.0);

@@ -365,6 +365,10 @@ pub struct SceneOptions {
     pub forest_depth: Option<f32>,
     /// A reusable preset file used as the base scene for new, export or render.
     pub preset_file: Option<String>,
+    /// Season override: spring, summer, autumn or winter.
+    pub season: Option<crate::tree::season::Season>,
+    /// Season blend amount, 0 to 1.
+    pub season_amount: Option<f32>,
 }
 
 impl SceneOptions {
@@ -437,6 +441,20 @@ impl SceneOptions {
             .map(|value| parse_f32(value, "forest-depth"))
             .transpose()?;
         options.preset_file = parsed.option("preset-file").map(str::to_owned);
+        if let Some(value) = parsed.option("season") {
+            options.season = Some(crate::tree::season::Season::parse(value).ok_or_else(|| {
+                format!("Cannot read --season '{value}'. Use spring, summer, autumn or winter.")
+            })?);
+        }
+        if let Some(value) = parsed.option("season-amount") {
+            let amount = parse_f32(value, "season-amount")?;
+            if !(0.0..=1.0).contains(&amount) {
+                return Err(format!(
+                    "Cannot read --season-amount '{value}'. Use a number from 0 to 1."
+                ));
+            }
+            options.season_amount = Some(amount);
+        }
         Ok(options)
     }
 }
@@ -557,9 +575,28 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
     if let Some(depth) = options.forest_depth {
         scene.forest.depth = depth;
     }
+    if let Some(season) = options.season {
+        scene.season = season;
+        scene.forest.season = season;
+    }
+    if let Some(amount) = options.season_amount {
+        scene.season_amount = amount.clamp(0.0, 1.0);
+        scene.forest.season_amount = amount.clamp(0.0, 1.0);
+    }
     scene.params = scene.params.clamped();
     scene.variation = scene.variation.clamped();
     scene.forest = scene.forest.clamped();
+    if scene.mode.is_forest() && options.season.is_none() {
+        // A forest file can carry its own season; keep the scene's top-level
+        // season in step with it.
+        scene.season = scene.forest.season;
+        scene.season_amount = scene.forest.season_amount;
+    }
+    scene.season_amount = if scene.season_amount.is_finite() {
+        scene.season_amount.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     Ok(())
 }
 
@@ -587,7 +624,10 @@ pub fn scene_from_species_with(path: &Path, options: &SceneOptions) -> Result<Sc
         LOD_COUNT,
         1.0,
     );
-    scene.season = crate::app::Season::Summer;
+    scene.season = species.season;
+    scene.season_amount = species.season_amount;
+    scene.forest.season = species.season;
+    scene.forest.season_amount = species.season_amount;
     scene.variation = species.variation;
     scene.seed_mode = species.seed.mode;
     apply_scene_options(&mut scene, options)?;
@@ -664,6 +704,8 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "forest-width",
         "forest-depth",
         "preset-file",
+        "season",
+        "season-amount",
     ])?;
     if !parsed.positionals.is_empty() {
         return Err(
@@ -767,6 +809,8 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "forest-width",
         "forest-depth",
         "preset-file",
+        "season",
+        "season-amount",
     ])?;
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
@@ -902,6 +946,8 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "forest-width",
         "forest-depth",
         "preset-file",
+        "season",
+        "season-amount",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let format = parsed.option("format").unwrap_or("glb");
@@ -970,6 +1016,8 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "forest-width",
         "forest-depth",
         "preset-file",
+        "season",
+        "season-amount",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let size = parsed.option("size").unwrap_or("1280x800");
@@ -1387,7 +1435,7 @@ pub fn params_text(scene: &SceneFile) -> Result<String, String> {
 
 /// One template for the tree mesh at the scene's growth.
 pub fn tree_for(scene: &SceneFile) -> crate::mesh::TreeMesh {
-    generator::generate_grown(&scene.individual_params(), scene.growth)
+    generator::generate_grown(&scene.seasonal_params(), scene.growth)
 }
 
 /// Export a scene with the same writers the window uses. Returns one plain
@@ -1541,6 +1589,10 @@ pub fn export_scene_with_atlas(
                 .to_owned(),
         );
     }
+    // From here on every export of a single tree sees the season applied, so
+    // the model, the LODs and the billboard all match the app viewport.
+    let seasonal_scene = scene.season_applied();
+    let scene = &seasonal_scene;
     match format.as_str() {
         "glb" | "gltf" => {
             if let Some(parent) = parent {
@@ -1602,7 +1654,7 @@ pub fn export_scene_with_atlas(
                 (out.to_path_buf(), stem)
             };
             let lods = generator::generate_lods_grown(
-                &scene.individual_params(),
+                &scene.seasonal_params(),
                 scene.lod_count,
                 scene.growth,
             );
@@ -1721,10 +1773,10 @@ pub fn render_scene(
     if !tree.bounds.is_valid() {
         return Err("The tree has no bounds, so it cannot be rendered.".to_owned());
     }
-    let image = preview::render_tree(
+    let materials = scene.seasonal_materials();
+    let image = preview::render_tree_materials(
         &tree,
-        scene.materials.bark_color,
-        scene.materials.leaf_color,
+        &materials,
         width as usize,
         height as usize,
         tree.bounds,
@@ -1833,6 +1885,7 @@ fn forest_soup(scene: &ForestScene, _document: &SceneFile) -> Vec<preview::SoupT
             for triangle in data.indices.chunks_exact(3) {
                 let mut points = [glam::Vec3::ZERO; 3];
                 let mut tint = [0.0f32; 3];
+                let mut normal_y = 0.0f32;
                 let mut visible = true;
                 for slot in 0..3 {
                     let vertex = triangle[slot] as usize;
@@ -1844,14 +1897,23 @@ fn forest_soup(scene: &ForestScene, _document: &SceneFile) -> Vec<preview::SoupT
                     for channel in 0..3 {
                         tint[channel] += color[channel] / 3.0;
                     }
+                    normal_y += data.normals.get(vertex).map(|n| n[1]).unwrap_or(0.0) / 3.0;
                 }
                 if !visible {
                     continue;
                 }
+                let mut color = [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2]];
+                let cover = crate::tree::season::snow_cover(normal_y, tree.materials.snow);
+                if cover > 0.0 {
+                    let snow = crate::tree::season::snow_color();
+                    for channel in 0..3 {
+                        color[channel] = color[channel] + (snow[channel] - color[channel]) * cover;
+                    }
+                }
                 out.push(preview::SoupTriangle {
                     points,
                     uvs: None,
-                    color: [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2]],
+                    color,
                     lit: true,
                 });
             }

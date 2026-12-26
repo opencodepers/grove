@@ -35,11 +35,16 @@ pub fn export_obj(path: &Path, mesh: &TreeMesh, materials: &Materials) -> Result
         Some(name)
     };
 
-    let obj = obj_text(mesh, &mtl_name);
+    let obj = obj_text_with_snow(mesh, &mtl_name, materials.snow);
     fs::write(path, obj).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     fs::write(
         &mtl_path,
-        mtl_text(materials, bark_map.as_deref(), leaf_map.as_deref()),
+        mtl_text_with_snow(
+            materials,
+            bark_map.as_deref(),
+            leaf_map.as_deref(),
+            materials.snow,
+        ),
     )
     .map_err(|e| format!("Cannot write {}: {e}", mtl_path.display()))?;
     Ok(())
@@ -67,6 +72,12 @@ fn copy_texture(source: &str, directory: &Path, base: &str) -> Result<Option<Str
 }
 
 pub fn obj_text(mesh: &TreeMesh, mtl_name: &str) -> String {
+    obj_text_with_snow(mesh, mtl_name, 0.0)
+}
+
+/// The OBJ text with a snow amount: upward-facing bark and leaf triangles use
+/// the `Snow` material when the amount is above zero.
+pub fn obj_text_with_snow(mesh: &TreeMesh, mtl_name: &str, snow: f32) -> String {
     let mut out = String::with_capacity(mesh.vertex_count() * 64);
     let _ = writeln!(out, "# Grove tree export");
     let _ = writeln!(out, "# units: meters, Y up");
@@ -80,13 +91,20 @@ pub fn obj_text(mesh: &TreeMesh, mtl_name: &str) -> String {
         if data.is_empty() {
             continue;
         }
-        write_mesh(&mut out, object, material, data, offset);
+        write_mesh(&mut out, object, material, data, offset, snow);
         offset += data.vertex_count() as u32;
     }
     out
 }
 
-fn write_mesh(out: &mut String, object: &str, material: &str, data: &MeshData, offset: u32) {
+fn write_mesh(
+    out: &mut String,
+    object: &str,
+    material: &str,
+    data: &MeshData,
+    offset: u32,
+    snow: f32,
+) {
     let _ = writeln!(out, "o {object}");
     for p in &data.positions {
         let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
@@ -101,7 +119,17 @@ fn write_mesh(out: &mut String, object: &str, material: &str, data: &MeshData, o
     }
     let _ = writeln!(out, "usemtl {material}");
     let _ = writeln!(out, "s 1");
+    let mut current = material;
     for tri in data.indices.chunks_exact(3) {
+        let next = if crate::export::snow::triangle_snowy(data, tri, snow) {
+            "Snow"
+        } else {
+            material
+        };
+        if next != current {
+            let _ = writeln!(out, "usemtl {next}");
+            current = next;
+        }
         let a = tri[0] + offset + 1;
         let b = tri[1] + offset + 1;
         let c = tri[2] + offset + 1;
@@ -110,6 +138,18 @@ fn write_mesh(out: &mut String, object: &str, material: &str, data: &MeshData, o
 }
 
 pub fn mtl_text(materials: &Materials, bark_map: Option<&str>, leaf_map: Option<&str>) -> String {
+    mtl_text_with_snow(materials, bark_map, leaf_map, materials.snow)
+}
+
+/// The MTL text with an explicit snow amount. The forest OBJ writer takes the
+/// largest snow amount of its species here, because the scene's materials are
+/// only the fallback for entries without a species.
+pub fn mtl_text_with_snow(
+    materials: &Materials,
+    bark_map: Option<&str>,
+    leaf_map: Option<&str>,
+    snow: f32,
+) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "# Grove material library");
 
@@ -143,6 +183,17 @@ pub fn mtl_text(materials: &Materials, bark_map: Option<&str>, leaf_map: Option<
         );
         // Alpha mask for leaf sprites; loaders that ignore it still get map_Kd.
         let _ = writeln!(out, "map_d {map}");
+    }
+
+    if snow.is_finite() && snow > 0.0 {
+        let colour = crate::export::snow::snow_srgb();
+        let _ = writeln!(out, "newmtl Snow");
+        write_color(&mut out, colour);
+        let _ = writeln!(out, "Ka 0.0 0.0 0.0");
+        let _ = writeln!(out, "Ks 0.05 0.05 0.05");
+        let _ = writeln!(out, "Ns 16.0");
+        let _ = writeln!(out, "d 1.0");
+        let _ = writeln!(out, "illum 2");
     }
     out
 }

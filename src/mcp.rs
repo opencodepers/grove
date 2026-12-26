@@ -451,7 +451,16 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         forest_width: None,
         forest_depth: None,
         preset_file: None,
+        season: None,
+        season_amount: None,
     };
+    if let Some(value) = optional_str(args, "season") {
+        options.season = Some(crate::tree::season::Season::parse(&value).ok_or_else(|| {
+            format!("Unknown season '{value}'. Use spring, summer, autumn or winter.")
+        })?);
+    }
+    options.season_amount =
+        optional_f32(args, "season_amount")?.or(optional_f32(args, "seasonAmount")?);
     if options.variation_seed.is_none() {
         options.variation_seed =
             optional_u64(args, "variation-seed").map_err(|e| format!("{e} (variation-seed)"))?;
@@ -721,6 +730,8 @@ fn tool_list() -> Vec<Value> {
                     "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1; 0 keeps the even spread." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
+                    "season": string_arg("Optional season: spring, summer, autumn or winter."),
+                    "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "out": string_arg("Optional scene file path to write, such as tree.json."),
                 },
             },
@@ -769,6 +780,8 @@ fn tool_list() -> Vec<Value> {
                     "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1; 0 keeps the even spread." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
+                    "season": string_arg("Optional season: spring, summer, autumn or winter."),
+                    "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "preset_file": string_arg("Optional reusable preset file to export. Use preset_file alone."),
                 },
                 "required": ["format", "out"],
@@ -799,6 +812,8 @@ fn tool_list() -> Vec<Value> {
                     "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
+                    "season": string_arg("Optional season: spring, summer, autumn or winter."),
+                    "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                 },
                 "required": ["out"],
             },

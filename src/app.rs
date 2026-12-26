@@ -23,7 +23,6 @@ use crate::tree::forest::{
 use crate::tree::studio::RuleChange;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Folder scanned for older user preset files.
@@ -301,42 +300,7 @@ pub enum Tool {
 }
 
 /// The season. It sets the leaf tint and how many leaves stay.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Season {
-    Spring,
-    #[default]
-    Summer,
-    Autumn,
-    Winter,
-}
-
-impl Season {
-    pub const ALL: [Season; 4] = [
-        Season::Spring,
-        Season::Summer,
-        Season::Autumn,
-        Season::Winter,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Season::Spring => "Spring",
-            Season::Summer => "Summer",
-            Season::Autumn => "Autumn",
-            Season::Winter => "Winter",
-        }
-    }
-
-    /// The leaf tint and the fraction of the leaves that stay.
-    pub fn look(self) -> ([f32; 3], f32) {
-        match self {
-            Season::Spring => ([0.52, 0.76, 0.30], 0.85),
-            Season::Summer => ([0.29, 0.55, 0.22], 1.0),
-            Season::Autumn => ([0.78, 0.45, 0.16], 0.90),
-            Season::Winter => ([0.55, 0.55, 0.52], 0.12),
-        }
-    }
-}
+pub use crate::tree::season::Season;
 
 /// The object the Properties panel edits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -544,6 +508,30 @@ pub struct AppState {
     pub(crate) file_menu_open: bool,
     pub(crate) season_density: f32,
     pub(crate) season_factor: f32,
+    /// Blend amount between the previous season (0) and `season` (1).
+    pub(crate) season_amount: f32,
+    /// The authored leaf and bark colours, before the season layer. The
+    /// effective colours live in `materials`.
+    pub(crate) season_base_leaf: [f32; 3],
+    pub(crate) season_base_bark: [f32; 3],
+    /// The colours the season layer last wrote into `materials`. When the
+    /// live materials differ, the user or a panel changed the base colour.
+    pub(crate) season_applied_leaf: [f32; 3],
+    pub(crate) season_applied_bark: [f32; 3],
+    /// The effective leaf density the season layer last wrote into `params`.
+    pub(crate) season_applied_density: f32,
+    /// The Season window with the same tree in all four seasons.
+    pub season_window: bool,
+    /// The four season previews rendered with the real GPU pipeline.
+    pub(crate) season_thumbs: Vec<(Season, image::RgbaImage)>,
+    /// What the previews were rendered from, so a change renders them again.
+    pub(crate) season_thumb_key: Option<String>,
+    /// Bumped every time the previews are rendered again.
+    pub(crate) season_thumb_revision: u64,
+    /// The revision the egui textures currently show.
+    pub(crate) season_thumb_texture_revision: u64,
+    pub(crate) season_thumb_textures: Vec<Option<egui::TextureHandle>>,
+    pub(crate) season_window_error: Option<String>,
     pub(crate) scene_object: SceneObject,
     pub(crate) show: ShowAids,
     pub(crate) freehand: Vec<[f32; 2]>,
@@ -752,6 +740,8 @@ impl AppState {
         let mut studio = crate::tree::studio::Studio::default();
 
         studio.store_active(&materials);
+        let base_leaf = materials.leaf_color;
+        let base_bark = materials.bark_color;
         let export_folder = "examples/export/".to_owned();
         let export_path = default_game_export_path(&export_folder, &options.file_path);
 
@@ -862,6 +852,19 @@ impl AppState {
             file_menu_open: false,
             season_density: 1.0,
             season_factor: 1.0,
+            season_amount: 1.0,
+            season_base_leaf: base_leaf,
+            season_base_bark: base_bark,
+            season_applied_leaf: base_leaf,
+            season_applied_bark: base_bark,
+            season_applied_density: 1.0,
+            season_window: false,
+            season_thumbs: Vec::new(),
+            season_thumb_key: None,
+            season_thumb_revision: 0,
+            season_thumb_texture_revision: 0,
+            season_thumb_textures: Vec::new(),
+            season_window_error: None,
             scene_object: SceneObject::Tree,
             show: ShowAids::default(),
             freehand: Vec::new(),
@@ -954,6 +957,8 @@ impl AppState {
                 mesh: meshes[index as usize].clone(),
                 species_name: String::new(),
                 materials: self.materials.clone(),
+                season: self.season,
+                season_amount: self.season_amount,
             })
             .collect();
         let mut out = TreeMesh::default();
@@ -1161,6 +1166,12 @@ impl AppState {
         }
 
         let started = Instant::now();
+        // The forest season is the active season. Its species get the season
+        // applied in `resolve_species`, so the builders take the base plant.
+        self.forest.season = self.season;
+        self.forest.season_amount = self.season_amount;
+        let base_params = self.season_base_params();
+        let base_materials = self.season_base_materials();
         // The single tree is the source of the forest, so keep it current.
         self.lods = generator::generate_lods_grown(&effective, self.lod_count, self.growth);
         self.still_tree = self.lods.first().cloned().unwrap_or_default();
@@ -1175,8 +1186,8 @@ impl AppState {
         // its own species, so bark and leaf colours stay different in the far
         // stand too.
         let sources = crate::tree::forest::species_billboard_sources(
-            &self.params,
-            &self.materials,
+            &base_params,
+            &base_materials,
             &self.forest,
             self.growth,
         );
@@ -1196,8 +1207,8 @@ impl AppState {
         self.built_forest_billboard =
             Some((billboard_settings.views, billboard_settings.atlas_size));
         self.forest_scene = Some(ForestScene::build_with_variation_and_materials(
-            &self.params,
-            &self.materials,
+            &base_params,
+            &base_materials,
             &self.forest,
             &ForestVariation {
                 variation: self.variation.clamped(),
@@ -1373,6 +1384,11 @@ impl AppState {
 
     fn apply_preset(&mut self, preset: &Preset) {
         preset.apply(&mut self.params, &mut self.materials);
+        self.season_density = self.params.leaf_density;
+        self.season_base_leaf = self.materials.leaf_color;
+        self.season_base_bark = self.materials.bark_color;
+        self.materials.snow = 0.0;
+        self.apply_season_layer();
         self.adopt_leaf_colour();
         // The graph follows the preset, so its tiles carry the preset values.
         self.graph_doc = GraphDoc::from_params(&self.params);
@@ -1405,13 +1421,16 @@ impl AppState {
     /// A species file for the plant on screen, used when a preset saves the
     /// current plant or an entry with no file path.
     pub fn current_species_file(&self, name: &str) -> SpeciesFile {
+        let base_params = self.season_base_params();
+        let base_materials = self.season_base_materials();
         SpeciesFile::from_plant_with_variation(
             name,
-            &self.params,
-            &self.materials,
+            &base_params,
+            &base_materials,
             self.seed_mode,
             self.variation,
         )
+        .with_season(self.season, self.season_amount)
     }
 
     /// Save the current plant, forest or whole project under a name. On the
@@ -1429,7 +1448,10 @@ impl AppState {
             }
             PresetKind::Forest => {
                 let current = self.current_species_file("Current tree");
-                SetupPreset::from_forest(name, &self.forest, &current)
+                let mut forest = self.forest.clone();
+                forest.season = self.season;
+                forest.season_amount = self.season_amount;
+                SetupPreset::from_forest(name, &forest, &current)
             }
             PresetKind::Project => {
                 let scene = self.scene_document();
@@ -2153,22 +2175,29 @@ Variation seed {} · base seed {} · shape seed {}",
 
     /// Build the scene file that Save scene writes.
     fn scene_document(&mut self) -> SceneFile {
+        self.sync_season_base();
+        let base_materials = self.season_base_materials();
+        let base_params = self.season_base_params();
         let mut scene = SceneFile::new(
-            self.params.clone(),
-            self.materials.clone(),
+            base_params,
+            base_materials.clone(),
             self.wind.clone(),
             self.lod_count,
             self.growth,
         );
         scene.graph = Some(self.graph_doc.clone());
         scene.season = self.season;
+        scene.season_amount = self.season_amount;
         scene.ao = self.show.ao;
         scene.mode = self.scene_mode;
-        scene.forest = self.forest.clone();
+        let mut forest = self.forest.clone();
+        forest.season = self.season;
+        forest.season_amount = self.season_amount;
+        scene.forest = forest;
         scene.variation = self.variation.clamped();
         scene.seed_mode = self.seed_mode;
         scene.variation_index = self.variation_index;
-        self.studio.store_active(&self.materials);
+        self.studio.store_active(&base_materials);
         scene.studio = self.studio.clone();
         scene
     }
@@ -2187,15 +2216,28 @@ Variation seed {} · base seed {} · shape seed {}",
     pub fn open_scene_text(&mut self, _label: &str, text: &str) -> Result<(), String> {
         let scene = SceneFile::from_json(text)?;
         self.params = scene.params;
-        self.materials = scene.materials;
         self.wind = scene.wind;
         self.lod_count = scene.lod_count;
         self.growth = scene.growth;
-        self.season = scene.season;
         self.show.ao = scene.ao;
         self.studio = scene.studio;
         self.scene_mode = scene.mode;
+        let (scene_season, scene_amount) = if scene.mode.is_forest() {
+            (scene.forest.season, scene.forest.season_amount)
+        } else {
+            (scene.season, scene.season_amount)
+        };
         self.forest = scene.forest;
+        self.season_density = self.params.leaf_density;
+        self.season = scene_season;
+        self.season_amount = scene_amount;
+        self.forest.season = self.season;
+        self.forest.season_amount = self.season_amount;
+        self.materials = scene.materials;
+        self.season_base_leaf = self.materials.leaf_color;
+        self.season_base_bark = self.materials.bark_color;
+        self.materials.snow = 0.0;
+        self.apply_season_layer();
         self.variation = scene.variation;
         self.seed_mode = scene.seed_mode;
         self.variation_index = scene.variation_index;
@@ -2475,20 +2517,21 @@ Variation seed {} · base seed {} · shape seed {}",
             let amount = rule.amount.clamp(0.0, 1.0);
             match rule.change {
                 RuleChange::LeafColour => {
-                    let from = self.materials.leaf_color;
-                    self.materials.leaf_color = [
+                    let from = self.season_base_leaf;
+                    self.season_base_leaf = crate::tree::season::clean_colour([
                         from[0] + (rule.colour[0] - from[0]) * amount,
                         from[1] + (rule.colour[1] - from[1]) * amount,
                         from[2] + (rule.colour[2] - from[2]) * amount,
-                    ];
+                    ]);
+                    self.apply_season_layer();
                     // The Variations bar starts again at the new colour.
-                    self.studio.variation_from = self.materials.leaf_color;
+                    self.studio.variation_from = self.season_base_leaf;
                     self.studio.variation_to = rule.colour;
                     self.studio.variations_amount = 0.0;
                 }
                 RuleChange::LeafDensity => {
-                    self.params.leaf_density = amount;
                     self.season_density = amount;
+                    self.apply_season_layer();
                     self.built_params = None;
                 }
                 RuleChange::BranchSize => {
@@ -2531,17 +2574,18 @@ Variation seed {} · base seed {} · shape seed {}",
         let amount = self.studio.variations_amount.clamp(0.0, 1.0);
         let from = self.studio.variation_from;
         let to = self.studio.variation_to;
-        self.materials.leaf_color = [
+        self.season_base_leaf = crate::tree::season::clean_colour([
             from[0] + (to[0] - from[0]) * amount,
             from[1] + (to[1] - from[1]) * amount,
             from[2] + (to[2] - from[2]) * amount,
-        ];
+        ]);
+        self.apply_season_layer();
     }
 
     /// Start the Variations gradient at the tree's leaf colour, so its amount
     /// blends from the colour a preset or a scene gave the tree.
     pub fn adopt_leaf_colour(&mut self) {
-        self.studio.variation_from = self.materials.leaf_color;
+        self.studio.variation_from = self.season_base_leaf;
     }
 
     pub(crate) fn reload_textures(&mut self) {
@@ -2694,13 +2738,17 @@ Variation seed {} · base seed {} · shape seed {}",
         } else {
             name
         };
+        self.sync_season_base();
+        let base_params = self.season_base_params();
+        let base_materials = self.season_base_materials();
         let file = SpeciesFile::from_plant_with_variation(
             name.clone(),
-            &self.params,
-            &self.materials,
+            &base_params,
+            &base_materials,
             self.seed_mode,
             self.variation,
-        );
+        )
+        .with_season(self.season, self.season_amount);
         match species::save_species_file(path, &file) {
             Ok(()) => {
                 self.refresh_user_species();
@@ -2729,11 +2777,20 @@ Variation seed {} · base seed {} · shape seed {}",
             }
         };
         self.params = file.params();
+        self.season_density = self.params.leaf_density;
+        self.season = file.season;
+        self.season_amount = file.season_amount;
+        self.forest.season = file.season;
+        self.forest.season_amount = file.season_amount;
         self.variation = file.variation.clamped();
         self.seed_mode = file.seed.mode;
         self.variation_index = 0;
         self.variation_row = false;
         self.materials = file.materials.clone();
+        self.season_base_leaf = self.materials.leaf_color;
+        self.season_base_bark = self.materials.bark_color;
+        self.materials.snow = 0.0;
+        self.apply_season_layer();
         // A tree species carries its zones. One without zones gets the zones
         // its parameters describe, as an older scene does.
         if self.params.zones.is_empty() {
@@ -2741,7 +2798,8 @@ Variation seed {} · base seed {} · shape seed {}",
         }
         self.selected_zone = 0;
         self.adopt_leaf_colour();
-        self.studio.store_active(&self.materials);
+        let base_materials = self.season_base_materials();
+        self.studio.store_active(&base_materials);
         self.graph_doc = GraphDoc::from_params(&self.params);
         self.graph_edit = GraphEdit::default();
         self.undo.clear();
@@ -2863,6 +2921,8 @@ impl AppState {
         #[cfg(target_arch = "wasm32")]
         self.poll_web_picks();
         self.advance_timeline(ui);
+        self.sync_season_base();
+        self.refresh_season_window();
         self.rebuild_if_changed();
         self.animate(ui);
         self.sync_log();
@@ -2908,6 +2968,14 @@ impl AppState {
     pub(crate) fn close_scene(&mut self) {
         self.params = TreeParams::default();
         self.materials = Materials::default();
+        self.season = Season::Summer;
+        self.season_amount = 1.0;
+        self.season_density = self.params.leaf_density;
+        self.season_base_leaf = self.materials.leaf_color;
+        self.season_base_bark = self.materials.bark_color;
+        self.apply_season_layer();
+        self.forest.season = self.season;
+        self.forest.season_amount = self.season_amount;
         self.wind = Wind::default();
         self.growth = 1.0;
         self.lod_count = LOD_COUNT;
@@ -2982,6 +3050,11 @@ impl AppState {
         };
         self.begin_edit();
         preset.apply(&mut self.params, &mut self.materials);
+        self.season_density = self.params.leaf_density;
+        self.season_base_leaf = self.materials.leaf_color;
+        self.season_base_bark = self.materials.bark_color;
+        self.materials.snow = 0.0;
+        self.apply_season_layer();
         self.params.seed_zones();
         self.selected_zone = 0;
         self.adopt_leaf_colour();
@@ -3285,24 +3358,184 @@ impl AppState {
         self.rebuild_if_changed();
     }
 
-    /// Set the season. The leaf tint and the leaf density follow, and the
-    /// exports use the same materials, so they follow too.
+    /// Set the season. The leaf tint, bark tint, snow and leaf density follow,
+    /// and the exports read the same materials, so they follow too.
     pub fn set_season(&mut self, season: Season) {
         if self.season == season {
             return;
         }
         self.snapshot();
+        self.sync_season_base();
         self.season = season;
-        let (tint, fraction) = season.look();
-        self.materials.leaf_color = tint;
-        self.studio.variation_from = tint;
-        self.apply_variations();
-        self.season_factor = fraction;
-        self.params.leaf_density = (self.season_density * fraction).clamp(0.0, 1.0);
+        self.forest.season = season;
+        self.apply_season_layer();
         self.sync_materials_from_studio();
-        self.built_params = None;
         self.rebuild_if_changed();
         self.log(LogLevel::Info, format!("Season: {}.", season.label()));
+    }
+
+    /// Blend between the previous season (0) and the selected season (1).
+    pub fn set_season_amount(&mut self, amount: f32) {
+        let amount = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if (self.season_amount - amount).abs() < 1e-6 {
+            return;
+        }
+        self.sync_season_base();
+        self.season_amount = amount;
+        self.forest.season_amount = amount;
+        self.apply_season_layer();
+        self.rebuild_if_changed();
+    }
+
+    /// The selected season.
+    pub fn season(&self) -> Season {
+        self.season
+    }
+
+    /// The blend amount, 0 to 1.
+    pub fn season_amount(&self) -> f32 {
+        self.season_amount
+    }
+
+    /// The base materials, before the season: the authored leaf and bark
+    /// colours with no snow. Textures, maps and the season palette stay.
+    pub fn season_base_materials(&self) -> Materials {
+        let mut materials = self.materials.clone();
+        materials.leaf_color = self.season_base_leaf;
+        materials.bark_color = self.season_base_bark;
+        materials.snow = 0.0;
+        materials
+    }
+
+    /// The base generator settings, before the season leaf density.
+    pub fn season_base_params(&self) -> TreeParams {
+        let mut params = self.params.clone();
+        params.leaf_density = self.season_density;
+        params
+    }
+
+    /// Adopt a colour edited straight in `materials` as the new base colour,
+    /// then apply the season over it. A panel that sets `materials.leaf_color`
+    /// or `materials.bark_color` directly lands here before the next rebuild
+    /// or save.
+    pub fn sync_season_base(&mut self) {
+        let mut changed = false;
+        if self.materials.leaf_color != self.season_applied_leaf {
+            self.season_base_leaf = crate::tree::season::clean_colour(self.materials.leaf_color);
+            changed = true;
+        }
+        if self.materials.bark_color != self.season_applied_bark {
+            self.season_base_bark = crate::tree::season::clean_colour(self.materials.bark_color);
+            changed = true;
+        }
+        if (self.params.leaf_density - self.season_applied_density).abs() > 1e-5 {
+            self.season_density = if self.season_factor > 0.001 {
+                (self.params.leaf_density / self.season_factor).clamp(0.0, 1.0)
+            } else {
+                self.params.leaf_density.clamp(0.0, 1.0)
+            };
+            changed = true;
+        }
+        if changed {
+            self.apply_season_layer();
+        }
+    }
+
+    /// Write the season layer into the live materials and leaf density.
+    pub fn apply_season_layer(&mut self) {
+        let (leaf, bark) = crate::tree::season::season_colours(
+            self.season_base_leaf,
+            self.season_base_bark,
+            &self.materials.season_colors,
+            self.season,
+            self.season_amount,
+        );
+        self.materials.leaf_color = leaf;
+        self.materials.bark_color = bark;
+        self.materials.snow = crate::tree::season::seasonal_snow(self.season, self.season_amount);
+        self.season_applied_leaf = leaf;
+        self.season_applied_bark = bark;
+        let look = self.season.look_at(self.season_amount);
+        self.season_factor = look.leaf_density;
+        let density = (self.season_density * self.season_factor).clamp(0.0, 1.0);
+        if (self.params.leaf_density - density).abs() > 1e-6 {
+            self.params.leaf_density = density;
+            self.built_params = None;
+        }
+        self.season_applied_density = self.params.leaf_density;
+    }
+
+    /// Set the authored leaf colour, before the season, and refresh the live
+    /// materials through the season layer.
+    pub fn set_leaf_colour(&mut self, colour: [f32; 3]) {
+        self.season_base_leaf = crate::tree::season::clean_colour(colour);
+        self.apply_season_layer();
+        self.studio.variation_from = self.season_base_leaf;
+    }
+
+    /// Set the authored bark colour, before the season.
+    pub fn set_bark_colour(&mut self, colour: [f32; 3]) {
+        self.season_base_bark = crate::tree::season::clean_colour(colour);
+        self.apply_season_layer();
+    }
+
+    /// Replace the materials and season palette with a material set or preset,
+    /// treating its colours as the base, then apply the current season.
+    pub fn adopt_materials(&mut self, materials: Materials) {
+        self.materials = materials;
+        self.season_base_leaf = self.materials.leaf_color;
+        self.season_base_bark = self.materials.bark_color;
+        self.materials.snow = 0.0;
+        self.apply_season_layer();
+        self.studio.variation_from = self.season_base_leaf;
+    }
+
+    /// Render the four season previews again when the base tree, base
+    /// materials or growth changed. Each image comes from the real viewport
+    /// pipeline, not a flat swatch.
+    pub fn refresh_season_window(&mut self) {
+        if !self.season_window {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.season_window_error =
+                Some("The four season previews render on the desktop build; the viewport shows the selected season.".to_owned());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let params = self.season_base_params();
+            let materials = self.season_base_materials();
+            let key = format!(
+                "{}|{}|{}",
+                serde_json::to_string(&params).unwrap_or_default(),
+                serde_json::to_string(&materials).unwrap_or_default(),
+                self.growth
+            );
+            if self.season_thumb_key.as_deref() == Some(key.as_str())
+                && self.season_thumbs.len() == Season::ALL.len()
+            {
+                return;
+            }
+            let size = [216u32, 252u32];
+            match crate::gpu::render_seasons(&params, &materials, self.growth, size) {
+                Ok(frames) => {
+                    self.season_thumbs = frames;
+                    self.season_thumb_key = Some(key);
+                    self.season_thumb_revision = self.season_thumb_revision.wrapping_add(1);
+                    self.season_window_error = None;
+                }
+                Err(error) => {
+                    self.season_thumbs.clear();
+                    self.season_thumb_key = Some(key);
+                    self.season_window_error = Some(error);
+                }
+            }
+        }
     }
 
     /// Fit the whole tree in the viewport.
@@ -3643,13 +3876,22 @@ impl AppState {
         } else {
             None
         };
+        let forest_mode = self.scene_mode.is_forest();
+        let (export_materials, export_params) = if forest_mode {
+            (self.season_base_materials(), self.season_base_params())
+        } else {
+            (self.materials.clone(), self.params.clone())
+        };
+        let mut forest = self.forest.clone();
+        forest.season = self.season;
+        forest.season_amount = self.season_amount;
         let input = crate::export::job::ExportInput {
             folder: PathBuf::from(self.export_folder.trim()),
             name,
             tree: self.still_tree.clone(),
             lods: self.lods.clone(),
             billboard: cached_billboard.or(fallback_billboard),
-            materials: self.materials.clone(),
+            materials: export_materials,
             wind: self.wind.clone(),
             wind_bake: crate::export::wind_bake::WindBake {
                 enabled: self.export_wind_bake,
@@ -3662,8 +3904,8 @@ impl AppState {
             billboard_views: billboard_settings.views,
             billboard_atlas_size: billboard_settings.atlas_size,
             growth: self.growth,
-            forest: if self.scene_mode.is_forest() {
-                Some(self.forest.clamped())
+            forest: if forest_mode {
+                Some(forest.clamped())
             } else {
                 None
             },
@@ -3674,7 +3916,7 @@ impl AppState {
                 seed_mode: self.seed_mode,
                 individual_offset: self.variation_index,
             },
-            params: self.params.clone(),
+            params: export_params,
         };
         #[cfg(target_arch = "wasm32")]
         {
@@ -3818,12 +4060,15 @@ impl AppState {
 
     /// The worker input of one atlas bake of the current forest.
     fn atlas_input(&self) -> crate::export::atlas::AtlasInput {
+        let mut forest = self.forest.clone();
+        forest.season = self.season;
+        forest.season_amount = self.season_amount;
         crate::export::atlas::AtlasInput {
             folder: PathBuf::from(self.export_folder.trim()),
             stem: "forest".to_owned(),
-            params: self.params.clone(),
-            materials: self.materials.clone(),
-            forest: self.forest.clamped(),
+            params: self.season_base_params(),
+            materials: self.season_base_materials(),
+            forest: forest.clamped(),
             variation: ForestVariation {
                 variation: self.variation.clamped(),
                 seed_mode: self.seed_mode,
