@@ -300,6 +300,13 @@ pub struct ForestParams {
     /// Saved paint strokes, replayed in order on load.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paint_strokes: Vec<crate::tree::paint::PaintStroke>,
+    /// The ground layer under the forest: grasses, flowers, moss, ferns and
+    /// bushes grown from one seed and species settings.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::ground::GroundParams::is_default"
+    )]
+    pub ground_layer: crate::tree::ground::GroundParams,
 }
 
 impl Default for ForestParams {
@@ -333,6 +340,7 @@ impl Default for ForestParams {
             stage_spread: 0.0,
             paint: crate::tree::paint::PaintBrush::default(),
             paint_strokes: Vec::new(),
+            ground_layer: crate::tree::ground::GroundParams::default(),
         }
     }
 }
@@ -463,13 +471,15 @@ impl ForestParams {
                 .iter()
                 .map(crate::tree::paint::PaintStroke::clamped)
                 .collect(),
+            ground_layer: self.ground_layer.clamped(),
         }
     }
 
     /// True when both forests scatter, stage and season the same way. The
-    /// brush settings and saved strokes are ignored: changing the brush or
-    /// adding a stroke never resamples the whole forest. A fresh scene, a
-    /// preset or a file always forces a full rebuild that replays the strokes.
+    /// brush settings, saved strokes and ground layer are ignored: changing
+    /// the brush, adding a stroke or editing the ground never resamples the
+    /// whole forest. A fresh scene, a preset or a file always forces a full
+    /// rebuild that replays the strokes and grows the ground again.
     pub fn same_layout(&self, other: &Self) -> bool {
         let mut left = self.clamped();
         let mut right = other.clamped();
@@ -477,6 +487,8 @@ impl ForestParams {
         right.paint = crate::tree::paint::PaintBrush::default();
         left.paint_strokes.clear();
         right.paint_strokes.clear();
+        left.ground_layer = crate::tree::ground::GroundParams::default();
+        right.ground_layer = crate::tree::ground::GroundParams::default();
         left == right
     }
 
@@ -2018,6 +2030,28 @@ impl ForestScene {
         for group in &mut groups {
             group.mesh.bounds = Bounds::from_meshes(&[&group.mesh.bark, &group.mesh.leaves]);
             group.cards.bounds = Bounds::from_meshes(&[&group.cards.leaves]);
+        }
+        // The ground layer comes last, one draw group per kind, each with its
+        // own material colour and per-vertex colour variation. Its geometry is
+        // already in world space, so it is drawn as a still mesh.
+        for kind in crate::tree::ground::layer(&self.forest).kinds {
+            let mut materials = Materials::default();
+            materials.bark_color = kind.color;
+            materials.leaf_color = kind.color;
+            materials.bark_texture.clear();
+            materials.leaf_texture.clear();
+            materials.two_sided = true;
+            let mut mesh = TreeMesh::default();
+            mesh.bounds = Bounds::from_meshes(&[&kind.mesh]);
+            mesh.leaves = kind.mesh;
+            groups.push(SpeciesDraw {
+                species: usize::MAX,
+                name: format!("ground_{}", kind.kind.id()),
+                materials,
+                mesh,
+                cards: TreeMesh::default(),
+                card_texture: None,
+            });
         }
         groups
     }

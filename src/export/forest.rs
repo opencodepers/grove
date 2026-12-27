@@ -6,11 +6,12 @@
 //! `.obj` next to one `.mtl`, with the bark and leaf materials.
 
 use crate::export::gltf::{
-    push_indices, push_vec2, push_vec2_values, push_vec3, to_glb, wind_channels,
+    push_indices, push_vec2, push_vec2_values, push_vec3, push_vec3_values, to_glb, wind_channels,
 };
 use crate::mesh::{MeshData, TreeMesh};
 use crate::model::Materials;
 use crate::tree::forest::{ForestTree, compose};
+use crate::tree::ground::{GroundKindMesh, GroundLayer};
 use glam::Quat;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -56,7 +57,18 @@ pub fn export_forest_glb(
     trees: &[ForestTree],
     materials: &Materials,
 ) -> Result<u64, String> {
-    let (document, bin) = build_forest_gltf(trees, materials)?;
+    export_forest_glb_with_ground(path, trees, materials, None)
+}
+
+/// Write every tree and the ground layer as nodes of one `.glb`. Every ground
+/// kind gets its own mesh, node and `ground_<kind>` material.
+pub fn export_forest_glb_with_ground(
+    path: &Path,
+    trees: &[ForestTree],
+    materials: &Materials,
+    ground: Option<&GroundLayer>,
+) -> Result<u64, String> {
+    let (document, bin) = build_forest_gltf_with_ground(trees, materials, ground)?;
     write_gltf(path, &document, &bin)
 }
 
@@ -68,7 +80,17 @@ pub fn export_forest_glb_shared(
     trees: &[ForestTree],
     materials: &Materials,
 ) -> Result<u64, String> {
-    let (document, bin) = build_forest_gltf_shared(trees, materials)?;
+    export_forest_glb_shared_with_ground(path, trees, materials, None)
+}
+
+/// The shared-mesh route with the ground layer nodes added beside the trees.
+pub fn export_forest_glb_shared_with_ground(
+    path: &Path,
+    trees: &[ForestTree],
+    materials: &Materials,
+    ground: Option<&GroundLayer>,
+) -> Result<u64, String> {
+    let (document, bin) = build_forest_gltf_shared_with_ground(trees, materials, ground)?;
     write_gltf(path, &document, &bin)
 }
 
@@ -83,6 +105,16 @@ pub fn build_forest_gltf(
     trees: &[ForestTree],
     materials: &Materials,
 ) -> Result<(Value, Vec<u8>), String> {
+    build_forest_gltf_with_ground(trees, materials, None)
+}
+
+/// The glTF document with the ground layer nodes and their own materials.
+pub fn build_forest_gltf_with_ground(
+    trees: &[ForestTree],
+    materials: &Materials,
+    ground: Option<&GroundLayer>,
+) -> Result<(Value, Vec<u8>), String> {
+    let ground_kinds = ground.map_or(&[][..], |layer| layer.kinds.as_slice());
     let mut bin: Vec<u8> = Vec::new();
     let mut buffer_views: Vec<Value> = Vec::new();
     let mut accessors: Vec<Value> = Vec::new();
@@ -119,6 +151,17 @@ pub fn build_forest_gltf(
     if roots.is_empty() {
         return Err("The forest holds no tree, so there is nothing to write.".to_owned());
     }
+    let ground_base = entries.len() * 2 + usize::from(snow_material.is_some());
+    append_ground_nodes(
+        &mut bin,
+        &mut buffer_views,
+        &mut accessors,
+        &mut meshes,
+        &mut nodes,
+        &mut roots,
+        ground_kinds,
+        ground_base,
+    );
 
     Ok(finish_forest(
         nodes,
@@ -129,6 +172,7 @@ pub fn build_forest_gltf(
         bin,
         &entries,
         snow_material.is_some(),
+        ground_kinds,
     ))
 }
 
@@ -139,6 +183,16 @@ pub fn build_forest_gltf_shared(
     trees: &[ForestTree],
     materials: &Materials,
 ) -> Result<(Value, Vec<u8>), String> {
+    build_forest_gltf_shared_with_ground(trees, materials, None)
+}
+
+/// The shared-mesh route with the ground layer nodes and materials.
+pub fn build_forest_gltf_shared_with_ground(
+    trees: &[ForestTree],
+    materials: &Materials,
+    ground: Option<&GroundLayer>,
+) -> Result<(Value, Vec<u8>), String> {
+    let ground_kinds = ground.map_or(&[][..], |layer| layer.kinds.as_slice());
     if trees.is_empty() {
         return Err("The forest holds no tree, so there is nothing to write.".to_owned());
     }
@@ -186,7 +240,18 @@ pub fn build_forest_gltf_shared(
             mesh_index,
         ));
     }
-    let roots: Vec<usize> = (0..nodes.len()).collect();
+    let mut roots: Vec<usize> = (0..nodes.len()).collect();
+    let ground_base = entries.len() * 2 + usize::from(snow_material.is_some());
+    append_ground_nodes(
+        &mut bin,
+        &mut buffer_views,
+        &mut accessors,
+        &mut meshes,
+        &mut nodes,
+        &mut roots,
+        ground_kinds,
+        ground_base,
+    );
     Ok(finish_forest(
         nodes,
         roots,
@@ -196,6 +261,7 @@ pub fn build_forest_gltf_shared(
         bin,
         &entries,
         snow_material.is_some(),
+        ground_kinds,
     ))
 }
 
@@ -334,6 +400,7 @@ fn finish_forest(
     bin: Vec<u8>,
     materials: &[(String, Materials)],
     snow: bool,
+    ground: &[GroundKindMesh],
 ) -> (Value, Vec<u8>) {
     let names: Vec<String> = materials.iter().map(|(name, _)| name.clone()).collect();
     let single = materials.len() == 1 && names[0].is_empty();
@@ -374,6 +441,17 @@ fn finish_forest(
     if snow {
         material_json.push(crate::export::snow::snow_material_json());
     }
+    for kind in ground {
+        material_json.push(json!({
+            "name": format!("ground_{}", kind.kind.id()),
+            "pbrMetallicRoughness": {
+                "baseColorFactor": color_factor(kind.color),
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.85,
+            },
+            "doubleSided": true,
+        }));
+    }
     let document = json!({
         "asset": {
             "version": "2.0",
@@ -389,6 +467,82 @@ fn finish_forest(
         "buffers": [{ "byteLength": bin.len() }],
     });
     (document, bin)
+}
+
+/// Add one node and one mesh per ground kind. The geometry is already in
+/// world space, so the nodes carry no transform.
+#[allow(clippy::too_many_arguments)]
+fn append_ground_nodes(
+    bin: &mut Vec<u8>,
+    buffer_views: &mut Vec<Value>,
+    accessors: &mut Vec<Value>,
+    meshes: &mut Vec<Value>,
+    nodes: &mut Vec<Value>,
+    roots: &mut Vec<usize>,
+    ground: &[GroundKindMesh],
+    material_base: usize,
+) {
+    for (index, kind) in ground.iter().enumerate() {
+        let primitives = ground_primitives(
+            bin,
+            buffer_views,
+            accessors,
+            &kind.mesh,
+            material_base + index,
+        );
+        if primitives.is_empty() {
+            continue;
+        }
+        let name = format!("ground_{}", kind.kind.id());
+        let mesh_index = meshes.len();
+        meshes.push(json!({ "name": name, "primitives": primitives }));
+        let node_index = nodes.len();
+        nodes.push(json!({ "name": name, "mesh": mesh_index }));
+        roots.push(node_index);
+    }
+}
+
+/// One ground kind as a single primitive with its own material and vertex
+/// colours, so the exported ground carries the same colour variation.
+fn ground_primitives(
+    bin: &mut Vec<u8>,
+    buffer_views: &mut Vec<Value>,
+    accessors: &mut Vec<Value>,
+    data: &MeshData,
+    material_index: usize,
+) -> Vec<Value> {
+    if data.is_empty() {
+        return Vec::new();
+    }
+    let position = push_vec3(bin, buffer_views, accessors, data, true);
+    let normal = push_vec3(bin, buffer_views, accessors, data, false);
+    let texcoord = push_vec2(bin, buffer_views, accessors, data);
+    let colors: Vec<[f32; 3]> = data
+        .positions
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            let c = data.colors.get(index).copied().unwrap_or([1.0; 3]);
+            [
+                c[0].clamp(0.0, 1.0),
+                c[1].clamp(0.0, 1.0),
+                c[2].clamp(0.0, 1.0),
+            ]
+        })
+        .collect();
+    let color = push_vec3_values(bin, buffer_views, accessors, &colors);
+    let indices = push_indices(bin, buffer_views, accessors, &data.indices);
+    vec![json!({
+        "attributes": {
+            "POSITION": position,
+            "NORMAL": normal,
+            "TEXCOORD_0": texcoord,
+            "COLOR_0": color,
+        },
+        "indices": indices,
+        "material": material_index,
+        "mode": 4,
+    })]
 }
 
 fn color_factor(color: [f32; 3]) -> Value {

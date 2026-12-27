@@ -140,10 +140,46 @@ just because the desktop implementation exists.
   combining the draw groups after a stroke still visits every tree, so a
   5000-tree forest repaints slowly.
 
+## Ground ecosystems
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Grasses, flowers, moss, ferns and bushes from seeds and species settings | Forest **Ground** row and viewport with one draw group per kind | Same generator from scenes and forest files; `--ground`, `--ground-seed` and the five slider flags on `new`, `export`, `render`, `atlas`; MCP `new_tree`, `export`, `render_preview`, `save_preset` | Scene, preset, forest file and `forest.json` keep `ground_layer` | Same app controls and renderer |
+| Density, height, colour variation, patches, clearings | Ground row sliders | `--ground-density`, `--ground-height`, `--ground-color`, `--ground-patches`, `--ground-clearings` | Saved in every file | Same controls |
+| Deterministic seed | Seed field in the Ground row; same seed gives the same plants | Same seed in a file gives the same plants and GLB | Same replay on load | Shared Rust generator |
+| Own materials in the forest GLB | Viewport draws each kind in its own material colour with vertex colour variation | `export --format glb` adds `ground_<kind>` nodes, meshes and materials with `COLOR_0` | Normal and shared-mesh routes carry the same ground nodes, materials and colours | Browser GLB export carries them |
+
+### What is verified
+
+- `tests/ground.rs` checks determinism from the seed, heightfield ground
+  heights, all five kinds with their meshes, custom species share, size and
+  colour, height scaling, colour variation, density, patches, clearings,
+  scene and preset round-trips, the app's ground update without resampling
+  trees, CLI flags and export, MCP fields, and the ground nodes, materials and
+  `COLOR_0` in the GLB on both mesh routes.
+- `docs/shots/ground/` holds the 1440x900 and 1280x800 app screenshots and
+  `scene.json`. Both images were opened and checked.
+- CI runs the full test suite, the desktop release build and the wasm32
+  browser build; the Pages workflow rebuilds and deploys the browser site
+  from the same commit.
+
+### What is not verified here
+
+- **Browser runtime.** The browser build is compiled and deployed, not driven
+  by an automated browser test in this repository. Its Ground row, viewport
+  draws and GLB export use the shared Rust code listed above.
+- **OBJ ground.** The ground layer is exported in the forest GLB only, not in
+  the forest OBJ.
+- **Per-kind UI.** Per-kind share, seed, size and colour are saved in
+  `ground_layer.species` and edited in the file; the Ground row edits the seed
+  and the shared sliders.
+- **Wind.** Ground plants do not move in wind.
+
 ## Related docs
 
 - [`SEASONS.md`](SEASONS.md) — season looks, overrides, files, CLI and proofs.
 - [`GROWTH.md`](GROWTH.md) — growth stage looks, blend, stage spread, files, CLI and proofs.
 - [`PAINT.md`](PAINT.md) — paint brush, soft edge, tiles, saved strokes, CLI and proofs.
+- [`GROUND.md`](GROUND.md) — ground layer, species settings, flags, GLB materials and proofs.
 - [`AI.md`](AI.md) — command line and MCP reference.
 - [`ROADMAP.md`](ROADMAP.md) — what is done and what is next.

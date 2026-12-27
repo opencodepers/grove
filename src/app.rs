@@ -3867,6 +3867,35 @@ impl AppState {
         self.rebuild_if_changed();
     }
 
+    /// The ground layer settings under the forest.
+    pub fn ground_params(&self) -> crate::tree::ground::GroundParams {
+        self.forest.ground_layer.clamped()
+    }
+
+    /// Change the ground layer. The trees are not resampled: only the ground
+    /// layer is grown again and sent to the viewport.
+    pub fn set_ground(&mut self, ground: crate::tree::ground::GroundParams) {
+        let ground = ground.clamped();
+        if ground == self.forest.ground_layer.clamped() {
+            return;
+        }
+        self.forest.ground_layer = ground.clone();
+        if let Some(scene) = &mut self.forest_scene {
+            scene.forest.ground_layer = ground.clone();
+        }
+        if let Some(built) = &mut self.built_forest {
+            built.ground_layer = ground;
+        }
+        self.upload_forest_groups();
+    }
+
+    /// Turn the ground layer on or off.
+    pub fn set_ground_on(&mut self, on: bool) {
+        let mut ground = self.ground_params();
+        ground.on = on;
+        self.set_ground(ground);
+    }
+
     /// The selected growth stage.
     pub fn stage(&self) -> GrowthStage {
         self.stage

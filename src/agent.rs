@@ -375,6 +375,20 @@ pub struct SceneOptions {
     pub stage_blend: Option<f32>,
     /// Forest stage spread, 0 to 1.
     pub stage_spread: Option<f32>,
+    /// Ground layer on or off.
+    pub ground: Option<bool>,
+    /// Ground layer seed.
+    pub ground_seed: Option<u64>,
+    /// Ground cover density, 0 to 1.
+    pub ground_density: Option<f32>,
+    /// Ground height multiplier, 0.2 to 2.5.
+    pub ground_height: Option<f32>,
+    /// Ground colour variation, 0 to 1.
+    pub ground_color: Option<f32>,
+    /// Ground patches, 0 to 1.
+    pub ground_patches: Option<f32>,
+    /// Ground clearings, 0 to 1.
+    pub ground_clearings: Option<f32>,
 }
 
 impl SceneOptions {
@@ -485,6 +499,36 @@ impl SceneOptions {
                 ));
             }
             options.stage_spread = Some(amount);
+        }
+        if let Some(value) = parsed.option("ground") {
+            options.ground = Some(match value.trim().to_ascii_lowercase().as_str() {
+                "on" | "true" | "1" | "yes" => true,
+                "off" | "false" | "0" | "no" => false,
+                _ => {
+                    return Err(format!("Cannot read --ground '{value}'. Use on or off."));
+                }
+            });
+        }
+        if let Some(value) = parsed.option("ground-seed") {
+            options.ground_seed = Some(parse_u64(value, "ground-seed")?);
+        }
+        if let Some(value) = parsed.option("ground-density") {
+            options.ground_density = Some(parse_f32(value, "ground-density")?);
+        }
+        if let Some(value) = parsed.option("ground-height") {
+            options.ground_height = Some(parse_f32(value, "ground-height")?);
+        }
+        if let Some(value) = parsed
+            .option("ground-color")
+            .or_else(|| parsed.option("ground-colour"))
+        {
+            options.ground_color = Some(parse_f32(value, "ground-color")?);
+        }
+        if let Some(value) = parsed.option("ground-patches") {
+            options.ground_patches = Some(parse_f32(value, "ground-patches")?);
+        }
+        if let Some(value) = parsed.option("ground-clearings") {
+            options.ground_clearings = Some(parse_f32(value, "ground-clearings")?);
         }
         Ok(options)
     }
@@ -628,6 +672,40 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         if options.forest != Some(false) {
             scene.mode = SceneMode::Forest;
         }
+    }
+    if let Some(on) = options.ground {
+        scene.forest.ground_layer.on = on;
+        if on && options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
+    }
+    let ground_touched = options.ground_seed.is_some()
+        || options.ground_density.is_some()
+        || options.ground_height.is_some()
+        || options.ground_color.is_some()
+        || options.ground_patches.is_some()
+        || options.ground_clearings.is_some();
+    if let Some(seed) = options.ground_seed {
+        scene.forest.ground_layer.seed = seed;
+    }
+    if let Some(density) = options.ground_density {
+        scene.forest.ground_layer.density = density;
+    }
+    if let Some(height) = options.ground_height {
+        scene.forest.ground_layer.height = height;
+    }
+    if let Some(color) = options.ground_color {
+        scene.forest.ground_layer.color_variation = color;
+    }
+    if let Some(patches) = options.ground_patches {
+        scene.forest.ground_layer.patches = patches;
+    }
+    if let Some(clearings) = options.ground_clearings {
+        scene.forest.ground_layer.clearings = clearings;
+    }
+    if ground_touched && options.forest != Some(false) {
+        scene.mode = SceneMode::Forest;
+        scene.forest.ground_layer.on = true;
     }
     scene.params = scene.params.clamped();
     scene.variation = scene.variation.clamped();
@@ -780,6 +858,14 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "ground",
+        "ground-seed",
+        "ground-density",
+        "ground-height",
+        "ground-color",
+        "ground-colour",
+        "ground-patches",
+        "ground-clearings",
     ])?;
     if !parsed.positionals.is_empty() {
         return Err(
@@ -888,6 +974,14 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "ground",
+        "ground-seed",
+        "ground-density",
+        "ground-height",
+        "ground-color",
+        "ground-colour",
+        "ground-patches",
+        "ground-clearings",
     ])?;
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
@@ -1028,6 +1122,14 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "ground",
+        "ground-seed",
+        "ground-density",
+        "ground-height",
+        "ground-color",
+        "ground-colour",
+        "ground-patches",
+        "ground-clearings",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let format = parsed.option("format").unwrap_or("glb");
@@ -1102,6 +1204,14 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "ground",
+        "ground-seed",
+        "ground-density",
+        "ground-height",
+        "ground-color",
+        "ground-colour",
+        "ground-patches",
+        "ground-clearings",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let size = parsed.option("size").unwrap_or("1280x800");
@@ -1656,11 +1766,23 @@ pub fn export_scene_with_atlas(
                 json_bytes
             )
         } else {
-            let bytes = export::export_forest_glb(out, &trees.trees, &scene.materials)?;
+            let ground = crate::tree::ground::layer(&scene.forest);
+            let bytes = export::export_forest_glb_with_ground(
+                out,
+                &trees.trees,
+                &scene.materials,
+                Some(&ground),
+            )?;
+            let ground_note = if ground.is_empty() {
+                String::new()
+            } else {
+                format!("{} ground plants, ", ground.len())
+            };
             format!(
-                "Exported {} as a forest glTF ({} trees, {} triangles, {} bytes, forest.json {} bytes).",
+                "Exported {} as a forest glTF ({} trees, {}{} triangles, {} bytes, forest.json {} bytes).",
                 out.display(),
                 trees.len(),
+                ground_note,
                 trees.triangles,
                 bytes,
                 json_bytes

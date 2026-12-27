@@ -207,10 +207,19 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                         input.growth,
                         input.forest_lod as usize,
                     );
+                let ground = crate::tree::ground::layer(forest);
                 let (document, bin) = if input.forest_shared {
-                    export::forest::build_forest_gltf_shared(&trees.trees, &input.materials)?
+                    export::forest::build_forest_gltf_shared_with_ground(
+                        &trees.trees,
+                        &input.materials,
+                        Some(&ground),
+                    )?
                 } else {
-                    export::forest::build_forest_gltf(&trees.trees, &input.materials)?
+                    export::forest::build_forest_gltf_with_ground(
+                        &trees.trees,
+                        &input.materials,
+                        Some(&ground),
+                    )?
                 };
                 let bytes = export::gltf::to_glb(&document, &bin)?;
                 let json = export::forest::forest_json_text_with(forest, &trees.trees)?;

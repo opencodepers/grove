@@ -2,7 +2,7 @@
 
 ![An oak tree at LOD0 from the game export](docs/shots/export/lod0.png)
 
-![A mixed forest in Forest mode with the Paint brush on the ground](docs/shots/paint/paint-1440x900.png)
+![A forest with the ground layer of grasses, flowers, moss, ferns and bushes in Forest mode](docs/shots/ground/ground-1440x900.png)
 
 ![The Grove window in the dark Ember theme](docs/shots/theme/grove-1920-dark.png)
 
@@ -52,6 +52,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Seasons.** Give a tree, a species or a forest a season. Spring, Summer, Autumn and Winter each set leaf colour tints, leaf density, bark tint and a snow amount; Winter drops most leaves and adds snow to upward-facing leaf cards and branches. A per-season colour override lets an oak and a maple differ in autumn. The **Season** row at the top of the Generation panel has Spring, Summer, Autumn and Winter, an **Amount** slider from 0 (the previous season) to 1 (the selected season) and a **Season window** that shows the same tree in all four seasons side by side with the real renderer. The viewport, glTF/GLB, OBJ/MTL, billboards and browser build show the same season, and season fields save in species, presets, scenes and `forest.json`. CLI: `grove render --season autumn --season-amount 0.7`; docs in [`docs/SEASONS.md`](docs/SEASONS.md). See screenshots in `docs/shots/seasons/`.
 - **Growth stages.** Seedling, Sapling, Young, Mature and Old change the real generator inputs: trunk height and girth, branch levels, angles, taper, branch count and length, leaf size and density, crown spread and the root flare. Old grows a thicker trunk with a stronger root flare, fewer larger branches and sparse foliage; Mature is the unchanged reference. The **Growth** row in the Generation panel has the five stages, a **Blend** slider to the next older stage and a **Stage spread** slider in Forest mode that gives each tree a different age from the forest seed; the **Growth window** shows the same species at all five stages side by side with the real renderer. Stages save in species, presets, scenes, forest files and `forest.json`. CLI: `grove render --stage young --stage-blend 0.4`; docs in [`docs/GROWTH.md`](docs/GROWTH.md). See screenshots in `docs/shots/growth/`.
 - **Vegetation painting.** In Forest mode a soft-edge brush places and removes trees on the ground. **Add** and **Erase** modes, radius, density, scale, rotation and a species picker; the brush ring shows the radius and the soft edge. One drag is one stroke and one undo step. Strokes save in scenes, presets, forest files and `forest.json`, replay on load, and only touch the 8 m tiles under the brush. Docs in [`docs/PAINT.md`](docs/PAINT.md). See screenshots in `docs/shots/paint/`.
+- **Ground ecosystems.** A ground layer under a forest grows grasses, flowers, moss, ferns and bushes from a saved seed and saved species settings. **Density**, **Height**, **Colour** variation, **Patches** and **Clearings** sit in the **Ground** row of the Generation panel; the same seed and settings give the same ground every time. The layer saves in scenes, presets, forest files and `forest.json`, and the forest GLB carries one ground node, mesh and material per kind with colour variation. CLI and MCP take `--ground`, `--ground-seed`, `--ground-density`, `--ground-height`, `--ground-color`, `--ground-patches` and `--ground-clearings`. Docs in [`docs/GROUND.md`](docs/GROUND.md). See screenshots in [`docs/shots/ground/`](docs/shots/ground/).
 - **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples, a collision proxy and a baked forest atlas.
 - **Engine support.** A Unity URP shader and an Unreal 5 material that bend the tree with the wind data inside the mesh.
 
@@ -107,7 +108,7 @@ cargo run --release --bin measure 1600 900
 cargo run --release --bin bench_wind
 ```
 
-`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `render_paint`, `wind_samples` and `make_examples` work the same way.
+`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `render_paint`, `render_ground`, `wind_samples` and `make_examples` work the same way.
 `render_ui` and `render_presets` draw the app without a window.
 
 ## Interface tour
@@ -337,6 +338,22 @@ grove render --species oak --forest-file painted.json --out painted.png
 
 Brush controls, the falloff formula, tile updates, file fields and parity between desktop, CLI, exports and the browser are in [`docs/PAINT.md`](docs/PAINT.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/paint/`](docs/shots/paint/).
 
+## Ground ecosystems
+
+![The Ground row of the Generation panel and a forest with ground cover at 1280x800](docs/shots/ground/ground-1280x800.png)
+
+In Forest mode the **Ground** row in the Generation panel grows a ground layer under the trees: grasses, flowers, moss, ferns and bushes. Press **On** or **Off**, type a **Seed**, and set **Density**, **Height**, **Colour** variation, **Patches** and **Clearings**. Every kind has its own share, seed, size and base colour in the forest block's `ground_layer.species` list, and the same seed and settings always give the same ground. The layer sits on the flat or heightfield forest ground and saves in scenes, presets, forest files and `forest.json`.
+
+The forest GLB carries the ground in the same file with one node, mesh and material per kind (`ground_grass`, `ground_flowers`, `ground_moss`, `ground_ferns`, `ground_bushes`) and `COLOR_0` colour variation. Both the normal and shared-mesh routes and the browser export include it. The viewport draws each kind in its own colour and the desktop and browser builds share the generator.
+
+```sh
+grove new --preset oak --forest --ground on --ground-seed 321 --out wood.json
+grove export --species oak --forest-file wood.json --format glb --out forest.glb
+grove render --species oak --forest-file wood.json --out wood.png
+```
+
+Ground settings, species fields, CLI and MCP flags and parity between desktop, CLI, exports and the browser are in [`docs/GROUND.md`](docs/GROUND.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/ground/`](docs/shots/ground/).
+
 ## Export to Unity and Unreal
 
 Type an export folder in the Output panel and run a row, or press **Export…** in the Properties panel to run all rows.
@@ -431,6 +448,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **The LOD import is script only.** `grove import-lods` writes a Unity C# or Unreal Python editor script from `lod.json`; there is still no `.unitypackage` and no `.uasset`, and the scripts were not run inside a Unity or Unreal editor when they were written. They also do not create wind materials or collision.
 - **The viewport draws LOD0.** Levels are for the export and the counts, not for distance switching in the app.
 - **Painting updates trees, not the ground.** Painted trees follow the ground height and slope limits, but the brush does not sculpt terrain. At the 5000-tree limit a stroke only resamples brush tiles, yet combining the draw groups still visits every tree.
+- **The ground layer is GLB only and still.** Ground plants export in the forest GLB (not OBJ), do not move in wind, and their per-kind shares, sizes, seeds and colours are edited in the `ground_layer.species` file list rather than in the Ground row. A very large forest uses a coarser ground spacing.
 - **No roots below ground.** The trunk has a flared base only.
 - **Forest billboards are per species, not per tree.** Each species in a mixed forest gets its own baked billboard image and its own viewport materials, but every tree of that species shares the one atlas. The plant library is the eight built-in presets plus your own preset files.
 - **The camera and the display mode are not saved** in the scene file.
@@ -446,7 +464,7 @@ Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first.
 - The tests are `cargo test --all-targets`, and formatting is `cargo fmt --check`.
 - [`docs/CONTROLS.md`](docs/CONTROLS.md) lists every control and the state it is in.
 - [`docs/WIND.md`](docs/WIND.md) explains the wind weights and the formulas.
-- [`docs/SEASONS.md`](docs/SEASONS.md) explains the season looks, blends, overrides and files; [`docs/GROWTH.md`](docs/GROWTH.md) explains the growth stages, blend, forest spread and files; [`docs/PAINT.md`](docs/PAINT.md) explains the paint brush, soft edge, tiles and saved strokes; [`docs/PARITY.md`](docs/PARITY.md) records what each surface supports.
+- [`docs/SEASONS.md`](docs/SEASONS.md) explains the season looks, blends, overrides and files; [`docs/GROWTH.md`](docs/GROWTH.md) explains the growth stages, blend, forest spread and files; [`docs/PAINT.md`](docs/PAINT.md) explains the paint brush, soft edge, tiles and saved strokes; [`docs/GROUND.md`](docs/GROUND.md) explains the ground layer, species settings, flags and GLB materials; [`docs/PARITY.md`](docs/PARITY.md) records what each surface supports.
 - [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) has the numbers and how to reproduce them.
 - A control either works or is absent. Do not add a greyed-out button without a reason.
 

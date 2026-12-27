@@ -456,6 +456,13 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         stage: None,
         stage_blend: None,
         stage_spread: None,
+        ground: None,
+        ground_seed: None,
+        ground_density: None,
+        ground_height: None,
+        ground_color: None,
+        ground_patches: None,
+        ground_clearings: None,
     };
     if let Some(value) = optional_str(args, "season") {
         options.season = Some(crate::tree::season::Season::parse(&value).ok_or_else(|| {
@@ -474,6 +481,32 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     options.stage_blend = optional_f32(args, "stage_blend")?.or(optional_f32(args, "stageBlend")?);
     options.stage_spread =
         optional_f32(args, "stage_spread")?.or(optional_f32(args, "stageSpread")?);
+    if let Some(value) = args.get("ground") {
+        options.ground = Some(match value {
+            Value::Bool(flag) => *flag,
+            Value::Number(number) => number.as_u64().is_some_and(|n| n != 0),
+            Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
+                "on" | "true" | "1" | "yes" => true,
+                "off" | "false" | "0" | "no" => false,
+                other => return Err(format!("ground must be true or false, not {other}.")),
+            },
+            Value::Null => false,
+            _ => return Err("ground must be true or false.".to_owned()),
+        });
+    }
+    options.ground_seed = optional_u64(args, "ground_seed")
+        .map_err(|e| format!("{e} (ground_seed)"))?
+        .or(optional_u64(args, "groundSeed").map_err(|e| format!("{e} (groundSeed)"))?);
+    options.ground_density =
+        optional_f32(args, "ground_density")?.or(optional_f32(args, "groundDensity")?);
+    options.ground_height =
+        optional_f32(args, "ground_height")?.or(optional_f32(args, "groundHeight")?);
+    options.ground_color =
+        optional_f32(args, "ground_color")?.or(optional_f32(args, "groundColor")?);
+    options.ground_patches =
+        optional_f32(args, "ground_patches")?.or(optional_f32(args, "groundPatches")?);
+    options.ground_clearings =
+        optional_f32(args, "ground_clearings")?.or(optional_f32(args, "groundClearings")?);
     if options.variation_seed.is_none() {
         options.variation_seed =
             optional_u64(args, "variation-seed").map_err(|e| format!("{e} (variation-seed)"))?;
@@ -748,6 +781,13 @@ fn tool_list() -> Vec<Value> {
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
                     "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
                     "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
+                    "ground": { "type": "boolean", "description": "Grow the ground layer of grasses, flowers, moss, ferns and bushes under the forest." },
+                    "ground_seed": { "type": "integer", "description": "Ground layer seed. The same seed and settings give the same ground." },
+                    "ground_density": { "type": "number", "description": "Ground cover density from 0 to 1." },
+                    "ground_height": { "type": "number", "description": "Ground height multiplier from 0.2 to 2.5." },
+                    "ground_color": { "type": "number", "description": "Per-plant ground colour variation from 0 to 1." },
+                    "ground_patches": { "type": "number", "description": "Ground patches of one kind, from 0 to 1." },
+                    "ground_clearings": { "type": "number", "description": "Bare clearings in the ground layer, from 0 to 1." },
                     "out": string_arg("Optional scene file path to write, such as tree.json."),
                 },
             },
@@ -801,6 +841,13 @@ fn tool_list() -> Vec<Value> {
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
                     "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
                     "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
+                    "ground": { "type": "boolean", "description": "Grow the ground layer of grasses, flowers, moss, ferns and bushes under the forest." },
+                    "ground_seed": { "type": "integer", "description": "Ground layer seed. The same seed and settings give the same ground." },
+                    "ground_density": { "type": "number", "description": "Ground cover density from 0 to 1." },
+                    "ground_height": { "type": "number", "description": "Ground height multiplier from 0.2 to 2.5." },
+                    "ground_color": { "type": "number", "description": "Per-plant ground colour variation from 0 to 1." },
+                    "ground_patches": { "type": "number", "description": "Ground patches of one kind, from 0 to 1." },
+                    "ground_clearings": { "type": "number", "description": "Bare clearings in the ground layer, from 0 to 1." },
                     "preset_file": string_arg("Optional reusable preset file to export. Use preset_file alone."),
                 },
                 "required": ["format", "out"],
@@ -836,6 +883,13 @@ fn tool_list() -> Vec<Value> {
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
                     "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
                     "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
+                    "ground": { "type": "boolean", "description": "Grow the ground layer of grasses, flowers, moss, ferns and bushes under the forest." },
+                    "ground_seed": { "type": "integer", "description": "Ground layer seed. The same seed and settings give the same ground." },
+                    "ground_density": { "type": "number", "description": "Ground cover density from 0 to 1." },
+                    "ground_height": { "type": "number", "description": "Ground height multiplier from 0.2 to 2.5." },
+                    "ground_color": { "type": "number", "description": "Per-plant ground colour variation from 0 to 1." },
+                    "ground_patches": { "type": "number", "description": "Ground patches of one kind, from 0 to 1." },
+                    "ground_clearings": { "type": "number", "description": "Bare clearings in the ground layer, from 0 to 1." },
                 },
                 "required": ["out"],
             },

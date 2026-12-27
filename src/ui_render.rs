@@ -117,6 +117,8 @@ pub struct RenderOptions {
     pub stage_spread: Option<f32>,
     /// Open the Growth window with the five real-renderer previews.
     pub growth_window: bool,
+    /// Ground layer settings applied before the image is drawn.
+    pub ground: Option<crate::tree::ground::GroundParams>,
     /// Turn the Paint tool on in a forest image.
     pub paint_active: bool,
     /// Brush settings shown in the Paint section of the Forest panel.
@@ -187,6 +189,7 @@ impl Default for RenderOptions {
             stage_blend: None,
             stage_spread: None,
             growth_window: false,
+            ground: None,
             paint_active: false,
             paint_brush: None,
             paint_strokes: Vec::new(),
@@ -470,6 +473,9 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if let Some(cursor) = options.paint_cursor {
         state.paint_cursor = Some(cursor);
+    }
+    if let Some(ground) = &options.ground {
+        state.set_ground(ground.clone());
     }
 
     let raw_input = egui::RawInput {

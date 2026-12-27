@@ -7,6 +7,7 @@ pub mod forest_report;
 pub mod forms;
 pub mod generator;
 pub mod graph;
+pub mod ground;
 pub mod growth;
 pub mod leaf;
 pub mod leaf_atlas;

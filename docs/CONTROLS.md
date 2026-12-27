@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 155 controls work, 0 is disabled.
+Totals: 163 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -49,6 +49,14 @@ Totals: 155 controls work, 0 is disabled.
 | Generation | Growth blend | works | Blends from the selected stage (0) to the next older stage (1). |
 | Generation | Growth window | works | Opens the Growth window with the same species at all five stages, drawn by the real renderer. |
 | Generation | Stage spread | works | Forest mode only: gives each tree a different stage from the forest seed (0 keeps one age, 1 spreads Seedling to Old). |
+| Generation | Ground On | works | Forest mode only: grows the ground layer of grasses, flowers, moss, ferns and bushes under the trees. |
+| Generation | Ground Off | works | Turns the ground layer off; the forest stays as it was. |
+| Generation | Ground seed | works | Ground layer seed field. The same seed and settings give the same ground every time. |
+| Generation | Ground density | works | Ground cover density from 0 to 1. |
+| Generation | Ground height | works | Height multiplier of every ground plant, 0.2 to 2.5. |
+| Generation | Ground colour | works | Per-plant colour variation around each kind's base colour, 0 to 1. |
+| Generation | Ground patches | works | Gathers the ground into patches of one kind, 0 to 1. |
+| Generation | Ground clearings | works | Leaves patches of bare ground as clearings, 0 to 1. |
 | Generation | Paint | works | Forest mode only: turns the viewport ground into the paint brush. A primary drag paints; right or middle drag pans; the wheel zooms. |
 | Generation | Paint mode | works | Add places trees of the picked species; Erase removes trees under the brush. |
 | Generation | Paint radius | works | Brush radius on the ground, 1 to 30 m. The viewport ring shows it, with an inner soft-edge ring. |

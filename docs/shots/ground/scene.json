@@ -1,0 +1,31 @@
+{
+  "files": [
+    "ground-1440x900.png",
+    "ground-1280x800.png"
+  ],
+  "forest": {
+    "density": 3.2,
+    "depth": 24.0,
+    "spacing": 2.4,
+    "width": 24.0
+  },
+  "ground": {
+    "clearings": 0.25,
+    "color_variation": 0.44999998807907104,
+    "density": 0.8500000238418579,
+    "height": 1.2000000476837158,
+    "kinds": [
+      "grass",
+      "flowers",
+      "moss",
+      "ferns",
+      "bushes"
+    ],
+    "on": true,
+    "patches": 0.6000000238418579,
+    "seed": 2718
+  },
+  "leaf_texture": "assets/textures/leaf.png",
+  "notes": "Forest mode with the Ground row of the Generation panel visible and the preset library closed. The ground layer is on with its default five kinds; the same seed and settings always give the same ground. The viewport draws each kind in its own colour with per-vertex colour variation.",
+  "preset": "oak"
+}

@@ -210,10 +210,21 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                         input.forest_lod as usize,
                     );
                 let path = input.folder.join("forest.glb");
+                let ground = crate::tree::ground::layer(forest);
                 let bytes = if input.forest_shared {
-                    export::export_forest_glb_shared(&path, &trees.trees, &input.materials)?
+                    export::export_forest_glb_shared_with_ground(
+                        &path,
+                        &trees.trees,
+                        &input.materials,
+                        Some(&ground),
+                    )?
                 } else {
-                    export::export_forest_glb(&path, &trees.trees, &input.materials)?
+                    export::export_forest_glb_with_ground(
+                        &path,
+                        &trees.trees,
+                        &input.materials,
+                        Some(&ground),
+                    )?
                 };
                 let json_path = input.folder.join("forest.json");
                 export::export_forest_json_with(&json_path, forest, &trees.trees)?;

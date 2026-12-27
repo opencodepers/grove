@@ -1374,6 +1374,161 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.add_space(3.0);
 }
 
+/// One small labelled slider of the Ground row. Returns true when the value
+/// changed.
+fn ground_slider(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    decimals: usize,
+    hint: &str,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let label_width = text_width(ui, label, 10.0).max(text_width(ui, "Clearings", 10.0));
+        let value_text = format!("{:.*}", decimals, *value);
+        let value_width = text_width(ui, &value_text, 10.0).max(26.0);
+        let fixed = label_width + value_width + 10.0;
+        ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(50.0, 190.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(label_width, 16.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(
+                    egui::RichText::new(label)
+                        .size(10.0)
+                        .color(theme.palette.text_secondary),
+                );
+            },
+        );
+        let response = ui
+            .add(
+                egui::Slider::new(value, range)
+                    .show_value(false)
+                    .trailing_fill(true),
+            )
+            .on_hover_text(hint);
+        if response.changed() {
+            changed = true;
+        }
+        ui.add_sized(
+            [value_width, 16.0],
+            egui::Label::new(
+                egui::RichText::new(format!("{:.*}", decimals, *value))
+                    .size(10.0)
+                    .color(theme.palette.text_secondary),
+            ),
+        );
+    });
+    changed
+}
+
+/// The Ground row of the Generation panel: the ground layer switch, seed and
+/// the density, height, colour variation, patches and clearings sliders.
+fn ground_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    use crate::tree::ground::GroundParams;
+    ui.add_space(3.0);
+    let mut ground = state.ground_params();
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.label(
+            egui::RichText::new("Ground")
+                .size(10.0)
+                .font(FontId::new(10.0, theme::semibold()))
+                .color(theme.palette.text_muted),
+        );
+        ui.add_space(1.0);
+        for (label, on) in [("On", true), ("Off", false)] {
+            let hint = if on {
+                "Grow the ground layer: grasses, flowers, moss, ferns and bushes under the forest."
+            } else {
+                "Turn the ground layer off. The forest stays as it was."
+            };
+            if theme::compact_button(ui, label, ground.on == on, 34.0)
+                .on_hover_text(hint)
+                .clicked()
+                && ground.on != on
+            {
+                ground.on = on;
+                changed = true;
+            }
+        }
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new("Seed")
+                .size(10.0)
+                .color(theme.palette.text_secondary),
+        );
+        let seed = ui
+            .add(
+                egui::DragValue::new(&mut ground.seed)
+                    .speed(1.0)
+                    .range(0..=999_999u64),
+            )
+            .on_hover_text(
+                "Ground seed. The same seed and settings give the same ground every time.",
+            );
+        if seed.changed() {
+            changed = true;
+        }
+    });
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Density",
+        &mut ground.density,
+        GroundParams::DENSITY,
+        2,
+        "How much ground cover fills the forest floor, 0 to 1.",
+    );
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Height",
+        &mut ground.height,
+        GroundParams::HEIGHT,
+        2,
+        "Height multiplier of every ground plant, 0.2 to 2.5.",
+    );
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Colour",
+        &mut ground.color_variation,
+        GroundParams::COLOR_VARIATION,
+        2,
+        "Per-plant colour variation around each kind's base colour, 0 to 1.",
+    );
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Patches",
+        &mut ground.patches,
+        GroundParams::PATCHES,
+        2,
+        "Gather the ground into patches of one kind, 0 to 1. 0 keeps an even mix.",
+    );
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Clearings",
+        &mut ground.clearings,
+        GroundParams::CLEARINGS,
+        2,
+        "Leave patches of bare ground as clearings, 0 to 1.",
+    );
+    if changed {
+        state.set_ground(ground);
+    }
+    ui.add_space(3.0);
+}
+
 pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
     let forest_mode = state.scene_mode().is_forest();
@@ -1402,6 +1557,10 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         ui.add_space(2.0);
         growth_row(ui, &theme, state);
         ui.add_space(2.0);
+        if state.scene_mode().is_forest() {
+            ground_row(ui, &theme, state);
+            ui.add_space(2.0);
+        }
         // Reusable presets sit at the top of the panel, never over Materials.
         state.preset_library_section(ui);
         ui.add_space(4.0);

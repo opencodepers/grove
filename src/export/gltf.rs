@@ -574,6 +574,29 @@ pub(crate) fn push_vec2_values(
     accessors.len() - 1
 }
 
+/// A flat list of `VEC3` float values, such as vertex colours.
+pub(crate) fn push_vec3_values(
+    bin: &mut Vec<u8>,
+    buffer_views: &mut Vec<Value>,
+    accessors: &mut Vec<Value>,
+    values: &[[f32; 3]],
+) -> usize {
+    let mut bytes = Vec::with_capacity(values.len() * 12);
+    for value in values {
+        for c in value {
+            bytes.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    let view = add_view(bin, buffer_views, &bytes, Some(TARGET_ARRAY));
+    accessors.push(json!({
+        "bufferView": view,
+        "componentType": COMPONENT_FLOAT,
+        "count": values.len(),
+        "type": "VEC3",
+    }));
+    accessors.len() - 1
+}
+
 /// The three wind UV sets of one mesh, in the documented layout:
 /// UV1 = (sway, phase), UV2 = (pivot.x, pivot.z), UV3 = (pivot.y, trunk).
 #[allow(clippy::type_complexity)]
