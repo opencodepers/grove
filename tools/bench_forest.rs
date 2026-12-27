@@ -95,5 +95,100 @@ fn main() -> Result<(), String> {
         "500 trees, one wind frame: median {:.0} ms  runs {:.0} {:.0} {:.0}",
         sorted[1], pose_runs[0], pose_runs[1], pose_runs[2]
     );
+
+    // Instanced drawing: one group per species and LOD, one instance buffer
+    // per group, and the per-frame wind is one uniform write.
+    let report = scene.perf_report(EYE);
+    println!(
+        "500 trees instanced: {} groups, {} draw calls vs {} one-per-tree ({:.1}x fewer), instance data {} bytes",
+        report.groups,
+        report.draw_calls,
+        report.draw_calls_one_per_tree,
+        report.saved_factor(),
+        report.instance_bytes
+    );
+    let mut group_runs = Vec::new();
+    for _ in 0..3 {
+        let started = Instant::now();
+        let groups = scene.instance_groups(EYE);
+        std::hint::black_box(groups);
+        group_runs.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    let mut sorted = group_runs.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    println!(
+        "500 trees, build instance groups after an edit: median {:.2} ms  runs {:.2} {:.2} {:.2}",
+        sorted[1], group_runs[0], group_runs[1], group_runs[2]
+    );
+    // The per-frame wind work after instancing: clamp the settings and fill
+    // the 48-byte uniform the vertex shader reads.
+    let mut uniform_runs = Vec::new();
+    for _ in 0..400 {
+        let started = Instant::now();
+        let w = wind.clamped();
+        let direction = w.direction();
+        let bytes = [
+            direction.x,
+            direction.z,
+            w.strength,
+            w.trunk,
+            w.gust_amount,
+            w.flutter,
+            w.gust_strength,
+            w.gust_length,
+            w.gust_speed,
+            0.4,
+            w.speed,
+            w.gust_scale,
+        ];
+        std::hint::black_box(bytes);
+        uniform_runs.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    uniform_runs.sort_by(|a, b| a.total_cmp(b));
+    println!(
+        "500 trees, wind frame after instancing (uniform only): median {:.4} ms",
+        uniform_runs[uniform_runs.len() / 2]
+    );
+
+    // Incremental regeneration: rebuild only the trees in some 8 m tiles,
+    // and build only the new trees of one paint stroke.
+    let tiles: std::collections::BTreeSet<(i32, i32)> = grove::tree::paint::tiles(&forest)
+        .into_keys()
+        .filter(|(x, _)| *x >= 0)
+        .collect();
+    let all_tiles = grove::tree::paint::tiles(&forest).len();
+    let started = Instant::now();
+    let tile_report = scene.rebuild_tiles(
+        &params, &materials, &forest, None, 1.0, &camera, &tiles, None,
+    );
+    let tile_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "500 trees, rebuild {} of {} tiles: {} trees rebuilt in {:.0} ms (full cook above)",
+        tile_report.tiles, all_tiles, tile_report.trees_rebuilt, tile_ms
+    );
+
+    let mut stroked = forest.clone();
+    let stroke = grove::tree::paint::PaintStroke::new(
+        &grove::tree::paint::PaintBrush {
+            mode: grove::tree::paint::PaintMode::Add,
+            radius: 5.0,
+            density: 0.3,
+            species: 0,
+            ..Default::default()
+        },
+        77,
+        vec![[0.0, 0.0]],
+    );
+    stroked.paint_strokes.push(stroke);
+    let instances =
+        grove::tree::paint::apply_strokes(&stroked, grove::tree::forest::instances(&forest));
+    let started = Instant::now();
+    let built =
+        scene.update_instances(&params, &materials, &stroked, None, 1.0, &camera, instances);
+    let paint_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "500 trees, one paint stroke: {built} new trees built in {:.1} ms, the rest kept",
+        paint_ms
+    );
     Ok(())
 }

@@ -299,10 +299,33 @@ responses extend it and no copy replaces it.
 - **Browser runtime.** The browser build runs the same Rust wind code and the
   viewport; it was not driven interactively by an automated browser test.
 
+## Large-forest performance
+
+| Feature | App path | CLI and MCP | Exports and engine | Parity |
+| --- | --- | --- | --- | --- |
+| Instanced forest view | `src/renderer.rs` draws one instance buffer per species and LOD (and billboard view) with `pass.draw_indexed(..., 0..count)`; each instance stores the transform rows, tint and wind place (origin x, z and seed phase); the instanced WGSL vertex shader applies the same wind, gust and zone maths as `src/wind.rs` from one 48-byte uniform per frame | No new flags; `grove render` previews and all exports keep using the CPU forest meshes | Exports, billboard bake, `--wind-bake` and the engine shaders are unchanged and keep the full per-tree varied meshes | **Same wind maths.** `tests/forest_perf.rs` renders the instanced path on a real GPU device and checks that the wind frame differs from the still frame and changes with time; `tests/wind_channels.rs` still covers the CPU and engine sample parity |
+| Draw-call counter | `ForestScene::perf_report` reports trees, species, groups, instanced draw calls, one-per-tree draw calls, saved factor and instance bytes; the renderer records the draw calls of the last frame and the status bar shows them | n/a (tests and `bench_forest`) | n/a | **Same group model.** `tests/forest_perf.rs` requires 500 trees to draw in at most 20 calls, an order of magnitude below one call per tree |
+| Incremental regeneration | A change to one species entry in the Forest panel calls `ForestScene::rebuild_tiles` with that species' 8 m tiles and a species filter; paint strokes keep using `update_instances` (new trees only); a variation seed change rebuilds all affected tiles | n/a | Exports build from the same `ForestScene` trees | **Same tiles.** `tests/forest_perf.rs` checks a one-species change rebuilds exactly that species' trees, that no other tree changes, and that a paint stroke builds only its new trees |
+| LOD hysteresis | `ForestCamera::level_for_stable` keeps the current level inside a 12 percent band around every LOD and billboard switch threshold; `ForestScene::relevel` uses it; the first build uses the plain threshold rule | n/a | Exports pick levels by the plain distance rule | **App view only.** `tests/forest_perf.rs` moves a camera back and forth across the LOD0/1 and billboard thresholds and checks the level holds, then changes clearly beyond the band |
+
+### What is verified
+
+- `tests/forest_perf.rs`: the 500-tree report (draw calls fall by more than 10 times, at most 20 calls for 500 trees of one species, 500 trees each in exactly one group, instance bytes), a one-species change in 80 mixed trees rebuilds only that species' trees and tiles, a variation seed change rebuilds all 80 trees, a paint stroke builds only new trees, LOD and billboard hysteresis hold across a 5 percent wobble, a real scene relevel stays stable across a 0.5 m camera wobble, and a real GPU frame of the instanced path draws opaque pixels, changes with wind time and differs from the still frame.
+- `docs/shots/forest-perf/` holds the 1440x900 and 1280x800 app screenshots (495 instanced oaks, 5 draw calls in the status bar) and `scene.json`. Both images were opened and checked.
+- `docs/PERFORMANCE.md` records the measured before and after table.
+- `docs/ROADMAP.md` moved the three Later items to Done.
+
+### What is not verified here
+
+- **Per-tree shape variation in the viewport.** An instanced group of a species and LOD shares one canonical mesh, so the viewport shows the same shape for every tree in the group, varied by transform, tint and wind phase. Per-tree variation (trunk shape from the variation seed) is still built for exports, the billboard bake and the software preview, not for the instanced viewport groups.
+- **Browser runtime.** The browser build compiles the same instanced pipelines and WGSL shader; it was not driven interactively by an automated browser test here.
+- **Vendor GPUs.** The GPU render check ran on Mesa lavapipe (software Vulkan) in this environment, not on a hardware card.
+
 ## Related docs
 
 - [`ROOTS.md`](ROOTS.md) — root controls, profiles, exports, flags and proofs.
 - [`WIND.md`](WIND.md) — wind controls, travelling gusts, per-zone response, flags and proofs.
+- [`PERFORMANCE.md`](PERFORMANCE.md) — measured frame times, wind pose, forest cook and large-forest cost.
 - [`SHADERS.md`](SHADERS.md) — node list, sockets, saving, export limits and proofs.
 - [`SEASONS.md`](SEASONS.md) — season looks, overrides, files, CLI and proofs.
 - [`GROWTH.md`](GROWTH.md) — growth stage looks, blend, stage spread, files, CLI and proofs.

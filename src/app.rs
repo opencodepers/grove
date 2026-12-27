@@ -609,6 +609,9 @@ pub struct AppState {
     /// and the proof tests.
     pub(crate) last_paint_tiles: usize,
     pub(crate) last_paint_built: usize,
+    /// Trees built by the last forest edit: the first build, a paint stroke,
+    /// a tile rebuild or a level change. Shown in the status bar.
+    pub(crate) last_rebuilt_trees: usize,
     /// Whether the viewport holds the LOD preview mesh.
     pub(crate) built_lod_preview: bool,
     /// Single tree or Forest. The single tree path does not change when this
@@ -970,6 +973,7 @@ impl AppState {
             paint_points: Vec::new(),
             last_paint_tiles: 0,
             last_paint_built: 0,
+            last_rebuilt_trees: 0,
             built_lod_preview: false,
             scene_mode: SceneMode::SingleTree,
             built_forest_eye: [0.0; 3],
@@ -1199,7 +1203,13 @@ impl AppState {
                 } else {
                     &self.still_tree
                 };
-                source.wind_into(&mut self.tree, &mut self.pose_cache, &wind, time);
+                source.wind_into_place(
+                    &mut self.tree,
+                    &mut self.pose_cache,
+                    &wind,
+                    time,
+                    crate::wind::WindPlace::from_seed(self.params.seed),
+                );
             }
             self.wind_pose_ms = started.elapsed().as_secs_f64() * 1000.0;
             self.tree_posed = true;
@@ -1244,6 +1254,99 @@ impl AppState {
             &self.params,
             self.lod_count,
         );
+        // A change to one species entry (its definition, tint, LOD cap and so
+        // on) rebuilds only that species' trees, tile by tile, instead of the
+        // whole forest.
+        let one_species = if !layout_stale
+            && self.built_params.as_ref() == Some(&effective)
+            && self.built_variation == Some(key_variation)
+            && self.built_growth == Some(self.growth)
+            && self.built_lod_count == Some(self.lod_count)
+            && self.built_forest_billboard
+                == Some((billboard_settings.views, billboard_settings.atlas_size))
+        {
+            self.built_forest.as_ref().and_then(|built| {
+                if built.season != self.season
+                    || built.season_amount != self.season_amount
+                    || built.stage != self.stage
+                    || built.stage_blend != self.stage_blend
+                    || built.stage_spread != self.stage_spread
+                {
+                    return None;
+                }
+                let old = &built.species;
+                let new = &self.forest.species;
+                if old.len() != new.len() || old.is_empty() {
+                    return None;
+                }
+                if old
+                    .iter()
+                    .zip(new)
+                    .any(|(a, b)| (a.share - b.share).abs() > 1e-6)
+                {
+                    return None;
+                }
+                let changed: Vec<usize> = old
+                    .iter()
+                    .zip(new)
+                    .enumerate()
+                    .filter(|(_, (a, b))| a != b)
+                    .map(|(index, _)| index)
+                    .collect();
+                (changed.len() == 1).then_some(changed[0])
+            })
+        } else {
+            None
+        };
+        if let Some(index) = one_species {
+            let base_params = self.season_base_params();
+            let base_materials = self.season_base_materials();
+            let variation = ForestVariation {
+                variation: self.variation.clamped(),
+                seed_mode: self.seed_mode,
+                individual_offset: self.variation_index,
+            };
+            let mut forest = self.forest.clone();
+            forest.season = self.season;
+            forest.season_amount = self.season_amount;
+            forest.stage = self.stage;
+            forest.stage_blend = self.stage_blend;
+            forest.stage_spread = self.stage_spread;
+            let growth = self.growth;
+            let outcome = self.forest_scene.as_mut().map(|scene| {
+                let tiles: std::collections::BTreeSet<(i32, i32)> = scene
+                    .trees
+                    .iter()
+                    .filter(|tree| tree.instance.species as usize == index)
+                    .map(|tree| crate::tree::paint::tile_key(tree.instance.position))
+                    .collect();
+                let report = scene.rebuild_tiles(
+                    &base_params,
+                    &base_materials,
+                    &forest,
+                    Some(&variation),
+                    growth,
+                    &camera,
+                    &tiles,
+                    Some(index),
+                );
+                let trees: Vec<TreeInstance> =
+                    scene.trees.iter().map(|tree| tree.instance).collect();
+                (report, trees)
+            });
+            if let Some((report, trees)) = outcome {
+                self.last_rebuilt_trees = report.trees_rebuilt;
+                self.forest = forest;
+                self.built_forest = Some(self.forest.clone());
+                self.forest_tiles = Some(crate::tree::paint::tiles_from_instances(trees));
+                self.built_forest_eye = self.camera.eye().to_array();
+                self.built_forest_fov = self.camera.fov_degrees;
+                self.built_forest_distance = self.camera.distance;
+                self.tree_posed = false;
+                self.upload_forest_groups();
+                return;
+            }
+        }
         if !stale {
             if let Some(built) = self.built_forest.as_mut() {
                 built.paint = self.forest.paint.clamped();
@@ -1266,6 +1369,7 @@ impl AppState {
                         scene.compose_cards(&mut self.forest_cards);
                     }
                     self.tree_posed = false;
+                    self.last_rebuilt_trees = 0;
                     self.viewport.upload_tree(&self.render_state, &self.tree);
                     self.viewport
                         .upload_cards(&self.render_state, &self.forest_cards);
@@ -1337,6 +1441,7 @@ impl AppState {
         ));
         self.generation_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.built_forest = Some(self.forest.clone());
+        self.last_rebuilt_trees = self.forest_scene.as_ref().map_or(0, |scene| scene.len());
         self.forest_tiles = self.forest_scene.as_ref().map(|scene| {
             crate::tree::paint::tiles_from_instances(scene.trees.iter().map(|tree| tree.instance))
         });
@@ -1359,47 +1464,53 @@ impl AppState {
         self.viewport.upload_terrain(&self.render_state, &terrain);
     }
 
-    /// Send one draw group per forest species to the viewport, each with its
-    /// own bark, leaf and billboard materials. An empty scene returns to the
-    /// single-tree draw path.
+    /// Send one instanced draw group per forest species and LOD to the
+    /// viewport, each with its own shared mesh, materials and instance buffer.
+    /// An empty scene returns to the single-tree draw path.
     pub(crate) fn upload_forest_groups(&mut self) {
+        let eye = self.camera.eye();
         let groups: Vec<crate::renderer::ForestGroup> = match &self.forest_scene {
             Some(scene) if self.scene_mode.is_forest() => scene
-                .compose_groups()
+                .instance_groups(eye)
                 .into_iter()
-                .map(|draw| crate::renderer::ForestGroup {
-                    bark: draw.mesh.bark,
-                    roots: draw.mesh.roots,
-                    leaves: draw.mesh.leaves,
-                    cards: draw.cards.leaves,
-                    materials: draw.materials,
-                    card_texture: draw.card_texture,
+                .map(|group| crate::renderer::ForestGroup {
+                    name: group.name,
+                    bark: group.bark,
+                    leaves: group.leaves,
+                    cards: group.cards,
+                    materials: group.materials,
+                    card_texture: group.card_texture,
+                    instances: group.instances,
                 })
                 .collect(),
             _ => Vec::new(),
         };
         self.viewport.upload_forest(&self.render_state, &groups);
+        self.push_forest_wind();
     }
 
-    /// Pose every tree in the forest from the same time and show the result.
+    /// Give the instanced forest shader the current wind settings and clock.
+    fn push_forest_wind(&mut self) {
+        let wind_on = self.toggles.wind_on && self.wind.is_moving() && self.wind.speed > 0.0;
+        let mut wind = self.wind.clone();
+        if !wind_on {
+            wind.strength = 0.0;
+        }
+        self.viewport
+            .set_forest_wind(&self.render_state, &wind, self.timeline.time);
+    }
+
+    /// Pose the forest for this frame. The instanced trees bend on the GPU from
+    /// one wind uniform, so a frame writes the settings and the clock, not the
+    /// per-tree meshes.
     fn animate_forest(&mut self, ui: &egui::Ui) {
         let wind_on = self.toggles.wind_on && self.wind.is_moving() && self.wind.speed > 0.0;
-        let Some(scene) = &mut self.forest_scene else {
+        if self.forest_scene.is_none() {
             return;
-        };
-        let started = Instant::now();
-        if wind_on {
-            let wind = self.wind.clone();
-            let time = self.timeline.time;
-            scene.pose(&wind, time);
-        } else if self.tree_posed {
-            scene.reset_pose();
         }
-        scene.compose_posed(&mut self.tree);
-        scene.compose_cards(&mut self.forest_cards);
-        self.wind_pose_ms = started.elapsed().as_secs_f64() * 1000.0;
+        self.push_forest_wind();
+        self.wind_pose_ms = 0.0;
         self.tree_posed = wind_on;
-        self.upload_forest_groups();
         if wind_on && self.timeline.playing {
             ui.ctx().request_repaint();
         }
@@ -3576,6 +3687,17 @@ impl AppState {
     /// The live viewport stats line: the mode, the triangles, the nodes and
     /// the frame time of the last viewport render.
     pub fn viewport_stats(&self) -> String {
+        if self.scene_mode.is_forest() {
+            return format!(
+                "{} · {} trees · {} tris · {} draw calls · {} rebuilt · {:.2} ms",
+                self.mode.label(),
+                self.forest_scene.as_ref().map_or(0, |scene| scene.len()),
+                self.forest_triangles(),
+                self.viewport.draw_calls(),
+                self.last_rebuilt_trees,
+                self.draw_ms
+            );
+        }
         format!(
             "{} · {} tris · {} nodes · LOD {} · {:.2} ms",
             self.mode.label(),
@@ -3584,6 +3706,16 @@ impl AppState {
             self.lod_for_projected_height(),
             self.draw_ms
         )
+    }
+
+    /// Draw calls the viewport issued for the last forest frame.
+    pub fn forest_draw_calls(&self) -> u32 {
+        self.viewport.draw_calls()
+    }
+
+    /// Trees built by the last forest edit.
+    pub fn last_rebuilt_trees(&self) -> usize {
+        self.last_rebuilt_trees
     }
 
     pub fn graph_doc(&self) -> &GraphDoc {
@@ -4338,6 +4470,7 @@ impl AppState {
         self.built_forest_distance = self.camera.distance;
         self.last_paint_tiles = keys.len();
         self.last_paint_built = built;
+        self.last_rebuilt_trees = built;
         self.tree_posed = false;
         if let Some(scene) = &self.forest_scene {
             scene.compose_posed(&mut self.tree);

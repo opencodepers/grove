@@ -117,6 +117,11 @@ path = "tools/render_wind_gusts.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_forest_perf"
+path = "tools/render_forest_perf.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "render_atlas_shots"
 path = "tools/render_atlas_shots.rs"
 required-features = ["desktop"]

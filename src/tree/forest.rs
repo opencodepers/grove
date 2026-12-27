@@ -20,7 +20,7 @@ use crate::tree::terrain::{self, GroundKind, Heightfield};
 use crate::wind::PoseCache;
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Fewest trees a forest can hold.
 pub const MIN_COUNT: u32 = 2;
@@ -28,6 +28,14 @@ pub const MIN_COUNT: u32 = 2;
 pub const MAX_COUNT: u32 = 5000;
 /// The level a tree reaches when the billboard takes over.
 pub const BILLBOARD_LEVEL: usize = 4;
+
+/// Relative margin either side of every LOD and billboard switch threshold
+/// before a tree changes level. 0.12 is 12 percent of the threshold.
+pub const LOD_HYSTERESIS: f32 = 0.12;
+
+/// Bytes one instance takes in a GPU instance buffer: three transform rows,
+/// a tint and seed word, and the ground place for the travelling gust.
+pub const INSTANCE_BYTES: usize = 20 * 4;
 
 /// The two ways one scene can grow its trees.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -997,6 +1005,36 @@ impl ForestCamera {
         level.min(LOD_COUNT as usize - 1)
     }
 
+    /// The level a tree keeps when it is already at `current`, using
+    /// [`LOD_HYSTERESIS`] on both sides of every switch threshold. A camera
+    /// that wobbles across a threshold therefore does not flip the level, so
+    /// the trees do not flicker at the switch distance.
+    pub fn level_for_stable(&self, current: usize, distance: f32, height: f32) -> usize {
+        let fraction = self.screen_fraction(distance, height);
+        let margin = LOD_HYSTERESIS;
+        let mut level = current.min(BILLBOARD_LEVEL);
+        if level >= BILLBOARD_LEVEL {
+            // Stay on the billboard until the tree is clearly larger.
+            if fraction <= self.billboard_size * (1.0 + margin) {
+                return BILLBOARD_LEVEL;
+            }
+            level = LOD_COUNT as usize - 1;
+        } else if fraction < self.billboard_size * (1.0 - margin) {
+            return BILLBOARD_LEVEL;
+        }
+        // Walk toward finer levels (nearer) while clearly above the upper side
+        // of the switch threshold.
+        while level > 0 && fraction > self.lod_switch[level - 1] * (1.0 + margin) {
+            level -= 1;
+        }
+        // Walk toward coarser levels (farther) while clearly below the lower
+        // side of the next threshold.
+        while level < LOD_COUNT as usize - 1 && fraction < self.lod_switch[level] * (1.0 - margin) {
+            level += 1;
+        }
+        level
+    }
+
     /// The distance from the eye to the middle of one tree.
     pub fn distance_to(&self, instance: &TreeInstance, height: f32) -> f32 {
         let centre = instance.origin() + Vec3::new(0.0, height * instance.scale * 0.5, 0.0);
@@ -1711,7 +1749,7 @@ impl ForestScene {
         for index in 0..self.trees.len() {
             let instance = self.trees[index].instance;
             let distance = camera.distance_to(&instance, height);
-            let raw_level = camera.level_for(distance, height);
+            let raw_level = camera.level_for_stable(self.trees[index].level, distance, height);
             let setup = self
                 .species
                 .get(instance.species as usize)
@@ -1910,7 +1948,9 @@ impl ForestScene {
     }
 
     /// Pose every tree in the wind at one time. Each tree costs one pass over
-    /// its own vertices, so a frame is linear in the tree count.
+    /// its own vertices, so a frame is linear in the tree count. Every tree
+    /// stands at its own place on the ground, so a travelling gust reaches the
+    /// trees one after another along the wind direction.
     pub fn pose(&mut self, wind: &Wind, time: f32) {
         for (index, tree) in self.trees.iter().enumerate() {
             let Some(out) = self.posed.get_mut(index) else {
@@ -1968,6 +2008,8 @@ impl ForestScene {
         out.leaves.phase.clear();
         out.leaves.pivots.clear();
         out.leaves.trunk.clear();
+        out.leaves.sway_response.clear();
+        out.leaves.flutter_response.clear();
         for (tree, mesh) in self.trees.iter().zip(&self.posed) {
             if !tree.is_billboard() {
                 continue;
@@ -2061,6 +2103,226 @@ impl ForestScene {
         groups
     }
 
+    /// One instanced draw group per species and LOD (and billboard view).
+    /// Every tree of a group shares the same mesh: the species' LOD mesh for a
+    /// non-billboard group or the billboard card for its view. The per-tree
+    /// differences live in the group's instance list: transform, tint and the
+    /// wind place (ground origin and seed phase), so the whole group draws in
+    /// one instanced call per material part.
+    pub fn instance_groups(&self, eye: Vec3) -> Vec<InstanceGroup> {
+        let textures = self.species_billboard_textures();
+        let mut groups: std::collections::BTreeMap<(usize, usize, usize), InstanceGroup> =
+            std::collections::BTreeMap::new();
+        for tree in &self.trees {
+            if self.species.is_empty() {
+                continue;
+            }
+            let species_index = (tree.instance.species as usize).min(self.species.len() - 1);
+            let setup = &self.species[species_index];
+            let billboard = billboard_for(&self.billboards, species_index);
+            let is_billboard = tree.is_billboard() && billboard.is_some();
+            let view = if is_billboard {
+                billboard
+                    .map(|b| b.view_index_for_azimuth(camera_local_azimuth(&tree.instance, eye)))
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let level = if is_billboard {
+                BILLBOARD_LEVEL
+            } else if tree.is_billboard() {
+                (setup.lod as usize).min(LOD_COUNT as usize - 1)
+            } else {
+                tree.level.min(LOD_COUNT as usize - 1)
+            };
+            let key = (species_index, level, view);
+            let group = groups.entry(key).or_insert_with(|| {
+                let (bark, leaves, cards) = if is_billboard {
+                    let cards = billboard
+                        .map(|b| b.view_mesh(view).leaves)
+                        .unwrap_or_default();
+                    (MeshData::default(), MeshData::default(), cards)
+                } else {
+                    // The canonical mesh of this species and LOD, built from a
+                    // neutral instance, so every tree in the group shares it.
+                    let canonical = TreeInstance {
+                        index: 0,
+                        position: [0.0, 0.0],
+                        ground_height: 0.0,
+                        rotation_degrees: 0.0,
+                        scale: 1.0,
+                        seed_offset: 0,
+                        species: species_index as u32,
+                        tint: [1.0, 1.0, 1.0],
+                        tilt_degrees: [0.0, 0.0],
+                    };
+                    let mesh = build_species_tree(
+                        setup,
+                        self.forest.seed,
+                        &canonical,
+                        level,
+                        self.growth,
+                        self.variation.as_ref(),
+                        setup.stage,
+                        setup.stage_blend,
+                    );
+                    (
+                        merge_meshes(&mesh.bark, &mesh.roots),
+                        mesh.leaves,
+                        MeshData::default(),
+                    )
+                };
+                let name = if is_billboard {
+                    format!("{}_billboard_{}", setup.name, view)
+                } else {
+                    format!("{}_lod{}", setup.name, level)
+                };
+                InstanceGroup {
+                    species: species_index,
+                    level,
+                    view,
+                    name,
+                    materials: setup.materials.clone(),
+                    card_texture: if is_billboard {
+                        textures.get(species_index).cloned().flatten()
+                    } else {
+                        None
+                    },
+                    bark,
+                    leaves,
+                    cards,
+                    instances: Vec::new(),
+                }
+            });
+            group.instances.push(tree.instance);
+        }
+        groups.into_values().collect()
+    }
+
+    /// The cost of the forest as it is drawn: one draw call per material part
+    /// of every species+LOD group, against one draw call per tree (three for a
+    /// tree with roots and leaves) when every tree is drawn on its own.
+    pub fn perf_report(&self, eye: Vec3) -> ForestPerfReport {
+        let groups = self.instance_groups(eye);
+        let draw_calls = groups.iter().map(InstanceGroup::draw_calls).sum();
+        let draw_calls_one_per_tree = self
+            .trees
+            .iter()
+            .map(|tree| {
+                let species_index =
+                    (tree.instance.species as usize).min(self.species.len().saturating_sub(1));
+                let card =
+                    tree.is_billboard() && billboard_for(&self.billboards, species_index).is_some();
+                if card {
+                    1
+                } else {
+                    2 + usize::from(!tree.mesh.roots.is_empty())
+                }
+            })
+            .sum();
+        ForestPerfReport {
+            trees: self.trees.len(),
+            species: self.species.len(),
+            groups: groups.len(),
+            draw_calls,
+            draw_calls_one_per_tree,
+            instance_bytes: groups
+                .iter()
+                .map(|group| group.instances.len() * INSTANCE_BYTES)
+                .sum(),
+            counts: self.counts,
+        }
+    }
+
+    /// Rebuild only the trees in `tiles` (8 m paint tiles) and, when `species`
+    /// is given, only the trees of that species among them. Every other tree
+    /// keeps its built mesh. Returns how many tiles were touched and how many
+    /// trees were rebuilt.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rebuild_tiles(
+        &mut self,
+        params: &TreeParams,
+        materials: &Materials,
+        forest: &ForestParams,
+        variation: Option<&ForestVariation>,
+        growth: f32,
+        camera: &ForestCamera,
+        tiles: &BTreeSet<(i32, i32)>,
+        species: Option<usize>,
+    ) -> TileRebuild {
+        let started = Instant::now();
+        let forest = forest.clamped();
+        let species_list = resolve_species(params, materials, &forest, variation, true);
+        let height = self.tallest().max(0.5);
+        let mut trees_rebuilt = 0usize;
+        let mut touched: BTreeSet<(i32, i32)> = BTreeSet::new();
+        for index in 0..self.trees.len() {
+            let instance = self.trees[index].instance;
+            let tile = crate::tree::paint::tile_key(instance.position);
+            if !tiles.contains(&tile) {
+                continue;
+            }
+            if species.is_some_and(|only| instance.species as usize != only) {
+                continue;
+            }
+            if species_list.is_empty() {
+                break;
+            }
+            let species_index = (instance.species as usize).min(species_list.len() - 1);
+            let setup = &species_list[species_index];
+            let billboard = billboard_for(&self.billboards, species_index);
+            let distance = camera.distance_to(&instance, height);
+            let raw_level = camera.level_for_stable(self.trees[index].level, distance, height);
+            let (stage, stage_blend) = crate::tree::growth::spread_stage(
+                setup.stage,
+                setup.stage_blend,
+                forest.stage_spread,
+                forest.seed,
+                instance.index,
+            );
+            let (level, mesh) = choose_tree(
+                setup,
+                forest.seed,
+                &instance,
+                raw_level,
+                growth,
+                billboard,
+                camera.eye,
+                variation,
+                stage,
+                stage_blend,
+            );
+            let tree = &mut self.trees[index];
+            tree.level = level;
+            tree.species_name = setup.name.clone();
+            tree.materials = setup.materials.clone();
+            tree.stage = stage;
+            tree.stage_blend = stage_blend;
+            tree.stage_spread = forest.stage_spread;
+            tree.mesh = mesh.clone();
+            self.posed[index] = mesh.clone();
+            self.caches[index] = PoseCache::default();
+            self.cache[index] = std::array::from_fn(|_| None);
+            if !tree.is_billboard() {
+                self.cache[index][level.min(LOD_COUNT as usize - 1)] = Some(mesh);
+            }
+            trees_rebuilt += 1;
+            touched.insert(tile);
+        }
+        if trees_rebuilt > 0 {
+            self.forest = forest;
+            self.growth = growth;
+            self.variation = variation.copied();
+            self.species = species_list;
+            self.count_levels();
+        }
+        TileRebuild {
+            tiles: touched.len(),
+            trees_rebuilt,
+            ms: started.elapsed().as_secs_f64() * 1000.0,
+        }
+    }
+
     /// The forest with no wind at all.
     pub fn compose_still(&self, out: &mut TreeMesh) {
         let still: Vec<TreeMesh> = self.trees.iter().map(|tree| tree.mesh.clone()).collect();
@@ -2110,6 +2372,101 @@ fn camera_local_azimuth(instance: &TreeInstance, eye: Vec3) -> f32 {
     (dx.atan2(dz).to_degrees() - instance.rotation_degrees).rem_euclid(360.0)
 }
 
+/// One instanced draw group: a species at one LOD, or one billboard view.
+/// All trees of the group draw one shared mesh with their own instance data.
+pub struct InstanceGroup {
+    pub species: usize,
+    /// LOD level 0 to 3, or `BILLBOARD_LEVEL` for crossed cards.
+    pub level: usize,
+    /// Billboard view index; 0 for a mesh LOD.
+    pub view: usize,
+    pub name: String,
+    pub materials: Materials,
+    pub card_texture: Option<image::RgbaImage>,
+    /// Rest-pose bark with the roots merged in, so roots cost no extra call.
+    pub bark: MeshData,
+    pub leaves: MeshData,
+    /// Billboard cards, when this is a billboard group.
+    pub cards: MeshData,
+    /// One entry per tree: transform, tint and wind place.
+    pub instances: Vec<TreeInstance>,
+}
+
+impl InstanceGroup {
+    /// Draw calls this group costs: one for bark (with roots), one for
+    /// leaves, one for billboard cards.
+    pub fn draw_calls(&self) -> usize {
+        usize::from(!self.bark.is_empty())
+            + usize::from(!self.leaves.is_empty())
+            + usize::from(!self.cards.is_empty())
+    }
+
+    pub fn instance_bytes(&self) -> usize {
+        self.instances.len() * INSTANCE_BYTES
+    }
+}
+
+/// What an instanced forest costs to draw, against one draw call per tree.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ForestPerfReport {
+    pub trees: usize,
+    pub species: usize,
+    pub groups: usize,
+    pub draw_calls: usize,
+    pub draw_calls_one_per_tree: usize,
+    pub instance_bytes: usize,
+    pub counts: LodCounts,
+}
+
+impl ForestPerfReport {
+    /// How many times fewer draw calls instancing costs.
+    pub fn saved_factor(&self) -> f32 {
+        if self.draw_calls == 0 {
+            0.0
+        } else {
+            self.draw_calls_one_per_tree as f32 / self.draw_calls as f32
+        }
+    }
+}
+
+/// The outcome of one incremental rebuild: how many tiles were touched and how
+/// many trees were built again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TileRebuild {
+    pub tiles: usize,
+    pub trees_rebuilt: usize,
+    pub ms: f64,
+}
+
+/// Concatenate two meshes of the same tree, keeping every wind channel so the
+/// merged bark still bends in the wind.
+fn merge_meshes(a: &MeshData, b: &MeshData) -> MeshData {
+    let mut out = a.clone();
+    if b.is_empty() {
+        return out;
+    }
+    let base = out.positions.len() as u32;
+    out.positions.extend_from_slice(&b.positions);
+    out.normals.extend_from_slice(&b.normals);
+    out.uvs.extend_from_slice(&b.uvs);
+    for index in 0..b.positions.len() {
+        out.colors
+            .push(b.colors.get(index).copied().unwrap_or([1.0; 3]));
+        out.sway.push(b.sway.get(index).copied().unwrap_or(0.0));
+        out.phase.push(b.phase.get(index).copied().unwrap_or(0.0));
+        out.pivots
+            .push(b.pivots.get(index).copied().unwrap_or([0.0; 3]));
+        out.trunk.push(b.trunk.get(index).copied().unwrap_or(0.0));
+        out.sway_response
+            .push(b.sway_response.get(index).copied().unwrap_or(1.0));
+        out.flutter_response
+            .push(b.flutter_response.get(index).copied().unwrap_or(1.0));
+    }
+    out.indices
+        .extend(b.indices.iter().map(|index| index + base));
+    out
+}
+
 /// One species of a posed forest, ready to draw with its own materials.
 pub struct SpeciesDraw {
     pub species: usize,
@@ -2132,6 +2489,8 @@ pub fn compose(trees: &[ForestTree], meshes: &[TreeMesh], out: &mut TreeMesh) {
     out.bark.phase.clear();
     out.bark.pivots.clear();
     out.bark.trunk.clear();
+    out.bark.sway_response.clear();
+    out.bark.flutter_response.clear();
     out.roots.positions.clear();
     out.roots.normals.clear();
     out.roots.uvs.clear();
@@ -2141,6 +2500,8 @@ pub fn compose(trees: &[ForestTree], meshes: &[TreeMesh], out: &mut TreeMesh) {
     out.roots.phase.clear();
     out.roots.pivots.clear();
     out.roots.trunk.clear();
+    out.roots.sway_response.clear();
+    out.roots.flutter_response.clear();
     out.leaves.positions.clear();
     out.leaves.normals.clear();
     out.leaves.uvs.clear();
@@ -2150,6 +2511,8 @@ pub fn compose(trees: &[ForestTree], meshes: &[TreeMesh], out: &mut TreeMesh) {
     out.leaves.phase.clear();
     out.leaves.pivots.clear();
     out.leaves.trunk.clear();
+    out.leaves.sway_response.clear();
+    out.leaves.flutter_response.clear();
 
     for (tree, mesh) in trees.iter().zip(meshes) {
         append(&mut out.bark, &mesh.bark, &tree.instance);
@@ -2204,6 +2567,14 @@ fn append(target: &mut MeshData, source: &MeshData, instance: &TreeInstance) {
         target.pivots.push(point.to_array());
     }
     target.trunk.extend_from_slice(&source.trunk);
+    for index in 0..source.positions.len() {
+        target
+            .sway_response
+            .push(source.sway_response.get(index).copied().unwrap_or(1.0));
+        target
+            .flutter_response
+            .push(source.flutter_response.get(index).copied().unwrap_or(1.0));
+    }
     target.indices.reserve(source.indices.len());
     for index in &source.indices {
         target.indices.push(index + base);

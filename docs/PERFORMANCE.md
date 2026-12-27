@@ -125,7 +125,53 @@ A wind frame has a different cost. At 500 trees, `pose` and `compose` took 71 ms
 (median of three), so a moving forest of that size is about 14 frames a second
 with the CPU as the limit. The first frame took 428 ms, because it bakes the
 wind terms once for every tree. The LOD0 export of 50 trees is a cook too: it
-built in 70 ms.
+built in 70 ms. That was the cost before instancing; the next section has the
+current numbers.
+
+## Large forests: instancing, incremental rebuilds and LOD
+
+Before instancing, the forest view posed every tree on the CPU each frame,
+copied the posed trees into three world-space meshes per species (bark, roots,
+leaves) and uploaded them again, and drew one call per tree per material part.
+Now `src/renderer.rs` keeps one shared mesh and one instance buffer per species
+and LOD (plus billboard view). Each instance holds the tree transform (three
+4x4-style rows with the translation in `w`), the tint and the wind phase (the
+ground origin `(x, z)` and the seed). One instanced draw call per material part
+draws every tree in the group, and the instanced vertex shader applies the same
+wind, travelling-gust and per-zone maths as `src/wind.rs` from one 48-byte
+uniform per frame. The CPU no longer touches the forest meshes when the wind
+changes.
+
+Measured with `cargo run --release --bin bench_forest`. The "before" row for the
+wind frame and the cook uses the Windows PC run recorded above (500 trees: 71 ms
+wind frame, 525 ms cook). The "after" numbers were measured on the Freebuff
+cloud build machine (Linux x86-64, 4 CPU threads, no graphics card; the GPU
+check ran on Mesa lavapipe), so its CPU milliseconds are slower than the PC and
+are not a cross-machine speed claim. Draw calls, groups and instance bytes do
+not depend on the machine.
+
+| Measure, 500 oak trees of one species, wide camera | Before | After | Result |
+| --- | --- | --- | --- |
+| Draw calls for the forest view | 1000 (bark and leaves per tree; 1500 with roots on) | 6 (3 groups x 2 parts) | 166.7 times fewer; the 495-tree app screenshot shows 5 calls with billboards |
+| Instance data uploaded once per edit | none (world-space meshes re-uploaded per frame) | 40,000 bytes (80 bytes per tree) | 3 groups: LOD1 4 trees, LOD2 443, LOD3 53 |
+| Per-frame wind work on the CPU | 262 ms on this cloud machine (71 ms on the PC) | one 48-byte uniform write, below 0.001 ms (tool printed 0.0000 ms) | the bend runs on the GPU |
+| Build the instance groups after an edit | n/a | 11.35 ms median of 3 (14.8, 9.5, 11.4) | once per forest edit, not per frame |
+| Rebuild half the forest by 8 m tiles (32 of 64 tiles) | full cook 1739 ms on this cloud machine | 247 of 500 trees rebuilt in 859 ms | about half the cook for half the trees |
+| One paint stroke, radius 5 m, density 0.3 | full mesh rebuild | 4 new trees generated; 804 ms total in this run | the generator builds only the 4 new trees; the rest of the time is the scene's per-tree mesh cache refresh |
+| LOD switch band | one threshold, no margin | 12 percent of the threshold on each side (`LOD_HYSTERESIS`) | a camera wobble at the switch distance does not change levels |
+
+On this cloud machine the full 500-tree cook took 1739 ms (runs 1776, 1732,
+1739), 200 trees 671 ms and 50 trees 212 ms. The camera for the tool's forest is
+the wide one from `render_forest` (eye 10, 22, 74, fov 40), so all 500 trees of
+the tool are in LOD2 and LOD3; the app screenshot, with billboards baked, shows
+LOD1 2, LOD2 109 and 384 billboards drawn in 5 calls.
+
+Incremental regeneration works on the 8 m paint tile map. `ForestScene::rebuild_tiles`
+rebuilds the trees inside the tiles it is given, optionally only one species; the
+Forest panel calls it when one species entry changes, a paint stroke builds only
+its new trees through `update_instances`, and a variation seed change rebuilds
+every affected tile. The status bar in Forest mode shows the tree count, draw
+calls and trees rebuilt by the last edit.
 
 ## Ambient occlusion
 
@@ -159,3 +205,13 @@ GROVE_GPU=hardware ./target/release/measure 1920 1080
 export size, and the frame time of each display mode with AO off and on.
 `GROVE_GPU=hardware` keeps the software adapter out of the way; without it the
 tool prefers a CPU fallback so it also works on a machine with no card.
+
+```
+cargo run --release --bin bench_forest
+cargo run --release --bin bench_wind
+```
+
+`bench_forest` prints the cook time, wind frame, instanced groups, draw calls,
+instance bytes and tile rebuild times. `bench_wind` prints the per-tree wind pose
+times. `tests/forest_perf.rs` holds the proof tests for instancing, incremental
+rebuilds, LOD hysteresis and the GPU render of the instanced path.

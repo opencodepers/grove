@@ -1,0 +1,25 @@
+{
+  "expected_default_tree": 2026,
+  "files": [
+    "forest-perf-1440x900.png",
+    "forest-perf-1280x800.png"
+  ],
+  "forest": {
+    "cluster_strength": 0.0,
+    "density_per_100_m2": 5.0,
+    "depth_m": 90.0,
+    "placement": "density",
+    "spacing_m": 0.0,
+    "species": 1,
+    "tree_count": 495,
+    "width_m": 110.0
+  },
+  "notes": "The real Grove window drawn offscreen in Forest mode: 495 oak trees of one species, one wind, the viewport drawn by the instanced pipeline (one instance buffer per species and LOD, GPU wind per tree) and the status bar showing the tree count, triangle count, draw calls and trees rebuilt. The two sizes are 1440x900 and 1280x800.",
+  "preset": "oak",
+  "window": {
+    "gust": true,
+    "mode": "Forest",
+    "wind_on": true,
+    "wind_time_seconds": 1.2
+  }
+}
