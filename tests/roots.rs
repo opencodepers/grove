@@ -76,6 +76,7 @@ fn only_group(mut params: TreeParams, which: &str, count: u32) -> TreeParams {
             count: 0,
             ..Roots::default().fine
         },
+        ..Roots::default()
     };
     match which {
         "tap" => {
@@ -179,7 +180,7 @@ fn tap_lateral_and_fine_generators_build_real_roots() {
 
     // Every spine stays at or below the ground and moves outward and down
     // from the trunk base, then fades to a thin tip.
-    for tube in &tubes {
+    for (tube_index, tube) in tubes.iter().enumerate() {
         assert!(tube.spine.len() >= 4);
         assert_eq!(tube.spine.len(), tube.radii.len());
         for point in &tube.spine {
@@ -192,7 +193,10 @@ fn tap_lateral_and_fine_generators_build_real_roots() {
         let end = *tube.spine.last().expect("tip");
         let reach = (Vec3::new(end.x, 0.0, end.z) - Vec3::new(start.x, 0.0, start.z)).length();
         assert!(reach > 0.05, "a root did not grow outward: {reach}");
-        assert!(end.y < start.y, "a root did not grow down");
+        assert!(
+            end.y < start.y,
+            "root {tube_index} did not grow down: start {start:?}, end {end:?}"
+        );
         assert!(
             tube.radii[0] > tube.radii[tube.radii.len() - 1] * 4.0,
             "a root did not fade toward its tip"
@@ -312,6 +316,19 @@ fn tap_lateral_and_fine_generators_build_real_roots() {
             count: 99,
             ..Roots::default().fine
         },
+        levels: 99,
+        spread: 99.0,
+        depth: -4.0,
+        spread_angle: f32::NAN,
+        length_ratio: 9.0,
+        ground_depth: 99.0,
+        obstacles: (0..64)
+            .map(|index| grove::model::RootObstacle {
+                center: [index as f32, f32::NAN],
+                radius: 99.0,
+                height: 99.0,
+            })
+            .collect(),
     }
     .clamped();
     assert_eq!(dirty.tap.count, 2);
@@ -321,15 +338,19 @@ fn tap_lateral_and_fine_generators_build_real_roots() {
     assert_eq!(dirty.tap.depth, 8.0);
     assert_eq!(dirty.lateral.count, 16);
     assert_eq!(dirty.fine.count, 6);
-
-    // Non-tree forms do not grow roots, even with roots on.
-    let mut grass = presets::find_builtin("grass").expect("grass preset").params;
-    grass.roots = Roots {
-        on: true,
-        ..Roots::default()
-    };
-    assert!(roots::build(&grass).is_empty());
-    assert!(generate(&grass).roots.is_empty());
+    assert_eq!(dirty.levels, 3);
+    assert!(close(dirty.spread, 12.0));
+    assert!(close(dirty.depth, 0.05));
+    assert!(close(dirty.spread_angle, 12.0));
+    assert!(close(dirty.length_ratio, 0.95));
+    assert!(close(dirty.ground_depth, 12.0));
+    assert_eq!(dirty.obstacles.len(), 32);
+    assert!(
+        dirty
+            .obstacles
+            .iter()
+            .all(|obstacle| obstacle.center[1].is_finite())
+    );
 }
 
 #[test]
@@ -537,6 +558,17 @@ fn roots_export_in_obj_and_gltf_as_their_own_node_with_bark_material() {
 fn roots_save_in_scenes_species_presets_and_forest_files() {
     let roots = Roots {
         on: true,
+        levels: 2,
+        spread: 3.4,
+        depth: 2.2,
+        spread_angle: 22.0,
+        length_ratio: 0.6,
+        ground_depth: 3.5,
+        obstacles: vec![grove::model::RootObstacle {
+            center: [1.4, -0.6],
+            radius: 0.7,
+            height: 1.3,
+        }],
         tap: RootGen {
             count: 2,
             angle: 70.0,
@@ -560,7 +592,7 @@ fn roots_save_in_scenes_species_presets_and_forest_files() {
         },
     };
     let mut params = small_params();
-    params.roots = roots;
+    params.roots = roots.clone();
     let materials = base_materials();
 
     // Scene file.
@@ -716,6 +748,20 @@ fn cli_flags_set_the_roots() {
             "0.9",
             "--root-fine-depth",
             "0.4",
+            "--root-levels",
+            "2",
+            "--root-spread",
+            "3.3",
+            "--root-depth",
+            "2.1",
+            "--root-spread-angle",
+            "18",
+            "--root-length-ratio",
+            "0.6",
+            "--root-ground-depth",
+            "3.6",
+            "--root-obstacle",
+            "1.5,0.2,0.6,1.4",
             "--out",
             scene_path.to_str().expect("path"),
         ])
@@ -743,6 +789,17 @@ fn cli_flags_set_the_roots() {
     assert!(close(scene.params.roots.fine.taper, 0.6));
     assert!(close(scene.params.roots.fine.spread, 0.9));
     assert!(close(scene.params.roots.fine.depth, 0.4));
+    assert_eq!(scene.params.roots.levels, 2);
+    assert!(close(scene.params.roots.spread, 3.3));
+    assert!(close(scene.params.roots.depth, 2.1));
+    assert!(close(scene.params.roots.spread_angle, 18.0));
+    assert!(close(scene.params.roots.length_ratio, 0.6));
+    assert!(close(scene.params.roots.ground_depth, 3.6));
+    assert_eq!(scene.params.roots.obstacles.len(), 1);
+    assert!(close(scene.params.roots.obstacles[0].center[0], 1.5));
+    assert!(close(scene.params.roots.obstacles[0].center[1], 0.2));
+    assert!(close(scene.params.roots.obstacles[0].radius, 0.6));
+    assert!(close(scene.params.roots.obstacles[0].height, 1.4));
 
     // Export with an override: --roots off makes no Roots object.
     let glb = dir.path().join("rooted.glb");
@@ -935,6 +992,20 @@ fn mcp_tools_carry_and_apply_the_root_settings() {
             props.get("root_fine_depth").is_some(),
             "{tool_name} schema needs root_fine_depth"
         );
+        for field in [
+            "root_levels",
+            "root_spread",
+            "root_depth",
+            "root_spread_angle",
+            "root_length_ratio",
+            "root_ground_depth",
+            "root_obstacles",
+        ] {
+            assert!(
+                props.get(field).is_some(),
+                "{tool_name} schema needs {field}"
+            );
+        }
     }
 
     let scene_path = dir.path().join("mcp_roots.json");
@@ -951,6 +1022,15 @@ fn mcp_tools_carry_and_apply_the_root_settings() {
             "root_lateral_spread": 2.5,
             "root_fine_count": 2,
             "root_fine_depth": 0.35,
+            "root_levels": 2,
+            "root_spread": 3.1,
+            "root_depth": 1.9,
+            "root_spread_angle": 20,
+            "root_length_ratio": 0.6,
+            "root_ground_depth": 3.2,
+            "root_obstacles": [
+                { "center": [1.2, 0.3], "radius": 0.55, "height": 1.5 }
+            ],
             "out": scene_path.to_str().expect("path"),
         }),
     );
@@ -973,6 +1053,30 @@ fn mcp_tools_carry_and_apply_the_root_settings() {
         params["roots"]["fine"]["depth"].as_f64().unwrap() as f32,
         0.35
     ));
+    assert_eq!(params["roots"]["levels"], 2);
+    assert!(close(
+        params["roots"]["spread"].as_f64().unwrap() as f32,
+        3.1
+    ));
+    assert!(close(
+        params["roots"]["depth"].as_f64().unwrap() as f32,
+        1.9
+    ));
+    assert!(close(
+        params["roots"]["spread_angle"].as_f64().unwrap() as f32,
+        20.0
+    ));
+    assert!(close(
+        params["roots"]["length_ratio"].as_f64().unwrap() as f32,
+        0.6
+    ));
+    assert!(close(
+        params["roots"]["ground_depth"].as_f64().unwrap() as f32,
+        3.2
+    ));
+    assert_eq!(params["roots"]["obstacles"][0]["radius"], 0.55);
+    assert_eq!(params["roots"]["obstacles"][0]["height"], 1.5);
+    assert_eq!(params["roots"]["obstacles"][0]["center"][1], 0.3);
 
     let glb_path = dir.path().join("mcp_roots.glb");
     let exported = client.call_tool(
@@ -995,6 +1099,10 @@ fn mcp_tools_carry_and_apply_the_root_settings() {
     assert!(saved_scene.params.roots.on);
     assert_eq!(saved_scene.params.roots.tap.count, 2);
     assert_eq!(saved_scene.params.roots.lateral.count, 4);
+    assert_eq!(saved_scene.params.roots.levels, 2);
+    assert!(close(saved_scene.params.roots.spread, 3.1));
+    assert!(close(saved_scene.params.roots.ground_depth, 3.2));
+    assert_eq!(saved_scene.params.roots.obstacles.len(), 1);
 
     // preset_save accepts root overrides too.
     let preset_path = dir.path().join("rooted.preset.json");
@@ -1040,5 +1148,305 @@ fn root_wind_moves_with_the_gusts() {
     assert_eq!(
         obj_text(&static_tree, "x.mtl"),
         obj_text(&generate(&params), "x.mtl")
+    );
+}
+
+#[test]
+fn roots_follow_the_form_rules() {
+    // Roots are real geometry: vertex count above zero and the same seed
+    // always gives the same roots.
+    for preset in ["oak", "bush"] {
+        let mut params = presets::find_builtin(preset).expect("preset").params;
+        params.roots = Roots {
+            on: true,
+            ..Roots::default()
+        };
+        let tubes = roots::build(&params);
+        assert!(!tubes.is_empty(), "{preset} must grow roots");
+        let tree = generate(&params);
+        assert!(
+            tree.roots.vertex_count() > 24,
+            "{preset} roots must be real geometry, got {} vertices",
+            tree.roots.vertex_count()
+        );
+        let again = generate(&params);
+        assert_eq!(
+            tree.roots.positions, again.roots.positions,
+            "{preset}: the same seed must give identical roots"
+        );
+        assert_eq!(tree.roots.indices, again.roots.indices);
+        let stats = mesh_stats(&params, 1.0, 0);
+        assert_eq!(stats.root_tris, tree.roots.triangle_count());
+        assert!(stats.root_tris > 0);
+    }
+
+    // Grass tufts and ferns grow a small fibrous mat: many thin, short and
+    // shallow roots fanning out from the base.
+    for preset in ["grass", "fern"] {
+        let mut params = presets::find_builtin(preset).expect("preset").params;
+        params.roots = Roots {
+            on: true,
+            ..Roots::default()
+        };
+        let tubes = roots::build(&params);
+        assert!(
+            tubes.len() >= 8,
+            "{preset} needs a fibrous mat, got {} tubes",
+            tubes.len()
+        );
+        let tree = generate(&params);
+        assert!(
+            tree.roots.vertex_count() > 0,
+            "{preset} mat must be real geometry"
+        );
+        let reach = tubes
+            .iter()
+            .flat_map(|tube| tube.spine.iter())
+            .map(|p| (p.x * p.x + p.z * p.z).sqrt())
+            .fold(0.0f32, f32::max);
+        let depth = tubes
+            .iter()
+            .flat_map(|tube| tube.spine.iter())
+            .map(|p| -p.y)
+            .fold(0.0f32, f32::max);
+        assert!(reach < 1.0, "{preset} mat must be small, reach {reach}");
+        assert!(depth < 0.6, "{preset} mat must be shallow, depth {depth}");
+        assert!(
+            tubes
+                .iter()
+                .all(|tube| tube.radii.iter().all(|radius| *radius <= 0.031)),
+            "{preset} mat fibers must be thin"
+        );
+    }
+
+    // The palm gets a shallow spread: wide, but much shallower than a tree.
+    let mut palm = presets::find_builtin("palm").expect("palm").params;
+    palm.roots = Roots {
+        on: true,
+        ..Roots::default()
+    };
+    let palm_tubes = roots::build(&palm);
+    assert!(
+        !palm_tubes.is_empty(),
+        "the palm must grow a shallow spread"
+    );
+    let palm_reach = palm_tubes
+        .iter()
+        .flat_map(|tube| tube.spine.iter())
+        .map(|p| (p.x * p.x + p.z * p.z).sqrt())
+        .fold(0.0f32, f32::max);
+    let palm_depth = palm_tubes
+        .iter()
+        .flat_map(|tube| tube.spine.iter())
+        .map(|p| -p.y)
+        .fold(0.0f32, f32::max);
+    let tree_tubes = roots::build(&roots_on(small_params()));
+    let tree_depth = tree_tubes
+        .iter()
+        .flat_map(|tube| tube.spine.iter())
+        .map(|p| -p.y)
+        .fold(0.0f32, f32::max);
+    assert!(
+        palm_reach > 1.5,
+        "palm spread must be wide, got {palm_reach}"
+    );
+    assert!(
+        palm_depth < tree_depth * 0.6,
+        "palm spread must be shallow: {palm_depth} against a tree's {tree_depth}"
+    );
+
+    // Roots off stays empty for every form.
+    for preset in ["oak", "bush", "grass", "fern", "palm"] {
+        let params = presets::find_builtin(preset).expect("preset").params;
+        assert!(
+            roots::build(&params).is_empty(),
+            "{preset} must have no roots when they are off"
+        );
+    }
+}
+
+#[test]
+fn roots_bend_around_obstacles_and_stop_at_the_ground_plane() {
+    let mut base = roots_on(small_params());
+    base.roots.levels = 0;
+    base.roots.tap.count = 0;
+    base.roots.lateral.count = 12;
+    base.roots.lateral.spread = 4.0;
+    base.roots.lateral.depth = 1.4;
+
+    let obstacle = grove::model::RootObstacle {
+        center: [1.2, 0.0],
+        radius: 0.5,
+        height: 2.0,
+    };
+    let mut tall = base.clone();
+    tall.roots.obstacles = vec![obstacle];
+    let tree = generate(&tall);
+    assert!(!tree.roots.is_empty());
+    let mut near = 0usize;
+    for p in &tree.roots.positions {
+        if p[1] > -obstacle.height {
+            let d =
+                ((p[0] - obstacle.center[0]).powi(2) + (p[2] - obstacle.center[1]).powi(2)).sqrt();
+            assert!(
+                d >= obstacle.radius,
+                "root vertex {p:?} is inside the tall obstacle (distance {d})"
+            );
+            if d < obstacle.radius + 0.4 {
+                near += 1;
+            }
+        }
+    }
+    assert!(
+        near > 0,
+        "the obstacle must bend at least one root, so the clearance check is real"
+    );
+    assert_ne!(
+        tree.roots.positions,
+        generate(&base).roots.positions,
+        "the obstacle must change the root geometry"
+    );
+
+    // A taller obstacle keeps the deep roots clear too. A shallow one lets
+    // deep roots pass under it, so the taller obstacle is what keeps the
+    // whole system out of its cylinder.
+    let mut shallow = base.clone();
+    shallow.roots.obstacles = vec![grove::model::RootObstacle {
+        height: 0.25,
+        ..obstacle
+    }];
+    let inside_shallow = generate(&shallow)
+        .roots
+        .positions
+        .iter()
+        .filter(|p| {
+            let d =
+                ((p[0] - obstacle.center[0]).powi(2) + (p[2] - obstacle.center[1]).powi(2)).sqrt();
+            d < obstacle.radius && p[1] < -0.4
+        })
+        .count();
+    let inside_tall = tree
+        .roots
+        .positions
+        .iter()
+        .filter(|p| {
+            let d =
+                ((p[0] - obstacle.center[0]).powi(2) + (p[2] - obstacle.center[1]).powi(2)).sqrt();
+            d < obstacle.radius
+        })
+        .count();
+    assert!(
+        inside_shallow > 0,
+        "deep roots should pass under a shallow obstacle"
+    );
+    assert_eq!(
+        inside_tall, 0,
+        "a taller obstacle must keep roots clear of it"
+    );
+
+    // The system stops at the configurable ground plane depth.
+    let mut shallow_ground = base.clone();
+    shallow_ground.roots.tap.count = 1;
+    shallow_ground.roots.ground_depth = 0.7;
+    let tubes = roots::build(&shallow_ground);
+    let deepest = tubes
+        .iter()
+        .flat_map(|tube| tube.spine.iter())
+        .map(|p| -p.y)
+        .fold(0.0f32, f32::max);
+    assert!(
+        deepest <= 0.7 + 1e-4,
+        "roots went past the ground plane: {deepest}"
+    );
+    assert!(deepest > 0.6, "the tap root should reach the ground plane");
+}
+
+#[test]
+fn root_levels_spread_depth_and_length_ratio_shape_the_system() {
+    let mut base = roots_on(small_params());
+    base.roots.tap.count = 1;
+    base.roots.lateral.count = 4;
+    base.roots.fine.count = 2;
+
+    // Branching levels: 0 has no children, each further level adds a
+    // generation.
+    let mut no_children = base.clone();
+    no_children.roots.levels = 0;
+    let mut one_level = base.clone();
+    one_level.roots.levels = 1;
+    let mut two_levels = base.clone();
+    two_levels.roots.levels = 2;
+    let count = |params: &TreeParams| roots::build(params).len();
+    let c0 = count(&no_children);
+    let c1 = count(&one_level);
+    let c2 = count(&two_levels);
+    assert_eq!(c0, 5, "tap and four lateral roots only");
+    assert!(c1 > c0, "one level adds fine roots: {c1} vs {c0}");
+    assert!(c2 > c1, "two levels add grandchildren: {c2} vs {c1}");
+
+    // The same generator, the same seed and the same settings give the same
+    // root system.
+    assert_eq!(roots::build(&two_levels), roots::build(&two_levels));
+
+    // Top-level spread reaches further and top-level depth goes deeper.
+    let reach = |params: &TreeParams| {
+        roots::build(params)
+            .iter()
+            .flat_map(|tube| tube.spine.iter())
+            .map(|p| (p.x * p.x + p.z * p.z).sqrt())
+            .fold(0.0f32, f32::max)
+    };
+    let depth = |params: &TreeParams| {
+        roots::build(params)
+            .iter()
+            .flat_map(|tube| tube.spine.iter())
+            .map(|p| -p.y)
+            .fold(0.0f32, f32::max)
+    };
+    let mut wide = base.clone();
+    wide.roots.spread = 4.5;
+    let mut deep = base.clone();
+    deep.roots.depth = 4.0;
+    deep.roots.ground_depth = 8.0;
+    assert!(
+        reach(&wide) > reach(&base) + 0.5,
+        "top-level spread must reach further"
+    );
+    assert!(
+        depth(&deep) > depth(&base) + 0.5,
+        "top-level depth must go deeper"
+    );
+
+    // The child length ratio shortens or lengthens each branching level.
+    let mut short = base.clone();
+    short.roots.length_ratio = 0.3;
+    let mut long = base.clone();
+    long.roots.length_ratio = 0.9;
+    let children =
+        |params: &TreeParams| roots::build(params).into_iter().skip(5).collect::<Vec<_>>();
+    let short_len: f32 = children(&short)
+        .iter()
+        .flat_map(|tube| tube.spine.windows(2))
+        .map(|pair| pair[0].distance(pair[1]))
+        .sum();
+    let long_len: f32 = children(&long)
+        .iter()
+        .flat_map(|tube| tube.spine.windows(2))
+        .map(|pair| pair[0].distance(pair[1]))
+        .sum();
+    assert!(
+        long_len > short_len * 1.3,
+        "length ratio must change the children: {long_len} vs {short_len}"
+    );
+
+    // The spread angle fans the roots out.
+    let mut narrow = base.clone();
+    narrow.roots.spread_angle = 0.0;
+    let mut fan = base.clone();
+    fan.roots.spread_angle = 80.0;
+    assert_ne!(
+        roots::build(&narrow),
+        roots::build(&fan),
+        "the spread angle must change the roots"
     );
 }

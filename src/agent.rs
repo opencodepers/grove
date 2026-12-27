@@ -338,9 +338,21 @@ fn scene_name(path: &str) -> String {
         .to_owned()
 }
 
-/// True for the root system options: `roots` and `root-{tap,lateral,fine}-*`.
+/// True for the root system options: `roots`, `root-{levels,spread,depth,
+/// spread-angle,length-ratio,ground-depth,obstacle}` and the three generator
+/// groups `root-{tap,lateral,fine}-*`.
 fn is_root_option(name: &str) -> bool {
     name == "roots"
+        || matches!(
+            name,
+            "root-levels"
+                | "root-spread"
+                | "root-depth"
+                | "root-spread-angle"
+                | "root-length-ratio"
+                | "root-ground-depth"
+                | "root-obstacle"
+        )
         || ["root-tap-", "root-lateral-", "root-fine-"]
             .iter()
             .any(|prefix| {
@@ -392,6 +404,20 @@ impl RootGenOverrides {
 #[derive(Clone, Debug, Default)]
 pub struct RootOverrides {
     pub on: Option<bool>,
+    /// Branching levels beyond the tap and lateral roots.
+    pub levels: Option<u32>,
+    /// Reach of the root system around the trunk, in metres.
+    pub spread: Option<f32>,
+    /// Depth of the root system, in metres.
+    pub depth: Option<f32>,
+    /// Spread angle of the root tips, in degrees.
+    pub spread_angle: Option<f32>,
+    /// Child root length as a fraction of its parent.
+    pub length_ratio: Option<f32>,
+    /// Ground plane depth, in metres.
+    pub ground_depth: Option<f32>,
+    /// Ground obstacles the roots bend around.
+    pub obstacles: Vec<crate::model::RootObstacle>,
     pub tap: RootGenOverrides,
     pub lateral: RootGenOverrides,
     pub fine: RootGenOverrides,
@@ -399,12 +425,43 @@ pub struct RootOverrides {
 
 impl RootOverrides {
     pub fn is_set(&self) -> bool {
-        self.on.is_some() || self.tap.is_set() || self.lateral.is_set() || self.fine.is_set()
+        self.on.is_some()
+            || self.levels.is_some()
+            || self.spread.is_some()
+            || self.depth.is_some()
+            || self.spread_angle.is_some()
+            || self.length_ratio.is_some()
+            || self.ground_depth.is_some()
+            || !self.obstacles.is_empty()
+            || self.tap.is_set()
+            || self.lateral.is_set()
+            || self.fine.is_set()
     }
 
     pub fn apply(&self, roots: &mut Roots) {
         if let Some(on) = self.on {
             roots.on = on;
+        }
+        if let Some(levels) = self.levels {
+            roots.levels = levels;
+        }
+        if let Some(spread) = self.spread {
+            roots.spread = spread;
+        }
+        if let Some(depth) = self.depth {
+            roots.depth = depth;
+        }
+        if let Some(angle) = self.spread_angle {
+            roots.spread_angle = angle;
+        }
+        if let Some(ratio) = self.length_ratio {
+            roots.length_ratio = ratio;
+        }
+        if let Some(ground_depth) = self.ground_depth {
+            roots.ground_depth = ground_depth;
+        }
+        if !self.obstacles.is_empty() {
+            roots.obstacles = self.obstacles.clone();
         }
         self.tap.apply(&mut roots.tap);
         self.lateral.apply(&mut roots.lateral);
@@ -694,6 +751,43 @@ impl SceneOptions {
                 _ => {
                     return Err(format!("Cannot read --roots '{value}'. Use on or off."));
                 }
+            });
+        }
+        if let Some(value) = parsed.option("root-levels") {
+            options.roots.levels =
+                Some(value.trim().parse().map_err(|_| {
+                    format!("Cannot read --root-levels '{value}' as a whole number.")
+                })?);
+        }
+        if let Some(value) = parsed.option("root-spread") {
+            options.roots.spread = Some(parse_f32(value, "root-spread")?);
+        }
+        if let Some(value) = parsed.option("root-depth") {
+            options.roots.depth = Some(parse_f32(value, "root-depth")?);
+        }
+        if let Some(value) = parsed.option("root-spread-angle") {
+            options.roots.spread_angle = Some(parse_f32(value, "root-spread-angle")?);
+        }
+        if let Some(value) = parsed.option("root-length-ratio") {
+            options.roots.length_ratio = Some(parse_f32(value, "root-length-ratio")?);
+        }
+        if let Some(value) = parsed.option("root-ground-depth") {
+            options.roots.ground_depth = Some(parse_f32(value, "root-ground-depth")?);
+        }
+        for value in parsed.options_all("root-obstacle") {
+            let parts: Vec<&str> = value.split(',').map(str::trim).collect();
+            if parts.len() != 4 {
+                return Err(format!(
+                    "Cannot read --root-obstacle '{value}'. Use x,z,radius,height."
+                ));
+            }
+            options.roots.obstacles.push(crate::model::RootObstacle {
+                center: [
+                    parse_f32(parts[0], "root-obstacle")?,
+                    parse_f32(parts[1], "root-obstacle")?,
+                ],
+                radius: parse_f32(parts[2], "root-obstacle")?,
+                height: parse_f32(parts[3], "root-obstacle")?,
             });
         }
         for (prefix, target) in [

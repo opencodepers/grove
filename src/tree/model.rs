@@ -317,12 +317,73 @@ impl RootGen {
     }
 }
 
+/// A ground obstacle the roots bend around. The cylinder stands at `center`
+/// on the ground, has `radius` across and reaches `height` metres below the
+/// ground. A deeper obstacle turns more roots away; a shallow one lets the
+/// deepest roots pass under it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RootObstacle {
+    /// Centre on the ground plane, `[x, z]` in metres.
+    pub center: [f32; 2],
+    /// Radius in metres.
+    pub radius: f32,
+    /// Height in metres below the ground.
+    pub height: f32,
+}
+
+impl Default for RootObstacle {
+    fn default() -> Self {
+        Self {
+            center: [0.0, 0.0],
+            radius: 0.5,
+            height: 1.0,
+        }
+    }
+}
+
+impl RootObstacle {
+    pub fn clamped(&self) -> Self {
+        let finite = |value: f32, fallback: f32| {
+            if value.is_finite() { value } else { fallback }
+        };
+        Self {
+            center: [
+                finite(self.center[0], 0.0).clamp(-100.0, 100.0),
+                finite(self.center[1], 0.0).clamp(-100.0, 100.0),
+            ],
+            radius: finite(self.radius, 0.5).clamp(0.05, 20.0),
+            height: finite(self.height, 1.0).clamp(0.0, 12.0),
+        }
+    }
+}
+
 /// Procedural roots: a tap root, lateral roots and fine roots. Off by default,
 /// so a tree without roots is exactly the classic tree.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Roots {
     pub on: bool,
+    /// Branching levels beyond the tap and lateral roots. 0 grows no fine
+    /// roots, 1 adds fine roots, and each further level adds a finer
+    /// generation with the next child's length ratio.
+    pub levels: u32,
+    /// Reach of the root system around the trunk, in metres. Every
+    /// generator's spread is scaled around the default 2.6 m.
+    pub spread: f32,
+    /// Depth of the root system, in metres. Every generator's depth is
+    /// scaled around the default 2.4 m.
+    pub depth: f32,
+    /// Spread angle of the root tips and the lateral root ring, in degrees.
+    /// 0 keeps every root on its own line; larger values fan the roots out.
+    pub spread_angle: f32,
+    /// Length of a child root as a fraction of its parent.
+    pub length_ratio: f32,
+    /// Ground plane depth: no root goes deeper than this below the trunk
+    /// base, in metres.
+    pub ground_depth: f32,
+    /// Ground obstacles the roots bend around.
+    pub obstacles: Vec<RootObstacle>,
     pub tap: RootGen,
     pub lateral: RootGen,
     pub fine: RootGen,
@@ -332,6 +393,13 @@ impl Default for Roots {
     fn default() -> Self {
         Self {
             on: false,
+            levels: 1,
+            spread: 2.6,
+            depth: 2.4,
+            spread_angle: 12.0,
+            length_ratio: 0.55,
+            ground_depth: 4.0,
+            obstacles: Vec::new(),
             tap: RootGen {
                 count: 1,
                 angle: 82.0,
@@ -359,8 +427,23 @@ impl Default for Roots {
 
 impl Roots {
     pub fn clamped(&self) -> Self {
+        let finite = |value: f32, fallback: f32| {
+            if value.is_finite() { value } else { fallback }
+        };
         Self {
             on: self.on,
+            levels: self.levels.min(3),
+            spread: finite(self.spread, 2.6).clamp(0.05, 12.0),
+            depth: finite(self.depth, 2.4).clamp(0.05, 8.0),
+            spread_angle: finite(self.spread_angle, 12.0).clamp(0.0, 90.0),
+            length_ratio: finite(self.length_ratio, 0.55).clamp(0.15, 0.95),
+            ground_depth: finite(self.ground_depth, 4.0).clamp(0.1, 12.0),
+            obstacles: self
+                .obstacles
+                .iter()
+                .take(32)
+                .map(RootObstacle::clamped)
+                .collect(),
             tap: RootGen {
                 count: self.tap.count.min(2),
                 ..self.tap.clamped()

@@ -223,7 +223,10 @@ just because the desktop implementation exists.
 
 | Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
 | --- | --- | --- | --- | --- |
-| Tap, lateral and fine root generators | Generation **Roots** row with **On** / **Off**, **Tap root** / **Lateral roots** / **Fine roots** tabs and **Count**, **Angle**, **Taper**, **Spread**, **Depth** sliders | `--roots on|off` and `--root-{tap,lateral,fine}-{count,angle,taper,spread,depth}` on `new`, `export`, `render`, `atlas`; same overrides on `species save` and `preset save`; MCP `roots`, `root_tap_*`, `root_lateral_*`, `root_fine_*` on `new_tree`, `export`, `render_preview`, `preset_save` | Saved in `TreeParams.roots` in scenes, species, presets and forest files | Same app controls and shared generator |
+| Root system controls and generators | Generation **Roots** row with **On** / **Off**, **Levels**, **Spread**, **Depth**, **Spread angle**, **Length ratio**, **Ground depth** sliders, the obstacle list with **Add** / **Remove** and editable centre, radius and height, and the **Tap root** / **Lateral roots** / **Fine roots** tabs with **Count**, **Angle**, **Taper**, **Spread**, **Depth** sliders | `--roots on|off`, `--root-{levels,spread,depth,spread-angle,length-ratio,ground-depth}`, repeatable `--root-obstacle x,z,radius,height` and `--root-{tap,lateral,fine}-{count,angle,taper,spread,depth}` on `new`, `export`, `render`, `atlas`; same overrides on `species save` and `preset save`; MCP `roots`, `root_levels`, `root_spread`, `root_depth`, `root_spread_angle`, `root_length_ratio`, `root_ground_depth`, `root_obstacles` and `root_tap_*`, `root_lateral_*`, `root_fine_*` on `new_tree`, `export`, `render_preview`, `preset_save` | Saved in `TreeParams.roots` in scenes, species, presets and forest files (and `forest.json` through the species parameters) | Same app controls and shared generator |
+| Branching levels and child length | **Levels** adds a finer generation per level; **Length ratio** shortens or lengthens each child | `--root-levels`, `--root-length-ratio` / `root_levels`, `root_length_ratio` | Same mesh in previews and every export | Shared Rust generator |
+| Plant form root rules | Trees and bushes grow the full system; grass tufts and ferns grow a small fibrous mat; the palm grows a shallow spread | Same generator in every form | Same mesh in previews and every export | Shared Rust generator |
+| Obstacle avoidance and ground plane | Obstacles push a root direction away, slide it around and shorten its step; roots stop at **Ground depth** | `--root-obstacle`, `--root-ground-depth` / `root_obstacles`, `root_ground_depth` | Same mesh in previews and every export | Shared Rust generator |
 | Ground-following shape and fade | Roots go deep near the centre, shallow at the rim and fade to a thin tip from the shared curve profiles | Same generator; `depth_profile`, `spread_profile` and `taper_profile` are public | Same mesh in previews and every export | Shared Rust generator |
 | Bark material, wind and seasons | Roots draw with the bark pipeline, wind channels and seasonal bark tint and snow | Software preview draws roots in bark; wind applies the same weights | OBJ `o Roots` / `usemtl Bark`; glTF/GLB `roots` node and mesh with `bark` material and wind UV sets; forest GLB includes roots per tree | Shared viewport shader and exporters |
 | Off leaves the classic tree unchanged | **Off** gives an empty root mesh and old bounds | `--roots off` / `roots: false` | No roots node in glTF/GLB or OBJ; old files load with roots off | Shared code |
@@ -234,7 +237,8 @@ just because the desktop implementation exists.
 - `tests/roots.rs` checks that roots off gives the classic tree and an empty
   root mesh, old files default to off, the tap, lateral and fine generators
   and their counts, the depth, spread and taper profiles, every control's
-  effect and clamping, non-tree exclusion, determinism, wind channels and
+  effect and clamping, obstacle avoidance and the taller obstacle keeping
+  roots clear, the ground plane stop, the plant form root rules, determinism, wind channels and
   motion, seasonal colour, OBJ and glTF own nodes with bark material, baked
   wind export skin rules, round-trips in scenes, species, presets and forest
   files, forest generation, CLI flags, and MCP fields and schemas.
@@ -255,7 +259,9 @@ just because the desktop implementation exists.
   ground heightfield can hide roots in a forest view; they are still in the
   mesh and exports.
 - **Root physics.** Roots follow fixed profile curves and wind weights; they
-  do not collide with rocks, slopes or each other.
+  bend around the cylindrical ground obstacles in the list and stop at the
+  ground plane depth, but they do not collide with slopes, rocks of other
+  shapes or each other.
 
 ## Related docs
 

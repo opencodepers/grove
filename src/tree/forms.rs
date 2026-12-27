@@ -91,6 +91,9 @@ struct FormStructure {
     /// How many tubes belong to the main trunk or stems, before collars or
     /// fronds were added. Used by the node graph summary.
     main_tubes: usize,
+    /// Root tubes from the form's own root rule: a full system for bushes, a
+    /// small fibrous mat for grass and ferns, a shallow spread for the palm.
+    roots: Vec<crate::tree::roots::RootTube>,
 }
 
 fn hash01(value: u64) -> f32 {
@@ -185,6 +188,7 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
         ribbons,
         cards,
         main_tubes,
+        roots: crate::tree::roots::build(params),
     }
 }
 
@@ -727,6 +731,7 @@ impl FormStructure {
     fn mesh_with_stats(&self, level: usize, growth: f32) -> (TreeMesh, MeshStats) {
         let level = level.min(3);
         let mut bark = MeshData::default();
+        let mut roots = MeshData::default();
         let mut leaves = MeshData::default();
         let mut skeleton = Skeleton::default();
         let mut tube_bones = vec![usize::MAX; self.tubes.len()];
@@ -764,6 +769,26 @@ impl FormStructure {
                     .resize(bark.positions.len(), bone as u32);
                 tube_bones[index] = bone;
             }
+        }
+
+        // Roots are real bark tubes of the form, with no skeleton bone so a
+        // wind-baked glTF keeps them static while bark and leaves move.
+        for root in &self.roots {
+            let sides = ((root.sides as f32 * side_scale).round() as u32).max(3);
+            roots.push_tube(
+                &root.spine,
+                &root.radii,
+                sides,
+                false,
+                true,
+                root.uv_scale,
+                Sway {
+                    start: root.sway_start,
+                    end: root.sway_end,
+                    phase_start: root.phase,
+                    phase_end: root.phase,
+                },
+            );
         }
 
         let leaf_keep = LEAF_KEEP[level];
@@ -833,15 +858,19 @@ impl FormStructure {
             skeleton.leaves_joints.resize(leaves.positions.len(), bone);
         }
 
-        let mut bounds = Bounds::from_meshes(&[&bark, &leaves]);
+        let mut bounds = Bounds::from_meshes(&[&bark, &roots, &leaves]);
         bark.fill_trunk_weights(&bounds);
         leaves.fill_trunk_weights(&bounds);
+        if roots.positions.len() > roots.trunk.len() {
+            roots.trunk.resize(roots.positions.len(), 0.0);
+        }
+        roots.trunk.fill(0.0);
 
         let growth = growth.clamp(0.0, 1.0);
         if growth < 0.999 {
             let height_scale = 0.3 + 0.7 * growth;
             let width_scale = 0.45 + 0.55 * growth;
-            for mesh in [&mut bark, &mut leaves] {
+            for mesh in [&mut bark, &mut roots, &mut leaves] {
                 for index in 0..mesh.positions.len() {
                     let p = Vec3::from_array(mesh.positions[index]);
                     mesh.positions[index] =
@@ -871,7 +900,7 @@ impl FormStructure {
                 )
                 .to_array();
             }
-            bounds = Bounds::from_meshes(&[&bark, &leaves]);
+            bounds = Bounds::from_meshes(&[&bark, &roots, &leaves]);
             bark.fill_trunk_weights(&bounds);
             leaves.fill_trunk_weights(&bounds);
         }
@@ -881,13 +910,13 @@ impl FormStructure {
             cap_tris: 0,
             frond_tris: 0,
             leaf_tris: leaves.triangle_count(),
-            root_tris: 0,
+            root_tris: roots.triangle_count(),
             bones: skeleton.bones.len(),
         };
         (
             TreeMesh {
                 bark,
-                roots: MeshData::default(),
+                roots,
                 leaves,
                 bounds,
                 skeleton,

@@ -22,6 +22,17 @@ const PRESET: &str = "oak";
 fn roots() -> Roots {
     Roots {
         on: true,
+        levels: 2,
+        spread: 3.2,
+        depth: 2.8,
+        spread_angle: 16.0,
+        length_ratio: 0.55,
+        ground_depth: 4.0,
+        obstacles: vec![grove::model::RootObstacle {
+            center: [1.6, 0.5],
+            radius: 0.55,
+            height: 1.2,
+        }],
         tap: RootGen {
             count: 1,
             angle: 84.0,
@@ -57,7 +68,7 @@ fn main() -> Result<(), String> {
             height,
             preset: PRESET.to_owned(),
             theme: ThemeMode::Dark,
-            roots: Some(roots),
+            roots: Some(roots.clone()),
             library_open: Some(false),
             ..RenderOptions::default()
         };
@@ -80,12 +91,23 @@ fn main() -> Result<(), String> {
         "preset": PRESET,
         "roots": {
             "on": true,
+            "levels": roots.levels,
+            "spread": roots.spread,
+            "depth": roots.depth,
+            "spread_angle": roots.spread_angle,
+            "length_ratio": roots.length_ratio,
+            "ground_depth": roots.ground_depth,
+            "obstacles": roots.obstacles.iter().map(|obstacle| json!({
+                "center": obstacle.center,
+                "radius": obstacle.radius,
+                "height": obstacle.height,
+            })).collect::<Vec<_>>(),
             "tap": { "count": roots.tap.count, "angle": roots.tap.angle, "taper": roots.tap.taper, "spread": roots.tap.spread, "depth": roots.tap.depth },
             "lateral": { "count": roots.lateral.count, "angle": roots.lateral.angle, "taper": roots.lateral.taper, "spread": roots.lateral.spread, "depth": roots.lateral.depth },
             "fine": { "count": roots.fine.count, "angle": roots.fine.angle, "taper": roots.fine.taper, "spread": roots.fine.spread, "depth": roots.fine.depth },
         },
         "files": files,
-        "notes": "Single Tree mode on the oak preset. The Generation panel shows the Roots section with On active, the Tap root, Lateral roots and Fine roots tabs and the Count, Angle, Taper, Spread and Depth sliders. The viewport draws the same root meshes as the generator and exporter: the tap root goes deep under the trunk centre, lateral roots spread around the base and follow the ground shallow toward the rim, and fine roots branch off them, all with bark material.",
+        "notes": "Single Tree mode on the oak preset. The Generation panel shows the Roots section with On active, the Levels, Spread, Depth, Spread angle, Length ratio and Ground depth sliders, the obstacle list with its Add button, and the Tap root, Lateral roots and Fine roots tabs with the Count, Angle, Taper, Spread and Depth sliders. The viewport draws the same root meshes as the generator and exporter: the tap root goes deep under the trunk centre, lateral roots spread around the base and follow the ground shallow toward the rim, branching generations grow off them, and roots bend around the ground obstacle, all with bark material.",
     });
     let scene_path = output.join("scene.json");
     fs::write(

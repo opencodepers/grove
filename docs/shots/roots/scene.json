@@ -3,9 +3,10 @@
     "roots-1440x900.png",
     "roots-1280x800.png"
   ],
-  "notes": "Single Tree mode on the oak preset. The Generation panel shows the Roots section with On active, the Tap root, Lateral roots and Fine roots tabs and the Count, Angle, Taper, Spread and Depth sliders. The viewport draws the same root meshes as the generator and exporter: the tap root goes deep under the trunk centre, lateral roots spread around the base and follow the ground shallow toward the rim, and fine roots branch off them, all with bark material.",
+  "notes": "Single Tree mode on the oak preset. The Generation panel shows the Roots section with On active, the Levels, Spread, Depth, Spread angle, Length ratio and Ground depth sliders, the obstacle list with its Add button, and the Tap root, Lateral roots and Fine roots tabs with the Count, Angle, Taper, Spread and Depth sliders. The viewport draws the same root meshes as the generator and exporter: the tap root goes deep under the trunk centre, lateral roots spread around the base and follow the ground shallow toward the rim, branching generations grow off them, and roots bend around the ground obstacle, all with bark material.",
   "preset": "oak",
   "roots": {
+    "depth": 2.799999952316284,
     "fine": {
       "angle": 36.0,
       "count": 3,
@@ -13,6 +14,7 @@
       "spread": 1.0,
       "taper": 0.550000011920929
     },
+    "ground_depth": 4.0,
     "lateral": {
       "angle": 70.0,
       "count": 9,
@@ -20,7 +22,21 @@
       "spread": 3.200000047683716,
       "taper": 0.2800000011920929
     },
+    "length_ratio": 0.550000011920929,
+    "levels": 2,
+    "obstacles": [
+      {
+        "center": [
+          1.600000023841858,
+          0.5
+        ],
+        "height": 1.2000000476837158,
+        "radius": 0.550000011920929
+      }
+    ],
     "on": true,
+    "spread": 3.200000047683716,
+    "spread_angle": 16.0,
     "tap": {
       "angle": 84.0,
       "count": 1,

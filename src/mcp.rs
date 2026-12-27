@@ -607,6 +607,42 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
             _ => return Err("roots must be true or false.".to_owned()),
         });
     }
+    if let Some(levels) = optional_u64(args, "root_levels")? {
+        options.roots.levels = Some(levels.min(u32::MAX as u64) as u32);
+    }
+    options.roots.spread = optional_f32(args, "root_spread")?;
+    options.roots.depth = optional_f32(args, "root_depth")?;
+    options.roots.spread_angle = optional_f32(args, "root_spread_angle")?;
+    options.roots.length_ratio = optional_f32(args, "root_length_ratio")?;
+    options.roots.ground_depth = optional_f32(args, "root_ground_depth")?;
+    if let Some(value) = args.get("root_obstacles") {
+        let items = value
+            .as_array()
+            .ok_or_else(|| "root_obstacles must be a list of objects.".to_owned())?;
+        for item in items {
+            let center = item.get("center").and_then(Value::as_array);
+            let x = center
+                .and_then(|c| c.first())
+                .and_then(Value::as_f64)
+                .or_else(|| item.get("x").and_then(Value::as_f64))
+                .ok_or_else(|| "Each root obstacle needs a center [x, z].".to_owned())?;
+            let z = center
+                .and_then(|c| c.get(1))
+                .and_then(Value::as_f64)
+                .or_else(|| item.get("z").and_then(Value::as_f64))
+                .ok_or_else(|| "Each root obstacle needs a center [x, z].".to_owned())?;
+            let radius = item
+                .get("radius")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| "Each root obstacle needs a radius.".to_owned())?;
+            let height = item.get("height").and_then(Value::as_f64).unwrap_or(1.0);
+            options.roots.obstacles.push(crate::model::RootObstacle {
+                center: [x as f32, z as f32],
+                radius: radius as f32,
+                height: height as f32,
+            });
+        }
+    }
     for (prefix, target) in [
         ("root_tap", &mut options.roots.tap),
         ("root_lateral", &mut options.roots.lateral),
@@ -848,6 +884,13 @@ fn tool_list() -> Vec<Value> {
                     "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                     "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
+                    "root_levels": { "type": "integer", "description": "Root branching levels from 0 to 3." },
+                    "root_spread": { "type": "number", "description": "Root system spread around the trunk in metres." },
+                    "root_depth": { "type": "number", "description": "Root system depth in metres." },
+                    "root_spread_angle": { "type": "number", "description": "Root spread angle in degrees." },
+                    "root_length_ratio": { "type": "number", "description": "Child root length as a fraction of its parent." },
+                    "root_ground_depth": { "type": "number", "description": "Ground plane depth the roots stop at, in metres." },
+                    "root_obstacles": { "type": "array", "description": "Ground obstacles the roots bend around: objects with center [x, z], radius and height.", "items": { "type": "object" } },
                     "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
                     "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
                     "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },
@@ -957,6 +1000,13 @@ fn tool_list() -> Vec<Value> {
                     "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                     "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
+                    "root_levels": { "type": "integer", "description": "Root branching levels from 0 to 3." },
+                    "root_spread": { "type": "number", "description": "Root system spread around the trunk in metres." },
+                    "root_depth": { "type": "number", "description": "Root system depth in metres." },
+                    "root_spread_angle": { "type": "number", "description": "Root spread angle in degrees." },
+                    "root_length_ratio": { "type": "number", "description": "Child root length as a fraction of its parent." },
+                    "root_ground_depth": { "type": "number", "description": "Ground plane depth the roots stop at, in metres." },
+                    "root_obstacles": { "type": "array", "description": "Ground obstacles the roots bend around: objects with center [x, z], radius and height.", "items": { "type": "object" } },
                     "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
                     "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
                     "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },
@@ -1045,6 +1095,13 @@ fn tool_list() -> Vec<Value> {
                     "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                     "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
+                    "root_levels": { "type": "integer", "description": "Root branching levels from 0 to 3." },
+                    "root_spread": { "type": "number", "description": "Root system spread around the trunk in metres." },
+                    "root_depth": { "type": "number", "description": "Root system depth in metres." },
+                    "root_spread_angle": { "type": "number", "description": "Root spread angle in degrees." },
+                    "root_length_ratio": { "type": "number", "description": "Child root length as a fraction of its parent." },
+                    "root_ground_depth": { "type": "number", "description": "Ground plane depth the roots stop at, in metres." },
+                    "root_obstacles": { "type": "array", "description": "Ground obstacles the roots bend around: objects with center [x, z], radius and height.", "items": { "type": "object" } },
                     "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
                     "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
                     "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },
@@ -1115,6 +1172,13 @@ fn tool_list() -> Vec<Value> {
                     "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                     "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
+                    "root_levels": { "type": "integer", "description": "Root branching levels from 0 to 3." },
+                    "root_spread": { "type": "number", "description": "Root system spread around the trunk in metres." },
+                    "root_depth": { "type": "number", "description": "Root system depth in metres." },
+                    "root_spread_angle": { "type": "number", "description": "Root spread angle in degrees." },
+                    "root_length_ratio": { "type": "number", "description": "Child root length as a fraction of its parent." },
+                    "root_ground_depth": { "type": "number", "description": "Ground plane depth the roots stop at, in metres." },
+                    "root_obstacles": { "type": "array", "description": "Ground obstacles the roots bend around: objects with center [x, z], radius and height.", "items": { "type": "object" } },
                     "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
                     "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
                     "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },

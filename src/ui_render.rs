@@ -532,8 +532,8 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     if let Some(ground) = &options.ground {
         state.set_ground(ground.clone());
     }
-    if let Some(roots) = options.roots {
-        state.set_roots(roots);
+    if let Some(roots) = &options.roots {
+        state.set_roots(roots.clone());
         // Keep the whole root system in view: frame the bounds, which include
         // the roots when they are on.
         let bounds = state.tree().bounds;

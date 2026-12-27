@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 189 controls work, 0 is disabled.
+Totals: 196 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -192,6 +192,13 @@ Totals: 189 controls work, 0 is disabled.
 | Roots | Tap root | works | Shows the tap root generator in the Roots section. |
 | Roots | Lateral roots | works | Shows the lateral root generator in the Roots section. |
 | Roots | Fine roots | works | Shows the fine root generator in the Roots section. |
+| Roots | Levels | works | Branching levels beyond the tap and lateral roots, 0 to 3. |
+| Roots | Spread angle | works | Spread angle of the root tips and the lateral root ring, in degrees. |
+| Roots | Length ratio | works | Length of a child root as a fraction of its parent. |
+| Roots | Ground depth | works | Ground plane depth the roots stop at, in metres. |
+| Roots | Add | works | Adds a ground obstacle to the list. |
+| Roots | Remove | works | Removes a ground obstacle from the list. |
+| Roots | Obstacle x / z / r / h | works | Edits one obstacle's centre, radius and height. |
 | Roots | Count | works | Number of roots of the selected generator. |
 | Roots | Angle | works | Angle of the root away from its start direction, in degrees. |
 | Roots | Taper | works | Tip radius as a fraction of the base radius. |

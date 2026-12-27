@@ -1622,6 +1622,139 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         );
     });
     if roots.on {
+        // System controls: branching levels, reach, depth and the ground.
+        changed |= root_count_slider(
+            ui,
+            theme,
+            "Levels",
+            &mut roots.levels,
+            0..=3,
+            "Branching levels beyond the tap and lateral roots. 0 grows no fine roots.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Spread",
+            &mut roots.spread,
+            0.05..=12.0,
+            2,
+            "Reach of the root system around the trunk, in metres.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Depth",
+            &mut roots.depth,
+            0.05..=8.0,
+            2,
+            "Depth of the root system, in metres.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Spread angle",
+            &mut roots.spread_angle,
+            0.0..=90.0,
+            0,
+            "How far the root tips and the lateral ring fan out, in degrees.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Length ratio",
+            &mut roots.length_ratio,
+            0.15..=0.95,
+            2,
+            "Length of a child root as a fraction of its parent.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Ground depth",
+            &mut roots.ground_depth,
+            0.1..=12.0,
+            1,
+            "No root goes deeper than this below the trunk base, in metres.",
+        );
+        // Ground obstacles: add, edit and remove.
+        ui.horizontal(|ui| {
+            ui.add_space(9.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(
+                egui::RichText::new("Obstacles")
+                    .size(10.0)
+                    .color(theme.palette.text_muted),
+            );
+            if theme::compact_button(ui, "Add", false, 34.0)
+                .on_hover_text("Add a ground obstacle the roots bend around.")
+                .clicked()
+                && roots.obstacles.len() < 8
+            {
+                let next = roots.obstacles.len() as f32;
+                roots.obstacles.push(crate::model::RootObstacle {
+                    center: [1.2 + next * 0.7, 0.4 * (next + 1.0)],
+                    radius: 0.6,
+                    height: 1.2,
+                });
+                changed = true;
+            }
+        });
+        let mut remove: Option<usize> = None;
+        for (index, obstacle) in roots.obstacles.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add_space(9.0);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(
+                    egui::RichText::new(format!("{}", index + 1))
+                        .size(10.0)
+                        .color(theme.palette.text_secondary),
+                );
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut obstacle.center[0])
+                            .speed(0.05)
+                            .prefix("x "),
+                    )
+                    .on_hover_text("Obstacle centre X, in metres.")
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut obstacle.center[1])
+                            .speed(0.05)
+                            .prefix("z "),
+                    )
+                    .on_hover_text("Obstacle centre Z, in metres.")
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut obstacle.radius)
+                            .speed(0.02)
+                            .range(0.05..=20.0)
+                            .prefix("r "),
+                    )
+                    .on_hover_text("Obstacle radius, in metres.")
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut obstacle.height)
+                            .speed(0.05)
+                            .range(0.0..=12.0)
+                            .prefix("h "),
+                    )
+                    .on_hover_text("Obstacle height below the ground, in metres.")
+                    .changed();
+                if theme::compact_button(ui, "Remove", false, 48.0)
+                    .on_hover_text("Remove this ground obstacle.")
+                    .clicked()
+                {
+                    remove = Some(index);
+                }
+            });
+        }
+        if let Some(index) = remove {
+            roots.obstacles.remove(index);
+            changed = true;
+        }
         ui.horizontal(|ui| {
             ui.add_space(9.0);
             ui.spacing_mut().item_spacing.x = 3.0;
@@ -1742,7 +1875,7 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         if state.scene_mode().is_forest() {
             ground_row(ui, &theme, state);
             ui.add_space(2.0);
-        } else if state.params.form.is_tree() {
+        } else {
             roots_section(ui, &theme, state);
             ui.add_space(2.0);
         }
