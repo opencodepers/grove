@@ -463,6 +463,12 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         ground_color: None,
         ground_patches: None,
         ground_clearings: None,
+        leaf_translucency: None,
+        subsurface: None,
+        bark_bump: None,
+        bark_wetness: None,
+        material_variation: None,
+        material_seed: None,
     };
     if let Some(value) = optional_str(args, "season") {
         options.season = Some(crate::tree::season::Season::parse(&value).ok_or_else(|| {
@@ -507,6 +513,20 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         optional_f32(args, "ground_patches")?.or(optional_f32(args, "groundPatches")?);
     options.ground_clearings =
         optional_f32(args, "ground_clearings")?.or(optional_f32(args, "groundClearings")?);
+    options.leaf_translucency =
+        optional_f32(args, "leaf_translucency")?.or(optional_f32(args, "leafTranslucency")?);
+    options.subsurface = optional_f32(args, "subsurface")?;
+    options.bark_bump = optional_f32(args, "bark_bump")?.or(optional_f32(args, "barkBump")?);
+    options.bark_wetness =
+        optional_f32(args, "bark_wetness")?.or(optional_f32(args, "barkWetness")?);
+    options.material_variation =
+        optional_f32(args, "material_variation")?.or(optional_f32(args, "materialVariation")?);
+    options.material_seed =
+        optional_u64(args, "material_seed").map_err(|e| format!("{e} (material_seed)"))?;
+    if options.material_seed.is_none() {
+        options.material_seed =
+            optional_u64(args, "materialSeed").map_err(|e| format!("{e} (materialSeed)"))?;
+    }
     if options.variation_seed.is_none() {
         options.variation_seed =
             optional_u64(args, "variation-seed").map_err(|e| format!("{e} (variation-seed)"))?;
@@ -707,6 +727,19 @@ fn tool_list() -> Vec<Value> {
                     "forest_spacing": { "type": "number", "description": "Minimum trunk spacing." },
                     "forest_cluster": { "type": "number", "description": "Cluster strength." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size." },
+                    "ground": { "type": "boolean", "description": "Grow the ground layer under the forest." },
+                    "ground_seed": { "type": "integer", "description": "Ground layer seed." },
+                    "ground_density": { "type": "number", "description": "Ground cover density from 0 to 1." },
+                    "ground_height": { "type": "number", "description": "Ground height multiplier from 0.2 to 2.5." },
+                    "ground_color": { "type": "number", "description": "Ground colour variation from 0 to 1." },
+                    "ground_patches": { "type": "number", "description": "Ground patches from 0 to 1." },
+                    "ground_clearings": { "type": "number", "description": "Ground clearings from 0 to 1." },
+                    "leaf_translucency": { "type": "number", "description": "Leaf translucency from 0 to 1." },
+                    "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
+                    "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
+                    "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
+                    "material_variation": { "type": "number", "description": "Per-plant material variation from 0 to 1." },
+                    "material_seed": { "type": "integer", "description": "Seed of the material variation." },
                 },
                 "required": ["out"],
             },
@@ -788,6 +821,12 @@ fn tool_list() -> Vec<Value> {
                     "ground_color": { "type": "number", "description": "Per-plant ground colour variation from 0 to 1." },
                     "ground_patches": { "type": "number", "description": "Ground patches of one kind, from 0 to 1." },
                     "ground_clearings": { "type": "number", "description": "Bare clearings in the ground layer, from 0 to 1." },
+                    "leaf_translucency": { "type": "number", "description": "Leaf translucency from 0 to 1." },
+                    "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
+                    "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
+                    "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
+                    "material_variation": { "type": "number", "description": "Per-plant material colour variation from 0 to 1." },
+                    "material_seed": { "type": "integer", "description": "Seed of the per-plant material variation." },
                     "out": string_arg("Optional scene file path to write, such as tree.json."),
                 },
             },
@@ -848,6 +887,12 @@ fn tool_list() -> Vec<Value> {
                     "ground_color": { "type": "number", "description": "Per-plant ground colour variation from 0 to 1." },
                     "ground_patches": { "type": "number", "description": "Ground patches of one kind, from 0 to 1." },
                     "ground_clearings": { "type": "number", "description": "Bare clearings in the ground layer, from 0 to 1." },
+                    "leaf_translucency": { "type": "number", "description": "Leaf translucency from 0 to 1." },
+                    "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
+                    "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
+                    "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
+                    "material_variation": { "type": "number", "description": "Per-plant material colour variation from 0 to 1." },
+                    "material_seed": { "type": "integer", "description": "Seed of the per-plant material variation." },
                     "preset_file": string_arg("Optional reusable preset file to export. Use preset_file alone."),
                 },
                 "required": ["format", "out"],
@@ -890,6 +935,12 @@ fn tool_list() -> Vec<Value> {
                     "ground_color": { "type": "number", "description": "Per-plant ground colour variation from 0 to 1." },
                     "ground_patches": { "type": "number", "description": "Ground patches of one kind, from 0 to 1." },
                     "ground_clearings": { "type": "number", "description": "Bare clearings in the ground layer, from 0 to 1." },
+                    "leaf_translucency": { "type": "number", "description": "Leaf translucency from 0 to 1." },
+                    "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
+                    "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
+                    "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
+                    "material_variation": { "type": "number", "description": "Per-plant material colour variation from 0 to 1." },
+                    "material_seed": { "type": "integer", "description": "Seed of the per-plant material variation." },
                 },
                 "required": ["out"],
             },

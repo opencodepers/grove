@@ -154,7 +154,25 @@ pub fn mtl_text_with_snow(
     let _ = writeln!(out, "# Grove material library");
 
     let _ = writeln!(out, "newmtl Bark");
-    write_color(&mut out, materials.bark_color);
+    write_color(&mut out, materials.tinted_bark());
+    if materials.has_advanced_response() {
+        let _ = writeln!(
+            out,
+            "# grove_bark_bump {:.5}",
+            materials.bark_bump.clamp(0.0, 1.0)
+        );
+        let _ = writeln!(
+            out,
+            "# grove_bark_wetness {:.5}",
+            materials.bark_wetness.clamp(0.0, 1.0)
+        );
+        let _ = writeln!(
+            out,
+            "# grove_material_variation {:.5}",
+            materials.material_variation.clamp(0.0, 1.0)
+        );
+        let _ = writeln!(out, "# grove_material_seed {}", materials.material_seed);
+    }
     let _ = writeln!(out, "Ka 0.0 0.0 0.0");
     let _ = writeln!(out, "Ks 0.05 0.05 0.05");
     let _ = writeln!(out, "Ns 16.0");
@@ -169,7 +187,25 @@ pub fn mtl_text_with_snow(
     }
 
     let _ = writeln!(out, "newmtl Leaves");
-    write_color(&mut out, materials.leaf_color);
+    write_color(&mut out, materials.tinted_leaves());
+    if materials.has_advanced_response() {
+        let _ = writeln!(
+            out,
+            "# grove_leaf_translucency {:.5}",
+            materials.leaf_translucency.clamp(0.0, 1.0)
+        );
+        let _ = writeln!(
+            out,
+            "# grove_subsurface {:.5}",
+            materials.subsurface.clamp(0.0, 1.0)
+        );
+        let _ = writeln!(
+            out,
+            "# grove_material_variation {:.5}",
+            materials.material_variation.clamp(0.0, 1.0)
+        );
+        let _ = writeln!(out, "# grove_material_seed {}", materials.material_seed);
+    }
     let _ = writeln!(out, "Ka 0.0 0.0 0.0");
     let _ = writeln!(out, "Ks 0.05 0.05 0.05");
     let _ = writeln!(out, "Ns 16.0");

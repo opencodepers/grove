@@ -389,6 +389,18 @@ pub struct SceneOptions {
     pub ground_patches: Option<f32>,
     /// Ground clearings, 0 to 1.
     pub ground_clearings: Option<f32>,
+    /// Leaf translucency, 0 to 1.
+    pub leaf_translucency: Option<f32>,
+    /// Leaf subsurface look, 0 to 1.
+    pub subsurface: Option<f32>,
+    /// Bark bump strength, 0 to 1.
+    pub bark_bump: Option<f32>,
+    /// Bark wetness, 0 to 1.
+    pub bark_wetness: Option<f32>,
+    /// Per-plant material variation, 0 to 1.
+    pub material_variation: Option<f32>,
+    /// Seed of the per-plant material variation.
+    pub material_seed: Option<u64>,
 }
 
 impl SceneOptions {
@@ -529,6 +541,24 @@ impl SceneOptions {
         }
         if let Some(value) = parsed.option("ground-clearings") {
             options.ground_clearings = Some(parse_f32(value, "ground-clearings")?);
+        }
+        if let Some(value) = parsed.option("leaf-translucency") {
+            options.leaf_translucency = Some(parse_f32(value, "leaf-translucency")?);
+        }
+        if let Some(value) = parsed.option("subsurface") {
+            options.subsurface = Some(parse_f32(value, "subsurface")?);
+        }
+        if let Some(value) = parsed.option("bark-bump") {
+            options.bark_bump = Some(parse_f32(value, "bark-bump")?);
+        }
+        if let Some(value) = parsed.option("bark-wetness") {
+            options.bark_wetness = Some(parse_f32(value, "bark-wetness")?);
+        }
+        if let Some(value) = parsed.option("material-variation") {
+            options.material_variation = Some(parse_f32(value, "material-variation")?);
+        }
+        if let Some(value) = parsed.option("material-seed") {
+            options.material_seed = Some(parse_u64(value, "material-seed")?);
         }
         Ok(options)
     }
@@ -707,6 +737,24 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         scene.mode = SceneMode::Forest;
         scene.forest.ground_layer.on = true;
     }
+    if let Some(value) = options.leaf_translucency {
+        scene.materials.leaf_translucency = value.clamp(0.0, 1.0);
+    }
+    if let Some(value) = options.subsurface {
+        scene.materials.subsurface = value.clamp(0.0, 1.0);
+    }
+    if let Some(value) = options.bark_bump {
+        scene.materials.bark_bump = value.clamp(0.0, 1.0);
+    }
+    if let Some(value) = options.bark_wetness {
+        scene.materials.bark_wetness = value.clamp(0.0, 1.0);
+    }
+    if let Some(value) = options.material_variation {
+        scene.materials.material_variation = value.clamp(0.0, 1.0);
+    }
+    if let Some(value) = options.material_seed {
+        scene.materials.material_seed = value;
+    }
     scene.params = scene.params.clamped();
     scene.variation = scene.variation.clamped();
     scene.forest = scene.forest.clamped();
@@ -866,6 +914,12 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "ground-colour",
         "ground-patches",
         "ground-clearings",
+        "leaf-translucency",
+        "subsurface",
+        "bark-bump",
+        "bark-wetness",
+        "material-variation",
+        "material-seed",
     ])?;
     if !parsed.positionals.is_empty() {
         return Err(
@@ -982,6 +1036,12 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "ground-colour",
         "ground-patches",
         "ground-clearings",
+        "leaf-translucency",
+        "subsurface",
+        "bark-bump",
+        "bark-wetness",
+        "material-variation",
+        "material-seed",
     ])?;
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
@@ -1130,6 +1190,12 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "ground-colour",
         "ground-patches",
         "ground-clearings",
+        "leaf-translucency",
+        "subsurface",
+        "bark-bump",
+        "bark-wetness",
+        "material-variation",
+        "material-seed",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let format = parsed.option("format").unwrap_or("glb");
@@ -1212,6 +1278,12 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "ground-colour",
         "ground-patches",
         "ground-clearings",
+        "leaf-translucency",
+        "subsurface",
+        "bark-bump",
+        "bark-wetness",
+        "material-variation",
+        "material-seed",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let size = parsed.option("size").unwrap_or("1280x800");
@@ -2087,10 +2159,14 @@ fn forest_soup(scene: &ForestScene, _document: &SceneFile) -> Vec<preview::SoupT
             std::slice::from_ref(mesh),
             &mut world,
         );
-        let bark = tree.materials.bark_color;
-        let leaves = tree.materials.leaf_color;
-        for (data, base) in [(&world.bark, bark), (&world.leaves, leaves)] {
-            for triangle in data.indices.chunks_exact(3) {
+        let bark = tree.materials.tinted_bark();
+        let leaves = tree.materials.tinted_leaves();
+        let bump = tree.materials.bark_bump.clamp(0.0, 1.0);
+        let wet = tree.materials.bark_wetness.clamp(0.0, 1.0);
+        let translucency = tree.materials.leaf_translucency.clamp(0.0, 1.0);
+        let subsurface = tree.materials.subsurface.clamp(0.0, 1.0);
+        for (data, base, leaf) in [(&world.bark, bark, false), (&world.leaves, leaves, true)] {
+            for (triangle_index, triangle) in data.indices.chunks_exact(3).enumerate() {
                 let mut points = [glam::Vec3::ZERO; 3];
                 let mut tint = [0.0f32; 3];
                 let mut normal_y = 0.0f32;
@@ -2111,6 +2187,27 @@ fn forest_soup(scene: &ForestScene, _document: &SceneFile) -> Vec<preview::SoupT
                     continue;
                 }
                 let mut color = [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2]];
+                if leaf {
+                    let gain = 1.0 + translucency * 0.38 + subsurface * 0.12;
+                    let warmth = [
+                        1.0 + translucency * 0.16,
+                        1.0 + translucency * 0.20,
+                        1.0 - translucency * 0.08,
+                    ];
+                    for channel in 0..3 {
+                        color[channel] = (color[channel] * gain * warmth[channel]).clamp(0.0, 1.0);
+                    }
+                } else {
+                    let ridge = ((triangle_index * 37 + 11) % 17) as f32 / 16.0;
+                    for channel in 0..3 {
+                        let sheen = [0.07, 0.09, 0.11][channel] * wet * (0.35 + 0.65 * ridge);
+                        color[channel] = (color[channel]
+                            * (1.0 - wet * 0.22)
+                            * (1.0 + bump * 0.45 * (ridge - 0.5))
+                            + sheen)
+                            .clamp(0.0, 1.0);
+                    }
+                }
                 let cover = crate::tree::season::snow_cover(normal_y, tree.materials.snow);
                 if cover > 0.0 {
                     let snow = crate::tree::season::snow_color();

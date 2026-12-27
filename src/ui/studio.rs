@@ -418,6 +418,27 @@ fn texture_picker(ui: &mut egui::Ui, theme: &Theme, label: &str, target: &mut St
 
 // ---- Settings sub-tab ------------------------------------------------------
 
+/// One surface response row: a label and a 0 to 1 drag value.
+fn surface_row(ui: &mut egui::Ui, theme: &Theme, label: &str, value: &mut f32, tip: &str) -> bool {
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(label)
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        );
+        ui.add(
+            egui::DragValue::new(value)
+                .range(0.0..=1.0)
+                .speed(0.01)
+                .fixed_decimals(2),
+        )
+        .on_hover_text(tip)
+        .changed()
+    })
+    .inner
+}
+
 fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed: &mut bool) {
     egui::ScrollArea::vertical()
         .id_salt("studio_settings_scroll")
@@ -442,6 +463,89 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                     *changed = true;
                 }
             });
+
+            // Surface response: advanced leaf and bark look, and the
+            // per-plant colour shift driven by its seed.
+            group(ui, theme, "Surface");
+            let mut surface_changed = false;
+            if surface_row(
+                ui,
+                theme,
+                "Leaf translucency",
+                &mut state.materials.leaf_translucency,
+                "How much light passes through the leaves, from 0 to 1.",
+            ) {
+                surface_changed = true;
+            }
+            let mut subsurface = state.materials.subsurface.clamp(0.0, 1.0);
+            if surface_row(
+                ui,
+                theme,
+                "Subsurface",
+                &mut subsurface,
+                "The subsurface look of the leaves, from 0 to 1.",
+            ) {
+                state.materials.subsurface = subsurface;
+                if let Some(map) = state
+                    .studio
+                    .maps
+                    .iter_mut()
+                    .find(|map| map.name == "Subsurface")
+                {
+                    map.value = subsurface;
+                    map.on = true;
+                }
+                surface_changed = true;
+            }
+            if surface_row(
+                ui,
+                theme,
+                "Bark bump",
+                &mut state.materials.bark_bump,
+                "Bark ridge relief strength, from 0 to 1.",
+            ) {
+                surface_changed = true;
+            }
+            if surface_row(
+                ui,
+                theme,
+                "Bark wetness",
+                &mut state.materials.bark_wetness,
+                "Wet sheen and darker bark, from 0 to 1.",
+            ) {
+                surface_changed = true;
+            }
+            if surface_row(
+                ui,
+                theme,
+                "Plant variation",
+                &mut state.materials.material_variation,
+                "Small per-plant colour shift, from 0 to 1.",
+            ) {
+                surface_changed = true;
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Variation seed")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut state.materials.material_seed)
+                            .range(0..=999_999)
+                            .speed(1.0),
+                    )
+                    .on_hover_text("Seed of the per-plant colour shift.")
+                    .changed()
+                {
+                    surface_changed = true;
+                }
+            });
+            if surface_changed {
+                *changed = true;
+            }
 
             // Variations.
             group(ui, theme, "Variations");

@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 163 controls work, 0 is disabled.
+Totals: 169 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -163,6 +163,12 @@ Totals: 163 controls work, 0 is disabled.
 | Rules | Apply rules | works | Runs the rules in order over the tree. |
 | Materials | Whole | works | Uses the whole leaf image. |
 | Materials | Colour | works | Sets the bark, frond or leaf colour. |
+| Materials | Leaf translucency | works | Lets light pass through the leaves, 0 to 1. |
+| Materials | Subsurface | works | Sets the leaf subsurface look, 0 to 1. |
+| Materials | Bark bump | works | Sets the bark ridge relief, 0 to 1. |
+| Materials | Bark wetness | works | Sets the wet bark darkening and sheen, 0 to 1. |
+| Materials | Plant variation | works | Sets the small seeded per-plant colour shift, 0 to 1. |
+| Materials | Variation seed | works | Sets the seed of the per-plant colour shift. |
 | Materials | Tiling | works | Sets the texture tiling for that row. |
 | Materials | Map slot | works | Lists the images in `assets/`. |
 | Materials | Material row | works | Picks, adds, deletes and saves a material. |

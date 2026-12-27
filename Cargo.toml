@@ -137,6 +137,11 @@ path = "tools/render_ground.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_materials"
+path = "tools/render_materials.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "wind_samples"
 path = "tools/wind_samples.rs"
 required-features = ["desktop"]

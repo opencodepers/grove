@@ -1,0 +1,17 @@
+{
+  "files": [
+    "materials-1440x900.png",
+    "materials-1280x800.png"
+  ],
+  "leaf_texture": "assets/textures/leaf.png",
+  "materials": {
+    "bark_bump": 0.5,
+    "bark_wetness": 0.3499999940395355,
+    "leaf_translucency": 0.550000011920929,
+    "material_seed": 2718,
+    "material_variation": 0.4000000059604645,
+    "subsurface": 0.44999998807907104
+  },
+  "notes": "Single Tree mode with the Materials panel open on the Settings sub-tab. The Surface group shows the six controls and the viewport draws the same values: translucent leaves, bark relief and wet sheen, and a small seeded per-plant colour shift. The preview, the billboards, the glTF/OBJ exports and the forest GLB carry the same numbers.",
+  "preset": "oak"
+}

@@ -803,8 +803,8 @@ impl SceneRenderer {
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
 
-        let bark = materials.linear_bark();
-        let leaves = materials.linear_leaves();
+        let bark = materials.linear_bark_varied();
+        let leaves = materials.linear_leaves_varied();
         queue.write_buffer(
             &self.bark.uniform,
             0,
@@ -822,7 +822,13 @@ impl SceneRenderer {
                 // The bark has one material on both faces.
                 back: [bark[0], bark[1], bark[2], 0.0],
                 uv_rect: [0.0, 0.0, 0.0, 0.0],
-                maps: [0.0, 0.0, materials.snow.clamp(0.0, 1.0), 0.0],
+                // x is bark bump, y is bark wetness.
+                maps: [
+                    materials.bark_bump.clamp(0.0, 1.0),
+                    materials.bark_wetness.clamp(0.0, 1.0),
+                    materials.snow.clamp(0.0, 1.0),
+                    0.0,
+                ],
             }),
         );
         queue.write_buffer(
@@ -867,7 +873,7 @@ impl SceneRenderer {
                     materials.leaf_normal.clamp(0.0, 2.0),
                     materials.leaf_roughness.clamp(0.0, 1.0),
                     materials.snow.clamp(0.0, 1.0),
-                    0.0,
+                    materials.leaf_translucency.clamp(0.0, 1.0),
                 ],
             }),
         );
@@ -888,8 +894,8 @@ impl SceneRenderer {
         );
 
         for group in &self.forest_groups {
-            let bark = group.materials.linear_bark();
-            let leaves = group.materials.linear_leaves();
+            let bark = group.materials.linear_bark_varied();
+            let leaves = group.materials.linear_leaves_varied();
             queue.write_buffer(
                 &group.bark.uniform,
                 0,
@@ -904,7 +910,12 @@ impl SceneRenderer {
                     extra: [0.0, group.materials.height.clamp(0.0, 1.0), 1.0, 0.0],
                     back: [bark[0], bark[1], bark[2], 0.0],
                     uv_rect: [0.0, 0.0, 0.0, 0.0],
-                    maps: [0.0, 0.0, group.materials.snow.clamp(0.0, 1.0), 0.0],
+                    maps: [
+                        group.materials.bark_bump.clamp(0.0, 1.0),
+                        group.materials.bark_wetness.clamp(0.0, 1.0),
+                        group.materials.snow.clamp(0.0, 1.0),
+                        0.0,
+                    ],
                 }),
             );
             queue.write_buffer(
@@ -947,7 +958,7 @@ impl SceneRenderer {
                         group.materials.leaf_normal.clamp(0.0, 2.0),
                         group.materials.leaf_roughness.clamp(0.0, 1.0),
                         group.materials.snow.clamp(0.0, 1.0),
-                        0.0,
+                        group.materials.leaf_translucency.clamp(0.0, 1.0),
                     ],
                 }),
             );
@@ -2060,7 +2071,15 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         return vec4<f32>(encode(base), 1.0);
     }
     // The gloss lifts the lit side a little, so the Gloss slot does something.
-    var lit = shade(base, in.normal, front) * (1.0 + material.params.w * 0.25);
+    let gloss = material.params.w;
+    var lit = shade(base, in.normal, front) * (1.0 + gloss * 0.25);
+    // Bark bump adds a ridge pattern that catches the light.
+    let bump = material.maps.x;
+    let ridge = 0.5 + 0.5 * sin(in.uv.y * 42.0 + in.height * 6.0) * sin(in.uv.x * 18.0);
+    lit = lit * (1.0 + bump * 0.45 * (ridge - 0.5));
+    // Bark wetness darkens the bark and adds a cool sheen on the ridges.
+    let wet = material.maps.y;
+    lit = lit * (1.0 - wet * 0.22) + vec3<f32>(0.07, 0.09, 0.11) * wet * (0.35 + 0.65 * ridge);
     // The Height slot lifts the upper bark a little, so it reaches the image.
     let lift = clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.12;
     lit = lit * (1.0 + lift);
@@ -2164,8 +2183,14 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     var lit = shade(base, lit_normal, face);
     // Leaves let a little light through, so the shaded side is not black. The
     // Subsurface slot sets how much, and a back face lets more through.
-    let through = material.extra.x * select(0.45, 0.25, front);
-    lit = lit + base * through;
+    let through = material.extra.x * select(0.45, 0.25, front)
+        + material.maps.w * select(0.70, 0.40, front);
+    // Translucent leaves pass a warmer light through to the shaded side.
+    let warmth = vec3<f32>(1.0 + material.maps.w * 0.18, 1.0 + material.maps.w * 0.22, 1.0 - material.maps.w * 0.10);
+    lit = lit + base * through * warmth;
+    // A lit leaf face lets subsurface light through toward the camera.
+    let facing = max(dot(normalize(lit_normal), normalize(camera.light_dir.xyz)), 0.0);
+    lit = lit + base * material.extra.x * material.maps.w * facing * 0.25;
     // Smooth leaf pixels pick up a little more light; rough pixels stay matte.
     let gloss = (1.0 - rough) * material.maps.y;
     lit = lit * (1.0 + gloss * 0.3);

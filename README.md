@@ -2,7 +2,7 @@
 
 ![An oak tree at LOD0 from the game export](docs/shots/export/lod0.png)
 
-![A forest with the ground layer of grasses, flowers, moss, ferns and bushes in Forest mode](docs/shots/ground/ground-1440x900.png)
+![The Grove window with the Surface material controls and a tree that uses translucent leaves, bark bump, bark wetness and seeded plant variation](docs/shots/materials/materials-1440x900.png)
 
 ![The Grove window in the dark Ember theme](docs/shots/theme/grove-1920-dark.png)
 
@@ -41,7 +41,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Pruning and knots.** Remove branches that grow below a height or from wood that is too thin, and leave a stub where a pruned branch was.
 - **Resolution and levels of detail.** 1 to 4 LODs from one tree, with the screen height where each level takes over, and a triangle count for each level.
 - **Wind.** Strength, speed, direction, gusts, trunk sway and leaf flutter. A wind panel, a wizard and a timeline with a gust curve.
-- **Materials.** Bark, frond and leaf rows with a color, a tiling and an image slot. A leaf atlas, cutouts, a back material, leaf meshes, displacements and rules.
+- **Materials.** Bark, frond and leaf rows with a color, a tiling and an image slot. A leaf atlas, cutouts, a back material, leaf meshes, displacements and rules. A **Surface** group adds leaf translucency, subsurface look, bark bump, bark wetness and seeded per-plant colour variation, shared by the viewport, preview, billboards and exports.
 - **A wgpu viewport.** Lit, unlit, wireframe, normals and alpha cutout modes, a ground grid, ambient occlusion, a collision proxy and seasonal leaf colour, density and snow.
 - **Undo and redo.** Scene edits, zone edits, graph edits and paint strokes.
 - **Species and presets.** Save a plant once as a named species file and load it in the app, the CLI, MCP or Forest mode. The species list shows the eight built-in presets and your saved species together. Three example species are in `examples/species/`. Scenes save the whole plant as JSON.
@@ -53,6 +53,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Growth stages.** Seedling, Sapling, Young, Mature and Old change the real generator inputs: trunk height and girth, branch levels, angles, taper, branch count and length, leaf size and density, crown spread and the root flare. Old grows a thicker trunk with a stronger root flare, fewer larger branches and sparse foliage; Mature is the unchanged reference. The **Growth** row in the Generation panel has the five stages, a **Blend** slider to the next older stage and a **Stage spread** slider in Forest mode that gives each tree a different age from the forest seed; the **Growth window** shows the same species at all five stages side by side with the real renderer. Stages save in species, presets, scenes, forest files and `forest.json`. CLI: `grove render --stage young --stage-blend 0.4`; docs in [`docs/GROWTH.md`](docs/GROWTH.md). See screenshots in `docs/shots/growth/`.
 - **Vegetation painting.** In Forest mode a soft-edge brush places and removes trees on the ground. **Add** and **Erase** modes, radius, density, scale, rotation and a species picker; the brush ring shows the radius and the soft edge. One drag is one stroke and one undo step. Strokes save in scenes, presets, forest files and `forest.json`, replay on load, and only touch the 8 m tiles under the brush. Docs in [`docs/PAINT.md`](docs/PAINT.md). See screenshots in `docs/shots/paint/`.
 - **Ground ecosystems.** A ground layer under a forest grows grasses, flowers, moss, ferns and bushes from a saved seed and saved species settings. **Density**, **Height**, **Colour** variation, **Patches** and **Clearings** sit in the **Ground** row of the Generation panel; the same seed and settings give the same ground every time. The layer saves in scenes, presets, forest files and `forest.json`, and the forest GLB carries one ground node, mesh and material per kind with colour variation. CLI and MCP take `--ground`, `--ground-seed`, `--ground-density`, `--ground-height`, `--ground-color`, `--ground-patches` and `--ground-clearings`. Docs in [`docs/GROUND.md`](docs/GROUND.md). See screenshots in [`docs/shots/ground/`](docs/shots/ground/).
+- **Advanced bark and leaf materials.** The **Surface** group in the Materials Settings sub-tab sets **Leaf translucency**, **Subsurface**, **Bark bump**, **Bark wetness**, **Plant variation** and **Variation seed**. The viewport, the software preview, the billboards, the glTF/GLB exports (tinted colours plus an `extras.grove` block), the OBJ/MTL exports and the forest GLB all read the same values. CLI and MCP take `--leaf-translucency`, `--subsurface`, `--bark-bump`, `--bark-wetness`, `--material-variation` and `--material-seed`. Docs in [`docs/MATERIALS.md`](docs/MATERIALS.md). See screenshots in [`docs/shots/materials/`](docs/shots/materials/).
 - **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples, a collision proxy and a baked forest atlas.
 - **Engine support.** A Unity URP shader and an Unreal 5 material that bend the tree with the wind data inside the mesh.
 
@@ -108,7 +109,7 @@ cargo run --release --bin measure 1600 900
 cargo run --release --bin bench_wind
 ```
 
-`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `render_paint`, `render_ground`, `wind_samples` and `make_examples` work the same way.
+`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `render_paint`, `render_ground`, `render_materials`, `wind_samples` and `make_examples` work the same way.
 `render_ui` and `render_presets` draw the app without a window.
 
 ## Interface tour
@@ -353,6 +354,25 @@ grove render --species oak --forest-file wood.json --out wood.png
 ```
 
 Ground settings, species fields, CLI and MCP flags and parity between desktop, CLI, exports and the browser are in [`docs/GROUND.md`](docs/GROUND.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/ground/`](docs/shots/ground/).
+
+## Advanced bark and leaf materials
+
+![The Materials Surface controls and the shaded tree at 1280x800](docs/shots/materials/materials-1280x800.png)
+
+Open **Materials**, the **Settings** sub-tab and the **Surface** group. **Leaf translucency** lets light pass through the leaves, **Subsurface** sets their subsurface look, **Bark bump** draws ridge relief, **Bark wetness** darkens the bark with a cool sheen, and **Plant variation** with **Variation seed** adds a small seeded colour shift to the bark and leaves. The same seed and amount always give the same colours, and old scenes load with the neutral defaults.
+
+The values save with the scene materials and reach every output: the wgpu viewport, the software preview from `grove render`, the billboard bake, the single-tree glTF/GLB, the forest GLB and the OBJ/MTL pair. glTF materials carry an `extras.grove` block with `leafTranslucency`, `subsurface`, `barkBump`, `barkWetness`, `materialVariation` and `materialSeed`; bark wetness also lowers the bark roughness. OBJ materials write the tinted `Kd` colours plus `# grove_` lines. The desktop and browser builds share the renderer, preview and exporters.
+
+```sh
+grove new --species examples/species/meadow_oak.species.json \
+  --leaf-translucency 0.6 --subsurface 0.4 \
+  --bark-bump 0.5 --bark-wetness 0.3 \
+  --material-variation 0.4 --material-seed 2718 --out oak.json
+grove export oak.json --format glb --out oak.glb
+grove render oak.json --out oak.png
+```
+
+Surface controls, export fields, CLI and MCP flags and parity between desktop, CLI, exports and the browser are in [`docs/MATERIALS.md`](docs/MATERIALS.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/materials/`](docs/shots/materials/).
 
 ## Export to Unity and Unreal
 

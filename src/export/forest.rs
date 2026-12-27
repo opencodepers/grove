@@ -417,26 +417,37 @@ fn finish_forest(
             };
             (format!("{slug}_bark"), format!("{slug}_leaves"))
         };
-        material_json.push(json!({
+        let wet = materials.bark_wetness.clamp(0.0, 1.0);
+        let bark_roughness = if wet > 0.0 { 0.9 - wet * 0.55 } else { 0.9 };
+        let mut bark_material = json!({
             "name": bark_name,
             "pbrMetallicRoughness": {
-                "baseColorFactor": color_factor(materials.linear_bark()),
+                "baseColorFactor": color_factor(materials.linear_bark_varied()),
                 "metallicFactor": 0.0,
-                "roughnessFactor": 0.9,
+                "roughnessFactor": bark_roughness,
             },
             "doubleSided": false,
-        }));
-        material_json.push(json!({
+        });
+        let mut leaf_material = json!({
             "name": leaf_name,
             "pbrMetallicRoughness": {
-                "baseColorFactor": color_factor(materials.linear_leaves()),
+                "baseColorFactor": color_factor(materials.linear_leaves_varied()),
                 "metallicFactor": 0.0,
                 "roughnessFactor": 0.75,
             },
             "doubleSided": true,
             "alphaMode": "MASK",
             "alphaCutoff": 0.5,
-        }));
+        });
+        if materials.has_advanced_response() {
+            let response = json!({
+                "grove": crate::export::materials_response_json(materials),
+            });
+            bark_material["extras"] = response.clone();
+            leaf_material["extras"] = response;
+        }
+        material_json.push(bark_material);
+        material_json.push(leaf_material);
     }
     if snow {
         material_json.push(crate::export::snow::snow_material_json());

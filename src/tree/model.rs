@@ -894,6 +894,32 @@ pub struct Materials {
     /// filled from the season, so the base materials keep it at 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub snow: f32,
+    /// How much light passes through the leaves, 0 to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub leaf_translucency: f32,
+    /// Bark relief strength, 0 to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub bark_bump: f32,
+    /// Wet sheen on the bark, 0 to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub bark_wetness: f32,
+    /// Small per-plant colour shift, 0 to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub material_variation: f32,
+    /// Seed of the per-plant colour shift.
+    #[serde(
+        default = "default_material_seed",
+        skip_serializing_if = "is_default_material_seed"
+    )]
+    pub material_seed: u64,
+}
+
+fn default_material_seed() -> u64 {
+    1
+}
+
+fn is_default_material_seed(value: &u64) -> bool {
+    *value == default_material_seed()
 }
 
 fn is_zero(value: &f32) -> bool {
@@ -951,6 +977,11 @@ impl Default for Materials {
             leaf_roughness: 1.0,
             season_colors: crate::tree::season::SeasonPalette::default(),
             snow: 0.0,
+            leaf_translucency: 0.0,
+            bark_bump: 0.0,
+            bark_wetness: 0.0,
+            material_variation: 0.0,
+            material_seed: default_material_seed(),
         }
     }
 }
@@ -962,6 +993,74 @@ impl Materials {
 
     pub fn linear_leaves(&self) -> [f32; 3] {
         self.leaf_color.map(srgb_to_linear)
+    }
+
+    /// The colour factor of the per-plant variation. The seed and the amount
+    /// give a small repeatable shift, and zero variation gives plain white.
+    pub fn variation_tint(&self) -> [f32; 3] {
+        let amount = if self.material_variation.is_finite() {
+            self.material_variation.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if amount <= 0.0 {
+            return [1.0; 3];
+        }
+        let mut out = [1.0; 3];
+        for (channel, slot) in out.iter_mut().enumerate() {
+            let mut x = self
+                .material_seed
+                .wrapping_add(0x9E37_79B9_7F4A_7C15u64)
+                .wrapping_mul((channel as u64 + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+            x ^= x >> 30;
+            x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            x ^= x >> 27;
+            x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+            x ^= x >> 31;
+            let unit = (x >> 40) as f32 / (1u64 << 24) as f32;
+            *slot = 1.0 - amount * (0.06 + 0.30 * unit);
+        }
+        out
+    }
+
+    /// Bark colour in sRGB after the per-plant variation.
+    pub fn tinted_bark(&self) -> [f32; 3] {
+        let tint = self.variation_tint();
+        [
+            (self.bark_color[0] * tint[0]).clamp(0.0, 1.0),
+            (self.bark_color[1] * tint[1]).clamp(0.0, 1.0),
+            (self.bark_color[2] * tint[2]).clamp(0.0, 1.0),
+        ]
+    }
+
+    /// Leaf colour in sRGB after the per-plant variation.
+    pub fn tinted_leaves(&self) -> [f32; 3] {
+        let tint = self.variation_tint();
+        [
+            (self.leaf_color[0] * tint[0]).clamp(0.0, 1.0),
+            (self.leaf_color[1] * tint[1]).clamp(0.0, 1.0),
+            (self.leaf_color[2] * tint[2]).clamp(0.0, 1.0),
+        ]
+    }
+
+    /// Linear bark colour after the per-plant variation.
+    pub fn linear_bark_varied(&self) -> [f32; 3] {
+        self.tinted_bark().map(srgb_to_linear)
+    }
+
+    /// Linear leaf colour after the per-plant variation.
+    pub fn linear_leaves_varied(&self) -> [f32; 3] {
+        self.tinted_leaves().map(srgb_to_linear)
+    }
+
+    /// True when any advanced surface control differs from its default.
+    pub fn has_advanced_response(&self) -> bool {
+        self.leaf_translucency.abs() > 1e-6
+            || self.bark_bump.abs() > 1e-6
+            || self.bark_wetness.abs() > 1e-6
+            || self.material_variation.abs() > 1e-6
+            || self.material_seed != default_material_seed()
+            || (self.subsurface - default_subsurface()).abs() > 1e-6
     }
 }
 

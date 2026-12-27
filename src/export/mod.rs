@@ -24,3 +24,17 @@ pub use forest::{
 pub use gltf::{export_gltf, export_gltf_with};
 pub use lods::{LodManifest, export_lod_set};
 pub use obj::export_obj;
+
+/// The advanced surface values an export carries in `extras.grove` or as MTL
+/// comments. The viewport, the previews and the billboards read the same
+/// fields, so every output states the same numbers.
+pub(crate) fn materials_response_json(materials: &crate::model::Materials) -> serde_json::Value {
+    serde_json::json!({
+        "leafTranslucency": materials.leaf_translucency.clamp(0.0, 1.0),
+        "subsurface": materials.subsurface.clamp(0.0, 1.0),
+        "barkBump": materials.bark_bump.clamp(0.0, 1.0),
+        "barkWetness": materials.bark_wetness.clamp(0.0, 1.0),
+        "materialVariation": materials.material_variation.clamp(0.0, 1.0),
+        "materialSeed": materials.material_seed,
+    })
+}

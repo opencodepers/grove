@@ -353,10 +353,13 @@ fn render_view(
     let mut depth = vec![f32::NEG_INFINITY; (width * height) as usize];
     let light = Vec3::new(0.45, 0.82, 0.36).normalize();
 
-    for (data, color, leaf) in [
-        (&tree.bark, materials.bark_color, false),
-        (&tree.leaves, materials.leaf_color, true),
-    ] {
+    let bark = materials.tinted_bark();
+    let leaves = materials.tinted_leaves();
+    let bump = materials.bark_bump.clamp(0.0, 1.0);
+    let wet = materials.bark_wetness.clamp(0.0, 1.0);
+    let translucency = materials.leaf_translucency.clamp(0.0, 1.0);
+    let subsurface = materials.subsurface.clamp(0.0, 1.0);
+    for (data, color, leaf) in [(&tree.bark, bark, false), (&tree.leaves, leaves, true)] {
         for triangle in data.indices.chunks_exact(3) {
             let mut points = [Vec2::ZERO; 3];
             let mut uvs = [Vec2::ZERO; 3];
@@ -462,10 +465,33 @@ fn render_view(
                         }
                     }
                     depth[slot] = z;
+                    let mut out = [rgb[0] * shade, rgb[1] * shade, rgb[2] * shade];
+                    if leaf {
+                        let gain = 1.0 + translucency * 0.38 + subsurface * 0.12;
+                        let warmth = [
+                            1.0 + translucency * 0.16,
+                            1.0 + translucency * 0.20,
+                            1.0 - translucency * 0.08,
+                        ];
+                        for channel in 0..3 {
+                            out[channel] = (out[channel] * gain * warmth[channel]
+                                + rgb[channel] * translucency * 0.10)
+                                .clamp(0.0, 1.0);
+                        }
+                    } else {
+                        let ridge = (x as f32 * 0.73 + y as f32 * 0.37).sin() * 0.5 + 0.5;
+                        for channel in 0..3 {
+                            let sheen = [0.07, 0.09, 0.11][channel] * wet * (0.35 + 0.65 * ridge);
+                            out[channel] = (out[channel] * (1.0 - wet * 0.22)
+                                + rgb[channel] * shade * bump * 0.45 * (ridge - 0.5)
+                                + sheen)
+                                .clamp(0.0, 1.0);
+                        }
+                    }
                     let pixel = [
-                        (rgb[0] * shade * 255.0).clamp(0.0, 255.0) as u8,
-                        (rgb[1] * shade * 255.0).clamp(0.0, 255.0) as u8,
-                        (rgb[2] * shade * 255.0).clamp(0.0, 255.0) as u8,
+                        (out[0] * 255.0).clamp(0.0, 255.0) as u8,
+                        (out[1] * 255.0).clamp(0.0, 255.0) as u8,
+                        (out[2] * 255.0).clamp(0.0, 255.0) as u8,
                         255,
                     ];
                     texture.put_pixel(x as u32, y as u32, Rgba(pixel));

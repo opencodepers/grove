@@ -175,11 +175,33 @@ just because the desktop implementation exists.
   and the shared sliders.
 - **Wind.** Ground plants do not move in wind.
 
+## Advanced bark and leaf materials
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Leaf translucency and subsurface | **Surface** group in Materials Settings; leaf shader adds transmitted warm light | Same fields in scene files; `--leaf-translucency`, `--subsurface` on `new`, `export`, `render`, `atlas`; MCP fields | glTF/GLB `extras.grove`; OBJ `# grove_` lines and tinted `Kd` | Same controls and shader |
+| Bark bump and wetness | Surface sliders; bark shader draws ridges, wetness darkens and adds sheen | Same fields; `--bark-bump`, `--bark-wetness`; MCP fields | glTF/GLB `extras.grove`; wetness lowers bark `roughnessFactor`; OBJ `# grove_` lines | Same controls and shader |
+| Seeded per-plant variation | Surface sliders **Plant variation** and **Variation seed**; tinted bark and leaf colours | `--material-variation`, `--material-seed`; MCP fields; saved in scene materials | Tinted base colours and `Kd`; variation values in `extras.grove` / `# grove_` | Shared Rust tint and controls |
+| Software preview and billboards | Same values shade `preview::render_tree_materials`, the forest preview and `billboard::bake_with` | `grove render` uses the software preview | Billboard export bakes the same shading | Shared Rust code |
+
+### What is verified
+
+- `tests/materials_advanced.rs` checks scene round-trips and old-scene defaults, the seeded and bounded variation, the software preview and billboard response, single-tree glTF extras and tinted colours, OBJ/MTL comments, forest GLB extras, CLI flags and MCP fields and schema.
+- `docs/shots/materials/` holds the 1440x900 and 1280x800 app screenshots and `scene.json`. Both images were opened and checked.
+- CI runs the full test suite, the desktop release build and the wasm32 browser build; the Pages workflow rebuilds and deploys the browser site from the same commit.
+
+### What is not verified here
+
+- **Browser runtime.** The browser build is compiled and deployed, not driven by an automated browser test in this repository. Its Surface controls, viewport shader and GLB export use the shared Rust code listed above.
+- **Per-tree forest variation.** Variation is one seeded shift per plant material: trees that share a species material get the same shift. Individual trees in a mixed forest keep their own species materials.
+- **OBJ standards.** OBJ and MTL have no standard fields for translucency or wetness, so those values travel as comments and tinted colours.
+
 ## Related docs
 
 - [`SEASONS.md`](SEASONS.md) — season looks, overrides, files, CLI and proofs.
 - [`GROWTH.md`](GROWTH.md) — growth stage looks, blend, stage spread, files, CLI and proofs.
 - [`PAINT.md`](PAINT.md) — paint brush, soft edge, tiles, saved strokes, CLI and proofs.
 - [`GROUND.md`](GROUND.md) — ground layer, species settings, flags, GLB materials and proofs.
+- [`MATERIALS.md`](MATERIALS.md) — Surface material controls, exports, flags and proofs.
 - [`AI.md`](AI.md) — command line and MCP reference.
 - [`ROADMAP.md`](ROADMAP.md) — what is done and what is next.

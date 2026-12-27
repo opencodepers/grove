@@ -83,11 +83,14 @@ pub fn render_tree_materials(
     let mut triangles = Vec::with_capacity(tree.triangle_count());
     let snow = materials.snow;
     let snow_color = crate::tree::season::snow_color();
-    for (mesh, base) in [
-        (&tree.bark, materials.bark_color),
-        (&tree.leaves, materials.leaf_color),
-    ] {
-        for triangle in mesh.indices.chunks_exact(3) {
+    let bark = materials.tinted_bark();
+    let leaves = materials.tinted_leaves();
+    let bump = materials.bark_bump.clamp(0.0, 1.0);
+    let wet = materials.bark_wetness.clamp(0.0, 1.0);
+    let translucency = materials.leaf_translucency.clamp(0.0, 1.0);
+    let subsurface = materials.subsurface.clamp(0.0, 1.0);
+    for (mesh, base, leaf) in [(&tree.bark, bark, false), (&tree.leaves, leaves, true)] {
+        for (triangle_index, triangle) in mesh.indices.chunks_exact(3).enumerate() {
             let point = |slot: u32| {
                 mesh.positions
                     .get(slot as usize)
@@ -96,6 +99,28 @@ pub fn render_tree_materials(
             };
             let tint = triangle_tint(mesh, triangle);
             let mut color = [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2]];
+            if leaf {
+                // Translucency and subsurface lighten the shaded leaf card.
+                let gain = 1.0 + translucency * 0.38 + subsurface * 0.12;
+                let warmth = [
+                    1.0 + translucency * 0.16,
+                    1.0 + translucency * 0.20,
+                    1.0 - translucency * 0.08,
+                ];
+                for channel in 0..3 {
+                    color[channel] = (color[channel] * gain * warmth[channel]).clamp(0.0, 1.0);
+                }
+            } else {
+                // Bump adds a ridge pattern; wetness darkens and adds sheen.
+                let ridge = ((triangle_index * 37 + 11) % 17) as f32 / 16.0;
+                for channel in 0..3 {
+                    let sheen = [0.07, 0.09, 0.11][channel] * wet * (0.35 + 0.65 * ridge);
+                    color[channel] =
+                        (color[channel] * (1.0 - wet * 0.22) * (1.0 + bump * 0.45 * (ridge - 0.5))
+                            + sheen)
+                            .clamp(0.0, 1.0);
+                }
+            }
             let normal_y = triangle
                 .iter()
                 .map(|index| {
