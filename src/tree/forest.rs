@@ -294,6 +294,12 @@ pub struct ForestParams {
     /// seed; 0 keeps every tree at the base stage and blend.
     #[serde(default)]
     pub stage_spread: f32,
+    /// The live paint brush: radius, density, scale, rotation and species.
+    #[serde(default)]
+    pub paint: crate::tree::paint::PaintBrush,
+    /// Saved paint strokes, replayed in order on load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint_strokes: Vec<crate::tree::paint::PaintStroke>,
 }
 
 impl Default for ForestParams {
@@ -325,6 +331,8 @@ impl Default for ForestParams {
             stage: crate::tree::growth::GrowthStage::Mature,
             stage_blend: 0.0,
             stage_spread: 0.0,
+            paint: crate::tree::paint::PaintBrush::default(),
+            paint_strokes: Vec::new(),
         }
     }
 }
@@ -445,7 +453,31 @@ impl ForestParams {
             } else {
                 0.0
             },
+            paint: {
+                let mut paint = self.paint.clamped();
+                paint.species = paint.species.min(self.species.len().saturating_sub(1));
+                paint
+            },
+            paint_strokes: self
+                .paint_strokes
+                .iter()
+                .map(crate::tree::paint::PaintStroke::clamped)
+                .collect(),
         }
+    }
+
+    /// True when both forests scatter, stage and season the same way. The
+    /// brush settings and saved strokes are ignored: changing the brush or
+    /// adding a stroke never resamples the whole forest. A fresh scene, a
+    /// preset or a file always forces a full rebuild that replays the strokes.
+    pub fn same_layout(&self, other: &Self) -> bool {
+        let mut left = self.clamped();
+        let mut right = other.clamped();
+        left.paint = crate::tree::paint::PaintBrush::default();
+        right.paint = crate::tree::paint::PaintBrush::default();
+        left.paint_strokes.clear();
+        right.paint_strokes.clear();
+        left == right
     }
 
     /// The number of trees after Count or Density is applied.
@@ -659,7 +691,7 @@ fn species_scale_range(forest: &ForestParams, species: u32) -> (f32, f32) {
 }
 
 /// The species tint of one entry. The implicit single species is white.
-fn species_tint(forest: &ForestParams, species: u32) -> [f32; 3] {
+pub(crate) fn species_tint(forest: &ForestParams, species: u32) -> [f32; 3] {
     forest
         .species
         .get(species as usize)
@@ -766,7 +798,9 @@ impl ClusterField {
 /// A species list mixes the trees by share before the per-tree variation is
 /// applied. Cluster strength 0 keeps the exact even grid; a positive strength
 /// pulls each tree toward a patch centre and leaves clearings between patches.
-pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
+/// The scatter instances without any paint strokes. This is the base forest
+/// the brush tiles start from.
+pub(crate) fn scatter_instances(forest: &ForestParams) -> Vec<TreeInstance> {
     let forest = forest.clamped();
     let count = forest.resolved_count();
     let aspect = forest.width / forest.depth.max(0.001);
@@ -892,6 +926,17 @@ pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
         }
     }
     placed
+}
+
+/// Every tree of the forest, with the saved paint strokes applied. A forest
+/// without strokes returns the scatter unchanged, in its original order.
+pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
+    let forest = forest.clamped();
+    let base = scatter_instances(&forest);
+    if forest.paint_strokes.is_empty() {
+        return base;
+    }
+    crate::tree::paint::apply_strokes(&forest, base)
 }
 
 /// The camera a forest picks its levels from. The eye is in meters, the field
@@ -1725,6 +1770,107 @@ impl ForestScene {
             self.count_levels();
         }
         changed
+    }
+
+    /// Replace the instance list after a paint stroke. Trees that are still
+    /// there keep their built mesh; only new trees are built from the
+    /// generator. Returns how many trees were built.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_instances(
+        &mut self,
+        params: &TreeParams,
+        materials: &Materials,
+        forest: &ForestParams,
+        variation: Option<&ForestVariation>,
+        growth: f32,
+        camera: &ForestCamera,
+        instances: Vec<TreeInstance>,
+    ) -> usize {
+        let forest = forest.clamped();
+        let species = resolve_species(params, materials, &forest, variation, true);
+        let mut old: HashMap<(u32, u64), ForestTree> = std::mem::take(&mut self.trees)
+            .into_iter()
+            .map(|tree| ((tree.instance.index, tree.instance.seed_offset), tree))
+            .collect();
+        let mut trees = Vec::with_capacity(instances.len());
+        let mut built = 0usize;
+        let mut height: Option<f32> = None;
+        for instance in instances {
+            let key = (instance.index, instance.seed_offset);
+            if let Some(mut tree) = old.remove(&key) {
+                tree.instance = instance;
+                tree.stage_spread = forest.stage_spread;
+                trees.push(tree);
+                continue;
+            }
+            let index = (instance.species as usize).min(species.len().saturating_sub(1));
+            let setup = &species[index];
+            let billboard = billboard_for(&self.billboards, index);
+            let local_height = *height.get_or_insert_with(|| {
+                let staged =
+                    crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
+                generator::generate_level(&staged, 0, growth)
+                    .bounds
+                    .size()
+                    .y
+                    .max(0.5)
+            });
+            let raw_level = camera.level_for(
+                camera.distance_to(&instance, local_height),
+                local_height * instance.scale,
+            );
+            let (stage, stage_blend) = crate::tree::growth::spread_stage(
+                setup.stage,
+                setup.stage_blend,
+                forest.stage_spread,
+                forest.seed,
+                instance.index,
+            );
+            let (level, mesh) = choose_tree(
+                setup,
+                forest.seed,
+                &instance,
+                raw_level,
+                growth,
+                billboard,
+                camera.eye,
+                variation,
+                stage,
+                stage_blend,
+            );
+            trees.push(ForestTree {
+                instance,
+                level,
+                mesh,
+                species_name: setup.name.clone(),
+                materials: setup.materials.clone(),
+                season: setup.season,
+                season_amount: setup.season_amount,
+                stage,
+                stage_blend,
+                stage_spread: forest.stage_spread,
+            });
+            built += 1;
+        }
+        self.trees = trees;
+        self.forest = forest;
+        self.growth = growth;
+        self.variation = variation.copied();
+        self.species = species;
+        self.cache = self
+            .trees
+            .iter()
+            .map(|_| std::array::from_fn(|_| None))
+            .collect();
+        for (slot, tree) in self.cache.iter_mut().zip(&self.trees) {
+            if !tree.is_billboard() {
+                slot[tree.level.min(LOD_COUNT as usize - 1)] = Some(tree.mesh.clone());
+            }
+        }
+        self.posed = self.trees.iter().map(|tree| tree.mesh.clone()).collect();
+        self.caches = self.trees.iter().map(|_| PoseCache::default()).collect();
+        self.count_levels();
+        built
     }
 
     fn count_levels(&mut self) {

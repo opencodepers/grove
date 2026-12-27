@@ -13,6 +13,7 @@ pub mod leaf_atlas;
 pub mod lod;
 pub mod mesh;
 pub mod model;
+pub mod paint;
 pub mod presets;
 pub mod reuse;
 pub mod scene;

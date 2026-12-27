@@ -1,0 +1,39 @@
+{
+  "brush": {
+    "density": 0.8500000238418579,
+    "mode": "add",
+    "radius": 7.5,
+    "rotation": 30.0,
+    "scale": 1.149999976158142,
+    "species": 1
+  },
+  "brush_cursor": [
+    1.5,
+    5.0
+  ],
+  "files": [
+    "paint-1440x900.png",
+    "paint-1280x800.png"
+  ],
+  "leaf_texture": "assets/textures/leaf.png",
+  "notes": "Forest mode with the Paint tool on and the Preset library closed so the PAINT section of the Forest panel is in view. Before each picture one real Add stroke is made through the app with the shown brush (species: Island palm); Undo is therefore live. The brush ring is drawn on the ground at the shown point. The forest shows the painted trees and the untouched scatter in one viewport.",
+  "preset": "oak",
+  "species": [
+    "examples/species/meadow_oak.species.json",
+    "examples/species/island_palm.species.json"
+  ],
+  "stroke_points": [
+    [
+      -4.0,
+      4.0
+    ],
+    [
+      1.0,
+      5.0
+    ],
+    [
+      6.0,
+      3.5
+    ]
+  ]
+}

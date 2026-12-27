@@ -5,6 +5,7 @@ use crate::app::{AppState, GrowthStage, LogLevel, Panel, SceneObject, Season};
 use crate::generator::GraphKind;
 use crate::theme::{self, Theme};
 use crate::tree::forest::{ForestParams, ForestSpecies, ScatterMode, SceneMode};
+use crate::tree::paint::{PaintBrush, PaintMode};
 use crate::tree::terrain::GroundKind;
 use eframe::egui;
 use egui::{Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -388,6 +389,209 @@ fn forest_heading(ui: &mut egui::Ui, theme: &Theme, text: &str) {
     );
 }
 
+/// One compact brush slider row in the Forest panel.
+fn paint_slider_row(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    suffix: &str,
+    decimals: usize,
+    hint: &str,
+) -> bool {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let label_width = text_width(ui, label, 10.0);
+        let value_width = text_width(ui, "000.00", 10.0);
+        let fixed = label_width + value_width + 10.0;
+        ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(50.0, 190.0);
+        ui.label(
+            egui::RichText::new(label)
+                .size(10.0)
+                .color(theme.palette.text_secondary),
+        );
+        let response = ui
+            .add(
+                egui::Slider::new(value, range)
+                    .show_value(false)
+                    .trailing_fill(true),
+            )
+            .on_hover_text(hint);
+        ui.label(
+            egui::RichText::new(format!("{value:.decimals$}{suffix}"))
+                .size(10.0)
+                .color(theme.palette.text_secondary),
+        );
+        response.changed()
+    })
+    .inner
+}
+
+/// The paint section of the Forest panel: Paint on/off, Add/Erase, brush
+/// radius, density, scale, rotation, species picker, Undo/Redo and the soft
+/// edge note. Every change writes back into `forest.paint`.
+fn paint_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestParams) {
+    let theme = state.theme;
+    let mut brush = forest.paint.clamped();
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let width = ((ui.available_width() - 8.0) / 3.0).max(36.0);
+        let active = state.paint_active();
+        if theme::compact_button(
+            ui,
+            if active { "Stop paint" } else { "Paint" },
+            active,
+            width,
+        )
+        .on_hover_text(
+            "Drag on the ground in the viewport to paint the forest. Paint works in Forest mode; right drag or middle drag pans the camera.",
+        )
+        .clicked()
+        {
+            state.set_paint_active(!active);
+        }
+        let can_undo = state.can_undo_paint();
+        let undo = ui
+            .add_enabled_ui(can_undo, |ui| {
+                ui.add_sized(
+                    [width, 21.0],
+                    egui::Button::new(egui::RichText::new("Undo").size(10.5)),
+                )
+            })
+            .inner
+            .on_hover_text("Undo the last paint stroke. One drag is one undo step.");
+        if undo.clicked() && state.undo_paint_stroke() {
+            *forest = state.forest.clone();
+            brush = forest.paint.clamped();
+        }
+        let can_redo = state.can_redo_paint();
+        let redo = ui
+            .add_enabled_ui(can_redo, |ui| {
+                ui.add_sized(
+                    [width, 21.0],
+                    egui::Button::new(egui::RichText::new("Redo").size(10.5)),
+                )
+            })
+            .inner
+            .on_hover_text("Redo the last undone paint stroke.");
+        if redo.clicked() && state.redo_paint_stroke() {
+            *forest = state.forest.clone();
+            brush = forest.paint.clamped();
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let width = ((ui.available_width() - 4.0) / 2.0).max(48.0);
+        for mode in PaintMode::ALL {
+            let hint = match mode {
+                PaintMode::Add => {
+                    "Place trees of the chosen species. Density fills the brush and pressure falls to 0 at the rim."
+                }
+                PaintMode::Erase => {
+                    "Remove trees under the brush. Pressure falls to 0 at the rim, so the edge thins out."
+                }
+            };
+            if theme::compact_button(ui, mode.label(), brush.mode == mode, width)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                brush.mode = mode;
+                changed = true;
+            }
+        }
+    });
+    changed |= paint_slider_row(
+        ui,
+        &theme,
+        "Radius",
+        &mut brush.radius,
+        PaintBrush::RADIUS,
+        " m",
+        1,
+        "Brush radius on the ground, in meters. The soft edge falls from full pressure at the centre to zero at the rim.",
+    );
+    changed |= paint_slider_row(
+        ui,
+        &theme,
+        "Density",
+        &mut brush.density,
+        PaintBrush::DENSITY,
+        "",
+        2,
+        "How densely the Add brush fills the ground. Higher density places more trees inside the same radius.",
+    );
+    changed |= paint_slider_row(
+        ui,
+        &theme,
+        "Scale",
+        &mut brush.scale,
+        PaintBrush::SCALE,
+        "x",
+        2,
+        "Size of every tree the brush places, as a scale of the species.",
+    );
+    changed |= paint_slider_row(
+        ui,
+        &theme,
+        "Rotation",
+        &mut brush.rotation,
+        PaintBrush::ROTATION,
+        "°",
+        0,
+        "Heading of every tree the brush places, in degrees around the vertical axis.",
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(
+            egui::RichText::new("Species")
+                .size(10.0)
+                .color(theme.palette.text_secondary),
+        );
+        if forest.species.is_empty() {
+            ui.label(
+                egui::RichText::new(format!("Current tree · {}", state.current_species_label()))
+                    .size(10.5)
+                    .strong()
+                    .color(theme.palette.text_primary),
+            )
+            .on_hover_text(
+                "The brush places the current tree. Add species entries to pick another species.",
+            );
+            brush.species = 0;
+        } else {
+            let fallback = state.current_species_label();
+            let names: Vec<String> = forest
+                .species
+                .iter()
+                .map(|entry| entry.label(&fallback))
+                .collect();
+            let count = names.len() as f32;
+            let width = ((ui.available_width() - 4.0 * (count - 1.0).max(0.0)) / count.max(1.0))
+                .clamp(44.0, 110.0);
+            for (index, name) in names.iter().enumerate() {
+                if theme::compact_button(ui, name, brush.species == index, width)
+                    .on_hover_text(format!("Place {name} with the brush."))
+                    .clicked()
+                {
+                    brush.species = index;
+                    changed = true;
+                }
+            }
+        }
+    });
+    ui.label(
+        egui::RichText::new("Soft edge: pressure falls from 1 at the centre to 0 at the rim.")
+            .size(10.0)
+            .color(theme.palette.text_muted),
+    );
+    if changed || brush != forest.paint {
+        brush.species = brush.species.min(forest.species.len().saturating_sub(1));
+        forest.paint = brush.clamped();
+    }
+}
+
 /// The Forest panel values: scatter, ground, slope, spacing, wind and export.
 /// Every row uses the same sliders and buttons as the rest of the app.
 fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
@@ -403,6 +607,8 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
+            forest_heading(ui, &theme, "PAINT");
+            paint_controls(ui, state, &mut forest);
             forest_heading(ui, &theme, "SPECIES");
             let fallback_label = state.current_species_label();
             if forest.species.is_empty() {

@@ -20,6 +20,7 @@ use crate::tree::forest::{
     ForestCamera, ForestParams, ForestScene, ForestVariation, LodCounts, SceneMode, TreeInstance,
     compose,
 };
+use crate::tree::paint::{PaintBrush, PaintStroke};
 use crate::tree::studio::RuleChange;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
@@ -287,6 +288,14 @@ impl GraphEdit {
     }
 }
 
+/// One paint stroke on the undo stack: the brush stroke and the tiles it
+/// replaced before it ran.
+#[derive(Clone)]
+pub(crate) struct PaintUndo {
+    before: Vec<((i32, i32), Vec<TreeInstance>)>,
+    stroke: PaintStroke,
+}
+
 /// What a click in the viewport does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tool {
@@ -297,6 +306,8 @@ pub enum Tool {
     Node,
     /// A drag bends the tree along the drawn path.
     Freehand,
+    /// A drag on the ground paints forest species with the brush.
+    Paint,
 }
 
 /// The season. It sets the leaf tint and how many leaves stay.
@@ -566,6 +577,21 @@ pub struct AppState {
     pub(crate) close_confirm: bool,
     /// The last status line that went into the log.
     pub(crate) logged_status: String,
+    /// The forest split into paint tiles, kept so a stroke updates only the
+    /// tiles under the brush.
+    pub(crate) forest_tiles: Option<std::collections::BTreeMap<(i32, i32), Vec<TreeInstance>>>,
+    /// Paint strokes that can be undone, newest last. Each holds the tiles it
+    /// replaced and the stroke itself for redo.
+    pub(crate) paint_undo: Vec<PaintUndo>,
+    pub(crate) paint_redo: Vec<PaintUndo>,
+    /// The ground point under the brush this frame, for the ring.
+    pub(crate) paint_cursor: Option<[f32; 2]>,
+    /// Ground points of the stroke being dragged.
+    pub(crate) paint_points: Vec<[f32; 2]>,
+    /// Tiles the last stroke touched and trees it built, for the status line
+    /// and the proof tests.
+    pub(crate) last_paint_tiles: usize,
+    pub(crate) last_paint_built: usize,
     /// Whether the viewport holds the LOD preview mesh.
     pub(crate) built_lod_preview: bool,
     /// Single tree or Forest. The single tree path does not change when this
@@ -909,6 +935,13 @@ impl AppState {
             collision: false,
             close_confirm: false,
             logged_status,
+            forest_tiles: None,
+            paint_undo: Vec::new(),
+            paint_redo: Vec::new(),
+            paint_cursor: None,
+            paint_points: Vec::new(),
+            last_paint_tiles: 0,
+            last_paint_built: 0,
             built_lod_preview: false,
             scene_mode: SceneMode::SingleTree,
             built_forest_eye: [0.0; 3],
@@ -1164,11 +1197,15 @@ impl AppState {
         let effective =
             crate::tree::growth::stage_params(&individual, self.stage, self.stage_blend);
         let key_variation = self.variation_key();
+        let layout_stale = match &self.built_forest {
+            Some(built) => !built.same_layout(&self.forest),
+            None => true,
+        };
         let stale = self.built_params.as_ref() != Some(&effective)
             || self.built_variation != Some(key_variation)
             || self.built_growth != Some(self.growth)
             || self.built_lod_count != Some(self.lod_count)
-            || self.built_forest.as_ref() != Some(&self.forest)
+            || layout_stale
             || self.built_forest_billboard
                 != Some((billboard_settings.views, billboard_settings.atlas_size));
         let camera = ForestCamera::new(
@@ -1178,6 +1215,9 @@ impl AppState {
             self.lod_count,
         );
         if !stale {
+            if let Some(built) = self.built_forest.as_mut() {
+                built.paint = self.forest.paint.clamped();
+            }
             let eye = self.camera.eye();
             let moved = (eye.x - self.built_forest_eye[0]).abs() > 0.05
                 || (eye.y - self.built_forest_eye[1]).abs() > 0.05
@@ -1267,6 +1307,12 @@ impl AppState {
         ));
         self.generation_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.built_forest = Some(self.forest.clone());
+        self.forest_tiles = self.forest_scene.as_ref().map(|scene| {
+            crate::tree::paint::tiles_from_instances(scene.trees.iter().map(|tree| tree.instance))
+        });
+        self.paint_undo.clear();
+        self.paint_redo.clear();
+        self.paint_points.clear();
         self.built_forest_eye = self.camera.eye().to_array();
         self.built_forest_fov = self.camera.fov_degrees;
         self.built_forest_distance = self.camera.distance;
@@ -1343,6 +1389,67 @@ impl AppState {
         &mut self.forest
     }
 
+    /// The paint brush settings, clamped to their ranges.
+    pub fn paint_brush(&self) -> PaintBrush {
+        self.forest.clamped().paint
+    }
+
+    /// Change the paint brush settings. The species index is kept inside the
+    /// species list, and the brush alone never rebuilds the forest.
+    pub fn set_paint_brush(&mut self, brush: PaintBrush) {
+        let mut brush = brush.clamped();
+        brush.species = brush
+            .species
+            .min(self.forest.species.len().saturating_sub(1));
+        self.forest.paint = brush;
+    }
+
+    /// True while the Paint tool is on in Forest mode.
+    pub fn paint_active(&self) -> bool {
+        self.tool == Tool::Paint && self.scene_mode.is_forest()
+    }
+
+    /// Turn the Paint tool on or off. Paint exists only in Forest mode.
+    pub fn set_paint_active(&mut self, active: bool) {
+        if active && self.scene_mode.is_forest() {
+            self.tool = Tool::Paint;
+        } else if !active && self.tool == Tool::Paint {
+            self.tool = Tool::Select;
+        }
+    }
+
+    /// The built forest, for the paint tests and inspectors.
+    pub fn forest_scene(&self) -> Option<&ForestScene> {
+        self.forest_scene.as_ref()
+    }
+
+    /// How many paint tiles the forest holds.
+    pub fn forest_tile_count(&self) -> usize {
+        self.forest_tiles.as_ref().map_or(0, |tiles| tiles.len())
+    }
+
+    /// The ground point under the brush this frame, when the ring is shown.
+    pub fn paint_cursor(&self) -> Option<[f32; 2]> {
+        self.paint_cursor
+    }
+
+    /// Tiles the last paint stroke touched and trees that stroke built.
+    pub fn last_paint_tiles(&self) -> usize {
+        self.last_paint_tiles
+    }
+
+    pub fn last_paint_built(&self) -> usize {
+        self.last_paint_built
+    }
+
+    pub fn can_undo_paint(&self) -> bool {
+        !self.paint_undo.is_empty()
+    }
+
+    pub fn can_redo_paint(&self) -> bool {
+        !self.paint_redo.is_empty()
+    }
+
     /// How many trees are at each level, when Forest mode is on.
     pub fn forest_counts(&self) -> Option<LodCounts> {
         self.forest_scene.as_ref().map(|scene| scene.counts)
@@ -1363,6 +1470,9 @@ impl AppState {
             return;
         }
         self.scene_mode = mode;
+        if !mode.is_forest() && self.tool == Tool::Paint {
+            self.tool = Tool::Select;
+        }
         self.forest_scene = None;
         self.built_forest = None;
         self.built_forest_billboard = None;
@@ -2276,7 +2386,28 @@ Variation seed {} · base seed {} · shape seed {}",
     /// Read a scene from JSON text and show it. The browser file picker uses
     /// this, and the desktop path reader goes through it too.
     pub fn open_scene_text(&mut self, _label: &str, text: &str) -> Result<(), String> {
-        let scene = SceneFile::from_json(text)?;
+        let mut scene = SceneFile::from_json(text)?;
+        // An exported `forest.json` carries the forest and its paint strokes
+        // but no tree parameters. Keep the current plant, materials and
+        // studio so the painted forest opens on the species already loaded.
+        let forest_export = serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .is_some_and(|value| {
+                value.get("trees").is_some()
+                    && value.get("params").is_none()
+                    && value.get("forest").is_some()
+            });
+        if forest_export {
+            scene.params = self.params.clone();
+            scene.materials = self.materials.clone();
+            scene.wind = self.wind.clone();
+            scene.lod_count = self.lod_count;
+            scene.growth = self.growth;
+            scene.studio = self.studio.clone();
+            scene.variation = self.variation;
+            scene.seed_mode = self.seed_mode;
+            scene.variation_index = self.variation_index;
+        }
         self.params = scene.params;
         self.wind = scene.wind;
         self.lod_count = scene.lod_count;
@@ -3067,6 +3198,16 @@ impl AppState {
         self.forest.stage = self.stage;
         self.forest.stage_blend = self.stage_blend;
         self.forest.stage_spread = self.stage_spread;
+        self.forest.paint = PaintBrush::default();
+        self.forest.paint_strokes.clear();
+        self.forest_tiles = None;
+        self.paint_undo.clear();
+        self.paint_redo.clear();
+        self.paint_points.clear();
+        self.paint_cursor = None;
+        if self.tool == Tool::Paint {
+            self.tool = Tool::Select;
+        }
         self.wind = Wind::default();
         self.growth = 1.0;
         self.lod_count = LOD_COUNT;
@@ -3881,8 +4022,257 @@ impl AppState {
         }
     }
 
+    /// The ground point under a viewport pixel, as `[x, z]` in meters.
+    /// `point` is measured from the top-left of the viewport. Returns None
+    /// when the ray misses the ground.
+    pub fn ground_at_screen(&self, point: [f32; 2], viewport: [f32; 2]) -> Option<[f32; 2]> {
+        if viewport[0] < 8.0 || viewport[1] < 8.0 {
+            return None;
+        }
+        let ndc_x = point[0] / viewport[0] * 2.0 - 1.0;
+        let ndc_y = 1.0 - point[1] / viewport[1] * 2.0;
+        let inverse = self
+            .camera
+            .view_projection(viewport[0] / viewport[1])
+            .inverse();
+        let near = inverse * glam::Vec4::new(ndc_x, ndc_y, -1.0, 1.0);
+        let far = inverse * glam::Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+        if near.w.abs() < 1e-6 || far.w.abs() < 1e-6 {
+            return None;
+        }
+        let near = near.truncate() / near.w;
+        let far = far.truncate() / far.w;
+        let dir = (far - near).normalize_or_zero();
+        if dir.y.abs() < 1e-5 {
+            return None;
+        }
+        let field = self.forest.heightfield();
+        let mut t = -near.y / dir.y;
+        if t <= 0.0 {
+            return None;
+        }
+        for _ in 0..8 {
+            let point = near + dir * t;
+            let height = field.height(point.x, point.z);
+            let next = t - (point.y - height) / dir.y;
+            if (next - t).abs() < 1e-3 {
+                t = next;
+                break;
+            }
+            t = next;
+        }
+        if t <= 0.0 {
+            return None;
+        }
+        let hit = near + dir * t;
+        (hit.x.is_finite() && hit.z.is_finite()).then_some([hit.x, hit.z])
+    }
+
+    /// Start a paint stroke. The pointer points come next.
+    pub fn begin_paint_stroke(&mut self) {
+        self.paint_points.clear();
+    }
+
+    /// Add one ground point to the stroke being dragged. Points closer than
+    /// a third of the brush radius are skipped, so a slow drag stays light.
+    pub fn add_paint_point(&mut self, point: [f32; 2]) -> bool {
+        if !self.scene_mode.is_forest() {
+            return false;
+        }
+        let half_width = self.forest.width * 0.5;
+        let half_depth = self.forest.depth * 0.5;
+        let point = [
+            point[0].clamp(-half_width, half_width),
+            point[1].clamp(-half_depth, half_depth),
+        ];
+        let brush = self.forest.paint.clamped();
+        let spacing = (brush.radius * 0.35).max(0.25);
+        if let Some(last) = self.paint_points.last() {
+            let dx = point[0] - last[0];
+            let dz = point[1] - last[1];
+            if dx * dx + dz * dz < spacing * spacing {
+                return false;
+            }
+        }
+        self.paint_points.push(point);
+        true
+    }
+
+    /// Commit the stroke being dragged as one undo step.
+    pub fn finish_paint_stroke(&mut self) -> bool {
+        let points = std::mem::take(&mut self.paint_points);
+        if points.is_empty() {
+            return false;
+        }
+        self.commit_paint_stroke(points)
+    }
+
+    /// Paint one dab at a ground point. This is a click in the viewport and
+    /// the entry point for tests.
+    pub fn paint_at(&mut self, point: [f32; 2]) -> bool {
+        self.begin_paint_stroke();
+        self.add_paint_point(point);
+        self.finish_paint_stroke()
+    }
+
+    /// Apply a prepared stroke with the tile cache. Only the tiles under the
+    /// brush are changed and rebuilt. Returns false when nothing changed.
+    pub fn commit_paint_stroke(&mut self, points: Vec<[f32; 2]>) -> bool {
+        if !self.scene_mode.is_forest() {
+            self.status
+                .error("Painting works in Forest mode. Switch to Forest first.");
+            return false;
+        }
+        let seed =
+            crate::tree::paint::next_stroke_seed(self.forest.seed, self.forest.paint_strokes.len());
+        let stroke = PaintStroke::new(&self.forest.paint, seed, points);
+        if stroke.points.is_empty() {
+            return false;
+        }
+        let keys = crate::tree::paint::stroke_tiles(&stroke, &self.forest);
+        if keys.is_empty() {
+            return false;
+        }
+        if self.forest_tiles.is_none() {
+            self.forest_tiles = Some(crate::tree::paint::tiles(&self.forest));
+        }
+        let Some(tiles) = self.forest_tiles.as_mut() else {
+            return false;
+        };
+        let before: Vec<((i32, i32), Vec<TreeInstance>)> = keys
+            .iter()
+            .map(|key| (*key, tiles.get(key).cloned().unwrap_or_default()))
+            .collect();
+        let changed = crate::tree::paint::apply_stroke_to_tiles(tiles, &self.forest, &stroke);
+        if changed.is_empty() {
+            self.status.ok(format!(
+                "Paint: the {} brush changed no trees.",
+                stroke.mode.label().to_lowercase()
+            ));
+            return false;
+        }
+        self.forest.paint_strokes.push(stroke.clone());
+        self.paint_undo.push(PaintUndo {
+            before,
+            stroke: stroke.clone(),
+        });
+        self.paint_redo.clear();
+        self.refresh_forest_after_paint(&keys);
+        self.status.ok(format!(
+            "Paint {}: {} tiles touched, {} trees built.",
+            stroke.mode.label().to_lowercase(),
+            self.last_paint_tiles,
+            self.last_paint_built
+        ));
+        true
+    }
+
+    /// Undo one paint stroke, restoring only the tiles it replaced.
+    pub fn undo_paint_stroke(&mut self) -> bool {
+        let Some(entry) = self.paint_undo.pop() else {
+            self.log(LogLevel::Warning, "Nothing to undo.");
+            return false;
+        };
+        let Some(tiles) = self.forest_tiles.as_mut() else {
+            return false;
+        };
+        let mut keys = Vec::with_capacity(entry.before.len());
+        for (key, list) in &entry.before {
+            keys.push(*key);
+            if list.is_empty() {
+                tiles.remove(key);
+            } else {
+                tiles.insert(*key, list.clone());
+            }
+        }
+        self.forest.paint_strokes.pop();
+        self.paint_redo.push(entry);
+        self.refresh_forest_after_paint(&keys);
+        self.log(LogLevel::Info, "Undo paint stroke.");
+        true
+    }
+
+    /// Redo one paint stroke on the tiles it touched.
+    pub fn redo_paint_stroke(&mut self) -> bool {
+        let Some(entry) = self.paint_redo.pop() else {
+            self.log(LogLevel::Warning, "Nothing to redo.");
+            return false;
+        };
+        let Some(tiles) = self.forest_tiles.as_mut() else {
+            return false;
+        };
+        let changed = crate::tree::paint::apply_stroke_to_tiles(tiles, &self.forest, &entry.stroke);
+        if changed.is_empty() {
+            return false;
+        }
+        self.forest.paint_strokes.push(entry.stroke.clone());
+        let keys: Vec<(i32, i32)> = entry.before.iter().map(|(key, _)| *key).collect();
+        self.paint_undo.push(entry);
+        self.refresh_forest_after_paint(&keys);
+        self.log(LogLevel::Info, "Redo paint stroke.");
+        true
+    }
+
+    /// Rebuild only the trees the last stroke added or removed, then show
+    /// the forest again. Tiles outside the brush keep their built meshes.
+    fn refresh_forest_after_paint(&mut self, keys: &[(i32, i32)]) {
+        let Some(instances) = self
+            .forest_tiles
+            .as_ref()
+            .map(crate::tree::paint::flatten_tiles)
+        else {
+            return;
+        };
+        let base_params = self.season_base_params();
+        let base_materials = self.season_base_materials();
+        let camera = ForestCamera::new(
+            self.camera.eye(),
+            self.camera.fov_degrees,
+            &self.params,
+            self.lod_count,
+        );
+        let variation = ForestVariation {
+            variation: self.variation.clamped(),
+            seed_mode: self.seed_mode,
+            individual_offset: self.variation_index,
+        };
+        let forest = self.forest.clone();
+        let growth = self.growth;
+        let built = match self.forest_scene.as_mut() {
+            Some(scene) => scene.update_instances(
+                &base_params,
+                &base_materials,
+                &forest,
+                Some(&variation),
+                growth,
+                &camera,
+                instances,
+            ),
+            None => 0,
+        };
+        self.built_forest = Some(forest);
+        self.built_forest_eye = self.camera.eye().to_array();
+        self.built_forest_fov = self.camera.fov_degrees;
+        self.built_forest_distance = self.camera.distance;
+        self.last_paint_tiles = keys.len();
+        self.last_paint_built = built;
+        self.tree_posed = false;
+        if let Some(scene) = &self.forest_scene {
+            scene.compose_posed(&mut self.tree);
+            scene.compose_cards(&mut self.forest_cards);
+        }
+        self.viewport.upload_tree(&self.render_state, &self.tree);
+        self.viewport
+            .upload_cards(&self.render_state, &self.forest_cards);
+        self.upload_forest_groups();
+    }
+
     /// Go back one graph edit.
     pub fn undo(&mut self) {
+        if self.scene_mode.is_forest() && !self.paint_undo.is_empty() {
+            self.undo_paint_stroke();
+            return;
+        }
         let Some((params, doc)) = self.undo.pop() else {
             self.log(LogLevel::Warning, "Nothing to undo.");
             return;
@@ -3900,6 +4290,10 @@ impl AppState {
 
     /// Go forward one graph edit.
     pub fn redo(&mut self) {
+        if self.scene_mode.is_forest() && !self.paint_redo.is_empty() {
+            self.redo_paint_stroke();
+            return;
+        }
         let Some((params, doc)) = self.redo.pop() else {
             self.log(LogLevel::Warning, "Nothing to redo.");
             return;
@@ -3916,11 +4310,11 @@ impl AppState {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        !self.undo.is_empty() || (self.scene_mode.is_forest() && !self.paint_undo.is_empty())
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        !self.redo.is_empty() || (self.scene_mode.is_forest() && !self.paint_redo.is_empty())
     }
 
     /// Whether the per-node settings panel is open.

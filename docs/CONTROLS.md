@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 146 controls work, 0 is disabled.
+Totals: 155 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -49,6 +49,15 @@ Totals: 146 controls work, 0 is disabled.
 | Generation | Growth blend | works | Blends from the selected stage (0) to the next older stage (1). |
 | Generation | Growth window | works | Opens the Growth window with the same species at all five stages, drawn by the real renderer. |
 | Generation | Stage spread | works | Forest mode only: gives each tree a different stage from the forest seed (0 keeps one age, 1 spreads Seedling to Old). |
+| Generation | Paint | works | Forest mode only: turns the viewport ground into the paint brush. A primary drag paints; right or middle drag pans; the wheel zooms. |
+| Generation | Paint mode | works | Add places trees of the picked species; Erase removes trees under the brush. |
+| Generation | Paint radius | works | Brush radius on the ground, 1 to 30 m. The viewport ring shows it, with an inner soft-edge ring. |
+| Generation | Paint density | works | How densely Add fills the brush, 0.05 to 1. |
+| Generation | Paint scale | works | Scale of every tree the brush places, 0.4 to 2. |
+| Generation | Paint rotation | works | Heading of every tree the brush places, 0 to 360 degrees. |
+| Generation | Paint species | works | Picks the species entry the Add brush places, or the current tree when the species list is empty. |
+| Generation | Paint Undo | works | Undoes the last paint stroke and restores only the tiles it replaced; one drag is one step. |
+| Generation | Paint Redo | works | Runs the last undone paint stroke again on the same tiles. |
 | Generation | + Add | works | Menu: branch level, fronds and leaf mesh. |
 | Generation | Actions | works | Menu: delete, cut, tidy graph, undo and redo. |
 | Generation | Randomize | works | Reseeds the tree. |

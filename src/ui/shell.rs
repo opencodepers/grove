@@ -931,10 +931,11 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let response = ui.interact(rect, egui::Id::unique("viewport"), Sense::click_and_drag());
     let pointer = ui.input(|input| input.pointer.delta());
 
-    // Escape cancels a freehand stroke and the node menu.
+    // Escape cancels a freehand stroke, a paint stroke and the node menu.
     if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
         state.freehand.clear();
         state.node_menu = None;
+        state.paint_points.clear();
     }
 
     match state.tool {
@@ -962,7 +963,55 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                 }
             }
         }
-        Tool::Select => {
+        Tool::Paint if state.scene_mode().is_forest() => {
+            let size = [rect.width(), rect.height()];
+            let local = |point: egui::Pos2| [point.x - rect.left(), point.y - rect.top()];
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                state.begin_paint_stroke();
+                if let Some(point) = ui.input(|input| input.pointer.interact_pos()) {
+                    if let Some(ground) = state.ground_at_screen(local(point), size) {
+                        state.paint_cursor = Some(ground);
+                        state.add_paint_point(ground);
+                    }
+                }
+                ui.ctx().request_repaint();
+            }
+            if response.dragged_by(egui::PointerButton::Primary) {
+                if let Some(point) = ui.input(|input| input.pointer.interact_pos()) {
+                    if let Some(ground) = state.ground_at_screen(local(point), size) {
+                        state.paint_cursor = Some(ground);
+                        state.add_paint_point(ground);
+                    }
+                }
+                ui.ctx().request_repaint();
+            }
+            if response.drag_stopped_by(egui::PointerButton::Primary) {
+                state.finish_paint_stroke();
+            }
+            if response.clicked() {
+                if let Some(point) = ui.input(|input| input.pointer.interact_pos()) {
+                    if let Some(ground) = state.ground_at_screen(local(point), size) {
+                        state.paint_cursor = Some(ground);
+                        state.paint_at(ground);
+                    }
+                }
+            }
+            if response.dragged_by(egui::PointerButton::Secondary)
+                || response.dragged_by(egui::PointerButton::Middle)
+            {
+                state.camera.pan([pointer.x, pointer.y]);
+                ui.ctx().request_repaint();
+            }
+            let hover = ui.input(|input| input.pointer.hover_pos());
+            if response.hovered() {
+                if let Some(point) = hover {
+                    state.paint_cursor = state.ground_at_screen(local(point), size);
+                }
+            } else if hover.is_some() && !response.dragged_by(egui::PointerButton::Primary) {
+                state.paint_cursor = None;
+            }
+        }
+        Tool::Select | Tool::Paint => {
             if response.dragged_by(egui::PointerButton::Primary) {
                 state.camera.orbit([pointer.x, pointer.y]);
                 ui.ctx().request_repaint();
@@ -1044,11 +1093,71 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             Stroke::new(2.0, theme.palette.accent_default),
         ));
     }
+    if state.paint_active() {
+        if let Some(center) = state.paint_cursor {
+            paint_ring(ui, state, rect, center);
+        }
+    }
     crop_marks(ui, state, rect);
     if state.show.stats {
         status_strip(ui, state, rect);
     }
     node_menu(ui, state, rect);
+}
+
+/// The brush ring on the ground: the outer rim and a softer inner ring that
+/// shows where the edge falloff starts.
+fn paint_ring(ui: &mut egui::Ui, state: &AppState, rect: Rect, center: [f32; 2]) {
+    let brush = state.paint_brush();
+    let forest = state.forest_params();
+    let width = rect.width();
+    let height = rect.height();
+    if width < 8.0 || height < 8.0 {
+        return;
+    }
+    let aspect = width / height;
+    let view = state.camera.view_projection(aspect);
+    let color = if brush.mode == crate::tree::paint::PaintMode::Erase {
+        egui::Color32::from_rgb(240, 112, 92)
+    } else {
+        state.theme.palette.accent_default
+    };
+    let ring = |radius: f32| -> Option<Vec<egui::Pos2>> {
+        let segments = 48;
+        let mut points = Vec::with_capacity(segments);
+        for index in 0..segments {
+            let angle = index as f32 / segments as f32 * std::f32::consts::TAU;
+            let x = center[0] + radius * angle.cos();
+            let z = center[1] + radius * angle.sin();
+            let y = forest.height_at(x, z) + 0.05;
+            let clip = view * glam::Vec4::new(x, y, z, 1.0);
+            if clip.w <= 1e-4 {
+                return None;
+            }
+            let ndc = clip.truncate() / clip.w;
+            points.push(pos2(
+                rect.left() + (ndc.x + 1.0) * 0.5 * width,
+                rect.top() + (1.0 - ndc.y) * 0.5 * height,
+            ));
+        }
+        Some(points)
+    };
+    if let Some(points) = ring(brush.radius) {
+        ui.painter()
+            .add(egui::Shape::closed_line(points, Stroke::new(2.0, color)));
+    }
+    if let Some(points) = ring(brush.radius * 0.55) {
+        ui.painter().add(egui::Shape::closed_line(
+            points,
+            Stroke::new(1.0, color.gamma_multiply(0.55)),
+        ));
+    }
+    if let Some(point) = ring(0.05) {
+        if let Some(center) = point.first() {
+            ui.painter()
+                .circle_filled(*center, 2.5, color.gamma_multiply(0.85));
+        }
+    }
 }
 
 /// The small menu a Node-tool click opens.

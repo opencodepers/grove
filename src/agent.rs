@@ -1060,7 +1060,8 @@ pub fn bake_atlas_scene(
         scene.growth,
         0,
     );
-    let baked = export::atlas::bake_forest_atlas(&trees.trees, options)?;
+    let mut baked = export::atlas::bake_forest_atlas(&trees.trees, options)?;
+    baked.forest = scene.forest.clamped();
     let files = export::atlas::write_baked_forest(out, "forest", &baked, format)?;
     Ok(format!(
         "{} Wrote {} ({:.1} MB) in {}.",
@@ -1606,7 +1607,8 @@ pub fn export_scene_with_atlas(
             scene.growth,
             0,
         );
-        let baked = export::atlas::bake_forest_atlas(&trees.trees, options)?;
+        let mut baked = export::atlas::bake_forest_atlas(&trees.trees, options)?;
+        baked.forest = scene.forest.clamped();
         let folder = parent
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
@@ -1642,7 +1644,7 @@ pub fn export_scene_with_atlas(
             scene.growth,
             0,
         );
-        let json_bytes = export::export_forest_json_beside(out, &trees.trees)?;
+        let json_bytes = export::export_forest_json_beside_with(out, &scene.forest, &trees.trees)?;
         let summary = if format == "obj" {
             export::export_forest_obj(out, &trees.trees, &scene.materials)?;
             format!(

@@ -127,6 +127,11 @@ path = "tools/render_stages.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_paint"
+path = "tools/render_paint.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "wind_samples"
 path = "tools/wind_samples.rs"
 required-features = ["desktop"]

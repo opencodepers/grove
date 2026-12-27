@@ -208,8 +208,36 @@ impl SceneFile {
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
-        let scene: Self =
+        let value: serde_json::Value =
             serde_json::from_str(text).map_err(|e| format!("Cannot read scene JSON: {e}"))?;
+        // A `forest.json` written beside a forest model has a `trees` list and
+        // a `forest` block, but no scene `params`. Load it as a Forest scene so
+        // opening the file replays its paint strokes and shows the same wood.
+        if value.get("trees").is_some()
+            && value.get("params").is_none()
+            && let Some(forest_value) = value.get("forest")
+        {
+            let forest: ForestParams = serde_json::from_value(forest_value.clone())
+                .map_err(|e| format!("Cannot read scene JSON: {e}"))?;
+            let forest = forest.clamped();
+            let mut scene = Self::new(
+                TreeParams::default(),
+                Materials::default(),
+                Wind::default(),
+                LOD_COUNT,
+                1.0,
+            );
+            scene.mode = SceneMode::Forest;
+            scene.season = forest.season;
+            scene.season_amount = forest.season_amount;
+            scene.stage = forest.stage;
+            scene.stage_blend = forest.stage_blend;
+            scene.stage_spread = forest.stage_spread;
+            scene.forest = forest;
+            return Ok(scene);
+        }
+        let scene: Self =
+            serde_json::from_value(value).map_err(|e| format!("Cannot read scene JSON: {e}"))?;
         // Version 1 scenes are single-tree scenes: the mode and the forest
         // values keep their defaults, so they load exactly as they did.
         if scene.version == 0 || scene.version > SCENE_VERSION {

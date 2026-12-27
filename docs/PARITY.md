@@ -104,9 +104,46 @@ just because the desktop implementation exists.
 - **Engine shaders.** The Unity and Unreal wind shaders are unchanged and have
   no stage switch. Stage changes are baked into the exported geometry.
 
+## Vegetation painting
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Add and Erase brush on the ground | Forest **PAINT** section, Paint tool, ground ring with soft-edge ring | Same file replay through `--forest-file` on `export`, `render` and `atlas` | n/a (stored in files) | Same app controls and viewport; shared Rust code |
+| Radius, density, scale, rotation and species picker | Paint section sliders and species buttons | Stored in the forest file `paint` block | `paint` in scenes, presets, forest files and `forest.json` | Same controls |
+| Soft-edge pressure falloff | `falloff(t) = 1 - t²` on Add and Erase | Same replay math | n/a | Same math |
+| One undo step per stroke | Paint **Undo** / **Redo** and normal Undo / Redo | n/a | `paint_strokes` array | Same controls |
+| Tile-local updates | 8 m tile map, only brush tiles resampled; untouched trees keep their meshes | Initial replay builds tiles once | n/a | Same app code |
+| Strokes applied on reload | Open scene, preset, forest file or `forest.json` | `--forest-file` reads the strokes and replays them | `forest.json` carries `paint`, `paint_strokes`, the `forest` block and the painted `trees` | Shared open/export code |
+| Browser downloads carry paint | n/a | n/a | Browser `forest.obj` / `forest.glb` include `forest.json` with the strokes | Same exporters |
+
+### What is verified
+
+- `tests/paint.rs` checks the falloff and brush clamps, Add species, scale
+  and rotation inside the radius, density, soft edge, deterministic Erase,
+  tile-local changes with untouched tiles equal, scene / preset / forest file
+  / `forest.json` round-trips with replay, CLI export and headless render from
+  a painted forest file, and the app's incremental update, far-tree mesh
+  reuse, undo and redo.
+- `docs/shots/paint/` holds the 1440x900 and 1280x800 app screenshots and
+  `scene.json`. Both images were opened and checked.
+- CI runs the full test suite, the desktop release build, and the wasm32
+  browser build. The Pages workflow rebuilds and deploys the browser site from
+  the same commit.
+
+### What is not verified here
+
+- **Browser runtime.** The browser build is compiled by CI, not exercised by an
+  automated browser test in this repository, and it was not run in this
+  environment. Its paint tool, viewport, scene open and forest exporters rely
+  on the shared Rust code listed above.
+- **Large painted forests.** Only brush tiles are resampled and rebuilt, but
+  combining the draw groups after a stroke still visits every tree, so a
+  5000-tree forest repaints slowly.
+
 ## Related docs
 
 - [`SEASONS.md`](SEASONS.md) — season looks, overrides, files, CLI and proofs.
 - [`GROWTH.md`](GROWTH.md) — growth stage looks, blend, stage spread, files, CLI and proofs.
+- [`PAINT.md`](PAINT.md) — paint brush, soft edge, tiles, saved strokes, CLI and proofs.
 - [`AI.md`](AI.md) — command line and MCP reference.
 - [`ROADMAP.md`](ROADMAP.md) — what is done and what is next.

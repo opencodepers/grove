@@ -494,8 +494,31 @@ fn write_obj_part(
 }
 
 /// One JSON document with every tree: its name, species, position, rotation
-/// and scale. This is the companion to `forest.glb` and `forest.obj`.
+/// and scale. This is the companion to `forest.glb` and `forest.obj`, without
+/// the forest settings.
 pub fn forest_json_text(trees: &[ForestTree]) -> Result<String, String> {
+    forest_json_text_with(&forest_from_trees(trees), trees)
+}
+
+/// The forest settings an old caller did not pass: one tree per entry, no
+/// paint strokes.
+fn forest_from_trees(trees: &[ForestTree]) -> crate::tree::forest::ForestParams {
+    crate::tree::forest::ForestParams {
+        count: trees.len().clamp(2, 5000) as u32,
+        seed: 0,
+        paint_strokes: Vec::new(),
+        ..crate::tree::forest::ForestParams::default()
+    }
+}
+
+/// One JSON document with every tree and the forest settings that made it,
+/// including the paint brush and the saved strokes. Reloading this file with
+/// `load_forest_file` gives the same painted forest again.
+pub fn forest_json_text_with(
+    forest: &crate::tree::forest::ForestParams,
+    trees: &[ForestTree],
+) -> Result<String, String> {
+    let forest = forest.clamped();
     let entries: Vec<Value> = trees
         .iter()
         .enumerate()
@@ -546,6 +569,9 @@ pub fn forest_json_text(trees: &[ForestTree]) -> Result<String, String> {
         "stage": stage.id(),
         "stage_blend": stage_blend,
         "stage_spread": stage_spread,
+        "paint": forest.paint,
+        "paint_strokes": forest.paint_strokes,
+        "forest": forest,
         "trees": entries,
     });
     let mut text = serde_json::to_string_pretty(&document)
@@ -556,7 +582,16 @@ pub fn forest_json_text(trees: &[ForestTree]) -> Result<String, String> {
 
 /// Write `forest.json` next to a forest model. Returns the bytes written.
 pub fn export_forest_json(path: &Path, trees: &[ForestTree]) -> Result<u64, String> {
-    let text = forest_json_text(trees)?;
+    export_forest_json_with(path, &forest_from_trees(trees), trees)
+}
+
+/// Write `forest.json` with the forest settings and paint strokes included.
+pub fn export_forest_json_with(
+    path: &Path,
+    forest: &crate::tree::forest::ForestParams,
+    trees: &[ForestTree],
+) -> Result<u64, String> {
+    let text = forest_json_text_with(forest, trees)?;
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -570,11 +605,21 @@ pub fn export_forest_json(path: &Path, trees: &[ForestTree]) -> Result<u64, Stri
 
 /// Write `forest.json` in the same folder as a forest model path.
 pub fn export_forest_json_beside(model: &Path, trees: &[ForestTree]) -> Result<u64, String> {
+    export_forest_json_beside_with(model, &forest_from_trees(trees), trees)
+}
+
+/// Write `forest.json` beside a forest model, with the forest settings and
+/// paint strokes included.
+pub fn export_forest_json_beside_with(
+    model: &Path,
+    forest: &crate::tree::forest::ForestParams,
+    trees: &[ForestTree],
+) -> Result<u64, String> {
     let folder = model
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    export_forest_json(&folder.join("forest.json"), trees)
+    export_forest_json_with(&folder.join("forest.json"), forest, trees)
 }
 
 /// The names of every object a forest OBJ holds, in order. The export test

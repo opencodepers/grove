@@ -174,7 +174,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     .map(|tree| tree.materials.snow)
                     .fold(input.materials.snow, f32::max);
                 let mtl = export::obj::mtl_text_with_snow(&input.materials, None, None, snow);
-                let json = export::forest::forest_json_text(&trees.trees)?;
+                let json = export::forest::forest_json_text_with(forest, &trees.trees)?;
                 download("forest.obj", "text/plain", text.as_bytes())?;
                 download(mtl_name, "text/plain", mtl.as_bytes())?;
                 download("forest.json", "application/json", json.as_bytes())?;
@@ -213,7 +213,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     export::forest::build_forest_gltf(&trees.trees, &input.materials)?
                 };
                 let bytes = export::gltf::to_glb(&document, &bin)?;
-                let json = export::forest::forest_json_text(&trees.trees)?;
+                let json = export::forest::forest_json_text_with(forest, &trees.trees)?;
                 download("forest.glb", "model/gltf-binary", &bytes)?;
                 download("forest.json", "application/json", json.as_bytes())?;
                 return Ok(downloaded(

@@ -117,6 +117,18 @@ pub struct RenderOptions {
     pub stage_spread: Option<f32>,
     /// Open the Growth window with the five real-renderer previews.
     pub growth_window: bool,
+    /// Turn the Paint tool on in a forest image.
+    pub paint_active: bool,
+    /// Brush settings shown in the Paint section of the Forest panel.
+    pub paint_brush: Option<crate::tree::paint::PaintBrush>,
+    /// Saved paint strokes applied before the image is drawn.
+    pub paint_strokes: Vec<crate::tree::paint::PaintStroke>,
+    /// Ground point where the brush ring is drawn, for an image.
+    pub paint_cursor: Option<[f32; 2]>,
+    /// Real brush stroke made through the app before the image is drawn.
+    pub paint_stroke: Vec<[f32; 2]>,
+    /// Override whether the forest preset library is open.
+    pub library_open: Option<bool>,
 }
 
 impl Default for RenderOptions {
@@ -175,6 +187,12 @@ impl Default for RenderOptions {
             stage_blend: None,
             stage_spread: None,
             growth_window: false,
+            paint_active: false,
+            paint_brush: None,
+            paint_strokes: Vec::new(),
+            paint_cursor: None,
+            paint_stroke: Vec::new(),
+            library_open: None,
         }
     }
 }
@@ -405,8 +423,12 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     // The branch panel is taller than its place, so the images show it
     // scrolled to the level curves.
     state.settings_scroll = options.scroll;
-    // The images show a four-point bend curve, so the added points are visible.
-    state.params_mut().bend_curve = Some(vec![[0.0, 0.0], [0.32, 0.62], [0.68, 0.78], [1.0, 0.34]]);
+    if options.settings {
+        // The settings images show a four-point bend curve, so the added
+        // points are visible.
+        state.params_mut().bend_curve =
+            Some(vec![[0.0, 0.0], [0.32, 0.62], [0.68, 0.78], [1.0, 0.34]]);
+    }
     if let Some(folder) = &options.export_folder {
         state.export_folder = folder.clone();
     }
@@ -430,6 +452,25 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.set_stage_spread(spread);
     }
     state.growth_window = options.growth_window;
+    if let Some(brush) = options.paint_brush.clone() {
+        state.set_paint_brush(brush);
+    }
+    if !options.paint_strokes.is_empty() {
+        state
+            .forest_mut()
+            .paint_strokes
+            .extend(options.paint_strokes.iter().cloned());
+    }
+    state.set_paint_active(options.paint_active);
+    if !options.paint_stroke.is_empty() {
+        state.commit_paint_stroke(options.paint_stroke.clone());
+    }
+    if let Some(open) = options.library_open {
+        state.library_open = open;
+    }
+    if let Some(cursor) = options.paint_cursor {
+        state.paint_cursor = Some(cursor);
+    }
 
     let raw_input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(

@@ -10,7 +10,7 @@
 //! material with the two atlas images. The plain forest export still writes
 //! one material pair per species for anyone who does not bake.
 
-use crate::export::forest::{export_forest_json_beside, tree_name_for, tree_node, tree_primitives};
+use crate::export::forest::{tree_name_for, tree_node, tree_primitives};
 use crate::export::gltf::{add_view, to_glb};
 use crate::model::{Materials, TreeParams, srgb_to_linear};
 use crate::tree::forest::{
@@ -365,6 +365,8 @@ pub struct ForestAtlas {
     pub trees: Vec<ForestTree>,
     /// The shared materials of the baked forest (white colour, atlas images).
     pub materials: Materials,
+    /// The forest settings and paint strokes that made these trees.
+    pub forest: crate::tree::forest::ForestParams,
     /// Number of UV coordinates moved into an atlas tile.
     pub remapped_vertices: usize,
 }
@@ -548,11 +550,16 @@ pub fn bake_forest_atlas_with(
         tree.materials = materials.clone();
     }
 
+    let forest = crate::tree::forest::ForestParams {
+        count: remapped.len().clamp(2, 5000) as u32,
+        ..crate::tree::forest::ForestParams::default()
+    };
     Ok(ForestAtlas {
         bark,
         leaf,
         trees: remapped,
         materials,
+        forest,
         remapped_vertices,
     })
 }
@@ -1032,7 +1039,8 @@ pub fn write_baked_forest(
         AtlasFormat::Glb => format!("{stem}.glb"),
         AtlasFormat::Obj => format!("{stem}.obj"),
     });
-    let json_bytes = export_forest_json_beside(&model, &atlas.trees)?;
+    let json_bytes =
+        crate::export::forest::export_forest_json_beside_with(&model, &atlas.forest, &atlas.trees)?;
     if json_bytes > 0 {
         names.push("forest.json".to_owned());
     }
@@ -1383,7 +1391,8 @@ pub fn run_atlas_bake(
         input.growth,
         input.level,
     );
-    let atlas = bake_forest_atlas_with(&scene.trees, input.options, report)?;
+    let mut atlas = bake_forest_atlas_with(&scene.trees, input.options, report)?;
+    atlas.forest = input.forest.clamped();
     report(&format!(
         "Texture atlas: writing {} and the atlas images to {}…",
         input.stem,

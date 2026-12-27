@@ -179,7 +179,7 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 let path = input.folder.join("forest.obj");
                 export::export_forest_obj(&path, &trees.trees, &input.materials)?;
                 let json_path = input.folder.join("forest.json");
-                export::export_forest_json(&json_path, &trees.trees)?;
+                export::export_forest_json_with(&json_path, forest, &trees.trees)?;
                 return Ok(format!(
                     "{}, {} trees at LOD{}, {} (and forest.json)",
                     path.display(),
@@ -216,7 +216,7 @@ fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     export::export_forest_glb(&path, &trees.trees, &input.materials)?
                 };
                 let json_path = input.folder.join("forest.json");
-                export::export_forest_json(&json_path, &trees.trees)?;
+                export::export_forest_json_with(&json_path, forest, &trees.trees)?;
                 return Ok(format!(
                     "{}, {} trees at LOD{}, {} mesh{}, {} nodes, {:.1} MB, forest.json",
                     path.display(),

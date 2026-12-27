@@ -2,7 +2,7 @@
 
 ![An oak tree at LOD0 from the game export](docs/shots/export/lod0.png)
 
-![A hillside of trees in Forest mode](docs/shots/forest/forest_hillside_1600x1000.png)
+![A mixed forest in Forest mode with the Paint brush on the ground](docs/shots/paint/paint-1440x900.png)
 
 ![The Grove window in the dark Ember theme](docs/shots/theme/grove-1920-dark.png)
 
@@ -21,7 +21,7 @@ The license is MIT, so you can use it and its output in a commercial game.
 Grove builds a tree, shows it in a real GPU viewport, poses wind on it, makes up to four levels of detail and an optional billboard, and exports meshes that you can import into Unity or Unreal.
 The shaders in [`engine/`](engine/) run the same wind maths as the app, on the GPU.
 
-Version 0.7.0. It adds grass, ferns, bushes and palms, saved species files, seeded plant variation, mixed forests with density, spacing, clusters and clearings, per-species forest materials and billboards, and reusable presets. After 0.7.0 it also bakes a forest's bark and leaf textures into one atlas per type and adds seasons and growth stages. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.7.0. It adds grass, ferns, bushes and palms, saved species files, seeded plant variation, mixed forests with density, spacing, clusters and clearings, per-species forest materials and billboards, and reusable presets. After 0.7.0 it also bakes a forest's bark and leaf textures into one atlas per type, adds seasons and growth stages, and adds vegetation painting with a soft-edge brush. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
 ## What is in 0.3.0
@@ -43,7 +43,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Wind.** Strength, speed, direction, gusts, trunk sway and leaf flutter. A wind panel, a wizard and a timeline with a gust curve.
 - **Materials.** Bark, frond and leaf rows with a color, a tiling and an image slot. A leaf atlas, cutouts, a back material, leaf meshes, displacements and rules.
 - **A wgpu viewport.** Lit, unlit, wireframe, normals and alpha cutout modes, a ground grid, ambient occlusion, a collision proxy and seasonal leaf colour, density and snow.
-- **Undo and redo.** Scene edits, zone edits and graph edits.
+- **Undo and redo.** Scene edits, zone edits, graph edits and paint strokes.
 - **Species and presets.** Save a plant once as a named species file and load it in the app, the CLI, MCP or Forest mode. The species list shows the eight built-in presets and your saved species together. Three example species are in `examples/species/`. Scenes save the whole plant as JSON.
 - **Mixed forests.** Forest mode builds from a list of species, each with its own share, scale range, LOD cap, billboard switch and colour tint. Density, a spacing floor, cluster strength and cluster size shape the stand, and position jitter, rotation, scale and tilt add natural variation from the forest seed. The Forest panel lists each species with its share and compact add, remove and edit controls. Forest export writes `forest.glb`, `forest.obj` and a companion `forest.json`, with the species in every tree node name. CLI and MCP take a forest file or repeated `--forest-species`, and both `render` commands draw a forest headless. See screenshots in `docs/shots/forest-species/`.
 - **Variation.** One species makes many individual plants. A species holds a variation seed and a small range for trunk height, trunk radius, branch angle, branch count, foliage size, lean and twist. Use **Previous** and **Next** in the Variation panel to step through individuals, or **Row of 4** to see four side by side. The seed mode is **Fixed seed** or **Random per plant**. Forest mode applies the same ranges per tree and stays reproducible from the forest seed. CLI and MCP take `--variation-seed`, `--individual`, `--seed-mode` and the forest options.
@@ -51,6 +51,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Texture atlas baker.** Forest mode bakes every bark texture into one bark atlas and every leaf texture into one leaf atlas. Tiles pack with padding that repeats the edge pixels, so mipmaps do not bleed between tiles. Every tree's UVs move into its tile, and the baked forest writes one `bark` material and one `leaves` material with the two atlas images, `atlas.json` and `forest.json`. Press **Bake atlas** in the Output panel to bake the current forest with progress lines and a Forest atlas window, run `grove atlas forest.json --out folder`, or add `--atlas on` to a forest `export`. The plain export is unchanged when you do not bake. See screenshots in `docs/shots/atlas/`.
 - **Seasons.** Give a tree, a species or a forest a season. Spring, Summer, Autumn and Winter each set leaf colour tints, leaf density, bark tint and a snow amount; Winter drops most leaves and adds snow to upward-facing leaf cards and branches. A per-season colour override lets an oak and a maple differ in autumn. The **Season** row at the top of the Generation panel has Spring, Summer, Autumn and Winter, an **Amount** slider from 0 (the previous season) to 1 (the selected season) and a **Season window** that shows the same tree in all four seasons side by side with the real renderer. The viewport, glTF/GLB, OBJ/MTL, billboards and browser build show the same season, and season fields save in species, presets, scenes and `forest.json`. CLI: `grove render --season autumn --season-amount 0.7`; docs in [`docs/SEASONS.md`](docs/SEASONS.md). See screenshots in `docs/shots/seasons/`.
 - **Growth stages.** Seedling, Sapling, Young, Mature and Old change the real generator inputs: trunk height and girth, branch levels, angles, taper, branch count and length, leaf size and density, crown spread and the root flare. Old grows a thicker trunk with a stronger root flare, fewer larger branches and sparse foliage; Mature is the unchanged reference. The **Growth** row in the Generation panel has the five stages, a **Blend** slider to the next older stage and a **Stage spread** slider in Forest mode that gives each tree a different age from the forest seed; the **Growth window** shows the same species at all five stages side by side with the real renderer. Stages save in species, presets, scenes, forest files and `forest.json`. CLI: `grove render --stage young --stage-blend 0.4`; docs in [`docs/GROWTH.md`](docs/GROWTH.md). See screenshots in `docs/shots/growth/`.
+- **Vegetation painting.** In Forest mode a soft-edge brush places and removes trees on the ground. **Add** and **Erase** modes, radius, density, scale, rotation and a species picker; the brush ring shows the radius and the soft edge. One drag is one stroke and one undo step. Strokes save in scenes, presets, forest files and `forest.json`, replay on load, and only touch the 8 m tiles under the brush. Docs in [`docs/PAINT.md`](docs/PAINT.md). See screenshots in `docs/shots/paint/`.
 - **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples, a collision proxy and a baked forest atlas.
 - **Engine support.** A Unity URP shader and an Unreal 5 material that bend the tree with the wind data inside the mesh.
 
@@ -106,7 +107,7 @@ cargo run --release --bin measure 1600 900
 cargo run --release --bin bench_wind
 ```
 
-`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `wind_samples` and `make_examples` work the same way.
+`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `render_paint`, `wind_samples` and `make_examples` work the same way.
 `render_ui` and `render_presets` draw the app without a window.
 
 ## Interface tour
@@ -321,6 +322,21 @@ grove new --preset oak --stage mature --forest --stage-spread 0.8 --out mixed_ag
 
 Stage looks, the blend, forest spread, file fields and parity between desktop, CLI, exports and the browser are in [`docs/GROWTH.md`](docs/GROWTH.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/growth/`](docs/shots/growth/).
 
+## Vegetation painting
+
+![The Paint section of the Forest panel, with the brush ring on the ground at 1280x800](docs/shots/paint/paint-1280x800.png)
+
+In Forest mode, open the **PAINT** section at the top of the Forest panel and press **Paint**. A primary drag on the viewport ground paints trees with a soft-edge brush; right drag or middle drag pans the camera. **Add** places trees of the picked species, with its own **Radius**, **Density**, **Scale** and **Rotation**. **Erase** removes trees under the brush, thinning out toward the rim because pressure falls from 1 at the centre to 0 at the edge. The species picker lists the current tree or every entry in a mixed forest. The brush ring and its inner soft-edge ring are drawn on the ground under the pointer.
+
+Every drag is one stroke and one undo step: **Undo** / **Redo** in the Paint section or the normal Undo / Redo keys. Strokes are saved in scenes, presets, forest files and `forest.json`, and opening the file again replays the strokes to the same painted forest. Painting works on an 8 m tile map: a stroke only reads and writes the tiles under the brush, keeps the built meshes of trees on untouched tiles, and builds only the new trees. `forest.json` also carries the full forest block, so the exported file can be loaded again as a forest file. The viewport and file replay are shared by the desktop and browser builds.
+
+```sh
+grove export --species oak --forest-file painted.json --format glb --out forest.glb
+grove render --species oak --forest-file painted.json --out painted.png
+```
+
+Brush controls, the falloff formula, tile updates, file fields and parity between desktop, CLI, exports and the browser are in [`docs/PAINT.md`](docs/PAINT.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/paint/`](docs/shots/paint/).
+
 ## Export to Unity and Unreal
 
 Type an export folder in the Output panel and run a row, or press **Export…** in the Properties panel to run all rows.
@@ -414,6 +430,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **The billboard is one fixed view.** Crossed quads with a front image. It does not turn to face the camera, so from an angle it looks narrower than the tree.
 - **The LOD import is script only.** `grove import-lods` writes a Unity C# or Unreal Python editor script from `lod.json`; there is still no `.unitypackage` and no `.uasset`, and the scripts were not run inside a Unity or Unreal editor when they were written. They also do not create wind materials or collision.
 - **The viewport draws LOD0.** Levels are for the export and the counts, not for distance switching in the app.
+- **Painting updates trees, not the ground.** Painted trees follow the ground height and slope limits, but the brush does not sculpt terrain. At the 5000-tree limit a stroke only resamples brush tiles, yet combining the draw groups still visits every tree.
 - **No roots below ground.** The trunk has a flared base only.
 - **Forest billboards are per species, not per tree.** Each species in a mixed forest gets its own baked billboard image and its own viewport materials, but every tree of that species shares the one atlas. The plant library is the eight built-in presets plus your own preset files.
 - **The camera and the display mode are not saved** in the scene file.
@@ -429,7 +446,7 @@ Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first.
 - The tests are `cargo test --all-targets`, and formatting is `cargo fmt --check`.
 - [`docs/CONTROLS.md`](docs/CONTROLS.md) lists every control and the state it is in.
 - [`docs/WIND.md`](docs/WIND.md) explains the wind weights and the formulas.
-- [`docs/SEASONS.md`](docs/SEASONS.md) explains the season looks, blends, overrides and files; [`docs/GROWTH.md`](docs/GROWTH.md) explains the growth stages, blend, forest spread and files; [`docs/PARITY.md`](docs/PARITY.md) records what each surface supports.
+- [`docs/SEASONS.md`](docs/SEASONS.md) explains the season looks, blends, overrides and files; [`docs/GROWTH.md`](docs/GROWTH.md) explains the growth stages, blend, forest spread and files; [`docs/PAINT.md`](docs/PAINT.md) explains the paint brush, soft edge, tiles and saved strokes; [`docs/PARITY.md`](docs/PARITY.md) records what each surface supports.
 - [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) has the numbers and how to reproduce them.
 - A control either works or is absent. Do not add a greyed-out button without a reason.
 
