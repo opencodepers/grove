@@ -96,13 +96,6 @@ pub(super) fn header(
 ) -> (bool, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, theme.palette.bg_raised);
-    ui.painter().text(
-        pos2(rect.left() + 12.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        title,
-        FontId::new(12.0, theme::semibold()),
-        theme.palette.text_primary,
-    );
     let mut gear_clicked = false;
     let mut close_clicked = false;
     let mut x = rect.right() - 7.0;
@@ -153,6 +146,27 @@ pub(super) fn header(
         gear_clicked = response.clicked();
         response.on_hover_text(label);
     }
+    // The title uses the Title role and truncates with an ellipsis before the
+    // buttons on the right, so it never wraps and never covers a control.
+    let title_right = if x < rect.right() - 8.0 {
+        x - 6.0
+    } else {
+        rect.right() - 8.0
+    };
+    let title_rect = Rect::from_min_max(
+        pos2(rect.left() + 12.0, rect.top()),
+        pos2(title_right.max(rect.left() + 12.0), rect.bottom()),
+    );
+    crate::ui::typography::paint_in(
+        ui.painter(),
+        ui.ctx(),
+        title_rect,
+        title,
+        crate::ui::typography::TypeRole::Title,
+        theme.palette.text_primary,
+        Align2::LEFT_CENTER,
+        true,
+    );
     ui.painter().rect_filled(
         Rect::from_min_size(
             pos2(rect.left(), rect.bottom() - 1.0),
@@ -524,7 +538,7 @@ pub(super) fn toggle_response(
         pos2(rect.left() + 20.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        egui::FontId::new(11.0, theme::semibold()),
+        theme::caption_strong(),
         fg,
     );
     response

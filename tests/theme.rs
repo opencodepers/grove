@@ -221,8 +221,8 @@ fn spacing_and_shape_tokens_match_the_dense_scale() {
 #[test]
 fn type_scale_matches_the_dense_workstation_scale() {
     assert_eq!(FONT_DISPLAY, 24.0);
-    assert_eq!(FONT_TITLE, 12.0);
-    assert_eq!(FONT_HEADING, 12.0);
+    assert_eq!(FONT_TITLE, 13.0);
+    assert_eq!(FONT_HEADING, 16.0);
     assert_eq!(FONT_BODY, 12.0);
     assert_eq!(FONT_SMALL, 11.0);
     assert_eq!(FONT_CAPTION, 11.0);
@@ -230,8 +230,8 @@ fn type_scale_matches_the_dense_workstation_scale() {
     for t in [Theme::light(), Theme::dark()] {
         assert_eq!(t.type_scale.label, 11.0);
         assert_eq!(t.type_scale.body, 12.0);
-        assert_eq!(t.type_scale.header, 12.0);
-        assert_eq!(t.type_scale.title, 12.0);
+        assert_eq!(t.type_scale.header, 16.0);
+        assert_eq!(t.type_scale.title, 13.0);
         assert_eq!(t.type_scale.line_height, 16.0);
         assert_eq!(t.controls.border, 1.0);
         assert_eq!(t.controls.divider, 1.0);
@@ -277,8 +277,9 @@ fn apply_installs_the_kit_theme_and_dense_styles_for_both_modes() {
 }
 
 #[test]
-fn the_bundled_fonts_come_from_the_kit() {
+fn the_bundled_fonts_come_from_the_typography_layer() {
     assert_eq!(FONT_FAMILY, "Source Sans 3");
+    assert_eq!(theme::FONT_DATA_FAMILY, "Inter");
     assert_eq!(theme::FONT_MONO_FAMILY, "Source Code Pro");
     let ctx = egui::Context::default();
     assert!(theme::install_fonts(&ctx));
@@ -286,13 +287,26 @@ fn the_bundled_fonts_come_from_the_kit() {
     theme::apply(&ctx, &theme);
     assert_eq!(theme::regular(12.0).size, 12.0);
     assert_eq!(theme::mono(11.0).size, 11.0);
+    assert_eq!(theme::data(12.0).size, 12.0);
     assert!(matches!(
         theme::regular(12.0).family,
         egui::FontFamily::Proportional
     ));
     assert!(matches!(
         theme::semibold(),
-        egui::FontFamily::Name(name) if name.as_ref() == "ocp-semibold"
+        egui::FontFamily::Name(name) if name.as_ref() == "grove-ui-strong"
+    ));
+    assert!(matches!(
+        &theme::semibold_at(12.0).family,
+        egui::FontFamily::Name(name) if name.as_ref() == "grove-ui-strong"
+    ));
+    assert!(matches!(
+        &theme::data(12.0).family,
+        egui::FontFamily::Name(name) if name.as_ref() == "grove-data"
+    ));
+    assert!(matches!(
+        &theme::mono(11.0).family,
+        egui::FontFamily::Monospace
     ));
 }
 

@@ -7,6 +7,7 @@
 
 use super::panels::{CurveAction, count_row, curve_widget, section_title};
 use crate::app::{AppState, LogLevel};
+use crate::theme;
 use crate::theme::Theme;
 use crate::tree::zones::{Force, ZoneCurve, ZoneKind, flat_curve};
 use eframe::egui;
@@ -27,13 +28,13 @@ pub(super) fn zones_strip(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new("Zones")
-                .size(11.0)
-                .font(egui::FontId::new(11.0, crate::theme::semibold()))
+                .font(theme::caption())
+                .font(theme::caption_strong())
                 .color(theme.palette.text_muted),
         );
         ui.add_space(4.0);
         ui.spacing_mut().item_spacing.x = 6.0;
-        ui.menu_button(egui::RichText::new("New").size(11.0), |ui| {
+        ui.menu_button(egui::RichText::new("New").font(theme::caption()), |ui| {
             let has_trunk = state.params.zone(ZoneKind::Trunk, 0).is_some();
             let has_leaves = state.params.zone(ZoneKind::Leaves, 0).is_some();
             let levels = state
@@ -74,7 +75,7 @@ pub(super) fn zones_strip(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState
             .is_some_and(|zone| zone.kind == ZoneKind::Branches);
         let copy_button = ui.add_enabled(
             can_copy,
-            egui::Button::new(egui::RichText::new("Duplicate").size(11.0)),
+            egui::Button::new(egui::RichText::new("Duplicate").font(theme::caption())),
         );
         if can_copy {
             if copy_button
@@ -91,7 +92,7 @@ pub(super) fn zones_strip(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState
         let can_delete = state.zone_count() > 1;
         let delete_button = ui.add_enabled(
             can_delete,
-            egui::Button::new(egui::RichText::new("Delete").size(11.0)),
+            egui::Button::new(egui::RichText::new("Delete").font(theme::caption())),
         );
         if can_delete {
             if delete_button
@@ -122,7 +123,7 @@ pub(super) fn zones_strip(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState
                 let selected = state.selected_zone_index() == index;
                 let row = ui.add_sized(
                     [ui.available_width() - 8.0, ZONE_ROW],
-                    egui::Button::new(egui::RichText::new(&zone.name).size(11.0))
+                    egui::Button::new(egui::RichText::new(&zone.name).font(theme::caption()))
                         .selected(selected),
                 );
                 if row
@@ -172,7 +173,7 @@ fn value_row(
             [76.0, 20.0],
             egui::Label::new(
                 egui::RichText::new(label)
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             )
             .halign(egui::Align::LEFT),
@@ -199,7 +200,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
             ui.add_space(10.0);
             ui.label(
                 egui::RichText::new("No zone is selected. Add one in the Generation panel.")
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             );
         });
@@ -215,11 +216,11 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new("Name")
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
         let name = ui.add(
-            egui::Label::new(egui::RichText::new(&zone.name).size(11.0))
+            egui::Label::new(egui::RichText::new(&zone.name).font(theme::caption()))
                 .sense(egui::Sense::hover()),
         );
         if name.changed() {
@@ -231,7 +232,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new(format!("{} zone", zone.kind.label()))
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_disabled),
         );
     });
@@ -397,7 +398,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
                 [76.0, 20.0],
                 egui::Label::new(
                     egui::RichText::new("Sides")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 )
                 .halign(egui::Align::LEFT),
@@ -421,7 +422,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
                 [76.0, 20.0],
                 egui::Label::new(
                     egui::RichText::new("Segments")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 )
                 .halign(egui::Align::LEFT),
@@ -442,7 +443,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
             }
             ui.label(
                 egui::RichText::new(format!("{} to {}", range.start(), range.end()))
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_disabled),
             );
         });
@@ -453,7 +454,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
             [76.0, 20.0],
             egui::Label::new(
                 egui::RichText::new("LODs")
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             )
             .halign(egui::Align::LEFT),
@@ -470,7 +471,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
         }
         ui.label(
             egui::RichText::new("levels that keep it")
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_disabled),
         );
     });
@@ -481,7 +482,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new("Wind response")
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_disabled),
         );
     });
@@ -527,7 +528,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
             ui.add_space(10.0);
             ui.label(
                 egui::RichText::new("Curves: 0.5 keeps the number, 1 doubles it, 0 removes it.")
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_disabled),
             );
         });
@@ -537,7 +538,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
             ui.add_space(10.0);
             ui.label(
                 egui::RichText::new(format!("{} curve", which.label()))
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             );
         });
@@ -609,7 +610,7 @@ fn force_rows(
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new(format!("{label} by height"))
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_disabled),
         );
     });
@@ -679,7 +680,7 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
                 [76.0, 20.0],
                 egui::Label::new(
                     egui::RichText::new("Below height")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 )
                 .halign(egui::Align::LEFT),
@@ -708,7 +709,7 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
                 [76.0, 20.0],
                 egui::Label::new(
                     egui::RichText::new("Under radius")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 )
                 .halign(egui::Align::LEFT),
@@ -744,7 +745,7 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
                 [76.0, 20.0],
                 egui::Label::new(
                     egui::RichText::new("Knot size")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 )
                 .halign(egui::Align::LEFT),
@@ -788,7 +789,7 @@ pub(super) fn quality_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppS
             [76.0, 20.0],
             egui::Label::new(
                 egui::RichText::new("LOD count")
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             )
             .halign(egui::Align::LEFT),
@@ -804,7 +805,7 @@ pub(super) fn quality_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppS
         }
         ui.label(
             egui::RichText::new("1 to 4")
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_disabled),
         );
     });
@@ -815,7 +816,7 @@ pub(super) fn quality_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppS
                 [76.0, 20.0],
                 egui::Label::new(
                     egui::RichText::new(*name)
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 )
                 .halign(egui::Align::LEFT),
@@ -836,7 +837,7 @@ pub(super) fn quality_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppS
             }
             ui.label(
                 egui::RichText::new("screen height, 0 to 1")
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_disabled),
             );
         });
@@ -849,7 +850,7 @@ pub(super) fn quality_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppS
                 state.built_triangles(),
                 state.build_ms()
             ))
-            .size(11.0)
+            .font(theme::caption())
             .color(theme.palette.text_secondary),
         );
     });

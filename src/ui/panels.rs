@@ -48,7 +48,7 @@ fn menu_button(
         pos2(rect.left() + 26.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         text,
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
@@ -121,7 +121,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             let Some(index) = state.selected_node() else {
                 child.label(
                     egui::RichText::new("Select a tile to edit it.")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 return;
@@ -131,7 +131,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             };
             child.label(
                 egui::RichText::new(format!("{} settings", node_title(&node)))
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             );
             let mut edited = node.clone();
@@ -185,7 +185,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     );
                     let mut custom = edited.custom;
                     let toggle = child
-                        .checkbox(&mut custom, egui::RichText::new("Own numbers").size(11.0))
+                        .checkbox(&mut custom, egui::RichText::new("Own numbers").font(theme::caption()))
                         .on_hover_text(
                             "Off follows the shared count, angle and length. On sets this level apart.",
                         );
@@ -263,7 +263,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     });
                     child.label(
                         egui::RichText::new("Taper curve")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     match curve_widget(child, &theme, &mut taper_curve, "level taper") {
@@ -283,7 +283,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     }
                     child.label(
                         egui::RichText::new("Bend curve")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     let mut bend = edited.bend_curve.clone().unwrap_or_else(straight_bend);
@@ -336,7 +336,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                 GraphKind::LeafMesh => {
                     child.label(
                         egui::RichText::new("The leaf mesh is on while this tile is linked.")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     if child.button("Turn off").clicked() {
@@ -383,7 +383,7 @@ fn forest_heading(ui: &mut egui::Ui, theme: &Theme, text: &str) {
     ui.add_space(4.0);
     ui.label(
         egui::RichText::new(text)
-            .size(10.0)
+            .font(theme::micro())
             .strong()
             .color(theme.palette.text_muted),
     );
@@ -408,7 +408,7 @@ fn paint_slider_row(
         ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(50.0, 190.0);
         ui.label(
             egui::RichText::new(label)
-                .size(10.0)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
         let response = ui
@@ -420,7 +420,7 @@ fn paint_slider_row(
             .on_hover_text(hint);
         ui.label(
             egui::RichText::new(format!("{value:.decimals$}{suffix}"))
-                .size(10.0)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
         response.changed()
@@ -457,7 +457,7 @@ fn paint_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestPa
             .add_enabled_ui(can_undo, |ui| {
                 ui.add_sized(
                     [width, 21.0],
-                    egui::Button::new(egui::RichText::new("Undo").size(10.5)),
+                    egui::Button::new(egui::RichText::new("Undo").font(theme::micro())),
                 )
             })
             .inner
@@ -471,7 +471,7 @@ fn paint_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestPa
             .add_enabled_ui(can_redo, |ui| {
                 ui.add_sized(
                     [width, 21.0],
-                    egui::Button::new(egui::RichText::new("Redo").size(10.5)),
+                    egui::Button::new(egui::RichText::new("Redo").font(theme::micro())),
                 )
             })
             .inner
@@ -546,13 +546,13 @@ fn paint_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestPa
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(
             egui::RichText::new("Species")
-                .size(10.0)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
         if forest.species.is_empty() {
             ui.label(
                 egui::RichText::new(format!("Current tree · {}", state.current_species_label()))
-                    .size(10.5)
+                    .font(theme::micro())
                     .strong()
                     .color(theme.palette.text_primary),
             )
@@ -583,7 +583,7 @@ fn paint_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestPa
     });
     ui.label(
         egui::RichText::new("Soft edge: pressure falls from 1 at the centre to 0 at the rim.")
-            .size(10.0)
+            .font(theme::micro())
             .color(theme.palette.text_muted),
     );
     if changed || brush != forest.paint {
@@ -618,12 +618,12 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         egui::RichText::new(format!("Current tree · {}", fallback_label))
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     ui.label(
                         egui::RichText::new("100%")
-                            .size(11.0)
+                            .font(theme::caption())
                             .strong()
                             .color(theme.palette.text_primary),
                     );
@@ -667,14 +667,14 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                             [ui.available_width() - 58.0, 16.0],
                             egui::Label::new(
                                 egui::RichText::new(&shown)
-                                    .size(11.0)
+                                    .font(theme::caption())
                                     .color(theme.palette.text_primary),
                             )
                             .truncate(),
                         );
                         ui.label(
                             egui::RichText::new(format!("{percent:.0}%"))
-                                .size(11.0)
+                                .font(theme::caption())
                                 .strong()
                                 .color(theme.palette.text_primary),
                         );
@@ -698,7 +698,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new("Scale")
-                                        .size(10.0)
+                                        .font(theme::micro())
                                         .color(theme.palette.text_secondary),
                                 );
                                 if ui
@@ -727,7 +727,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new("LOD")
-                                        .size(10.0)
+                                        .font(theme::micro())
                                         .color(theme.palette.text_secondary),
                                 );
                                 for level in 0..=3u32 {
@@ -758,7 +758,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new("Tint")
-                                        .size(10.0)
+                                        .font(theme::micro())
                                         .color(theme.palette.text_secondary),
                                 );
                                 if ui.color_edit_button_rgb(&mut entry.tint).changed() {
@@ -768,7 +768,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new("Elev")
-                                        .size(10.0)
+                                        .font(theme::micro())
                                         .color(theme.palette.text_secondary),
                                 );
                                 changed |= ui
@@ -791,7 +791,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new("Slope")
-                                        .size(10.0)
+                                        .font(theme::micro())
                                         .color(theme.palette.text_secondary),
                                 );
                                 changed |= ui
@@ -814,7 +814,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new("Moist")
-                                        .size(10.0)
+                                        .font(theme::micro())
                                         .color(theme.palette.text_secondary),
                                 );
                                 changed |= ui
@@ -1022,7 +1022,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 let mut text = forest.seed.to_string();
                 ui.label(
                     egui::RichText::new("Seed")
-                        .size(theme.type_scale.label)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 if theme::text_field(ui, &mut text, 96.0, "seed").changed()
@@ -1148,7 +1148,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 if ui
                     .checkbox(
                         &mut forest.ecosystem.on,
-                        egui::RichText::new("Ecosystem").size(11.0),
+                        egui::RichText::new("Ecosystem").font(theme::caption()),
                     )
                     .on_hover_text(
                         "Place trees by an elevation band, a slope limit, moisture, exclusions and a distribution mask.",
@@ -1160,7 +1160,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 if ui
                     .checkbox(
                         &mut forest.environment.on,
-                        egui::RichText::new("Terrain growth").size(11.0),
+                        egui::RichText::new("Terrain growth").font(theme::caption()),
                     )
                     .on_hover_text(
                         "Let every tree react to the terrain: steep slopes slow growth, roots follow the surface, snow shortens the season.",
@@ -1181,7 +1181,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new("Elevation")
-                            .size(10.0)
+                            .font(theme::micro())
                             .color(theme.palette.text_secondary),
                     );
                     changed |= ui
@@ -1216,7 +1216,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new("Moisture")
-                            .size(10.0)
+                            .font(theme::micro())
                             .color(theme.palette.text_secondary),
                     );
                     changed |= ui
@@ -1261,7 +1261,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                         ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new(label)
-                                .size(10.0)
+                                .font(theme::micro())
                                 .color(theme.palette.text_secondary),
                         );
                         if ui
@@ -1280,7 +1280,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new("Exclusions")
-                            .size(10.0)
+                            .font(theme::micro())
                             .color(theme.palette.text_secondary),
                     );
                     if theme::compact_button(ui, "+ Circle", false, 52.0)
@@ -1376,7 +1376,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new("Terrain")
-                            .size(10.0)
+                            .font(theme::micro())
                             .color(theme.palette.text_secondary),
                     );
                     for source in crate::tree::environment::TerrainSource::ALL {
@@ -1399,7 +1399,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                         ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new("Heightmap")
-                                .size(10.0)
+                                .font(theme::micro())
                                 .color(theme.palette.text_secondary),
                         );
                         if ui
@@ -1446,7 +1446,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     if ui
                         .checkbox(
                             &mut forest.environment.light_on,
-                            egui::RichText::new("Light").size(11.0),
+                            egui::RichText::new("Light").font(theme::caption()),
                         )
                         .on_hover_text(
                             "Shaded branches stretch longer and low branches in deep shade die back.",
@@ -1458,7 +1458,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     if ui
                         .checkbox(
                             &mut forest.environment.obstacle_bend,
-                            egui::RichText::new("Branch obstacles").size(11.0),
+                            egui::RichText::new("Branch obstacles").font(theme::caption()),
                         )
                         .on_hover_text("Bend the trunk and branches around the root obstacle list.")
                         .changed()
@@ -1471,14 +1471,14 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("LOD")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 for level in 0..=2u32 {
                     if ui
                         .selectable_label(
                             state.forest_export_lod == level,
-                            egui::RichText::new(format!("{level}")).size(11.0),
+                            egui::RichText::new(format!("{level}")).font(theme::caption()),
                         )
                         .on_hover_text("The level every tree of forest.glb is written at.")
                         .clicked()
@@ -1490,7 +1490,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 if ui
                     .checkbox(
                         &mut separate,
-                        egui::RichText::new("Each tree separate").size(11.0),
+                        egui::RichText::new("Each tree separate").font(theme::caption()),
                     )
                     .on_hover_text(
                         "Write one mesh per tree instead of one shared mesh placed on every tree node.",
@@ -1515,7 +1515,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                         "Report: {} trees Â· LOD{} Â· about {} tris",
                         trees, lod, total
                     ))
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
                 )
                 .on_hover_text(
@@ -1526,7 +1526,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 let running = state.export_running();
                 let button = egui::Button::new(
                     egui::RichText::new(if running { "Exportingâ€¦" } else { "Export forest .glb" })
-                        .size(11.0),
+                        .font(theme::caption()),
                 );
                 if ui
                     .add_enabled(!running, button)
@@ -1559,7 +1559,7 @@ fn form_generation_note(ui: &mut egui::Ui, theme: &Theme, state: &AppState) {
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new(format!("{} form", form.label()))
-                .font(FontId::new(12.0, theme::semibold()))
+                .font(theme::body_strong())
                 .color(theme.palette.text_primary),
         );
     });
@@ -1567,7 +1567,7 @@ fn form_generation_note(ui: &mut egui::Ui, theme: &Theme, state: &AppState) {
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new(form.hint())
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
     });
@@ -1578,7 +1578,7 @@ fn form_generation_note(ui: &mut egui::Ui, theme: &Theme, state: &AppState) {
             egui::RichText::new(
                 "Tree zones, branch tiles, pruning and knots are hidden for this form. Change its height, spread, droop, density and leaf size in Properties. LODs, billboards, wind bake and export work as they do for trees.",
             )
-            .size(11.0)
+            .font(theme::caption())
             .color(theme.palette.text_disabled),
         );
     });
@@ -1594,8 +1594,8 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.spacing_mut().item_spacing.x = 2.0;
         ui.label(
             egui::RichText::new("Season")
-                .size(10.0)
-                .font(FontId::new(10.0, theme::semibold()))
+                .font(theme::micro())
+                .font(theme::micro())
                 .color(theme.palette.text_muted),
         );
         ui.add_space(2.0);
@@ -1637,7 +1637,7 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         let mut amount = state.season_amount();
         ui.label(
             egui::RichText::new("Amount")
-                .size(10.0)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
         let response = ui
@@ -1656,7 +1656,7 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         }
         ui.label(
             egui::RichText::new(format!("{:.2}", state.season_amount()))
-                .size(10.0)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
         if theme::compact_button(ui, "Season window", state.season_window, window_width)
@@ -1726,7 +1726,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         let mut blend = state.stage_blend();
         ui.label(
             egui::RichText::new("Blend")
-                .size(10.0)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
         let response = ui
@@ -1745,7 +1745,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         }
         ui.label(
             egui::RichText::new(format!("{:.2}", state.stage_blend()))
-                .size(10.0)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
         if theme::compact_button(ui, "Growth window", state.growth_window, window_width)
@@ -1769,7 +1769,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             let mut spread = state.stage_spread();
             ui.label(
                 egui::RichText::new("Stage spread")
-                    .size(10.0)
+                    .font(theme::micro())
                     .color(theme.palette.text_secondary),
             );
             let response = ui
@@ -1786,7 +1786,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             }
             ui.label(
                 egui::RichText::new(format!("{:.2}", state.stage_spread()))
-                    .size(10.0)
+                    .font(theme::micro())
                     .color(theme.palette.text_secondary),
             );
         });
@@ -1820,7 +1820,7 @@ fn ground_slider(
             |ui| {
                 ui.label(
                     egui::RichText::new(label)
-                        .size(10.0)
+                        .font(theme::micro())
                         .color(theme.palette.text_secondary),
                 );
             },
@@ -1839,7 +1839,7 @@ fn ground_slider(
             [value_width, 16.0],
             egui::Label::new(
                 egui::RichText::new(format!("{:.*}", decimals, *value))
-                    .size(10.0)
+                    .font(theme::micro())
                     .color(theme.palette.text_secondary),
             ),
         );
@@ -1859,8 +1859,8 @@ fn ground_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.spacing_mut().item_spacing.x = 3.0;
         ui.label(
             egui::RichText::new("Ground")
-                .size(10.0)
-                .font(FontId::new(10.0, theme::semibold()))
+                .font(theme::micro())
+                .font(theme::micro())
                 .color(theme.palette.text_muted),
         );
         ui.add_space(1.0);
@@ -1882,7 +1882,7 @@ fn ground_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.add_space(2.0);
         ui.label(
             egui::RichText::new("Seed")
-                .size(10.0)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
         let seed = ui
@@ -1972,7 +1972,7 @@ fn root_count_slider(
             |ui| {
                 ui.label(
                     egui::RichText::new(label)
-                        .size(10.0)
+                        .font(theme::micro())
                         .color(theme.palette.text_secondary),
                 );
             },
@@ -1992,7 +1992,7 @@ fn root_count_slider(
             [value_width, 16.0],
             egui::Label::new(
                 egui::RichText::new(format!("{value}"))
-                    .size(10.0)
+                    .font(theme::micro())
                     .color(theme.palette.text_secondary),
             ),
         );
@@ -2014,8 +2014,8 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.spacing_mut().item_spacing.x = 3.0;
         ui.label(
             egui::RichText::new("Roots")
-                .size(10.0)
-                .font(FontId::new(10.0, theme::semibold()))
+                .font(theme::micro())
+                .font(theme::micro())
                 .color(theme.palette.text_muted),
         );
         ui.add_space(1.0);
@@ -2039,7 +2039,7 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         // when it is off and the node graph keeps its room.
         let mut env = state.environment_settings();
         if ui
-            .checkbox(&mut env.on, egui::RichText::new("Environment").size(10.0))
+            .checkbox(&mut env.on, egui::RichText::new("Environment").font(theme::micro()))
             .on_hover_text(
                 "Environment-aware growth: terrain, light and obstacles. Off keeps the classic tree.",
             )
@@ -2109,7 +2109,7 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(
                 egui::RichText::new("Obstacles")
-                    .size(10.0)
+                    .font(theme::micro())
                     .color(theme.palette.text_muted),
             );
             if theme::compact_button(ui, "Add", false, 34.0)
@@ -2133,7 +2133,7 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.label(
                     egui::RichText::new(format!("{}", index + 1))
-                        .size(10.0)
+                        .font(theme::micro())
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui
@@ -2287,12 +2287,15 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(
             egui::RichText::new("Environment")
-                .size(10.0)
-                .font(FontId::new(10.0, theme::semibold()))
+                .font(theme::micro())
+                .font(theme::micro())
                 .color(theme.palette.text_muted),
         );
         if ui
-            .checkbox(&mut env.on, egui::RichText::new("On").size(11.0))
+            .checkbox(
+                &mut env.on,
+                egui::RichText::new("On").font(theme::caption()),
+            )
             .on_hover_text(
                 "Let terrain, light and obstacles shape growth. Off keeps the classic tree.",
             )
@@ -2307,7 +2310,7 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(
                 egui::RichText::new("Terrain")
-                    .size(10.0)
+                    .font(theme::micro())
                     .color(theme.palette.text_secondary),
             );
             for source in TerrainSource::ALL {
@@ -2332,7 +2335,7 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(9.0);
                 ui.label(
                     egui::RichText::new("Heightmap")
-                        .size(10.0)
+                        .font(theme::micro())
                         .color(theme.palette.text_secondary),
                 );
                 if ui
@@ -2383,7 +2386,7 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(
                 egui::RichText::new("Surface")
-                    .size(10.0)
+                    .font(theme::micro())
                     .color(theme.palette.text_secondary),
             );
             for surface in SurfaceKind::ALL {
@@ -2426,7 +2429,10 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             ui.add_space(9.0);
             ui.spacing_mut().item_spacing.x = 4.0;
             if ui
-                .checkbox(&mut env.light_on, egui::RichText::new("Light").size(11.0))
+                .checkbox(
+                    &mut env.light_on,
+                    egui::RichText::new("Light").font(theme::caption()),
+                )
                 .on_hover_text(
                     "Shaded branches stretch longer and low branches in deep shade die back.",
                 )
@@ -2437,7 +2443,7 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             if ui
                 .checkbox(
                     &mut env.obstacle_bend,
-                    egui::RichText::new("Branch obstacles").size(11.0),
+                    egui::RichText::new("Branch obstacles").font(theme::caption()),
                 )
                 .on_hover_text("Bend the trunk and branches around the root obstacle list.")
                 .changed()
@@ -3174,13 +3180,13 @@ fn object_properties(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(format!("{} settings", state.scene_object.label()))
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             );
             match state.scene_object {
                 SceneObject::Ground => {
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Colour").size(11.0));
+                        ui.label(egui::RichText::new("Colour").font(theme::caption()));
                         ui.color_edit_button_rgb(&mut state.ground_color);
                     });
                     ui.add(
@@ -3196,7 +3202,7 @@ fn object_properties(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                             .suffix("°"),
                     );
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Colour").size(11.0));
+                        ui.label(egui::RichText::new("Colour").font(theme::caption()));
                         ui.color_edit_button_rgb(&mut state.sun_color);
                     });
                 }
@@ -3385,7 +3391,7 @@ pub(super) fn curve_widget(
     ui.horizontal(|ui| {
         ui.add_space(10.0);
         if ui
-            .button(egui::RichText::new("Reset curve").size(11.0))
+            .button(egui::RichText::new("Reset curve").font(theme::caption()))
             .on_hover_text("Back to the straight default for this curve.")
             .clicked()
         {
@@ -3393,7 +3399,7 @@ pub(super) fn curve_widget(
         }
         ui.label(
             egui::RichText::new(format!("{} points", curve.len()))
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_disabled),
         );
     });
@@ -3467,7 +3473,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                         [76.0, 20.0],
                         egui::Label::new(
                             egui::RichText::new("Seed")
-                                .size(11.0)
+                                .font(theme::caption())
                                 .color(theme.palette.text_secondary),
                         )
                         .halign(egui::Align::LEFT),
@@ -3494,7 +3500,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                     }
                     ui.label(
                         egui::RichText::new("0 to 999999")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_disabled),
                     );
                 });
@@ -3547,7 +3553,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
                     if ui
-                        .button(egui::RichText::new("Reset straight").size(11.0))
+                        .button(egui::RichText::new("Reset straight").font(theme::caption()))
                         .on_hover_text("Straighten the trunk and clear the curve.")
                         .clicked()
                     {
@@ -3559,7 +3565,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                         changed = true;
                     }
                     if ui
-                        .button(egui::RichText::new("Reset taper").size(11.0))
+                        .button(egui::RichText::new("Reset taper").font(theme::caption()))
                         .on_hover_text("Back to the taper from the number.")
                         .clicked()
                     {
@@ -3594,7 +3600,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new("Radial")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     for sides in 3..=12u32 {
@@ -3602,7 +3608,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                         if ui
                             .selectable_label(
                                 selected,
-                                egui::RichText::new(sides.to_string()).size(11.0),
+                                egui::RichText::new(sides.to_string()).font(theme::caption()),
                             )
                             .clicked()
                         {
@@ -3615,7 +3621,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new("Cap")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     for style in crate::model::CapStyle::ALL {
@@ -3639,7 +3645,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                 ui.add_space(10.0);
                 ui.label(
                     egui::RichText::new("Planes")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 let mut planes = state.params.billboard_planes;
@@ -3650,7 +3656,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                 }
                 ui.label(
                     egui::RichText::new("1 to 3")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_disabled),
                 );
             });
@@ -3698,12 +3704,12 @@ fn form_properties(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, chang
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new(form.label())
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_primary),
         );
         ui.label(
             egui::RichText::new("built by its own plant builder")
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_disabled),
         );
     });
@@ -3711,7 +3717,7 @@ fn form_properties(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, chang
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new(form.hint())
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
     });
@@ -3874,7 +3880,7 @@ fn seed_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) -> bool {
             [76.0, 20.0],
             egui::Label::new(
                 egui::RichText::new("Seed")
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             )
             .halign(egui::Align::LEFT),
@@ -3901,7 +3907,7 @@ fn seed_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) -> bool {
         }
         ui.label(
             egui::RichText::new("0 to 999999")
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_disabled),
         );
     });
@@ -3914,7 +3920,7 @@ pub(super) fn section_title(ui: &mut egui::Ui, theme: &Theme, title: &str) {
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new(title)
-                .font(FontId::new(12.0, theme::semibold()))
+                .font(theme::body_strong())
                 .color(theme.palette.text_primary),
         );
     });
@@ -3951,7 +3957,7 @@ fn number_row(
             [76.0, 20.0],
             egui::Label::new(
                 egui::RichText::new(label)
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             )
             .halign(egui::Align::LEFT),
@@ -3971,7 +3977,7 @@ fn number_row(
         }
         ui.label(
             egui::RichText::new(format!("{min} to {max}{unit}"))
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_muted),
         );
     });
@@ -4129,7 +4135,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             ui.add_space(12.0);
             ui.label(
                 egui::RichText::new("Current")
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             );
             ui.add(
@@ -4143,13 +4149,13 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                     state.timeline.time,
                     state.timeline.frame()
                 ))
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_secondary),
             );
             ui.add_space(10.0);
             ui.label(
                 egui::RichText::new("End")
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             );
             ui.add(
@@ -4160,7 +4166,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             ui.add_space(10.0);
             ui.label(
                 egui::RichText::new("Playback FPS")
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             );
             ui.add(
@@ -4240,7 +4246,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new("Forest atlas · .glb + 2 png")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_primary),
                     )
                     .on_hover_text(
@@ -4250,7 +4256,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         ui.add_space(10.0);
                         let button = egui::Button::new(
                             egui::RichText::new("Bake atlas")
-                                .size(11.0)
+                                .font(theme::caption())
                                 .font(theme::medium(11.0)),
                         )
                         .min_size(vec2(72.0, 24.0));
@@ -4267,7 +4273,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new("Padding")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     ui.add(
@@ -4282,7 +4288,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new("Max size")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     for size in [1024u32, 2048, 4096] {
@@ -4290,7 +4296,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         if ui
                             .selectable_label(
                                 selected,
-                                egui::RichText::new(format!("{size}")).size(11.0),
+                                egui::RichText::new(format!("{size}")).font(theme::caption()),
                             )
                             .on_hover_text("Largest atlas side in pixels.")
                             .clicked()
@@ -4304,7 +4310,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         ui.add_space(10.0);
                         ui.label(
                             egui::RichText::new(format!("Working: {}", state.atlas_progress))
-                                .size(11.0)
+                                .font(theme::caption())
                                 .color(theme.palette.status_warning_text),
                         );
                     });
@@ -4313,7 +4319,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         ui.add_space(10.0);
                         if ui
                             .add(
-                                egui::Button::new(egui::RichText::new("Show atlas").size(11.0))
+                                egui::Button::new(egui::RichText::new("Show atlas").font(theme::caption()))
                                     .min_size(vec2(72.0, 20.0)),
                             )
                             .on_hover_text("Open the Forest atlas window with the atlas images.")
@@ -4329,7 +4335,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                                 state.atlas_view.as_ref().map_or(0, |view| view.leaf_size[0]),
                                 state.atlas_view.as_ref().map_or(0, |view| view.leaf_size[1]),
                             ))
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                         );
                     });
@@ -4341,14 +4347,14 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new("Folder")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     let width = (ui.available_width() - 26.0).max(80.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut state.export_folder)
                             .desired_width(width)
-                            .font(FontId::monospace(11.0)),
+                            .font(theme::code()),
                     )
                     .on_hover_text("Every export writes here. The default is examples/export/.");
                 });
@@ -4359,7 +4365,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     ui.add_space(10.0);
                     ui.checkbox(
                         &mut state.export_wind_bake,
-                        egui::RichText::new("Wind bake (glTF)").size(11.0),
+                        egui::RichText::new("Wind bake (glTF)").font(theme::caption()),
                     )
                     .on_hover_text(
                         "Bake the Grove wind as a looping 'wind' animation on a bone chain in the glTF row. Off writes the static .glb.",
@@ -4389,7 +4395,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     ui.add_space(10.0);
                     ui.checkbox(
                         &mut state.export_growth_bake,
-                        egui::RichText::new("Growth bake (glTF)").size(11.0),
+                        egui::RichText::new("Growth bake (glTF)").font(theme::caption()),
                     )
                     .on_hover_text(
                         "Bake the plant's growth as a 'growth' animation on the glTF skeleton: the trunk grows first, then each branch order and its leaves. Can sit beside the wind clip.",
@@ -4412,13 +4418,13 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new("Billboard views")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     for views in crate::billboard::VIEW_COUNTS {
                         let selected = state.export_billboard_views == views;
                         if ui
-                            .selectable_label(selected, egui::RichText::new(views.to_string()).size(11.0))
+                            .selectable_label(selected, egui::RichText::new(views.to_string()).font(theme::caption()))
                             .on_hover_text(match views {
                                 1 => "One front view, the default.",
                                 4 => "Four views, 90 degrees apart, in a 2x2 atlas.",
@@ -4432,13 +4438,13 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new("Atlas")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
                     for size in crate::billboard::ATLAS_SIZES {
                         let selected = state.export_billboard_atlas == size;
                         if ui
-                            .selectable_label(selected, egui::RichText::new(format!("{size}")).size(11.0))
+                            .selectable_label(selected, egui::RichText::new(format!("{size}")).font(theme::caption()))
                             .on_hover_text("Total atlas height in pixels. The width follows the tree shape.")
                             .clicked()
                         {
@@ -4454,7 +4460,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         ui.add_space(8.0);
                         ui.label(
                             egui::RichText::new("Forest LOD")
-                                .size(11.0)
+                                .font(theme::caption())
                                 .color(theme.palette.text_secondary),
                         );
                         for level in 0..=2u32 {
@@ -4462,7 +4468,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                             if ui
                                 .selectable_label(
                                     selected,
-                                    egui::RichText::new(format!("{level}")).size(11.0),
+                                    egui::RichText::new(format!("{level}")).font(theme::caption()),
                                 )
                                 .on_hover_text("The level every tree of the file is written at.")
                                 .clicked()
@@ -4473,7 +4479,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         ui.add_space(6.0);
                         ui.checkbox(
                             &mut state.forest_export_shared,
-                            egui::RichText::new("Share one mesh").size(11.0),
+                            egui::RichText::new("Share one mesh").font(theme::caption()),
                         )
                         .on_hover_text(
                             "Write one tree mesh and place it on every tree node. The file is small, but every tree has the same shape. glTF rows only.",
@@ -4487,7 +4493,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         ui.add_space(10.0);
                         let response = ui.label(
                             egui::RichText::new(format!("{} · {}", kind.label(), kind.format()))
-                                .size(11.0)
+                                .font(theme::caption())
                                 .color(theme.palette.text_primary),
                         );
                         response.on_hover_text(format!(
@@ -4500,7 +4506,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                             ui.add_space(10.0);
                             let button = egui::Button::new(
                                 egui::RichText::new("Run")
-                                    .size(11.0)
+                                    .font(theme::caption())
                                     .font(theme::medium(11.0)),
                             )
                             .min_size(vec2(48.0, 24.0));
@@ -4521,7 +4527,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     ui.add_space(10.0);
                     let all = egui::Button::new(
                         egui::RichText::new("Export all")
-                            .size(11.0)
+                            .font(theme::caption())
                             .font(theme::medium(11.0)),
                     )
                     .min_size(vec2(84.0, 24.0));
@@ -4532,7 +4538,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         .add(
                             egui::Button::new(
                                 egui::RichText::new("Clear")
-                                    .size(11.0)
+                                    .font(theme::caption())
                                     .font(theme::medium(11.0)),
                             )
                             .min_size(vec2(54.0, 24.0)),
@@ -4545,7 +4551,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         .add(
                             egui::Button::new(
                                 egui::RichText::new("Copy")
-                                    .size(11.0)
+                                    .font(theme::caption())
                                     .font(theme::medium(11.0)),
                             )
                             .min_size(vec2(54.0, 24.0)),
@@ -4564,7 +4570,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     if state.export_running() {
                         ui.label(
                             egui::RichText::new("working…")
-                                .size(11.0)
+                                .font(theme::caption())
                                 .color(theme.palette.status_warning_text),
                         );
                     }
@@ -4591,7 +4597,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(
                                         egui::RichText::new(&line.text)
-                                            .font(FontId::monospace(11.0))
+                                            .font(theme::code())
                                             .color(color),
                                     );
                                 });

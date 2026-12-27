@@ -276,7 +276,7 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         file_rect.center(),
         Align2::CENTER_CENTER,
         "File",
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     file_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "File"));
@@ -324,7 +324,7 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         pos2(tab.left() + 12.0, tab.center().y - 1.0),
         Align2::LEFT_CENTER,
         &name,
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     let close = Rect::from_center_size(
@@ -379,7 +379,7 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         pos2(menu_rect.left() + 12.0, menu_rect.center().y),
         Align2::LEFT_CENTER,
         "Window",
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     icon(
@@ -488,7 +488,7 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
                 ui.set_min_width(180.0);
                 let samples = ui
                     .add(
-                        egui::Button::new(egui::RichText::new("Browse samples").size(11.0))
+                        egui::Button::new(egui::RichText::new("Browse samples").font(theme::caption()))
                             .min_size(vec2(180.0, 22.0)),
                     )
                     .on_hover_text("Open the examples folder in the file browser.");
@@ -498,7 +498,7 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
                 }
                 let docs = ui
                     .add(
-                        egui::Button::new(egui::RichText::new("Documentation").size(11.0))
+                        egui::Button::new(egui::RichText::new("Documentation").font(theme::caption()))
                             .min_size(vec2(180.0, 22.0)),
                     )
                     .on_hover_text("Open the docs folder: CONTROLS.md, PERFORMANCE.md and the images.");
@@ -508,7 +508,7 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
                 }
                 let about = ui
                     .add(
-                        egui::Button::new(egui::RichText::new("About Grove").size(11.0))
+                        egui::Button::new(egui::RichText::new("About Grove").font(theme::caption()))
                             .min_size(vec2(180.0, 22.0)),
                     )
                     .on_hover_text("Show the Grove version, license and local-first note.");
@@ -533,7 +533,7 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
                     let _ = ui
                         .add_enabled(
                             false,
-                            egui::Button::new(egui::RichText::new(label).size(11.0))
+                            egui::Button::new(egui::RichText::new(label).font(theme::caption()))
                                 .min_size(vec2(180.0, 22.0)),
                         )
                         .on_hover_text(reason);
@@ -542,7 +542,7 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
                 let _ = ui
                     .label(
                         egui::RichText::new("The greyed rows have no local target.")
-                            .size(11.0)
+                            .font(theme::caption())
                             .color(theme.palette.text_disabled),
                     )
                     .on_hover_text(
@@ -829,7 +829,7 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             pos2(x + 2.0, y + 2.0),
             Align2::LEFT_TOP,
             cell.label,
-            FontId::new(11.0, theme::semibold()),
+            theme::caption_strong(),
             theme.palette.text_muted,
         );
         let mut bx = x;
@@ -1176,7 +1176,7 @@ fn node_menu(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.label(
                     egui::RichText::new("Add a tile here")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 for (label, kind) in [
@@ -1341,7 +1341,7 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         pos2(box_rect.left() + 14.0, box_rect.top() + 11.0),
         Align2::LEFT_TOP,
         "MODEL POLYGONS",
-        FontId::new(10.0, theme::semibold()),
+        theme::micro(),
         theme.palette.text_muted,
     );
     let mut y = box_rect.top() + 32.0;
@@ -1350,14 +1350,14 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         pos2(box_rect.left() + 14.0, y),
         Align2::LEFT_TOP,
         "Model",
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     painter.text(
         pos2(box_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
         format!("{} tris", thousands(total)),
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     y += 22.0;
@@ -1373,7 +1373,7 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
             pos2(box_rect.right() - 14.0, y),
             Align2::RIGHT_TOP,
             thousands(value),
-            theme::mono(11.0),
+            theme::data(12.0),
             theme.palette.text_primary,
         );
         y += 19.0;
@@ -1391,14 +1391,14 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         pos2(box_rect.left() + 14.0, y),
         Align2::LEFT_TOP,
         "Total",
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     painter.text(
         pos2(box_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
         format!("{} tris", thousands(total)),
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     let response = ui.interact(box_rect, egui::Id::unique("polygon_box"), Sense::hover());
@@ -1437,7 +1437,7 @@ fn forest_polygon_box(
         pos2(box_rect.left() + 14.0, box_rect.top() + 11.0),
         Align2::LEFT_TOP,
         "FOREST POLYGONS",
-        FontId::new(10.0, theme::semibold()),
+        theme::micro(),
         theme.palette.text_muted,
     );
     let mut y = box_rect.top() + 32.0;
@@ -1445,14 +1445,14 @@ fn forest_polygon_box(
         pos2(box_rect.left() + 14.0, y),
         Align2::LEFT_TOP,
         "Trees",
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     painter.text(
         pos2(box_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
         thousands(counts.total()),
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     y += 22.0;
@@ -1469,7 +1469,7 @@ fn forest_polygon_box(
             pos2(box_rect.right() - 14.0, y),
             Align2::RIGHT_TOP,
             thousands(count),
-            theme::mono(11.0),
+            theme::data(12.0),
             theme.palette.text_primary,
         );
         y += 19.0;
@@ -1485,7 +1485,7 @@ fn forest_polygon_box(
         pos2(box_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
         thousands(counts.billboards),
-        theme::mono(11.0),
+        theme::data(12.0),
         theme.palette.text_primary,
     );
     y += 20.0;
@@ -1501,14 +1501,14 @@ fn forest_polygon_box(
         pos2(box_rect.left() + 14.0, y),
         Align2::LEFT_TOP,
         "Total",
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     painter.text(
         pos2(box_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
         format!("{} tris", thousands(total)),
-        FontId::new(12.0, theme::semibold()),
+        theme::body_strong(),
         theme.palette.text_primary,
     );
     let response = ui.interact(
@@ -1643,23 +1643,37 @@ fn status_strip(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
     );
     // The live viewport stats: the mode, what is drawn, and the frame time.
     let stats = state.viewport_stats();
-    ui.painter().text(
-        pos2(strip.left() + 14.0, strip.top() + 8.0),
-        Align2::LEFT_TOP,
-        stats,
-        FontId::new(12.0, theme::semibold()),
+    let line_rect = Rect::from_min_max(
+        pos2(strip.left() + 14.0, strip.top() + 4.0),
+        pos2(strip.right() - 14.0, strip.top() + 22.0),
+    );
+    crate::ui::typography::paint_in(
+        ui.painter(),
+        ui.ctx(),
+        line_rect,
+        &stats,
+        crate::ui::typography::TypeRole::BodyStrong,
         theme.palette.text_primary,
+        Align2::LEFT_CENTER,
+        true,
     );
     let text = format!(
         "[{} cpu threads], Last Compute {:.2} ms (draw time {:.2} ms), distance {:.2}",
         state.threads, state.generation_ms, state.draw_ms, state.camera.distance
     );
-    ui.painter().text(
-        pos2(strip.left() + 14.0, strip.top() + 25.0),
-        Align2::LEFT_TOP,
-        text,
-        FontId::proportional(11.0),
+    let sub_rect = Rect::from_min_max(
+        pos2(strip.left() + 14.0, strip.top() + 22.0),
+        pos2(strip.right() - 14.0, strip.bottom() - 2.0),
+    );
+    crate::ui::typography::paint_in(
+        ui.painter(),
+        ui.ctx(),
+        sub_rect,
+        &text,
+        crate::ui::typography::TypeRole::Caption,
         theme.palette.text_secondary,
+        Align2::LEFT_CENTER,
+        true,
     );
 }
 
@@ -1681,7 +1695,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                     egui::RichText::new(
                         "The scene closes and a new empty scene opens. Unsaved changes are lost.",
                     )
-                    .size(12.0)
+                    .font(theme::body())
                     .color(theme.palette.text_secondary),
                 );
                 ui.add_space(14.0);
@@ -1863,7 +1877,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                         } else {
                             "paused"
                         })
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                     );
                 });
@@ -1930,7 +1944,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                 };
                 ui.label(
                     egui::RichText::new(cost)
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 )
                 .on_hover_text(
@@ -1962,7 +1976,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
             .show(&ctx, |ui| {
                 ui.label(
                     egui::RichText::new(format!("Grove {version}"))
-                        .size(16.0)
+                        .font(theme::heading())
                         .strong()
                         .color(state.theme.palette.text_primary),
                 );
@@ -2102,7 +2116,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new("Seed")
-                                    .size(theme.type_scale.body)
+                                    .font(theme::body())
                                     .color(theme.palette.text_primary),
                             );
                             ui.add(egui::DragValue::new(&mut p.seed).speed(1.0));
@@ -2259,7 +2273,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new("Bark color")
-                                    .size(theme.type_scale.body)
+                                    .font(theme::body())
                                     .color(theme.palette.text_primary),
                             );
                             let mut bark = state.season_base_bark;
@@ -2276,7 +2290,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new("Leaf color")
-                                    .size(theme.type_scale.body)
+                                    .font(theme::body())
                                     .color(theme.palette.text_primary),
                             );
                             let mut leaf = state.season_base_leaf;
@@ -2423,7 +2437,7 @@ fn ground_cover_window(ui: &mut egui::Ui, state: &mut AppState) {
             depth.round(),
             trees.len()
         ))
-        .size(11.0)
+        .font(theme::caption())
         .color(theme.palette.text_secondary),
     );
     ui.add_space(4.0);
@@ -2441,7 +2455,7 @@ fn ground_cover_window(ui: &mut egui::Ui, state: &mut AppState) {
                 );
                 ui.label(
                     egui::RichText::new(format!("{} {}", layer.label(), counts[index]))
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_primary),
                 );
             });
@@ -2452,13 +2466,13 @@ fn ground_cover_window(ui: &mut egui::Ui, state: &mut AppState) {
     let _ = (low_h, high_h);
     ui.label(
         egui::RichText::new("Layers by tree height: Ground below 1.2 m, Understory 1.2 to 4 m, Canopy 4 to 12 m, Emergent 12 m and up.")
-            .size(10.0)
+            .font(theme::micro())
             .color(theme.palette.text_secondary),
     );
     if !forest.ecosystem.on {
         ui.label(
             egui::RichText::new("Ecosystem is off: the density is 1 everywhere and only layers show. Turn Ecosystem on in the Forest panel for the density map.")
-                .size(10.0)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
     }
@@ -2485,7 +2499,7 @@ fn growth_window(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(error) = &state.growth_window_error {
         ui.label(
             egui::RichText::new(error)
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
         if state.growth_thumbs.is_empty() {
@@ -2543,7 +2557,7 @@ fn growth_window(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     ui.label(
                         egui::RichText::new(stage.label())
-                            .size(13.0)
+                            .font(theme::title())
                             .strong()
                             .color(if selected {
                                 theme.palette.accent_default
@@ -2560,7 +2574,7 @@ fn growth_window(ui: &mut egui::Ui, state: &mut AppState) {
                         look.branch_count_scale * 100.0,
                         look.leaf_density_factor * 100.0,
                     ))
-                    .size(9.5)
+                    .font(theme::micro())
                     .color(theme.palette.text_secondary),
                 );
             });
@@ -2633,7 +2647,7 @@ fn shader_param_row(
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(label)
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
         ui.add(
@@ -2660,7 +2674,7 @@ fn shader_node_inspector(
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Colour")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui.color_edit_button_rgb(color).changed();
@@ -2671,7 +2685,7 @@ fn shader_node_inspector(
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Image")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui
@@ -2683,7 +2697,7 @@ fn shader_node_inspector(
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Tint")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui.color_edit_button_rgb(tint).changed();
@@ -2707,7 +2721,7 @@ fn shader_node_inspector(
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Seed")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui
@@ -2732,13 +2746,13 @@ fn shader_node_inspector(
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Start")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui.color_edit_button_rgb(start).changed();
                 ui.label(
                     egui::RichText::new("End")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui.color_edit_button_rgb(end).changed();
@@ -2770,7 +2784,7 @@ fn shader_node_inspector(
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Warmth")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui.color_edit_button_rgb(warmth).changed();
@@ -2785,7 +2799,7 @@ fn shader_node_inspector(
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Map")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui
@@ -2813,7 +2827,7 @@ fn shader_node_inspector(
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Colour")
-                        .size(11.0)
+                        .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui.color_edit_button_rgb(color).changed();
@@ -2824,7 +2838,7 @@ fn shader_node_inspector(
         ShaderNodeKind::Output => {
             ui.label(
                 egui::RichText::new("The four inputs are the material channels: base colour, normal, roughness and translucency. Wire a node into an input to drive it.")
-                    .size(11.0)
+                    .font(theme::caption())
                     .color(theme.palette.text_secondary),
             );
         }
@@ -2842,7 +2856,7 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new("Target")
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
         for option in ShaderTarget::ALL {
@@ -2885,7 +2899,7 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
         ui.separator();
         ui.label(
             egui::RichText::new("Drag a socket to the other node to wire. Drag a node to move it. Delete removes the selected node or wire.")
-                .size(10.5)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
     });
@@ -2896,7 +2910,7 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
                 "No {} shader graph yet. Make a new graph or load the built-in preset; the viewport then shows it live.",
                 target.label()
             ))
-            .size(12.0)
+            .font(theme::body())
             .color(theme.palette.text_secondary),
         );
         if ui.button(format!("New {} graph", target.label())).clicked() {
@@ -2918,7 +2932,7 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
         // Node palette.
         ui.vertical(|ui| {
             ui.set_width(108.0);
-            ui.label(egui::RichText::new("Nodes").strong().size(12.0));
+            ui.label(egui::RichText::new("Nodes").strong().font(theme::body()));
             for kind in ShaderNodeKind::ALL.iter() {
                 if matches!(kind, ShaderNodeKind::Output) {
                     continue;
@@ -2945,7 +2959,7 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
                     graph.nodes.len(),
                     graph.links.len()
                 ))
-                .size(10.5)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
             );
         });
@@ -3210,13 +3224,17 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(236.0);
-                    ui.label(egui::RichText::new("Node values").strong().size(12.0));
+                    ui.label(
+                        egui::RichText::new("Node values")
+                            .strong()
+                            .font(theme::body()),
+                    );
                     match state.shader_selected {
                         Some(id) if graph.node(id).is_some() => {
                             let label = graph.node(id).map(|node| node.kind.label()).unwrap_or("");
                             ui.label(
                                 egui::RichText::new(label)
-                                    .size(11.5)
+                                    .font(theme::caption())
                                     .color(theme.palette.accent_text),
                             );
                             if let Some(node) = graph.node_mut(id) {
@@ -3228,7 +3246,7 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
                                 egui::RichText::new(
                                     "Click a node on the canvas to edit its values here.",
                                 )
-                                .size(11.0)
+                                .font(theme::caption())
                                 .color(theme.palette.text_secondary),
                             );
                         }
@@ -3239,7 +3257,7 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.label(
                         egui::RichText::new("glTF export report")
                             .strong()
-                            .size(12.0),
+                            .font(theme::body()),
                     );
                     let fallback = match target {
                         ShaderTarget::Bark => state.materials.tinted_bark(),
@@ -3248,7 +3266,7 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
                     };
                     let report = graph.export_report(fallback, state.materials.effective_snow());
                     for line in report.lines() {
-                        ui.label(egui::RichText::new(line).size(10.5).color(
+                        ui.label(egui::RichText::new(line).font(theme::micro()).color(
                             if report.exportable {
                                 theme.palette.text_secondary
                             } else {
@@ -3270,7 +3288,7 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
         ui.add_space(2.0);
         ui.label(
             egui::RichText::new(state.shader_status.clone())
-                .size(10.5)
+                .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
     }
@@ -3304,7 +3322,7 @@ fn season_window(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(error) = &state.season_window_error {
         ui.label(
             egui::RichText::new(error)
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
         if state.season_thumbs.is_empty() {
@@ -3346,7 +3364,7 @@ fn season_window(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     ui.label(
                         egui::RichText::new(season.label())
-                            .size(13.0)
+                            .font(theme::title())
                             .strong()
                             .color(if selected {
                                 theme.palette.accent_default
@@ -3361,7 +3379,7 @@ fn season_window(ui: &mut egui::Ui, state: &mut AppState) {
                             (look.leaf_density * 100.0).round() as i32,
                             (look.snow * 100.0).round() as i32
                         ))
-                        .size(10.0)
+                        .font(theme::micro())
                         .color(theme.palette.text_secondary),
                     );
                 });
@@ -3378,7 +3396,7 @@ fn season_window(ui: &mut egui::Ui, state: &mut AppState) {
             previous.label(),
             state.season.label()
         ))
-        .size(10.5)
+        .font(theme::micro())
         .color(theme.palette.text_secondary),
     );
 }
@@ -3461,7 +3479,7 @@ fn atlas_window(ui: &mut egui::Ui, state: &mut AppState) {
             thousands(view.remapped_vertices),
             view.padding
         ))
-        .size(12.0)
+        .font(theme::body())
         .strong()
         .color(theme.palette.text_primary),
     );
@@ -3471,7 +3489,7 @@ fn atlas_window(ui: &mut egui::Ui, state: &mut AppState) {
             view.files.join(", "),
             view.folder
         ))
-        .size(11.0)
+        .font(theme::caption())
         .color(theme.palette.text_secondary),
     );
     ui.add_space(4.0);
@@ -3494,7 +3512,7 @@ fn atlas_preview(
     ui.vertical(|ui| {
         ui.label(
             egui::RichText::new(title)
-                .size(11.0)
+                .font(theme::caption())
                 .color(theme.palette.text_primary),
         );
         let (max_width, max_height) = (286.0, 210.0);

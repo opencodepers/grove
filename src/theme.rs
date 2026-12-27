@@ -456,59 +456,132 @@ pub mod space {
 
 // ---- fonts -----------------------------------------------------------------
 
-/// Font families installed by Grove's typography layer: Source Sans 3 for
-/// interface text, Source Code Pro for paths and raw code.
-pub const FONT_FAMILY: &str = "Source Sans 3";
+/// Family names of Grove's bundled faces (see `crate::ui::typography`).
+/// Source Sans 3 sets interface text, Inter (tabular numerals) sets numbers
+/// and micro-UI, Source Code Pro sets paths and raw code.
+pub const FONT_FAMILY: &str = crate::ui::typography::UI_FAMILY;
+/// The semibold cut of the interface face.
 pub const FONT_FAMILY_SEMIBOLD: &str = "Source Sans 3 SemiBold";
-pub const FONT_MONO_FAMILY: &str = "Source Code Pro";
+/// Inter, the numeric and data face (tabular numerals baked in).
+pub const FONT_DATA_FAMILY: &str = crate::ui::typography::DATA_FAMILY;
+pub const FONT_MONO_FAMILY: &str = crate::ui::typography::CODE_FAMILY;
 
-const SEMIBOLD_FAMILY: &str = "ocp-semibold";
-
-/// Install the bundled fonts (and the missing-glyph policy so a glyph no font
-/// can draw becomes a box instead of an abort in headless tests).
+/// Install Grove's bundled fonts (Source Sans 3, Inter, Source Code Pro) and
+/// the missing-glyph policy so a glyph no font can draw becomes a box instead
+/// of an abort in headless tests.
 pub fn install_fonts(ctx: &egui::Context) -> bool {
-    ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
-    opencodepers_ui::fonts::install(ctx);
+    crate::ui::typography::install(ctx);
     true
 }
 
 // ---- type scale ------------------------------------------------------------
 
-/// Dense workstation scale: panel titles 12, body 12, labels and captions 11.
-/// No interface text goes below 11 px.
+/// The dense workstation scale (see `TypeRole`): micro 10, caption 11, body 12,
+/// body-strong 12, title 13, heading 16, display 24. No interface text is
+/// smaller than 10 px.
 pub const FONT_DISPLAY: f32 = 24.0;
-pub const FONT_TITLE: f32 = 12.0;
-pub const FONT_HEADING: f32 = 12.0;
+pub const FONT_TITLE: f32 = 13.0;
+pub const FONT_HEADING: f32 = 16.0;
 pub const FONT_BODY: f32 = 12.0;
 pub const FONT_SMALL: f32 = 11.0;
 pub const FONT_CAPTION: f32 = 11.0;
 pub const FONT_MONO: f32 = 11.0;
 pub const FONT_CAPTION_LINE: f32 = 16.0;
 
-pub fn regular(size: f32) -> egui::FontId {
-    opencodepers_ui::fonts::regular(size)
+pub use crate::ui::typography::{Face, TypeRole};
+
+/// A role of the type scale as a font.
+pub fn role(role: TypeRole) -> egui::FontId {
+    role.font()
 }
 
+/// Source Sans 3 Regular: interface text.
+pub fn regular(size: f32) -> egui::FontId {
+    Face::Ui.font(size)
+}
+
+/// Medium emphasis. No separate Medium cut is bundled, so this is SemiBold.
 pub fn medium(size: f32) -> egui::FontId {
-    opencodepers_ui::fonts::medium(size)
+    Face::UiStrong.font(size)
 }
 
 /// The semibold family, for callers that build their own `FontId`.
 pub fn semibold() -> egui::FontFamily {
-    egui::FontFamily::Name(SEMIBOLD_FAMILY.into())
+    Face::UiStrong.family()
 }
 
 pub fn semibold_at(size: f32) -> egui::FontId {
-    opencodepers_ui::fonts::semibold(size)
+    Face::UiStrong.font(size)
 }
 
 pub fn bold(size: f32) -> egui::FontId {
-    opencodepers_ui::fonts::semibold(size)
+    Face::UiStrong.font(size)
 }
 
-/// Numeric readout face.
+/// Inter Regular with tabular numerals: numbers, readouts and data tables.
+pub fn data(size: f32) -> egui::FontId {
+    Face::Data.font(size)
+}
+
+/// Inter SemiBold with tabular numerals: numeric emphasis.
+pub fn data_strong(size: f32) -> egui::FontId {
+    Face::DataStrong.font(size)
+}
+
+/// Source Code Pro: paths and raw code.
 pub fn mono(size: f32) -> egui::FontId {
-    opencodepers_ui::fonts::mono(size)
+    Face::Code.font(size)
+}
+
+/// Micro-UI: Inter Medium 10 with open tracking. Badges, caps labels, token
+/// names and overlay tags use it.
+pub fn micro() -> egui::FontId {
+    role(TypeRole::Micro)
+}
+
+/// Caption: Source Sans 3 11. Field labels, captions and status text.
+pub fn caption() -> egui::FontId {
+    role(TypeRole::Caption)
+}
+
+/// Caption weight: SemiBold 11 for tiny strong labels in painted chrome.
+pub fn caption_strong() -> egui::FontId {
+    semibold_at(TypeRole::Caption.size())
+}
+
+/// Body: Source Sans 3 12. Rows, values and running text.
+pub fn body() -> egui::FontId {
+    role(TypeRole::Body)
+}
+
+/// Body strong: Source Sans 3 SemiBold 12. Buttons and emphasis.
+pub fn body_strong() -> egui::FontId {
+    role(TypeRole::BodyStrong)
+}
+
+/// Title: Source Sans 3 SemiBold 13. Panel titles and tab labels.
+pub fn title() -> egui::FontId {
+    role(TypeRole::Title)
+}
+
+/// Heading: Source Sans 3 SemiBold 16. Sections and dialog titles.
+pub fn heading() -> egui::FontId {
+    role(TypeRole::Heading)
+}
+
+/// Display: Source Sans 3 SemiBold 24. Workbench display and large numerals.
+pub fn display() -> egui::FontId {
+    role(TypeRole::Display)
+}
+
+/// Data: Inter Regular 12 with tabular numerals. Numbers and tables.
+pub fn number() -> egui::FontId {
+    role(TypeRole::Data)
+}
+
+/// Code: Source Code Pro 11. Paths and raw code.
+pub fn code() -> egui::FontId {
+    role(TypeRole::Code)
 }
 
 // ---- helpers ---------------------------------------------------------------
@@ -532,6 +605,10 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
     // component, and applies its visuals. The token theme then takes over the
     // styles and the data store.
     opencodepers_ui::install(ctx, &theme.kit);
+    // The typography layer owns the fonts: install after the kit so the
+    // bundled Source Sans 3, Inter (tabular digits) and Source Code Pro faces
+    // replace the kit's set.
+    crate::ui::typography::install(ctx);
     set_current(ctx, *theme);
     tokens::set_current(ctx, theme.tokens);
 
@@ -583,24 +660,17 @@ fn anim(t: &tokens::Theme, seconds: f32) -> f32 {
     t.anim(seconds)
 }
 
-fn text_styles(theme: &Theme) -> BTreeMap<egui::TextStyle, egui::FontId> {
+fn text_styles(_theme: &Theme) -> BTreeMap<egui::TextStyle, egui::FontId> {
     let mut styles = BTreeMap::new();
-    styles.insert(egui::TextStyle::Small, regular(theme.type_scale.label));
-    styles.insert(egui::TextStyle::Body, regular(theme.type_scale.body));
-    styles.insert(egui::TextStyle::Button, medium(theme.type_scale.body));
-    styles.insert(
-        egui::TextStyle::Heading,
-        semibold_at(theme.type_scale.header),
-    );
-    styles.insert(egui::TextStyle::Monospace, mono(FONT_MONO));
-    styles.insert(
-        egui::TextStyle::Name("title".into()),
-        semibold_at(theme.type_scale.title),
-    );
-    styles.insert(
-        egui::TextStyle::Name("label".into()),
-        regular(theme.type_scale.label),
-    );
+    styles.insert(egui::TextStyle::Small, caption());
+    styles.insert(egui::TextStyle::Body, body());
+    styles.insert(egui::TextStyle::Button, body_strong());
+    styles.insert(egui::TextStyle::Heading, heading());
+    styles.insert(egui::TextStyle::Monospace, code());
+    styles.insert(egui::TextStyle::Name("title".into()), title());
+    styles.insert(egui::TextStyle::Name("label".into()), caption());
+    styles.insert(egui::TextStyle::Name("micro".into()), micro());
+    styles.insert(egui::TextStyle::Name("data".into()), number());
     styles
 }
 

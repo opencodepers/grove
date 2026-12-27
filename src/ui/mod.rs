@@ -18,5 +18,6 @@ pub const SETTINGS_HEIGHT: f32 = 150.0;
 pub mod shell;
 pub mod studio;
 pub mod tokens;
+pub mod typography;
 pub mod widgets;
 mod zones_panel;

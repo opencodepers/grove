@@ -1963,7 +1963,7 @@ impl AppState {
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("Preset library")
-                    .size(self.theme.type_scale.header)
+                    .font(theme::title())
                     .strong()
                     .color(self.theme.palette.text_primary),
             );
@@ -1977,7 +1977,7 @@ impl AppState {
         });
         ui.label(
             egui::RichText::new("Built-in")
-                .size(10.0)
+                .font(theme::micro())
                 .color(self.theme.palette.text_secondary),
         );
         let mut load: Option<SetupPreset> = None;
@@ -1995,7 +1995,7 @@ impl AppState {
                 }
                 ui.label(
                     egui::RichText::new(kind)
-                        .size(9.5)
+                        .font(theme::micro())
                         .color(self.theme.palette.text_secondary),
                 );
             });
@@ -2003,13 +2003,13 @@ impl AppState {
         ui.add_space(2.0);
         ui.label(
             egui::RichText::new("Saved")
-                .size(10.0)
+                .font(theme::micro())
                 .color(self.theme.palette.text_secondary),
         );
         if self.library_saved.is_empty() {
             ui.label(
                 egui::RichText::new("No saved presets yet.")
-                    .size(10.5)
+                    .font(theme::micro())
                     .color(self.theme.palette.text_secondary),
             );
         }
@@ -2171,7 +2171,7 @@ impl AppState {
         theme::section_header(ui, "Species");
         ui.label(
             egui::RichText::new("Built-in presets and saved species build the whole plant.")
-                .size(self.theme.type_scale.label)
+                .font(theme::caption())
                 .color(self.theme.palette.text_secondary),
         );
         ui.add_space(4.0);
@@ -2242,7 +2242,7 @@ impl AppState {
                 species::SPECIES_DIR,
                 species::EXAMPLES_DIR
             ))
-            .size(self.theme.type_scale.label)
+            .font(theme::caption())
             .color(self.theme.palette.text_secondary),
         );
         ui.separator();
@@ -2261,7 +2261,7 @@ impl AppState {
             egui::RichText::new(
                 "One species makes many plants. Ranges are how far each plant may differ; missing ranges mean no variation.",
             )
-            .size(theme.type_scale.label)
+            .font(theme::caption())
             .color(theme.palette.text_secondary),
         );
         ui.add_space(3.0);
@@ -2287,7 +2287,7 @@ impl AppState {
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("Variation seed")
-                    .size(theme.type_scale.body)
+                    .font(theme::body())
                     .color(theme.palette.text_primary),
             );
             let mut seed = self.variation.seed;
@@ -2348,7 +2348,7 @@ Variation seed {} · base seed {} · shape seed {}",
         };
         ui.label(
             egui::RichText::new(readout)
-                .size(theme.type_scale.label)
+                .font(theme::caption())
                 .strong()
                 .color(theme.palette.text_primary),
         );
@@ -2382,7 +2382,7 @@ Variation seed {} · base seed {} · shape seed {}",
         let theme = self.theme;
         ui.label(
             egui::RichText::new(label)
-                .size(theme.type_scale.label)
+                .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
         ui.horizontal(|ui| {
