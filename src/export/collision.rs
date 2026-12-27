@@ -104,6 +104,8 @@ pub fn to_mesh(hulls: &[Hull]) -> TreeMesh {
                 data.phase.push(0.0);
                 data.pivots.push([0.0, 0.0, 0.0]);
                 data.trunk.push(0.0);
+                data.sway_response.push(1.0);
+                data.flutter_response.push(1.0);
             }
             data.indices
                 .extend([base, base + 1, base + 2, base, base + 2, base + 3]);

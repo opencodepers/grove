@@ -509,6 +509,8 @@ pub fn billboard_plane(bounds: &Bounds, atlas: &ImpostorAtlas) -> TreeMesh {
         leaves.phase.push(0.0);
         leaves.pivots.push([min_x, min_y, z]);
         leaves.trunk.push(0.0);
+        leaves.sway_response.push(1.0);
+        leaves.flutter_response.push(1.0);
     }
     leaves.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
     let plane_bounds = Bounds::from_meshes(&[&leaves]);

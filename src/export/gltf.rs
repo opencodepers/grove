@@ -153,10 +153,11 @@ fn build_gltf_impl(
         let position = push_vec3(&mut bin, &mut buffer_views, &mut accessors, data, true);
         let normal = push_vec3(&mut bin, &mut buffer_views, &mut accessors, data, false);
         let texcoord = push_vec2(&mut bin, &mut buffer_views, &mut accessors, data);
-        let (wind1, wind2, wind3) = wind_channels(data);
+        let (wind1, wind2, wind3, wind4) = wind_channels(data);
         let wind1 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind1);
         let wind2 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind2);
         let wind3 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind3);
+        let wind4 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind4);
         let indices = push_indices(&mut bin, &mut buffer_views, &mut accessors, &data.indices);
         let mut attributes = json!({
             "POSITION": position,
@@ -165,6 +166,7 @@ fn build_gltf_impl(
             "TEXCOORD_1": wind1,
             "TEXCOORD_2": wind2,
             "TEXCOORD_3": wind3,
+            "TEXCOORD_4": wind4,
         });
         if is_baked && skinned {
             let joint_accessor = push_joints(
@@ -633,14 +635,18 @@ pub(crate) fn push_vec3_values(
     accessors.len() - 1
 }
 
-/// The three wind UV sets of one mesh, in the documented layout:
-/// UV1 = (sway, phase), UV2 = (pivot.x, pivot.z), UV3 = (pivot.y, trunk).
+/// The four wind UV sets of one mesh, in the documented layout:
+/// UV1 = (sway, phase), UV2 = (pivot.x, pivot.z), UV3 = (pivot.y, trunk),
+/// UV4 = (sway response, flutter response).
 #[allow(clippy::type_complexity)]
-pub fn wind_channels(data: &MeshData) -> (Vec<[f32; 2]>, Vec<[f32; 2]>, Vec<[f32; 2]>) {
+pub fn wind_channels(
+    data: &MeshData,
+) -> (Vec<[f32; 2]>, Vec<[f32; 2]>, Vec<[f32; 2]>, Vec<[f32; 2]>) {
     let count = data.positions.len();
     let mut uv1 = Vec::with_capacity(count);
     let mut uv2 = Vec::with_capacity(count);
     let mut uv3 = Vec::with_capacity(count);
+    let mut uv4 = Vec::with_capacity(count);
     for index in 0..count {
         let pivot = data.pivots.get(index).copied().unwrap_or([0.0; 3]);
         uv1.push([
@@ -649,8 +655,12 @@ pub fn wind_channels(data: &MeshData) -> (Vec<[f32; 2]>, Vec<[f32; 2]>, Vec<[f32
         ]);
         uv2.push([pivot[0], pivot[2]]);
         uv3.push([pivot[1], data.trunk.get(index).copied().unwrap_or(0.0)]);
+        uv4.push([
+            data.sway_response.get(index).copied().unwrap_or(1.0),
+            data.flutter_response.get(index).copied().unwrap_or(1.0),
+        ]);
     }
-    (uv1, uv2, uv3)
+    (uv1, uv2, uv3, uv4)
 }
 
 /// JOINTS_0 as one bone index per vertex and zero for the other three slots.

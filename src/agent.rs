@@ -198,7 +198,7 @@ impl Parsed {
 
     fn reject_unknown(&self, allowed: &[&str]) -> Result<(), String> {
         for (name, _) in &self.options {
-            if !allowed.contains(&name.as_str()) && !is_root_option(name) {
+            if !allowed.contains(&name.as_str()) && !is_root_option(name) && !is_wind_option(name) {
                 return Err(format!("Unknown option --{name}."));
             }
         }
@@ -291,11 +291,15 @@ fn cmd_species_save(args: &[String]) -> Result<(), String> {
     if let Some(seed) = seed {
         params.seed = seed;
     }
-    let root_options = SceneOptions::from_parsed(&parsed)?;
-    if root_options.roots.is_set() {
+    let options = SceneOptions::from_parsed(&parsed)?;
+    if options.roots.is_set() {
         let mut roots = params.roots.clamped();
-        root_options.roots.apply(&mut roots);
+        options.roots.apply(&mut roots);
         params.roots = roots.clamped();
+        params = params.clamped();
+    }
+    if !options.wind.zones.is_empty() {
+        options.wind.apply_zones(&mut params)?;
         params = params.clamped();
     }
     let name = parsed
@@ -360,6 +364,83 @@ fn is_root_option(name: &str) -> bool {
                     matches!(rest, "count" | "angle" | "taper" | "spread" | "depth")
                 })
             })
+}
+
+/// True for the wind options: the travelling gust settings `gust-strength`,
+/// `gust-length`, `gust-speed` and the repeatable per-zone `wind-zone`.
+fn is_wind_option(name: &str) -> bool {
+    matches!(
+        name,
+        "gust-strength" | "gust-length" | "gust-speed" | "wind-zone"
+    )
+}
+
+/// Read a wind zone name: trunk, leaves or branch1 to branch4.
+pub fn parse_zone_name(name: &str) -> Result<(crate::tree::zones::ZoneKind, u32), String> {
+    let lower = name.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "trunk" => Ok((crate::tree::zones::ZoneKind::Trunk, 0)),
+        "leaves" | "leaf" => Ok((crate::tree::zones::ZoneKind::Leaves, 0)),
+        other => {
+            let rest = other
+                .strip_prefix("branches")
+                .or_else(|| other.strip_prefix("branch"));
+            if let Some(rest) = rest {
+                if let Ok(level) = rest.trim().parse::<u32>() {
+                    if (1..=4).contains(&level) {
+                        return Ok((crate::tree::zones::ZoneKind::Branches, level));
+                    }
+                }
+            }
+            Err(format!(
+                "Unknown wind zone '{name}'. Use trunk, leaves or branch1 to branch4."
+            ))
+        }
+    }
+}
+
+/// Wind overrides from the command line or MCP: the travelling gust settings
+/// and the per-zone wind response of the trunk, branch and leaves zones.
+#[derive(Clone, Debug, Default)]
+pub struct WindOverrides {
+    pub gust_strength: Option<f32>,
+    pub gust_length: Option<f32>,
+    pub gust_speed: Option<f32>,
+    /// Per-zone overrides: (zone name, sway, flutter, phase in degrees).
+    pub zones: Vec<(String, Option<f32>, Option<f32>, Option<f32>)>,
+}
+
+impl WindOverrides {
+    pub fn is_set(&self) -> bool {
+        self.gust_strength.is_some()
+            || self.gust_length.is_some()
+            || self.gust_speed.is_some()
+            || !self.zones.is_empty()
+    }
+
+    /// Write the gust settings into `wind`.
+    pub fn apply(&self, wind: &mut Wind) {
+        if let Some(value) = self.gust_strength {
+            wind.gust_strength = value;
+        }
+        if let Some(value) = self.gust_length {
+            wind.gust_length = value;
+        }
+        if let Some(value) = self.gust_speed {
+            wind.gust_speed = value;
+        }
+    }
+
+    /// Write the per-zone responses into the zones of `params`.
+    pub fn apply_zones(&self, params: &mut crate::model::TreeParams) -> Result<(), String> {
+        for (name, sway, flutter, phase) in &self.zones {
+            let (kind, level) = parse_zone_name(name)?;
+            if !params.set_zone_wind(kind, level, *sway, *flutter, *phase) {
+                return Err(format!("No zone named {name} exists in this tree."));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Optional overrides for one root generator from the command line or MCP.
@@ -558,6 +639,8 @@ pub struct SceneOptions {
     pub shader_noise: Option<f32>,
     /// Procedural root system overrides.
     pub roots: RootOverrides,
+    /// Wind gusts and per-zone wind response overrides.
+    pub wind: WindOverrides,
 }
 
 impl SceneOptions {
@@ -813,6 +896,36 @@ impl SceneOptions {
                     *slot = Some(parse_f32(value, &key)?);
                 }
             }
+        }
+        if let Some(value) = parsed.option("gust-strength") {
+            options.wind.gust_strength = Some(parse_f32(value, "gust-strength")?);
+        }
+        if let Some(value) = parsed.option("gust-length") {
+            options.wind.gust_length = Some(parse_f32(value, "gust-length")?);
+        }
+        if let Some(value) = parsed.option("gust-speed") {
+            options.wind.gust_speed = Some(parse_f32(value, "gust-speed")?);
+        }
+        for value in parsed.options_all("wind-zone") {
+            let parts: Vec<&str> = value.split(':').map(str::trim).collect();
+            if parts.len() != 4 {
+                return Err(format!(
+                    "Cannot read --wind-zone '{value}'. Use zone:sway:flutter:phase, for example branch1:0.6:0.4:25."
+                ));
+            }
+            let field = |text: &str| -> Result<Option<f32>, String> {
+                if text == "-" || text.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(parse_f32(text, "wind-zone")?))
+                }
+            };
+            options.wind.zones.push((
+                parts[0].to_ascii_lowercase(),
+                field(parts[1])?,
+                field(parts[2])?,
+                field(parts[3])?,
+            ));
         }
         Ok(options)
     }
@@ -1093,6 +1206,14 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         let mut roots = scene.params.roots.clamped();
         options.roots.apply(&mut roots);
         scene.params.roots = roots.clamped();
+    }
+    if options.wind.is_set() {
+        let mut wind = scene.wind.clamped();
+        options.wind.apply(&mut wind);
+        scene.wind = wind.clamped();
+    }
+    if !options.wind.zones.is_empty() {
+        options.wind.apply_zones(&mut scene.params)?;
     }
     scene.params = scene.params.clamped();
     scene.variation = scene.variation.clamped();

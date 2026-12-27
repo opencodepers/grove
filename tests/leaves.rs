@@ -300,6 +300,7 @@ fn generated_and_posed_leaf_vertices_are_finite() {
         gust_scale: 1.4,
         trunk: 1.2,
         flutter: 1.1,
+        ..Wind::default()
     };
     scene.pose(&wind, 0.0);
     for tree in &scene.trees {

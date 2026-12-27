@@ -23,6 +23,8 @@ fn shader_vertex(sample: &WindSample) -> ShaderVertex {
         phase: sample.phase,
         pivot: sample.pivot,
         trunk: sample.trunk,
+        sway_response: sample.sway_response,
+        flutter_response: sample.flutter_response,
         leaf: sample.leaf,
     }
 }
@@ -36,10 +38,15 @@ fn shader_wind(sample: &WindSample) -> ShaderWind {
         gust_scale: sample.gust_scale,
         trunk_strength: sample.trunk_strength,
         flutter_strength: sample.flutter_strength,
+        gust_strength: sample.gust_strength,
+        gust_length: sample.gust_length,
+        gust_speed: sample.gust_speed,
+        origin: sample.origin,
+        seed: sample.seed,
     }
 }
 
-/// Every mesh in the LOD set, and the billboard, must carry three extra UV
+/// Every mesh in the LOD set, and the billboard, must carry four extra UV
 /// sets of the documented size.
 #[test]
 fn exported_meshes_carry_the_wind_channels() {
@@ -66,7 +73,7 @@ fn exported_meshes_carry_the_wind_channels() {
             for primitive in mesh.primitives() {
                 let reader = primitive.reader(|buffer| Some(&buffers[buffer.index()]));
                 let vertices = reader.read_positions().expect("positions").count();
-                for set in 1..=3u32 {
+                for set in 1..=4u32 {
                     let attribute = primitive
                         .attributes()
                         .find(|(semantic, _)| *semantic == gltf::Semantic::TexCoords(set))
@@ -107,6 +114,27 @@ fn exported_meshes_carry_the_wind_channels() {
                         entry.file
                     );
                 }
+                let responses: Vec<[f32; 2]> =
+                    reader.read_tex_coords(4).expect("UV4").into_f32().collect();
+                for [sway_response, flutter_response] in &responses {
+                    assert!(
+                        (0.0..=1.0).contains(sway_response),
+                        "{} sway response {sway_response} is out of range",
+                        entry.file
+                    );
+                    assert!(
+                        (0.0..=1.0).contains(flutter_response),
+                        "{} flutter response {flutter_response} is out of range",
+                        entry.file
+                    );
+                }
+                assert!(
+                    responses
+                        .iter()
+                        .any(|[sway, flutter]| *sway == 1.0 && *flutter == 1.0),
+                    "{} has no vertex with the full zone response",
+                    entry.file
+                );
                 let height_trunk: Vec<[f32; 2]> =
                     reader.read_tex_coords(3).expect("UV3").into_f32().collect();
                 for [height, trunk] in &height_trunk {
@@ -152,7 +180,12 @@ fn shader_copy_matches_the_app_on_every_sample() {
     let mut worst_app = 0.0f32;
     let mut worst_shader = 0.0f32;
     for sample in &set.samples {
-        let app = wind::offset(&sample.vertex(), &sample.wind(), sample.time);
+        let app = wind::offset_place(
+            &sample.vertex(),
+            &sample.wind(),
+            sample.time,
+            sample.place(),
+        );
         let stored = Vec3::from_array(sample.offset);
         // The two strength dials must be in the documented range.
         assert!(
@@ -173,6 +206,16 @@ fn shader_copy_matches_the_app_on_every_sample() {
             stale
         );
         worst_app = worst_app.max(stale);
+        assert!(
+            (0.0..=1.0).contains(&sample.sway_response),
+            "{} has a sway response out of range",
+            sample.name
+        );
+        assert!(
+            (0.0..=1.0).contains(&sample.flutter_response),
+            "{} has a flutter response out of range",
+            sample.name
+        );
 
         let shader = wind_shader::offset(&shader_vertex(sample), &shader_wind(sample), sample.time);
         let diff = (app - Vec3::from_array(shader)).length();
@@ -248,6 +291,11 @@ fn engine_sources_agree() {
         "float flutterStrength",
         "float trunkStrength = saturate(trunkStrength * 0.5) * 2.0;",
         "float flutterStrength = saturate(flutterStrength * 0.5) * 2.0;",
+        "float GroveTravelGust(",
+        "float2 uv4,",
+        "saturate(uv1.x) * saturate(uv4.x) * strength",
+        "float flutterResponse = saturate(uv4.y);",
+        "float amount = flutter * GROVE_FLUTTER * gust * sway * flutterResponse * flutterStrength;",
     ] {
         assert!(
             unity_block.contains(line),
@@ -260,6 +308,7 @@ fn engine_sources_agree() {
         "#define GROVE_TRUNK_TRAVEL 0.03",
         "#define GROVE_ARC_DIP 0.12",
         "#define GROVE_SIDE_SHARE 0.35",
+        "#define GROVE_GUST_TRAVEL 1.5",
     ] {
         assert!(
             unity_block.contains(line),
@@ -267,9 +316,41 @@ fn engine_sources_agree() {
         );
     }
 
+    // The Unity shader and the Unreal wrapper must pass every input through.
+    let unity_shader = read("engine/unity/GroveTree.shader");
+    for line in [
+        "uv4",
+        "_GroveWindGustStrength",
+        "_GroveWindGustLength",
+        "_GroveWindGustSpeed",
+        "_GroveWindOrigin",
+        "_GroveWindSeed",
+        "_GroveWindOrigin.xy",
+    ] {
+        assert!(
+            unity_shader.contains(line),
+            "GroveTree.shader is missing `{line}`"
+        );
+    }
+    assert!(
+        unity.contains("TEXCOORD4"),
+        "GroveWind.hlsl is missing the UV4 channel"
+    );
+    let unreal = read("engine/unreal/GroveWind.ush");
+    for line in [
+        "UV4",
+        "GroveGustStrength",
+        "GroveGustLength",
+        "GroveGustSpeed",
+        "GroveOrigin",
+        "GroveSeed",
+    ] {
+        assert!(unreal.contains(line), "GroveWind.ush is missing `{line}`");
+    }
+
     // The CPU copy of the shader maths must use the same numbers.
     let copy = read("src/wind_shader.rs");
-    for value in ["0.55", "0.07", "0.03", "0.12", "0.35"] {
+    for value in ["0.55", "0.07", "0.03", "0.12", "0.35", "1.5"] {
         assert!(
             copy.contains(value),
             "the CPU copy of the shader maths is missing {value}"
@@ -291,6 +372,9 @@ fn baked_pose_matches_the_reference_maths() {
         gust_scale: 1.2,
         trunk: 1.3,
         flutter: 0.7,
+        gust_strength: 0.6,
+        gust_length: 10.0,
+        gust_speed: 5.0,
     };
     let mut fast = tree.clone();
     let mut cache = grove::wind::PoseCache::default();
@@ -334,6 +418,9 @@ fn each_wind_term_moves_only_its_own_part() {
         gust_scale: 1.0,
         trunk: 1.0,
         flutter: 1.0,
+        gust_strength: 0.5,
+        gust_length: 12.0,
+        gust_speed: 6.0,
     };
     let mut cache = grove::wind::PoseCache::default();
     let mut on = tree.clone();

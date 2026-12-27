@@ -26,6 +26,7 @@ fn main() -> Result<(), String> {
             gust_scale: 0.9,
             trunk: 1.0,
             flutter: 1.0,
+            ..Wind::default()
         };
 
         let started = Instant::now();

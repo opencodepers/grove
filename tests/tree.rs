@@ -168,6 +168,7 @@ fn scene_json_round_trip() {
         gust_scale: 1.2,
         trunk: 1.0,
         flutter: 1.0,
+        ..Wind::default()
     };
     let scene = SceneFile::new(p, materials, wind, 3, 1.0);
     save_scene(&path, &scene).expect("save scene");

@@ -639,6 +639,8 @@ fn push_quad(data: &mut MeshData, corners: [Vec3; 4], normal: Vec3, bounds: &Bou
         data.phase.push(0.0);
         data.pivots.push(pivot.to_array());
         data.trunk.push(up);
+        data.sway_response.push(1.0);
+        data.flutter_response.push(1.0);
     }
     data.indices
         .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);

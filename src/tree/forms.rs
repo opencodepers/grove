@@ -763,6 +763,7 @@ impl FormStructure {
                     sway_end: tube.sway.end,
                     phase_start: tube.sway.phase_start,
                     phase_end: tube.sway.phase_end,
+                    trunk_response: 1.0,
                 });
                 skeleton
                     .bark_joints

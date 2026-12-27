@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 196 controls work, 0 is disabled.
+Totals: 202 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -96,6 +96,9 @@ Totals: 196 controls work, 0 is disabled.
 | Properties | Count curve | works | Multiplies the number of children along the parent. |
 | Properties | Spacing curve | works | Multiplies the spacing of the children along the parent. |
 | Properties | Taper curve | works | Multiplies the taper along the zone. |
+| Properties | Zone sway | works | Multiplies the branch sway (and, on the trunk zone, the whole-tree lean) of the selected zone, 0 to 1; 0 keeps the zone still. |
+| Properties | Zone flutter | works | Multiplies the leaf flutter of the selected zone, 0 to 1. |
+| Properties | Zone phase | works | Shifts the wind phase of the selected zone, -180 to 180 degrees. |
 | Properties | Bend force | works | Leans the whole tree along the bend direction. |
 | Properties | Twist force | works | Turns the tree around its own axis, more towards the top. |
 | Properties | Gravity force | works | Droops every branch; the triangle count stays the same. |
@@ -132,8 +135,11 @@ Totals: 196 controls work, 0 is disabled.
 | Wind | Strength | works | Sets how far the whole tree moves, 0 to 1. |
 | Wind | Direction | works | Points the wind on the ground plane, 0 to 360 degrees. |
 | Wind | Speed | works | Sets how fast the sway runs, 0.05 to 3. |
-| Wind | Gust frequency | works | Sets how quickly the gusts come and go, 0.1 to 3. |
-| Wind | Gust strength | works | Sets how far the gusts rise above the steady wind, 0 to 1. |
+| Wind | Gust frequency | works | Sets how quickly the pulse gusts come and go, 0.1 to 3. |
+| Wind | Gust amount | works | Sets how far the pulse gusts rise above the steady wind, 0 to 1. |
+| Wind | Gust strength | works | Sets how far the travelling gust bends the tree, 0 to 1; 0 turns it off. |
+| Wind | Gust length | works | Sets the wavelength of the travelling gust along the wind, 2 to 120 metres. |
+| Wind | Gust speed | works | Sets how fast the travelling gust moves over the ground, 0 to 60 metres per second. |
 | Wind | Trunk sway | works | Scales the trunk lean only, 0 to 2; 0 keeps the trunk straight. |
 | Wind | Leaf flutter | works | Scales the leaf card flutter only, 0 to 2; 0 holds the cards stiff. |
 | Wind | Wind wizard… | works | Opens the wizard: a compass dial and the three main values. |

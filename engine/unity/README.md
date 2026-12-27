@@ -12,7 +12,7 @@ compile on Unity 2022.3 with URP 14.
 
 ## What the mesh carries
 
-The GLB has three extra UV sets. Every value is float32. Nothing is quantized,
+The GLB has four extra UV sets. Every value is float32. Nothing is quantized,
 so keep mesh compression off on import.
 
 | glTF attribute | Unity channel | Holds | Scale |
@@ -21,6 +21,7 @@ so keep mesh compression off on import.
 | `TEXCOORD_1` | `mesh.uv2` | `x` = sway, `y` = phase | sway 0 to 1, phase 0 to 2π radians |
 | `TEXCOORD_2` | `mesh.uv3` | `x` = pivot.x, `y` = pivot.z | metres, model space |
 | `TEXCOORD_3` | `mesh.uv4` | `x` = pivot.y, `y` = trunk | metres, trunk 0 to 1 |
+| `TEXCOORD_4` | `mesh.uv5` | `x` = sway response, `y` = flutter response | 0 to 1 per zone; 0 keeps a zone still |
 
 - **sway** is how far along its branch the vertex sits. 0 at the branch base,
   1 at the tip. It sets how far the vertex travels.
@@ -30,13 +31,16 @@ so keep mesh compression off on import.
   bends the vertex about this point, so the branch base stays put.
 - **trunk** is the vertex height as a fraction of the tree. 0 at the ground,
   1 at the top. The whole tree leans by it.
+- **sway response** and **flutter response** are the zone's wind multipliers,
+  baked from the Generation panel zone rows. 0 keeps the zone still (a zero
+  trunk response also holds the whole-tree lean back).
 
 ## Import
 
 1. Install the glTF importer. Unity 2022.3 has no built-in `.glb` support.
    Use `com.unity.cloud.gltfast` (OpenUPM or the package manager). Unity's
-   glTFast keeps `TEXCOORD_1`, `TEXCOORD_2` and `TEXCOORD_3` as `uv2`, `uv3`
-   and `uv4`.
+   glTFast keeps `TEXCOORD_1`, `TEXCOORD_2`, `TEXCOORD_3` and `TEXCOORD_4` as
+   `uv2`, `uv3`, `uv4` and `uv5`.
 2. Import `tree_LOD0.glb` to `tree_LOD3.glb` and `tree_billboard.glb`.
 3. In each model importer set **Normals: Import**, **Tangents: Calculate**,
    **Mesh Compression: Off**, **Read/Write: Off**.
@@ -68,8 +72,13 @@ mesh with two sub-meshes.
 | Wind Strength | 0 to 1 | 0.5 | Wind → Strength |
 | Wind Speed | 0.05 to 3 | 1 | Wind → Speed |
 | Wind Direction | 0 to 360 | 45 | Wind → Direction, in degrees |
-| Gust Amount | 0 to 1 | 0.3 | Wind → Gust strength |
+| Gust Amount | 0 to 1 | 0.35 | Wind → Gust amount |
 | Gust Scale | 0.1 to 3 | 1 | Wind → Gust frequency |
+| Gust Strength | 0 to 1 | 0.35 | Wind → Gust strength |
+| Gust Length | 2 to 120 | 12 | Wind → Gust length (metres) |
+| Gust Speed | 0 to 60 | 6 | Wind → Gust speed (metres per second) |
+| Tree Origin | x, z metres | 0, 0 | Tree ground position; one shared material uses 0, 0 |
+| Tree Seed | 0 to 1 | 0 | Tree phase in turns; 0, 0 for a single tree |
 | Trunk Sway | 0 to 2 | 1 | Wind → Trunk sway |
 | Leaf Flutter | 0 to 2 | 1 | Wind → Leaf flutter |
 
@@ -82,10 +91,13 @@ The travel constants are fixed at the app's values at the top of
 0.12 arc dip. If you change one, change it in the app and in the Unreal file
 too, then run `cargo test --test wind_channels`.
 
-`GroveWindOffset` takes the eight values in this order: position, UV1, UV2,
-UV3, isLeaf, direction, strength, speed, gust amount, gust scale, trunk sway,
+`GroveWindOffset` takes these values in this order: position, UV1, UV2, UV3,
+UV4, isLeaf, direction, strength, speed, gust amount, gust scale, gust
+strength, gust length, gust speed, tree origin (x, z), tree seed, trunk sway,
 leaf flutter, time. The trunk sway and the leaf flutter each scale their own
-term and nothing else: 0 turns that term off, 2 doubles it.
+term and nothing else: 0 turns that term off, 2 doubles it. The travelling
+gust adds `1.5 * gust strength` at its crest, with the same waveset in the app,
+the Unity shader and the Unreal material.
 
 ## To match the preview
 
@@ -93,8 +105,10 @@ Set these values the same on both sides and the tree moves the same way:
 
 1. **Width and height** of the window do not matter; the wind is in object
    space.
-2. **Strength, Speed, Direction, Gust Amount, Gust Scale, Trunk Sway, Leaf
-   Flutter**: copy the seven numbers from the app's Wind panel.
+2. **Strength, Speed, Direction, Gust Amount, Gust Scale, Gust Strength, Gust
+   Length, Gust Speed, Trunk Sway, Leaf Flutter**: copy the ten numbers from
+   the app's Wind panel. Set Tree Origin and Tree Seed to the tree's place on
+   the ground to see the travelling gust move through a stand.
 3. **Time**: the app's clock starts at 0 when the app starts. `_Time.y` starts
    at 0 when the level loads. They drift apart at once. To compare one frame,
    pass the app time in place of `_Time.y` (a float property, for example

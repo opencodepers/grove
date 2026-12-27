@@ -283,6 +283,8 @@ pub fn append_leaf(
         target.phase.push(phase.rem_euclid(std::f32::consts::TAU));
         target.pivots.push(pivot.to_array());
         target.trunk.push(0.0);
+        target.sway_response.push(1.0);
+        target.flutter_response.push(1.0);
     }
     for index in local.indices {
         target.indices.push(base + index);
@@ -328,6 +330,8 @@ fn push_raw(mesh: &mut MeshData, position: Vec3, uv: [f32; 2]) -> u32 {
     mesh.phase.push(0.0);
     mesh.pivots.push([0.0, 0.0, 0.0]);
     mesh.trunk.push(0.0);
+    mesh.sway_response.push(1.0);
+    mesh.flutter_response.push(1.0);
     index
 }
 

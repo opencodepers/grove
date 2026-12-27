@@ -87,6 +87,12 @@ struct TreeStructure {
     level_lods: [u32; 5],
     /// The LOD levels that keep the leaf cards.
     leaf_lods: u32,
+    /// Wind response of the trunk zone: (sway, flutter, phase offset radians).
+    trunk_wind: (f32, f32, f32),
+    /// Wind response of the leaves zone.
+    leaf_wind: (f32, f32, f32),
+    /// Wind response of each branch level zone. Index 0 is unused.
+    branch_wind: [(f32, f32, f32); 5],
 }
 
 impl TreeStructure {
@@ -96,6 +102,16 @@ impl TreeStructure {
             self.leaf_lods
         } else {
             self.level_lods[(level as usize).min(4)]
+        }
+    }
+
+    /// The wind response of a bark tube: (sway, flutter, phase offset radians).
+    /// Level 0 is the trunk, 1 to 4 are the branch levels.
+    fn tube_wind(&self, level: u32) -> (f32, f32, f32) {
+        if level == 0 {
+            self.trunk_wind
+        } else {
+            self.branch_wind[(level as usize).min(4)]
         }
     }
 
@@ -284,6 +300,15 @@ impl TreeStructure {
             let caps = tube.cap_start as usize + tube.cap_end as usize;
             stats.cap_tris += caps * sides as usize;
             stats.bones += 1;
+            // The zone that owns this tube sets how strongly it answers the
+            // wind and how far its phase is shifted.
+            let (sway_response, flutter_response, phase_offset) = self.tube_wind(tube.level);
+            let sway = Sway {
+                start: tube.sway.start * sway_response,
+                end: tube.sway.end * sway_response,
+                phase_start: tube.sway.phase_start + phase_offset,
+                phase_end: tube.sway.phase_end + phase_offset,
+            };
             let first = bark.positions.len();
             bark.push_tube(
                 &tube.spine,
@@ -292,9 +317,11 @@ impl TreeStructure {
                 tube.cap_start,
                 tube.cap_end,
                 tube.uv_scale,
-                tube.sway,
+                sway,
             );
             if bark.positions.len() > first {
+                bark.sway_response[first..].fill(sway_response);
+                bark.flutter_response[first..].fill(flutter_response);
                 let parent = tube
                     .parent
                     .and_then(|parent| tube_bones.get(parent).copied())
@@ -304,10 +331,11 @@ impl TreeStructure {
                     head: tube.spine[0].to_array(),
                     tail: tube.spine[tube.spine.len() - 1].to_array(),
                     parent,
-                    sway_start: tube.sway.start,
-                    sway_end: tube.sway.end,
-                    phase_start: tube.sway.phase_start,
-                    phase_end: tube.sway.phase_end,
+                    sway_start: sway.start,
+                    sway_end: sway.end,
+                    phase_start: sway.phase_start.rem_euclid(std::f32::consts::TAU),
+                    phase_end: sway.phase_end.rem_euclid(std::f32::consts::TAU),
+                    trunk_response: self.trunk_wind.0,
                 });
                 skeleton
                     .bark_joints
@@ -338,6 +366,7 @@ impl TreeStructure {
             }
         }
 
+        let leaf_wind = self.leaf_wind;
         for (index, card) in self.leaves.iter().enumerate() {
             if lod_index >= self.zone_lods(0) {
                 continue;
@@ -361,6 +390,10 @@ impl TreeStructure {
                 continue;
             }
             let start = leaves.positions.len();
+            // The leaves zone sets the sway, the flutter and the phase shift
+            // of every card.
+            let leaf_sway = card.sway * leaf_wind.0;
+            let leaf_phase = card.phase + leaf_wind.2;
             if card.mesh {
                 let spec = self
                     .leaf_spec
@@ -380,8 +413,8 @@ impl TreeStructure {
                     short,
                     normal,
                     card.tint,
-                    card.sway,
-                    card.phase,
+                    leaf_sway,
+                    leaf_phase,
                     card.pivot,
                 );
                 bake_cell_uv(&mut leaves.uvs[start..], cell);
@@ -394,8 +427,8 @@ impl TreeStructure {
                     card.width_ratio,
                     card.long_hint,
                     card.angle,
-                    card.sway,
-                    card.phase,
+                    leaf_sway,
+                    leaf_phase,
                     card.pivot,
                     &self.leaf_shape,
                     card.roll,
@@ -406,6 +439,10 @@ impl TreeStructure {
                 }
                 bake_cell_uv(&mut leaves.uvs[start..], cell);
                 stats.leaf_tris += self.leaf_shape.triangles();
+            }
+            if leaves.positions.len() > start {
+                leaves.sway_response[start..].fill(leaf_wind.0);
+                leaves.flutter_response[start..].fill(leaf_wind.1);
             }
             if !skeleton.bones.is_empty() && leaves.positions.len() > start {
                 let mut parent = Some(card.parent);
@@ -426,14 +463,20 @@ impl TreeStructure {
         let mut bounds = Bounds::from_meshes(&[&bark, &leaves]);
         bark.fill_trunk_weights(&bounds);
         leaves.fill_trunk_weights(&bounds);
+        // The trunk zone also owns the whole-tree lean: a zero trunk response
+        // holds the lean back on every part of the tree.
+        let trunk_response = self.trunk_wind.0;
+        if (trunk_response - 1.0).abs() > 1e-6 {
+            for weight in bark.trunk.iter_mut().chain(&mut leaves.trunk) {
+                *weight = (*weight * trunk_response).clamp(0.0, 1.0);
+            }
+        }
         // Roots sit below the ground, so they stay still at the trunk and
         // keep their own small sway weight at the tips.
         if roots.positions.len() > roots.trunk.len() {
             roots.trunk.resize(roots.positions.len(), 0.0);
         }
-        for weight in &mut roots.trunk {
-            *weight = 0.0;
-        }
+        roots.trunk.fill(0.0);
 
         // The baked displacements are a second pass over the built mesh: they
         // move the vertices in place, so the tree keeps the shape it had when
@@ -895,7 +938,8 @@ pub fn generate_at(params: &TreeParams, wind: &Wind, time: f32) -> TreeMesh {
 /// A wind pose of a tree at `growth`. The pose is applied to the grown shape.
 pub fn generate_at_grown(params: &TreeParams, wind: &Wind, time: f32, growth: f32) -> TreeMesh {
     let mut tree = generate_grown(params, growth);
-    crate::wind::apply(&mut tree, wind, time);
+    let place = crate::wind::WindPlace::from_seed(params.seed);
+    crate::wind::apply_place(&mut tree, wind, time, place);
     tree
 }
 
@@ -1200,6 +1244,15 @@ impl<'a> Builder<'a> {
                 self.params.zone_lods(ZoneKind::Branches, 4),
             ],
             leaf_lods: self.params.zone_lods(ZoneKind::Leaves, 0),
+            trunk_wind: self.params.zone_wind(ZoneKind::Trunk, 0),
+            leaf_wind: self.params.zone_wind(ZoneKind::Leaves, 0),
+            branch_wind: [
+                (1.0, 1.0, 0.0),
+                self.params.zone_wind(ZoneKind::Branches, 1),
+                self.params.zone_wind(ZoneKind::Branches, 2),
+                self.params.zone_wind(ZoneKind::Branches, 3),
+                self.params.zone_wind(ZoneKind::Branches, 4),
+            ],
         }
     }
 

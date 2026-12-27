@@ -1787,6 +1787,30 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                     "",
                     2,
                 );
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.gust_strength,
+                    0.0..=1.0,
+                    "Travelling gust strength",
+                    "",
+                    2,
+                );
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.gust_length,
+                    2.0..=120.0,
+                    "Gust length",
+                    " m",
+                    0,
+                );
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.gust_speed,
+                    0.0..=60.0,
+                    "Gust speed",
+                    " m/s",
+                    0,
+                );
 
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -1866,9 +1890,28 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                     ui,
                     &mut state.wind.gust_amount,
                     0.0..=1.0,
+                    "Gust amount",
+                    "",
+                    2,
+                );
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.gust_strength,
+                    0.0..=1.0,
                     "Gust strength",
                     "",
                     2,
+                );
+                theme::slider_f32(
+                    ui, &mut state.wind.gust_length, 2.0..=120.0, "Gust length", " m", 0,
+                );
+                theme::slider_f32(
+                    ui,
+                    &mut state.wind.gust_speed,
+                    0.0..=60.0,
+                    "Gust speed",
+                    " m/s",
+                    0,
                 );
                 theme::slider_f32(ui, &mut state.wind.trunk, 0.0..=2.0, "Trunk sway", "", 2);
                 theme::slider_f32(ui, &mut state.wind.flutter, 0.0..=2.0, "Leaf flutter", "", 2);

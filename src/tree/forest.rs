@@ -1919,7 +1919,9 @@ impl ForestScene {
             let Some(cache) = self.caches.get_mut(index) else {
                 continue;
             };
-            tree.mesh.wind_into(out, cache, wind, time);
+            let place =
+                crate::wind::WindPlace::at(tree.instance.position, tree.instance.seed_offset);
+            tree.mesh.wind_into_place(out, cache, wind, time, place);
         }
     }
 

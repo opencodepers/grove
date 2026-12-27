@@ -451,6 +451,7 @@ fn optional_shader_colour(args: &Value, key: &str) -> Result<Option<[f32; 3]>, S
 
 fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     let mut options = agent::SceneOptions {
+        wind: Default::default(),
         seed: optional_u64(args, "seed")?,
         variation_seed: optional_u64(args, "variation_seed")
             .map_err(|e| format!("{e} (variation_seed)"))?
@@ -662,6 +663,26 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
             if let Some(value) = optional_f32(args, &key)? {
                 *slot = Some(value);
             }
+        }
+    }
+    options.wind.gust_strength = optional_f32(args, "gust_strength")?;
+    options.wind.gust_length = optional_f32(args, "gust_length")?;
+    options.wind.gust_speed = optional_f32(args, "gust_speed")?;
+    if let Some(value) = args.get("wind_zones") {
+        let items = value
+            .as_array()
+            .ok_or_else(|| "wind_zones must be a list of objects.".to_owned())?;
+        for item in items {
+            let zone = item.get("zone").and_then(Value::as_str).ok_or_else(|| {
+                "Each wind_zones entry needs a zone name: trunk, leaves or branch1 to branch4."
+                    .to_owned()
+            })?;
+            options.wind.zones.push((
+                zone.to_ascii_lowercase(),
+                optional_f32(item, "sway")?,
+                optional_f32(item, "flutter")?,
+                optional_f32(item, "phase")?,
+            ));
         }
     }
     if options.variation_seed.is_none() {
@@ -891,6 +912,10 @@ fn tool_list() -> Vec<Value> {
                     "root_length_ratio": { "type": "number", "description": "Child root length as a fraction of its parent." },
                     "root_ground_depth": { "type": "number", "description": "Ground plane depth the roots stop at, in metres." },
                     "root_obstacles": { "type": "array", "description": "Ground obstacles the roots bend around: objects with center [x, z], radius and height.", "items": { "type": "object" } },
+                    "gust_strength": { "type": "number", "description": "Travelling gust strength, 0 to 1." },
+                    "gust_length": { "type": "number", "description": "Travelling gust length along the wind in metres." },
+                    "gust_speed": { "type": "number", "description": "Travelling gust speed over the ground in metres per second." },
+                    "wind_zones": { "type": "array", "description": "Per-zone wind response: objects with zone (trunk, leaves or branch1 to branch4), sway 0 to 1, flutter 0 to 1 and phase in degrees.", "items": { "type": "object" } },
                     "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
                     "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
                     "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },
@@ -1007,6 +1032,10 @@ fn tool_list() -> Vec<Value> {
                     "root_length_ratio": { "type": "number", "description": "Child root length as a fraction of its parent." },
                     "root_ground_depth": { "type": "number", "description": "Ground plane depth the roots stop at, in metres." },
                     "root_obstacles": { "type": "array", "description": "Ground obstacles the roots bend around: objects with center [x, z], radius and height.", "items": { "type": "object" } },
+                    "gust_strength": { "type": "number", "description": "Travelling gust strength, 0 to 1." },
+                    "gust_length": { "type": "number", "description": "Travelling gust length along the wind in metres." },
+                    "gust_speed": { "type": "number", "description": "Travelling gust speed over the ground in metres per second." },
+                    "wind_zones": { "type": "array", "description": "Per-zone wind response: objects with zone (trunk, leaves or branch1 to branch4), sway 0 to 1, flutter 0 to 1 and phase in degrees.", "items": { "type": "object" } },
                     "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
                     "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
                     "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },
@@ -1102,6 +1131,10 @@ fn tool_list() -> Vec<Value> {
                     "root_length_ratio": { "type": "number", "description": "Child root length as a fraction of its parent." },
                     "root_ground_depth": { "type": "number", "description": "Ground plane depth the roots stop at, in metres." },
                     "root_obstacles": { "type": "array", "description": "Ground obstacles the roots bend around: objects with center [x, z], radius and height.", "items": { "type": "object" } },
+                    "gust_strength": { "type": "number", "description": "Travelling gust strength, 0 to 1." },
+                    "gust_length": { "type": "number", "description": "Travelling gust length along the wind in metres." },
+                    "gust_speed": { "type": "number", "description": "Travelling gust speed over the ground in metres per second." },
+                    "wind_zones": { "type": "array", "description": "Per-zone wind response: objects with zone (trunk, leaves or branch1 to branch4), sway 0 to 1, flutter 0 to 1 and phase in degrees.", "items": { "type": "object" } },
                     "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
                     "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
                     "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },
@@ -1179,6 +1212,10 @@ fn tool_list() -> Vec<Value> {
                     "root_length_ratio": { "type": "number", "description": "Child root length as a fraction of its parent." },
                     "root_ground_depth": { "type": "number", "description": "Ground plane depth the roots stop at, in metres." },
                     "root_obstacles": { "type": "array", "description": "Ground obstacles the roots bend around: objects with center [x, z], radius and height.", "items": { "type": "object" } },
+                    "gust_strength": { "type": "number", "description": "Travelling gust strength, 0 to 1." },
+                    "gust_length": { "type": "number", "description": "Travelling gust length along the wind in metres." },
+                    "gust_speed": { "type": "number", "description": "Travelling gust speed over the ground in metres per second." },
+                    "wind_zones": { "type": "array", "description": "Per-zone wind response: objects with zone (trunk, leaves or branch1 to branch4), sway 0 to 1, flutter 0 to 1 and phase in degrees.", "items": { "type": "object" } },
                     "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
                     "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
                     "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },

@@ -1046,6 +1046,30 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 &mut started,
                 &mut wind_changed,
             );
+            slider_row(
+                ui,
+                "Gust strength",
+                &mut wind.gust_strength,
+                0.0..=1.0,
+                &mut started,
+                &mut wind_changed,
+            );
+            slider_row(
+                ui,
+                "Gust length m",
+                &mut wind.gust_length,
+                2.0..=120.0,
+                &mut started,
+                &mut wind_changed,
+            );
+            slider_row(
+                ui,
+                "Gust speed m/s",
+                &mut wind.gust_speed,
+                0.0..=60.0,
+                &mut started,
+                &mut wind_changed,
+            );
 
             forest_heading(ui, &theme, "EXPORT");
             ui.horizontal(|ui| {

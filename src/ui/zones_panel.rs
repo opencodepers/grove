@@ -475,6 +475,50 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
         );
     });
 
+    // Wind response of this zone: its own sway and flutter multipliers and its
+    // own phase offset. 0 keeps the zone still.
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new("Wind response")
+                .size(11.0)
+                .color(theme.palette.text_disabled),
+        );
+    });
+    value_row(
+        ui,
+        theme,
+        "Sway",
+        &mut zone.properties.wind_sway,
+        0.0..=1.0,
+        0.01,
+        "",
+        &mut started,
+        &mut changed,
+    );
+    value_row(
+        ui,
+        theme,
+        "Flutter",
+        &mut zone.properties.wind_flutter,
+        0.0..=1.0,
+        0.01,
+        "",
+        &mut started,
+        &mut changed,
+    );
+    value_row(
+        ui,
+        theme,
+        "Phase",
+        &mut zone.properties.wind_phase,
+        -180.0..=180.0,
+        1.0,
+        "°",
+        &mut started,
+        &mut changed,
+    );
+
     // The curves of this zone. 0.5 in the middle of the graph is the number as
     // it is; 1 doubles it and 0 removes it.
     let curves = ZoneCurve::for_kind(zone.kind);

@@ -690,7 +690,12 @@ fn the_viewport_wind_matches_the_export_samples() {
     };
     assert!(!set.samples.is_empty(), "the sample file is empty");
     for sample in &set.samples {
-        let offset = grove::wind::offset(&sample.vertex(), &sample.wind(), sample.time);
+        let offset = grove::wind::offset_place(
+            &sample.vertex(),
+            &sample.wind(),
+            sample.time,
+            sample.place(),
+        );
         let dx = offset.x - sample.offset[0];
         let dy = offset.y - sample.offset[1];
         let dz = offset.z - sample.offset[2];
@@ -784,7 +789,12 @@ fn the_engine_samples_match_after_the_copy() {
                 "{}",
                 sample.name
             );
-            let offset = grove::wind::offset(&sample.vertex(), &sample.wind(), sample.time);
+            let offset = grove::wind::offset_place(
+                &sample.vertex(),
+                &sample.wind(),
+                sample.time,
+                sample.place(),
+            );
             let dx = offset.x - sample.offset[0];
             let dy = offset.y - sample.offset[1];
             let dz = offset.z - sample.offset[2];

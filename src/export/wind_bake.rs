@@ -112,7 +112,13 @@ pub fn bake_clip(mesh: &TreeMesh, wind: &Wind, bake: &WindBake) -> Result<WindCl
                 pivot: head,
                 sway: bone.sway_end.clamp(0.0, 1.0),
                 phase: bone.phase_end,
-                trunk: ((tail.y - min_y) / span).clamp(0.0, 1.0),
+                // The zone response and phase offset are already baked into
+                // the bone weights and phase by the generator. The trunk
+                // zone response scales the whole-tree lean of every bone.
+                trunk: (((tail.y - min_y) / span).clamp(0.0, 1.0)
+                    * bone.trunk_response.clamp(0.0, 1.0)),
+                sway_response: 1.0,
+                flutter_response: 1.0,
                 leaf: false,
             };
             let offset = wind::offset(&vertex, wind, time);

@@ -21,6 +21,11 @@ Shader "Grove/Tree Wind (URP)"
         _GroveWindDirection ("Wind Direction (degrees)", Range(0, 360)) = 45
         _GroveWindGust ("Gust Amount", Range(0, 1)) = 0.3
         _GroveWindGustScale ("Gust Scale", Range(0.1, 3)) = 1
+        _GroveWindGustStrength ("Gust Strength (travelling)", Range(0, 1)) = 0.35
+        _GroveWindGustLength ("Gust Length (metres)", Range(2, 120)) = 12
+        _GroveWindGustSpeed ("Gust Speed (metres per second)", Range(0, 60)) = 6
+        _GroveWindOrigin ("Tree Origin (x, z metres)", Vector) = (0, 0, 0, 0)
+        _GroveWindSeed ("Tree Seed (turns, 0 to 1)", Range(0, 1)) = 0
         _GroveWindTrunk ("Trunk Sway", Range(0, 2)) = 1
         _GroveWindFlutter ("Leaf Flutter", Range(0, 2)) = 1
     }
@@ -52,6 +57,11 @@ Shader "Grove/Tree Wind (URP)"
             float _GroveWindDirection;
             float _GroveWindGust;
             float _GroveWindGustScale;
+            float _GroveWindGustStrength;
+            float _GroveWindGustLength;
+            float _GroveWindGustSpeed;
+            float4 _GroveWindOrigin;
+            float _GroveWindSeed;
             float _GroveWindTrunk;
             float _GroveWindFlutter;
         CBUFFER_END
@@ -67,6 +77,7 @@ Shader "Grove/Tree Wind (URP)"
             float2 uv1 : TEXCOORD1;
             float2 uv2 : TEXCOORD2;
             float2 uv3 : TEXCOORD3;
+            float2 uv4 : TEXCOORD4;
             UNITY_VERTEX_INPUT_INSTANCE_ID
         };
 
@@ -80,12 +91,18 @@ Shader "Grove/Tree Wind (URP)"
                 v.uv1,
                 v.uv2,
                 v.uv3,
+                v.uv4,
                 _GroveLeaf,
                 direction,
                 _GroveWindStrength,
                 _GroveWindSpeed,
                 _GroveWindGust,
                 _GroveWindGustScale,
+                _GroveWindGustStrength,
+                _GroveWindGustLength,
+                _GroveWindGustSpeed,
+                _GroveWindOrigin.xy,
+                _GroveWindSeed,
                 _GroveWindTrunk,
                 _GroveWindFlutter,
                 _Time.y);

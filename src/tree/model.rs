@@ -859,6 +859,21 @@ impl TreeParams {
                 .segments
                 .clamp(*segments.start(), *segments.end());
             zone.properties.lods = zone.properties.lods.min(4);
+            zone.properties.wind_sway = if zone.properties.wind_sway.is_finite() {
+                zone.properties.wind_sway.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            zone.properties.wind_flutter = if zone.properties.wind_flutter.is_finite() {
+                zone.properties.wind_flutter.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            zone.properties.wind_phase = if zone.properties.wind_phase.is_finite() {
+                zone.properties.wind_phase.clamp(-180.0, 180.0)
+            } else {
+                0.0
+            };
         }
         p.leaf_cards = p.leaf_cards.clamp(1, 4);
         p.leaf_fold_degrees = p.leaf_fold_degrees.clamp(-90.0, 90.0);
@@ -995,6 +1010,13 @@ pub struct Wind {
     /// How much the leaf cards flutter on their own. 0 holds them stiff.
     #[serde(default = "one")]
     pub flutter: f32,
+    /// How far a travelling gust bends the tree above the steady wind, 0 to 1.
+    /// 0 turns the travelling gust off and keeps the plain pulse.
+    pub gust_strength: f32,
+    /// Length of one travelling gust along the wind, in metres.
+    pub gust_length: f32,
+    /// How fast a travelling gust moves over the ground, in metres per second.
+    pub gust_speed: f32,
 }
 
 impl Default for Wind {
@@ -1007,6 +1029,9 @@ impl Default for Wind {
             gust_scale: 1.0,
             trunk: 1.0,
             flutter: 1.0,
+            gust_strength: 0.35,
+            gust_length: 12.0,
+            gust_speed: 6.0,
         }
     }
 }
@@ -1021,6 +1046,21 @@ impl Wind {
             gust_scale: self.gust_scale.clamp(0.1, 3.0),
             trunk: self.trunk.clamp(0.0, 2.0),
             flutter: self.flutter.clamp(0.0, 2.0),
+            gust_strength: if self.gust_strength.is_finite() {
+                self.gust_strength.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            gust_length: if self.gust_length.is_finite() {
+                self.gust_length.clamp(2.0, 120.0)
+            } else {
+                12.0
+            },
+            gust_speed: if self.gust_speed.is_finite() {
+                self.gust_speed.clamp(0.0, 60.0)
+            } else {
+                6.0
+            },
         }
     }
 

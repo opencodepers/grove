@@ -27,8 +27,13 @@ pub const FLUTTER: f32 = 0.07;
 pub const TRUNK_TRAVEL: f32 = 0.03;
 /// Share of the sway that becomes a dip below the sway line.
 pub const ARC_DIP: f32 = 0.12;
+/// Share of the sway that moves across the wind direction.
+pub const SIDE_SHARE: f32 = 0.35;
+/// Extra bend a full travelling gust adds on top of the steady wind, at gust
+/// strength 1. The shaders carry the same number.
+pub const GUST_TRAVEL: f32 = 1.5;
 
-/// One vertex as the shaders see it: the four baked channels plus two flags.
+/// One vertex as the shaders see it: the six baked channels plus one flag.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindVertex {
     /// Vertex position in tree space, in meters.
@@ -41,8 +46,46 @@ pub struct WindVertex {
     pub phase: f32,
     /// Trunk weight, 0 at the ground and 1 at the crown. Baked in UV3.y.
     pub trunk: f32,
+    /// Zone sway response, 0 to 1. Baked in UV4.x. 0 keeps the zone still.
+    pub sway_response: f32,
+    /// Zone flutter response, 0 to 1. Baked in UV4.y. 0 stops its flutter.
+    pub flutter_response: f32,
     /// Leaf cards add their own flutter on top of the branch sway.
     pub leaf: bool,
+}
+
+/// Where a tree stands, for the travelling gust. `origin` is the tree base on
+/// the ground plane, in meters, and `seed` is a phase in turns that keeps
+/// neighbours from bending together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindPlace {
+    pub origin: [f32; 2],
+    pub seed: f32,
+}
+
+impl Default for WindPlace {
+    fn default() -> Self {
+        Self {
+            origin: [0.0, 0.0],
+            seed: 0.0,
+        }
+    }
+}
+
+impl WindPlace {
+    /// The place of a tree on the ground plane. The seed is turned into a
+    /// phase in turns over one turn of 997 steps.
+    pub fn at(origin: [f32; 2], seed: u64) -> Self {
+        Self {
+            origin,
+            seed: (seed % 997) as f32 / 997.0,
+        }
+    }
+
+    /// The place of the single tree in the viewport, with its plant seed.
+    pub fn from_seed(seed: u64) -> Self {
+        Self::at([0.0, 0.0], seed)
+    }
 }
 
 /// Default times for `frames` still frames at `fps`, starting at zero.
@@ -58,8 +101,14 @@ pub fn frame_times(frames: usize, fps: f32) -> Vec<f32> {
 impl TreeMesh {
     /// A copy of this tree, posed in the wind at `time` seconds.
     pub fn wind_at(&self, wind: &Wind, time: f32) -> TreeMesh {
+        self.wind_at_place(wind, time, WindPlace::default())
+    }
+
+    /// A copy of this tree, posed in the wind at `time` seconds, standing at
+    /// `place` on the ground plane.
+    pub fn wind_at_place(&self, wind: &Wind, time: f32, place: WindPlace) -> TreeMesh {
         let mut tree = self.clone();
-        apply(&mut tree, wind, time);
+        apply_place(&mut tree, wind, time, place);
         tree
     }
 
@@ -71,6 +120,18 @@ impl TreeMesh {
     /// position. It has no sine, no cosine and no square root per vertex, and
     /// makes no allocation after the first frame.
     pub fn wind_into(&self, out: &mut TreeMesh, cache: &mut PoseCache, wind: &Wind, time: f32) {
+        self.wind_into_place(out, cache, wind, time, WindPlace::default());
+    }
+
+    /// The same as [`TreeMesh::wind_into`], for a tree standing at `place`.
+    pub fn wind_into_place(
+        &self,
+        out: &mut TreeMesh,
+        cache: &mut PoseCache,
+        wind: &Wind,
+        time: f32,
+        place: WindPlace,
+    ) {
         if !cache.matches(self) {
             cache.bake(self);
         }
@@ -93,7 +154,7 @@ impl TreeMesh {
             out.leaves.positions.copy_from_slice(&self.leaves.positions);
         } else {
             let wind = wind.clamped();
-            let frame = Frame::new(&wind, time.max(0.0));
+            let frame = Frame::new(&wind, time.max(0.0), place);
             pose_terms(&self.bark, &mut out.bark, &cache.bark, &frame, false);
             pose_terms(&self.roots, &mut out.roots, &cache.roots, &frame, false);
             pose_terms(&self.leaves, &mut out.leaves, &cache.leaves, &frame, true);
@@ -224,10 +285,13 @@ struct Frame {
     ripple: [f32; 2],
     flutter: [f32; 2],
     trunk_gust: f32,
+    /// The travelling gust factor of this tree at this frame: 1 is the steady
+    /// wind, higher during a gust.
+    tree_gust: f32,
 }
 
 impl Frame {
-    fn new(wind: &Wind, time: f32) -> Self {
+    fn new(wind: &Wind, time: f32, place: WindPlace) -> Self {
         let speed = wind.speed;
         let wave = sincos(time * speed * 1.15);
         let lateral = sincos(time * speed * 0.83);
@@ -236,6 +300,7 @@ impl Frame {
         let flutter = sincos(time * speed * 4.2);
         let direction = wind.direction();
         let trunk_gust = (1.0 + wind.gust_amount * (0.65 * pulse[0] + 0.35 * ripple[0])).max(0.0);
+        let tree_gust = 1.0 + GUST_TRAVEL * travel_gust(wind, place, time);
         Self {
             direction,
             side: Vec3::new(-direction.z, 0.0, direction.x),
@@ -249,6 +314,7 @@ impl Frame {
             ripple,
             flutter,
             trunk_gust,
+            tree_gust,
         }
     }
 }
@@ -277,36 +343,57 @@ fn pose_terms(
             .unwrap_or(0.0)
             .clamp(0.0, 1.0);
         if trunk > 0.0 && frame.trunk_strength > 0.0 {
-            let lean =
-                TRUNK_TRAVEL * trunk * frame.strength * frame.trunk_gust * frame.trunk_strength;
+            let lean = TRUNK_TRAVEL
+                * trunk
+                * frame.strength
+                * frame.trunk_gust
+                * frame.tree_gust
+                * frame.trunk_strength;
             offset += frame.direction * (frame.wave[0] * lean)
-                + frame.side * (frame.lateral[1] * lean * 0.35);
+                + frame.side * (frame.lateral[1] * lean * SIDE_SHARE);
         }
 
+        let sway_response = source
+            .sway_response
+            .get(index)
+            .copied()
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
         let sway = source
             .sway
             .get(index)
             .copied()
             .unwrap_or(0.0)
             .clamp(0.0, 1.0)
+            * sway_response
             * frame.strength;
         if sway > 0.0 {
             let pulse = frame.pulse[0] * t.gust_pulse[1] + frame.pulse[1] * t.gust_pulse[0];
             let ripple = frame.ripple[0] * t.gust_ripple[1] + frame.ripple[1] * t.gust_ripple[0];
-            let gust = (1.0 + frame.gust_amount * (0.65 * pulse + 0.35 * ripple)).max(0.0);
+            let gust = (1.0 + frame.gust_amount * (0.65 * pulse + 0.35 * ripple)).max(0.0)
+                * frame.tree_gust;
 
             let wave = frame.wave[0] * t.branch[1] + frame.wave[1] * t.branch[0];
             let lateral = frame.lateral[1] * t.lateral[1] - frame.lateral[0] * t.lateral[0];
             let amplitude = TIP_TRAVEL * sway * gust;
-            offset +=
-                frame.direction * (wave * amplitude) + frame.side * (lateral * amplitude * 0.35);
+            offset += frame.direction * (wave * amplitude)
+                + frame.side * (lateral * amplitude * SIDE_SHARE);
             offset.y -= t.arc * amplitude * ARC_DIP * wave.abs();
 
             if leaf && frame.flutter_strength > 0.0 {
-                let flutter = frame.flutter[0] * t.leaf[1] + frame.flutter[1] * t.leaf[0];
-                let amount = flutter * FLUTTER * gust * sway * frame.flutter_strength;
-                offset += (frame.direction + frame.side * 0.4) * amount;
-                offset.y += amount * 0.6;
+                let flutter_response = source
+                    .flutter_response
+                    .get(index)
+                    .copied()
+                    .unwrap_or(1.0)
+                    .clamp(0.0, 1.0);
+                if flutter_response > 0.0 {
+                    let flutter = frame.flutter[0] * t.leaf[1] + frame.flutter[1] * t.leaf[0];
+                    let amount =
+                        flutter * FLUTTER * gust * sway * flutter_response * frame.flutter_strength;
+                    offset += (frame.direction + frame.side * 0.4) * amount;
+                    offset.y += amount * 0.6;
+                }
             }
         }
 
@@ -317,6 +404,11 @@ fn pose_terms(
 /// The offset this vertex gets at `time`. Every implementation follows this
 /// function: the app, the Unity shader and the Unreal shader.
 pub fn offset(vertex: &WindVertex, wind: &Wind, time: f32) -> Vec3 {
+    offset_place(vertex, wind, time, WindPlace::default())
+}
+
+/// The offset this vertex gets at `time` when its tree stands at `place`.
+pub fn offset_place(vertex: &WindVertex, wind: &Wind, time: f32, place: WindPlace) -> Vec3 {
     if !time.is_finite() || !vertex.position.is_finite() || !wind.strength.is_finite() {
         return Vec3::ZERO;
     }
@@ -334,6 +426,7 @@ pub fn offset(vertex: &WindVertex, wind: &Wind, time: f32) -> Vec3 {
     } else {
         0.0
     };
+    let tree_gust = 1.0 + GUST_TRAVEL * travel_gust(&wind, place, time);
 
     let mut offset = Vec3::ZERO;
 
@@ -342,21 +435,26 @@ pub fn offset(vertex: &WindVertex, wind: &Wind, time: f32) -> Vec3 {
     let trunk = vertex.trunk.clamp(0.0, 1.0);
     let trunk_strength = wind.trunk.clamp(0.0, 2.0);
     if trunk > 0.0 && trunk_strength > 0.0 {
-        let gust = gust_at(&wind, time, 0.0);
+        let gust = gust_at(&wind, time, 0.0) * tree_gust;
         let wave = (time * speed * 1.15).sin();
         let lateral = (time * speed * 0.83).cos();
         let lean = TRUNK_TRAVEL * trunk * strength * gust * trunk_strength;
-        offset += direction * (wave * lean) + side * (lateral * lean * 0.35);
+        offset += direction * (wave * lean) + side * (lateral * lean * SIDE_SHARE);
     }
 
-    // The branch sways on its own, with its own phase.
-    let sway = vertex.sway.clamp(0.0, 1.0) * strength;
+    // The branch sways on its own, with its own phase. Its zone scales it.
+    let sway_response = if vertex.sway_response.is_finite() {
+        vertex.sway_response.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let sway = vertex.sway.clamp(0.0, 1.0) * sway_response * strength;
     if sway > 0.0 {
-        let gust = gust_at(&wind, time, phase);
+        let gust = gust_at(&wind, time, phase) * tree_gust;
         let wave = (time * speed * 1.15 + phase).sin();
         let lateral = (time * speed * 0.83 + phase * 1.7).cos();
         let amplitude = TIP_TRAVEL * sway * gust;
-        offset += direction * (wave * amplitude) + side * (lateral * amplitude * 0.35);
+        offset += direction * (wave * amplitude) + side * (lateral * amplitude * SIDE_SHARE);
 
         // The vertex bends about its pivot, so the dip below the sway line
         // grows with the horizontal distance from it. A branch base does not
@@ -371,11 +469,16 @@ pub fn offset(vertex: &WindVertex, wind: &Wind, time: f32) -> Vec3 {
         if vertex.leaf {
             // Cards wave on their own, slightly ahead of the branch. The
             // flutter control scales only this term, not the branch sway.
+            let flutter_response = if vertex.flutter_response.is_finite() {
+                vertex.flutter_response.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
             let flutter_strength = wind.flutter.clamp(0.0, 2.0);
-            if flutter_strength > 0.0 {
+            if flutter_strength > 0.0 && flutter_response > 0.0 {
                 let grain = leaf_grain(vertex.position, phase);
                 let flutter = (time * speed * 4.2 + phase * 2.3 + grain * 3.0).sin();
-                let amount = flutter * FLUTTER * gust * sway * flutter_strength;
+                let amount = flutter * FLUTTER * gust * sway * flutter_response * flutter_strength;
                 offset += (direction + side * 0.4) * amount;
                 offset.y += amount * 0.6;
             }
@@ -395,7 +498,54 @@ pub fn gust(wind: &Wind, time: f32) -> f32 {
 /// draws this over the loop, so the shape of the gusts is visible.
 pub fn bend(wind: &Wind, time: f32) -> f32 {
     let wind = wind.clamped();
-    TIP_TRAVEL * wind.strength * gust(&wind, time)
+    TIP_TRAVEL
+        * wind.strength
+        * gust(&wind, time)
+        * (1.0 + GUST_TRAVEL * travel_gust(&wind, WindPlace::default(), time.max(0.0)))
+}
+
+/// The travelling gust on the ground plane at `place` and `time`, from 0 to
+/// `gust_strength`.
+///
+/// A slow waveset moves along the wind direction at `gust_speed` metres per
+/// second with a wavelength of `gust_length` metres. A sharp smoothstep
+/// envelope keeps only the crests, so a gust is a short push that travels
+/// through a forest: trees bend as the crest reaches them. The middle wave is
+/// longer, the third shorter, and a gentle cross-wind bow keeps the front from
+/// being a straight line. The tree seed shifts the waves, so close trees do
+/// not peak at the same moment.
+pub fn travelling_gust(wind: &Wind, place: WindPlace, time: f32) -> f32 {
+    travel_gust(&wind.clamped(), place, time)
+}
+
+/// [`travelling_gust`] for wind settings that are already clamped.
+fn travel_gust(wind: &Wind, place: WindPlace, time: f32) -> f32 {
+    if !time.is_finite() || wind.gust_strength <= 0.0 || wind.gust_speed <= 0.0 {
+        return 0.0;
+    }
+    let length = wind.gust_length.max(0.1);
+    let direction = wind.direction();
+    let origin = place.origin;
+    if !origin[0].is_finite() || !origin[1].is_finite() {
+        return 0.0;
+    }
+    let along = origin[0] * direction.x + origin[1] * direction.z;
+    let across = -origin[0] * direction.z + origin[1] * direction.x;
+    let turns = (along - time.max(0.0) * wind.gust_speed) / length;
+    let k = std::f32::consts::TAU;
+    let seed = if place.seed.is_finite() {
+        place.seed
+    } else {
+        0.0
+    };
+    let bow = (across / length * k * 0.5).sin();
+    let wave = 0.62 * (k * turns + 0.25 * k * seed + 0.35 * bow).sin()
+        + 0.26 * (0.57 * k * turns - 1.3 - 0.21 * bow).sin()
+        + 0.12 * (2.3 * k * turns + 0.7 + 0.43 * k * seed).sin();
+    // A sharp envelope: only the crests push, and they rise and fall fast.
+    let gate = ((wave - 0.25) / 0.65).clamp(0.0, 1.0);
+    let envelope = gate * gate * (3.0 - 2.0 * gate);
+    wind.gust_strength * envelope
 }
 
 /// The gust factor: a slow pulse and a faster ripple, both tied to the branch
@@ -408,6 +558,11 @@ fn gust_at(wind: &Wind, time: f32, phase: f32) -> f32 {
 
 /// Bend `tree` into the wind pose at `time` seconds. Strength 0 leaves it alone.
 pub fn apply(tree: &mut TreeMesh, wind: &Wind, time: f32) {
+    apply_place(tree, wind, time, WindPlace::default());
+}
+
+/// Bend `tree` into the wind pose at `time` seconds, standing at `place`.
+pub fn apply_place(tree: &mut TreeMesh, wind: &Wind, time: f32, place: WindPlace) {
     if !time.is_finite() || !wind.is_moving() {
         return;
     }
@@ -421,7 +576,7 @@ pub fn apply(tree: &mut TreeMesh, wind: &Wind, time: f32) {
         for index in 0..mesh.positions.len() {
             let position = Vec3::from_array(mesh.positions[index]);
             let vertex = vertex_at(mesh, index, position, leaf);
-            let offset = offset(&vertex, &wind, time);
+            let offset = offset_place(&vertex, &wind, time, place);
             if offset != Vec3::ZERO {
                 mesh.positions[index] = (position + offset).to_array();
             }
@@ -442,6 +597,8 @@ fn vertex_at(mesh: &crate::mesh::MeshData, index: usize, position: Vec3, leaf: b
         sway: mesh.sway.get(index).copied().unwrap_or(0.0),
         phase: mesh.phase.get(index).copied().unwrap_or(0.0),
         trunk: mesh.trunk.get(index).copied().unwrap_or(0.0),
+        sway_response: mesh.sway_response.get(index).copied().unwrap_or(1.0),
+        flutter_response: mesh.flutter_response.get(index).copied().unwrap_or(1.0),
         leaf,
     }
 }

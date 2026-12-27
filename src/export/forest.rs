@@ -329,10 +329,11 @@ pub(crate) fn tree_primitives(
         let position = push_vec3(bin, buffer_views, accessors, data, true);
         let normal = push_vec3(bin, buffer_views, accessors, data, false);
         let texcoord = push_vec2(bin, buffer_views, accessors, data);
-        let (wind1, wind2, wind3) = wind_channels(data);
+        let (wind1, wind2, wind3, wind4) = wind_channels(data);
         let wind1 = push_vec2_values(bin, buffer_views, accessors, &wind1);
         let wind2 = push_vec2_values(bin, buffer_views, accessors, &wind2);
         let wind3 = push_vec2_values(bin, buffer_views, accessors, &wind3);
+        let wind4 = push_vec2_values(bin, buffer_views, accessors, &wind4);
         let indices = push_indices(bin, buffer_views, accessors, &data.indices);
         let attributes = json!({
             "POSITION": position,
@@ -341,6 +342,7 @@ pub(crate) fn tree_primitives(
             "TEXCOORD_1": wind1,
             "TEXCOORD_2": wind2,
             "TEXCOORD_3": wind3,
+            "TEXCOORD_4": wind4,
         });
         primitives.push(json!({
             "attributes": attributes.clone(),

@@ -22,6 +22,12 @@ pub struct MeshData {
     /// Trunk weight per vertex, 0 at the ground and 1 high in the crown.
     /// The whole tree leans with it.
     pub trunk: Vec<f32>,
+    /// Sway response of the zone that owns this vertex, 0 to 1. Baked in
+    /// UV4.x. A missing value means 1.
+    pub sway_response: Vec<f32>,
+    /// Flutter response of the zone that owns this vertex, 0 to 1. Baked in
+    /// UV4.y. A missing value means 1.
+    pub flutter_response: Vec<f32>,
 }
 
 /// Wind weights at both ends of a tube, with a phase and a trunk weight at
@@ -121,6 +127,8 @@ impl MeshData {
         self.phase.push(phase.rem_euclid(std::f32::consts::TAU));
         self.pivots.push(pivot.to_array());
         self.trunk.push(0.0);
+        self.sway_response.push(1.0);
+        self.flutter_response.push(1.0);
         index
     }
 
@@ -593,6 +601,10 @@ pub struct Bone {
     pub sway_end: f32,
     pub phase_start: f32,
     pub phase_end: f32,
+    /// Sway response of the trunk zone, 0 to 1. The whole-tree lean weights
+    /// of the mesh are already scaled by it, so the bake scales its bone
+    /// weights with it too. 0 holds the crown straight.
+    pub trunk_response: f32,
 }
 
 /// The wind skeleton and the bone each vertex belongs to. The arrays match

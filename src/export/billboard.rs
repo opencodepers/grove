@@ -39,10 +39,11 @@ pub fn billboard_glb_bytes(billboard: &Billboard) -> Result<Vec<u8>, String> {
         false,
     );
     let texcoord = push_vec2(&mut bin, &mut buffer_views, &mut accessors, &mesh.leaves);
-    let (wind1, wind2, wind3) = wind_channels(&mesh.leaves);
+    let (wind1, wind2, wind3, wind4) = wind_channels(&mesh.leaves);
     let wind1 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind1);
     let wind2 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind2);
     let wind3 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind3);
+    let wind4 = push_vec2_values(&mut bin, &mut buffer_views, &mut accessors, &wind4);
     let indices = push_indices(
         &mut bin,
         &mut buffer_views,
@@ -79,6 +80,7 @@ pub fn billboard_glb_bytes(billboard: &Billboard) -> Result<Vec<u8>, String> {
                     "TEXCOORD_1": wind1,
                     "TEXCOORD_2": wind2,
                     "TEXCOORD_3": wind3,
+                    "TEXCOORD_4": wind4,
                 },
                 "indices": indices,
                 "material": 0,

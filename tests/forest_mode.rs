@@ -190,6 +190,7 @@ fn forest_wind_moves_trunk_and_leaves_smoothly() {
         gust_scale: 1.4,
         trunk: 1.2,
         flutter: 1.1,
+        ..Wind::default()
     };
     let mut last_pose: Option<Vec<Vec3>> = None;
     let mut moved_bark = false;

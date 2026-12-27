@@ -154,6 +154,13 @@ pub struct ZoneProperties {
     pub segments: u32,
     /// How many LOD levels keep this zone. 0 drops it from every LOD.
     pub lods: u32,
+    // Wind response.
+    /// Sway multiplier of this zone, 0 to 1. 0 keeps the zone still.
+    pub wind_sway: f32,
+    /// Flutter multiplier of this zone, 0 to 1. 0 stops its flutter.
+    pub wind_flutter: f32,
+    /// Phase offset of this zone, in degrees from -180 to 180.
+    pub wind_phase: f32,
 }
 
 impl Default for ZoneProperties {
@@ -175,6 +182,9 @@ impl Default for ZoneProperties {
             sides: 7,
             segments: 5,
             lods: 4,
+            wind_sway: 1.0,
+            wind_flutter: 1.0,
+            wind_phase: 0.0,
         }
     }
 }
@@ -456,5 +466,63 @@ impl TreeParams {
         self.zone(kind, level)
             .map(|zone| zone.properties.lods.clamp(0, 4))
             .unwrap_or(4)
+    }
+
+    /// The wind response of one zone: (sway, flutter, phase offset in radians).
+    /// A zone that does not exist gives the full response and no offset.
+    pub fn zone_wind(&self, kind: ZoneKind, level: u32) -> (f32, f32, f32) {
+        match self.zone(kind, level) {
+            Some(zone) => {
+                let p = &zone.properties;
+                (
+                    if p.wind_sway.is_finite() {
+                        p.wind_sway.clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    },
+                    if p.wind_flutter.is_finite() {
+                        p.wind_flutter.clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    },
+                    if p.wind_phase.is_finite() {
+                        p.wind_phase.clamp(-180.0, 180.0).to_radians()
+                    } else {
+                        0.0
+                    },
+                )
+            }
+            None => (1.0, 1.0, 0.0),
+        }
+    }
+
+    /// Set part of one zone's wind response. Builds the zone list from the
+    /// flat numbers first when it is empty. Returns false when the zone does
+    /// not exist.
+    pub fn set_zone_wind(
+        &mut self,
+        kind: ZoneKind,
+        level: u32,
+        sway: Option<f32>,
+        flutter: Option<f32>,
+        phase_degrees: Option<f32>,
+    ) -> bool {
+        if self.zones.is_empty() {
+            self.seed_zones();
+        }
+        let Some(index) = self.zone_index(kind, level) else {
+            return false;
+        };
+        let p = &mut self.zones[index].properties;
+        if let Some(value) = sway.filter(|value| value.is_finite()) {
+            p.wind_sway = value.clamp(0.0, 1.0);
+        }
+        if let Some(value) = flutter.filter(|value| value.is_finite()) {
+            p.wind_flutter = value.clamp(0.0, 1.0);
+        }
+        if let Some(value) = phase_degrees.filter(|value| value.is_finite()) {
+            p.wind_phase = value.clamp(-180.0, 180.0);
+        }
+        true
     }
 }

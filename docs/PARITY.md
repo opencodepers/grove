@@ -263,9 +263,46 @@ just because the desktop implementation exists.
   ground plane depth, but they do not collide with slopes, rocks of other
   shapes or each other.
 
+## Wind gusts and per-zone response
+
+The wind maths in `src/wind.rs` is the one source of truth; gusts and zone
+responses extend it and no copy replaces it.
+
+| Feature | App path | CLI and MCP | Export and engine path | Parity |
+| --- | --- | --- | --- | --- |
+| Travelling gust | Slow waveset moving along the wind at Gust speed, with a sharp smoothstep envelope that adds `1.5 x Gust strength` at the crest; Gust length is the wavelength | `--gust-strength`, `--gust-length`, `--gust-speed` / `gust_strength`, `gust_length`, `gust_speed`; saved in the scene `wind` block and forest files | Same term in the viewport, software preview, forest view (each tree at its own ground origin and seed), billboard bake, `--wind-bake` clip, `src/wind_shader.rs`, Unity `GroveWind.hlsl`, Unreal `GroveWind.ush` and `engine/wind_samples.json` | **Same maths.** `tests/wind_channels.rs` compares the CPU copy with the shader lines to 1 mm on 63 samples; the Unity and Unreal blocks are byte-identical |
+| Per-zone response | Each zone row in the Generation panel has Sway (0 to 1), Flutter (0 to 1) and Phase (-180 to 180 degrees); a zero Sway keeps the zone still and a zero Trunk Sway also holds the whole-tree lean back | `--wind-zone NAME:SWAY:FLUTTER:PHASE` (repeatable) / `wind_zones: [{ zone, sway, flutter, phase }]`; saved in `params.zones` of species, presets, scenes and forest files | Baked into chunk `Sway` weights, vertex phases, UV4 (sway response, flutter response) and the wind skeleton bone `trunk_response`; used by the viewport, preview, forest view, billboard cards, wind bake, glTF/GLB, `forest.json`, Unity and Unreal shaders | **Same channels.** The app and the engine shaders read the same UV4 multipliers |
+| Forest gust wave | Forest pose places each tree with `WindPlace::at(position, seed_offset)`; the single tree uses its plant seed at the origin | Not a CLI flag; `grove render` and the forest view pass the tree's ground origin and forest seed | The baked forest wind sample carries origin and seed per tree | **Same term.** `tests/wind_gusts.rs` checks a crest visits trees in travel order and that time plus seed gives one pose |
+
+### What is verified
+
+- `tests/wind_gusts.rs` checks the gust envelope and speed, length and strength
+  effects, determinism, the forest wave arriving at trees in order, linear zone
+  sway and flutter, a zero response keeping the zone still, phase offsets, the
+  billboard bake, the baked wind clip, and CLI and MCP round-trips.
+- `tests/wind_channels.rs` checks UV1 to UV4 on the mesh, the UV4 range, the
+  shader functions and the sample file against the app.
+- `docs/shots/wind-gusts/` holds three software-renderer screenshots of a
+  26-tree forest with the gust crest on the left, middle and right trees, plus
+  `scene.json`. All three images were opened and checked.
+- `docs/WIND.md` records the controls, gust formula, zone fields, exports,
+  flags and limits.
+
+### What is not verified here
+
+- **Unity and Unreal editors.** The engine files are checked by the shared
+  block test and the sample set, not compiled in Unity or Unreal on this
+  machine.
+- **Per-tree gusts in an engine.** One Unity material and one Unreal material
+  share one Tree Origin and Seed; driving per-tree values needs per-instance
+  material inputs.
+- **Browser runtime.** The browser build runs the same Rust wind code and the
+  viewport; it was not driven interactively by an automated browser test.
+
 ## Related docs
 
 - [`ROOTS.md`](ROOTS.md) — root controls, profiles, exports, flags and proofs.
+- [`WIND.md`](WIND.md) — wind controls, travelling gusts, per-zone response, flags and proofs.
 - [`SHADERS.md`](SHADERS.md) — node list, sockets, saving, export limits and proofs.
 - [`SEASONS.md`](SEASONS.md) — season looks, overrides, files, CLI and proofs.
 - [`GROWTH.md`](GROWTH.md) — growth stage looks, blend, stage spread, files, CLI and proofs.

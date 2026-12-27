@@ -11,13 +11,14 @@
 
 use crate::mesh::{MeshData, TreeMesh};
 use crate::model::Wind;
-use crate::wind::{self, WindVertex};
+use crate::wind::{self, WindPlace, WindVertex};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// Version written into the sample file. Version 2 adds the trunk and flutter
-/// strengths, which are separate dials in the app and in the shaders.
-pub const SAMPLE_VERSION: u32 = 2;
+/// Version written into the sample file. Version 3 adds the travelling gust
+/// (strength, length, speed, tree origin and seed) and the per-zone response
+/// channels (UV4).
+pub const SAMPLE_VERSION: u32 = 3;
 
 /// One vertex, one wind setting, one time and the app's offset.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,6 +45,20 @@ pub struct WindSample {
     pub trunk_strength: f32,
     /// `GroveFlutterStrength`, 0 to 2.
     pub flutter_strength: f32,
+    /// UV4.x, 0 to 1. 0 keeps the zone still.
+    pub sway_response: f32,
+    /// UV4.y, 0 to 1. 0 stops the flutter of the zone.
+    pub flutter_response: f32,
+    /// `GroveGustStrength`, 0 to 1.
+    pub gust_strength: f32,
+    /// `GroveGustLength`, in metres.
+    pub gust_length: f32,
+    /// `GroveGustSpeed`, in metres per second.
+    pub gust_speed: f32,
+    /// `GroveOrigin`: the tree base on the ground plane, x and z.
+    pub origin: [f32; 2],
+    /// `GroveSeed`: the tree phase in turns, 0 to 1.
+    pub seed: f32,
     pub time: f32,
     /// The offset the app gives this vertex, in meters.
     pub offset: [f32; 3],
@@ -57,6 +72,8 @@ impl WindSample {
             sway: self.sway,
             phase: self.phase,
             trunk: self.trunk,
+            sway_response: self.sway_response,
+            flutter_response: self.flutter_response,
             leaf: self.leaf,
         }
     }
@@ -70,6 +87,17 @@ impl WindSample {
             gust_scale: self.gust_scale,
             trunk: self.trunk_strength,
             flutter: self.flutter_strength,
+            gust_strength: self.gust_strength,
+            gust_length: self.gust_length,
+            gust_speed: self.gust_speed,
+        }
+    }
+
+    /// Where the tree stands, for the travelling gust.
+    pub fn place(&self) -> WindPlace {
+        WindPlace {
+            origin: self.origin,
+            seed: self.seed,
         }
     }
 }
@@ -112,8 +140,8 @@ pub fn load(path: &Path) -> Result<WindSampleSet, String> {
     from_json(&text)
 }
 
-/// Wind settings used for every chosen vertex.
-fn winds() -> Vec<(&'static str, Wind)> {
+/// One wind setting and the place its tree stands, for the sample set.
+fn winds() -> Vec<(&'static str, Wind, WindPlace)> {
     vec![
         (
             "default",
@@ -125,6 +153,13 @@ fn winds() -> Vec<(&'static str, Wind)> {
                 gust_scale: 1.0,
                 trunk: 1.0,
                 flutter: 1.0,
+                gust_strength: 0.4,
+                gust_length: 12.0,
+                gust_speed: 6.0,
+            },
+            WindPlace {
+                origin: [0.0, 0.0],
+                seed: 0.0,
             },
         ),
         (
@@ -137,6 +172,13 @@ fn winds() -> Vec<(&'static str, Wind)> {
                 gust_scale: 1.6,
                 trunk: 1.6,
                 flutter: 0.4,
+                gust_strength: 1.0,
+                gust_length: 9.0,
+                gust_speed: 9.0,
+            },
+            WindPlace {
+                origin: [4.5, -2.0],
+                seed: 0.37,
             },
         ),
         (
@@ -149,13 +191,20 @@ fn winds() -> Vec<(&'static str, Wind)> {
                 gust_scale: 0.4,
                 trunk: 2.0,
                 flutter: 0.0,
+                gust_strength: 0.2,
+                gust_length: 20.0,
+                gust_speed: 3.0,
+            },
+            WindPlace {
+                origin: [-3.0, 6.0],
+                seed: 0.61,
             },
         ),
     ]
 }
 
-fn times() -> [f32; 2] {
-    [0.0, 0.7]
+fn times() -> [f32; 3] {
+    [0.0, 0.7, 2.4]
 }
 
 /// Pick a handful of vertices that cover the trunk, a branch tip and the leaves.
@@ -175,6 +224,8 @@ fn picks(tree: &TreeMesh) -> Vec<(String, WindVertex)> {
                 sway: data.sway.get(index).copied().unwrap_or(0.0),
                 phase: data.phase.get(index).copied().unwrap_or(0.0),
                 trunk: data.trunk.get(index).copied().unwrap_or(0.0),
+                sway_response: data.sway_response.get(index).copied().unwrap_or(1.0),
+                flutter_response: data.flutter_response.get(index).copied().unwrap_or(1.0),
                 leaf,
             },
         )
@@ -240,9 +291,22 @@ fn picks(tree: &TreeMesh) -> Vec<(String, WindVertex)> {
             sway: 1.0,
             phase: 0.0,
             trunk: 1.0,
+            sway_response: 1.0,
+            flutter_response: 1.0,
             leaf: true,
         },
     ));
+    // A branch zone with a softer response and shifted phase, so the sample
+    // set covers UV4 as well.
+    if let Some(loosest) =
+        (0..bark.positions.len()).max_by(|a, b| bark.sway[*a].total_cmp(&bark.sway[*b]))
+    {
+        let mut vertex = spot("branch zone half response", bark, loosest, false);
+        vertex.1.sway_response = 0.5;
+        vertex.1.flutter_response = 0.25;
+        vertex.1.phase += 0.8;
+        out.push(vertex);
+    }
     out
 }
 
@@ -253,9 +317,10 @@ pub fn build_with(wind: &Wind) -> WindSampleSet {
     let preset = crate::presets::find_builtin("oak").expect("the oak preset");
     let tree = crate::generator::generate(&preset.params);
     let mut samples = Vec::new();
+    let place = WindPlace::default();
     for (name, vertex) in picks(&tree) {
         for time in times() {
-            let offset = wind::offset(&vertex, wind, time);
+            let offset = wind::offset_place(&vertex, wind, time, place);
             samples.push(WindSample {
                 name: format!("{name}, wizard, t = {time}"),
                 position: vertex.position.to_array(),
@@ -271,6 +336,13 @@ pub fn build_with(wind: &Wind) -> WindSampleSet {
                 gust_scale: wind.gust_scale,
                 trunk_strength: wind.trunk,
                 flutter_strength: wind.flutter,
+                sway_response: vertex.sway_response,
+                flutter_response: vertex.flutter_response,
+                gust_strength: wind.gust_strength,
+                gust_length: wind.gust_length,
+                gust_speed: wind.gust_speed,
+                origin: place.origin,
+                seed: place.seed,
                 time,
                 offset: offset.to_array(),
             });
@@ -287,9 +359,9 @@ pub fn build() -> WindSampleSet {
     let tree = crate::generator::generate(&preset.params);
     let mut samples = Vec::new();
     for (name, vertex) in picks(&tree) {
-        for (label, wind) in winds() {
+        for (label, wind, place) in winds() {
             for time in times() {
-                let offset = wind::offset(&vertex, &wind, time);
+                let offset = wind::offset_place(&vertex, &wind, time, place);
                 samples.push(WindSample {
                     name: format!("{name}, {label}, t = {time}"),
                     position: vertex.position.to_array(),
@@ -305,6 +377,13 @@ pub fn build() -> WindSampleSet {
                     gust_scale: wind.gust_scale,
                     trunk_strength: wind.trunk,
                     flutter_strength: wind.flutter,
+                    sway_response: vertex.sway_response,
+                    flutter_response: vertex.flutter_response,
+                    gust_strength: wind.gust_strength,
+                    gust_length: wind.gust_length,
+                    gust_speed: wind.gust_speed,
+                    origin: place.origin,
+                    seed: place.seed,
                     time,
                     offset: offset.to_array(),
                 });

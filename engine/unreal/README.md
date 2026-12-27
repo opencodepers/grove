@@ -13,7 +13,7 @@ build.
 
 ## What the mesh carries
 
-The GLB has three extra UV sets. Every value is float32 and nothing is
+The GLB has four extra UV sets. Every value is float32 and nothing is
 quantized.
 
 | glTF attribute | Unreal UV index | Holds | Scale |
@@ -22,6 +22,7 @@ quantized.
 | `TEXCOORD_1` | UV1 | `x` = sway, `y` = phase | sway 0 to 1, phase 0 to 2π radians |
 | `TEXCOORD_2` | UV2 | `x` = pivot.x, `y` = pivot.z | metres, model space |
 | `TEXCOORD_3` | UV3 | `x` = pivot.y, `y` = trunk | metres, trunk 0 to 1 |
+| `TEXCOORD_4` | UV4 | `x` = sway response, `y` = flutter response | 0 to 1 per zone; 0 keeps a zone still |
 
 - **sway** is how far along its branch the vertex sits. 0 at the branch base,
   1 at the tip.
@@ -31,13 +32,15 @@ quantized.
   vertex bends about it, so the branch base stays put.
 - **trunk** is the vertex height as a fraction of the tree. 0 at the ground,
   1 at the top. The whole tree leans by it.
+- **sway response** and **flutter response** are the zone's wind multipliers.
+  0 keeps the zone still; a zero trunk response also holds the lean back.
 
 ## Import
 
 1. Drag `tree_LOD0.glb` to `tree_LOD3.glb` and `tree_billboard.glb` into the
    Content Browser. Keep the default Interchange glTF settings.
-2. Open the Static Mesh and check the UV tab. You must see UV0, UV1, UV2 and
-   UV3.
+2. Open the Static Mesh and check the UV tab. You must see UV0, UV1, UV2, UV3
+   and UV4.
 3. **Check the V flip.** Some importers flip the second value of every UV set
    (`v` becomes `1 - v`). To test it, look at UV1: the phase must sit between 0
    and 6.283, and UV3.y must be 0 at the ground and 1 at the top. If the phase
@@ -46,7 +49,7 @@ quantized.
    ```hlsl
    return float2(UV.x, 1.0 - UV.y);
    ```
-   The flip is its own undo, so this one node fixes all three sets.
+   The flip is its own undo, so this one node fixes all four sets.
 
 ## Material set-up
 
@@ -62,6 +65,7 @@ quantized.
 | `UV1` | `TexCoord` with Coordinate Index 1 | Float 2 |
 | `UV2` | `TexCoord` with Coordinate Index 2 | Float 2 |
 | `UV3` | `TexCoord` with Coordinate Index 3 | Float 2 |
+| `UV4` | `TexCoord` with Coordinate Index 4 | Float 2 |
 | `Time` | `Time` node, output 0 (seconds) | Float |
 | `GroveUnitScale` | `ScalarParameter` **GroveUnitScale**, default 100 | Float |
 | `GroveDirection` | `VectorParameter` **GroveDirection**, default `0.7071, 0, 0.7071` (45 degrees) | Float 3 |
@@ -69,6 +73,11 @@ quantized.
 | `GroveSpeed` | `ScalarParameter` **GroveSpeed**, default 1, slider 0.05 to 3 | Float |
 | `GroveGustAmount` | `ScalarParameter` **GroveGustAmount**, default 0.3, slider 0 to 1 | Float |
 | `GroveGustScale` | `ScalarParameter` **GroveGustScale**, default 1, slider 0.1 to 3 | Float |
+| `GroveGustStrength` | `ScalarParameter` **GroveGustStrength**, default 0.35, slider 0 to 1 | Float |
+| `GroveGustLength` | `ScalarParameter` **GroveGustLength**, default 12, slider 2 to 120 | Float |
+| `GroveGustSpeed` | `ScalarParameter` **GroveGustSpeed**, default 6, slider 0 to 60 | Float |
+| `GroveOrigin` | `VectorParameter` **GroveOrigin** (x, z metres), default 0, 0 | Float 2 |
+| `GroveSeed` | `ScalarParameter` **GroveSeed**, default 0, slider 0 to 1 | Float |
 | `GroveTrunkStrength` | `ScalarParameter` **GroveTrunkStrength**, default 1, slider 0 to 2 | Float |
 | `GroveFlutterStrength` | `ScalarParameter` **GroveFlutterStrength**, default 1, slider 0 to 2 | Float |
 | `GroveIsLeaf` | `ScalarParameter` **GroveIsLeaf**, 0 for bark and 1 for leaves | Float |
@@ -93,6 +102,11 @@ set it to 1.
 | GroveDirection | unit vector on the ground | 45 degrees | Wind → Direction, in degrees |
 | GroveGustAmount | 0 to 1 | 0.3 | Wind → Gust strength |
 | GroveGustScale | 0.1 to 3 | 1 | Wind → Gust frequency |
+| GroveGustStrength | 0 to 1 | 0.35 | Wind → Gust strength (travelling) |
+| GroveGustLength | 2 to 120 | 12 | Wind → Gust length (metres) |
+| GroveGustSpeed | 0 to 60 | 6 | Wind → Gust speed (metres per second) |
+| GroveOrigin | x, z metres | 0, 0 | Tree ground position; one shared material uses 0, 0 |
+| GroveSeed | 0 to 1 | 0 | Tree phase in turns; 0, 0 for a single tree |
 | GroveTrunkStrength | 0 to 2 | 1 | Wind → Trunk sway |
 | GroveFlutterStrength | 0 to 2 | 1 | Wind → Leaf flutter |
 
@@ -102,9 +116,11 @@ too, then run `cargo test --test wind_channels`.
 
 ## To match the preview
 
-1. Copy the seven numbers from the app's Wind panel into the seven
-   `Grove...` parameters: strength, speed, direction (degrees, then build the
-   unit vector), gust amount, gust scale, trunk strength and flutter strength.
+1. Copy the ten numbers from the app's Wind panel into the `Grove...`
+   parameters: strength, speed, direction (degrees, then build the unit
+   vector), gust amount, gust scale, gust strength, gust length, gust speed,
+   trunk strength and flutter strength. Set GroveOrigin and GroveSeed to the
+   tree's place to see the travelling gust move through a stand.
 2. **Time.** The app's clock starts at 0 when the app starts; the `Time` node
    starts at the level load. To compare one frame, replace the `Time` node with
    a `ScalarParameter` named **GroveTime** and set it to the value under the

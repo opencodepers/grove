@@ -73,8 +73,9 @@ fn check_baked(path: &Path, tree: &grove::mesh::TreeMesh, expected_keys: usize) 
                 joints_attr.dimensions() == gltf::accessor::Dimensions::Vec4
                     && weights_attr.dimensions() == gltf::accessor::Dimensions::Vec4
             );
-            // Vertex data is shared with the mesh, not duplicated per bone.
-            assert_eq!(primitive.attributes().count(), 8);
+            // Vertex data is shared with the mesh, not duplicated per bone:
+            // position, normal, four wind UV sets, joints and weights.
+            assert_eq!(primitive.attributes().count(), 9);
         }
     }
 

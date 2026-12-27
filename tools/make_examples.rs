@@ -51,6 +51,7 @@ fn main() -> Result<(), String> {
                 gust_scale: 1.2,
                 trunk: 0.8,
                 flutter: 1.4,
+                ..Wind::default()
             }
         } else {
             Wind {
@@ -61,6 +62,7 @@ fn main() -> Result<(), String> {
                 gust_scale: 0.9,
                 trunk: 1.2,
                 flutter: 0.9,
+                ..Wind::default()
             }
         };
         let scene = SceneFile::new(params, materials, wind, 3, 1.0);

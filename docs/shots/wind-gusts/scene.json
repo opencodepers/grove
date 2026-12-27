@@ -1,0 +1,53 @@
+{
+  "camera": {
+    "eye": [
+      0.0,
+      15.0,
+      58.0
+    ],
+    "fov_degrees": 40.0,
+    "target": [
+      0.0,
+      5.0,
+      0.0
+    ]
+  },
+  "height": 900,
+  "notes": "A travelling gust (waveset plus sharp envelope) moves along +X, left to right in the frame. The three frames show the crest on the left, middle and right trees.",
+  "renderer": "software preview (render_soup)",
+  "shots": [
+    {
+      "caption": "left",
+      "file": "gust-1-left.png",
+      "gust": true,
+      "time_seconds": 7.224999904632568
+    },
+    {
+      "caption": "middle",
+      "file": "gust-2-middle.png",
+      "gust": true,
+      "time_seconds": 1.5500000715255737
+    },
+    {
+      "caption": "right",
+      "file": "gust-3-right.png",
+      "gust": true,
+      "time_seconds": 3.799999952316284
+    }
+  ],
+  "trees": 26,
+  "triangles": 358456,
+  "width": 1440,
+  "wind": {
+    "direction_degrees": 0.0,
+    "flutter": 1.2999999523162842,
+    "gust_amount": 0.15000000596046448,
+    "gust_length": 18.0,
+    "gust_scale": 1.0,
+    "gust_speed": 9.0,
+    "gust_strength": 1.0,
+    "speed": 0.8999999761581421,
+    "strength": 1.0,
+    "trunk": 1.2000000476837158
+  }
+}
