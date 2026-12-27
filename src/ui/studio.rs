@@ -3004,11 +3004,7 @@ fn mix3(from: [f32; 3], to: [f32; 3], t: f32) -> [f32; 3] {
 }
 
 fn to_color(colour: [f32; 3]) -> Color32 {
-    Color32::from_rgb(
-        (colour[0].clamp(0.0, 1.0) * 255.0) as u8,
-        (colour[1].clamp(0.0, 1.0) * 255.0) as u8,
-        (colour[2].clamp(0.0, 1.0) * 255.0) as u8,
-    )
+    theme::tokens::rgb_unit(colour)
 }
 
 fn thousands(value: usize) -> String {

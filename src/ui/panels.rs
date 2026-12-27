@@ -2879,11 +2879,14 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
 
     // A press on an output port starts a link. A press on a tile drags it. A
     // press on empty space pans the canvas.
+    // Hit radii follow the zoom once tiles get small: at the 0.12 fit floor
+    // a 10 px port radius would cover the whole 16 px tile and swallow drags.
+    let reach = zoom.clamp(0.35, 1.0);
     if response.drag_started() {
         let port = press.and_then(|point| {
             rects.iter().enumerate().position(|(index, rect)| {
                 state.graph_doc.nodes[index].kind != GraphKind::LeafMesh
-                    && out_port(*rect).distance(point) < 10.0
+                    && out_port(*rect).distance(point) < 10.0 * reach
             })
         });
         if let Some(index) = port {
@@ -2907,7 +2910,7 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             let target = pointer.and_then(|point| {
                 rects.iter().enumerate().position(|(index, rect)| {
                     state.graph_doc.nodes[index].kind != GraphKind::Trunk
-                        && in_port(*rect).distance(point) < 14.0
+                        && in_port(*rect).distance(point) < 14.0 * reach
                 })
             });
             state.graph_edit.link_from = None;
@@ -2944,13 +2947,12 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         state.node_view.pan += response.drag_delta();
     }
     if response.clicked() {
-        let link = pointer.and_then(|point| {
-            state
-                .graph_doc
-                .links
-                .iter()
-                .position(|(from, to)| link_distance(rects[*from], rects[*to], point) < 7.0)
-        });
+        let link =
+            pointer.and_then(|point| {
+                state.graph_doc.links.iter().position(|(from, to)| {
+                    link_distance(rects[*from], rects[*to], point) < 7.0 * reach
+                })
+            });
         if let Some(index) = link {
             state.selected_link = Some(index);
             state.graph_edit.selected = None;

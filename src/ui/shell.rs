@@ -1117,10 +1117,11 @@ fn paint_ring(ui: &mut egui::Ui, state: &AppState, rect: Rect, center: [f32; 2])
     }
     let aspect = width / height;
     let view = state.camera.view_projection(aspect);
+    let viewport = state.theme.tokens.components.viewport;
     let color = if brush.mode == crate::tree::paint::PaintMode::Erase {
-        egui::Color32::from_rgb(240, 112, 92)
+        state.theme.tokens.semantic.status.danger.text
     } else {
-        state.theme.palette.accent_default
+        viewport.accent
     };
     let ring = |radius: f32| -> Option<Vec<egui::Pos2>> {
         let segments = 48;
@@ -2354,25 +2355,21 @@ fn ground_cover_window(ui: &mut egui::Ui, state: &mut AppState) {
         Sense::hover(),
     );
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, egui::Color32::from_rgb(22, 26, 24));
+    let viewport = theme.tokens.components.viewport;
+    painter.rect_filled(rect, 3.0, viewport.heat_bg);
     // Density map: 48 columns across the area.
     let columns = 48usize;
     let rows = ((columns as f32 * depth / width).round() as usize).clamp(8, 96);
     let cell_w = rect.width() / columns as f32;
     let cell_h = rect.height() / rows as f32;
-    let low = egui::Color32::from_rgb(74, 30, 24);
-    let high = egui::Color32::from_rgb(62, 150, 76);
+    let low = viewport.heat_low;
+    let high = viewport.heat_high;
     for row in 0..rows {
         for column in 0..columns {
             let x = -width * 0.5 + (column as f32 + 0.5) / columns as f32 * width;
             let z = -depth * 0.5 + (row as f32 + 0.5) / rows as f32 * depth;
             let density = field.density_at(x, z).clamp(0.0, 1.0);
-            let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * density) as u8;
-            let colour = egui::Color32::from_rgb(
-                mix(low.r(), high.r()),
-                mix(low.g(), high.g()),
-                mix(low.b(), high.b()),
-            );
+            let colour = theme::mix(low, high, density);
             let min = pos2(
                 rect.left() + column as f32 * cell_w,
                 rect.top() + row as f32 * cell_h,
@@ -2394,7 +2391,7 @@ fn ground_cover_window(ui: &mut egui::Ui, state: &mut AppState) {
             rect.top() + v * rect.height(),
         );
         let rgb = layer.colour();
-        let colour = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        let colour = theme::tokens::rgb_bytes(rgb[0], rgb[1], rgb[2]);
         painter.circle_filled(
             point,
             if *layer == CanopyLayer::Emergent {
@@ -2440,7 +2437,7 @@ fn ground_cover_window(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.painter().circle_filled(
                     swatch.center(),
                     4.0,
-                    egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+                    theme::tokens::rgb_bytes(rgb[0], rgb[1], rgb[2]),
                 );
                 ui.label(
                     egui::RichText::new(format!("{} {}", layer.label(), counts[index]))
@@ -2507,7 +2504,7 @@ fn growth_window(ui: &mut egui::Ui, state: &mut AppState) {
                         texture.id(),
                         rect,
                         Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                        egui::Color32::WHITE,
+                        theme::IMAGE_TINT,
                     );
                 } else {
                     ui.painter().rect_filled(
@@ -3326,7 +3323,7 @@ fn season_window(ui: &mut egui::Ui, state: &mut AppState) {
                         texture.id(),
                         rect,
                         Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                        egui::Color32::WHITE,
+                        theme::IMAGE_TINT,
                     );
                 } else {
                     ui.painter().rect_filled(
@@ -3517,7 +3514,7 @@ fn atlas_preview(
                 texture.id(),
                 rect.shrink(1.0),
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
+                theme::IMAGE_TINT,
             );
         }
         ui.painter().rect_stroke(

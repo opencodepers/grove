@@ -34,18 +34,18 @@ fn grove_uses_the_grove_accent_and_dense_density_from_the_kit() {
 #[test]
 fn dark_theme_reads_the_kit_grove_dark_palette() {
     let theme = Theme::dark();
-    let kit = KitTheme::new(GROVE, Mode::Dark, Density::Dense).palette;
+    let kit = theme.kit.palette;
     assert_eq!(theme.mode, ThemeMode::Dark);
     assert_eq!(hex(theme.palette.bg_canvas), 0x1D1D1D);
     assert_eq!(hex(theme.palette.bg_surface), 0x323232);
-    assert_eq!(hex(theme.palette.bg_raised), 0x505050);
+    assert_eq!(hex(theme.palette.bg_raised), 0x3A3A3A);
     assert_eq!(hex(theme.palette.bg_overlay), 0x2C2C2C);
     assert_eq!(hex(theme.palette.bg_sunken), 0x262626);
-    assert_eq!(hex(theme.palette.bg_hover), 0x5C5C5C);
+    assert_eq!(hex(theme.palette.bg_hover), 0x3F3F3F);
     assert_eq!(hex(theme.palette.border_subtle), 0x454545);
-    assert_eq!(hex(theme.palette.border_strong), 0x808080);
+    assert_eq!(hex(theme.palette.border_strong), 0x8E8E8E);
     assert_eq!(hex(theme.palette.text_primary), 0xEFEFEF);
-    assert_eq!(hex(theme.palette.text_secondary), 0xC4C4C4);
+    assert_eq!(hex(theme.palette.text_secondary), 0xD0D0D0);
     assert_eq!(hex(theme.palette.accent_default), hex(kit.accent));
     assert_eq!(hex(theme.palette.accent_text), hex(kit.on_accent));
     assert_eq!(hex(theme.palette.accent_faint), hex(kit.accent_soft));
@@ -57,7 +57,10 @@ fn dark_theme_reads_the_kit_grove_dark_palette() {
     assert_eq!(theme.palette.focus, kit.accent_text);
     assert_eq!(theme.palette.selection, kit.accent_soft);
     assert_eq!(theme.palette.status_up_text, kit.accent_text);
-    assert_eq!(theme.palette.status_down_text, kit.danger_text());
+    assert_eq!(
+        theme.palette.status_down_text,
+        theme.tokens.semantic.status.danger.text
+    );
 }
 
 #[test]
@@ -80,7 +83,10 @@ fn light_theme_reads_the_kit_grove_light_palette() {
     assert_eq!(theme.palette.accent_faint, kit.accent_soft);
     assert_eq!(theme.palette.focus, kit.accent_text);
     assert_eq!(theme.palette.selection, kit.accent_soft);
-    assert_eq!(theme.palette.status_down_text, kit.danger_text());
+    assert_eq!(
+        theme.palette.status_down_text,
+        theme.tokens.semantic.status.danger.text
+    );
 }
 
 #[test]

@@ -1,21 +1,28 @@
-//! Grove's theme: a thin adapter over the shared `opencodepers-ui` design
-//! system crate, pinned at tag `v0.2.0`.
+//! Grove's theme: a thin application adapter over the three-tier token system
+//! in [`crate::ui::tokens`].
 //!
-//! The kit owns the palette, type, spacing, component metrics and widgets.
-//! Grove selects the **GROVE** accent with the **Dense** density (the dense
-//! workstation scale the SpeedTree-style layout uses), adds a few compatibility
-//! names for the existing drawing code, and keeps the runtime theme switch and
-//! the saved-theme setting.
+//! The tokens own every colour, dimension and motion value. This module keeps
+//! the names the rest of Grove was written against (`Palette`, `TypeScale`,
+//! `Spacing`, `Controls`, the `Theme` struct and the drawing helpers), maps
+//! them onto the semantic tokens, and keeps the runtime theme switch and the
+//! saved-theme setting.
+//!
+//! The shared `opencodepers-ui` crate is still the source of the **GROVE**
+//! accent identity and of the `Dense` density name, and its kit widgets stay
+//! installed and fed from the tokens where they are still used. Grove's own
+//! primitives read the tokens directly.
 
+pub use crate::ui::tokens;
+use crate::ui::tokens::{Density as TokenDensity, Mode as TokenMode};
 use eframe::egui;
-use opencodepers_ui::{Density, GROVE, Mode, Theme as KitTheme, ThemeExt as _};
+use opencodepers_ui::{Density, GROVE, Mode, Theme as KitTheme};
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-/// The density Grove uses from the shared kit. Dense gives 22 px controls,
-/// 3 px gaps and 7 px padding, which is the scale the SpeedTree-style layout
-/// was designed for.
+/// The density Grove uses from the shared kit. Dense gives 22 px controls
+/// and 7 px padding, which is the scale the SpeedTree-style layout was
+/// designed for.
 pub const DENSITY: Density = Density::Dense;
 
 /// Grove's accent in the shared kit.
@@ -54,12 +61,17 @@ impl ThemeMode {
             Mode::Dark => Self::Dark,
         }
     }
+
+    pub fn to_tokens(self) -> TokenMode {
+        match self {
+            Self::Light => TokenMode::Light,
+            Self::Dark => TokenMode::Dark,
+        }
+    }
 }
 
-/// The kit palette under Grove's existing field names. Existing drawing code
-/// reads these names; every value comes from the kit's `GROVE` palette, with
-/// the status warning/info colours kept as small Grove extras because the kit
-/// has no warning or info roles.
+/// The token palette under Grove's existing field names. Existing drawing code
+/// reads these names; every value is a Tier 2 semantic token.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub bg_canvas: egui::Color32,
@@ -90,50 +102,81 @@ pub struct Palette {
     pub pressed: egui::Color32,
 }
 
-fn rgb(hex: u32) -> egui::Color32 {
-    egui::Color32::from_rgb(
-        ((hex >> 16) & 0xFF) as u8,
-        ((hex >> 8) & 0xFF) as u8,
-        (hex & 0xFF) as u8,
-    )
-}
-
 impl Palette {
-    pub fn from_kit(p: &opencodepers_ui::Palette, mode: Mode) -> Self {
-        let (warning_text, info_text) = match mode {
-            Mode::Dark => (rgb(0xEBC788), rgb(0x94C8FF)),
-            Mode::Light => (rgb(0x754E06), rgb(0x1473E6)),
-        };
-        let danger_text = p.danger_text();
+    /// Build the compatibility palette from the Tier 2 semantic tokens.
+    pub fn from_tokens(theme: &tokens::Theme) -> Self {
+        let s = &theme.semantic;
+        let surface = &s.surface;
+        let status = &s.status;
         Self {
-            bg_canvas: p.canvas,
-            bg_surface: p.surface,
-            bg_raised: p.control,
-            bg_overlay: p.overlay,
-            bg_sunken: p.well,
-            bg_hover: p.control_hover,
-            border_subtle: p.border,
-            border_strong: p.border_strong,
-            text_primary: p.text,
-            text_secondary: p.text_muted,
-            text_muted: p.text_faint,
-            text_disabled: p.text_faint,
-            accent_default: p.accent,
-            accent_text: p.on_accent,
-            accent_faint: p.accent_soft,
-            status_up_text: p.accent_text,
-            status_up_faint: p.accent_soft,
-            status_down_text: danger_text,
-            status_down_faint: mix(p.surface, danger_text, 0.22),
-            status_warning_text: warning_text,
-            status_warning_faint: mix(p.surface, warning_text, 0.22),
-            status_info_text: info_text,
-            status_info_faint: mix(p.surface, info_text, 0.22),
-            focus: p.accent_text,
-            selection: p.accent_soft,
-            pressed: p.control_active,
+            bg_canvas: surface.canvas,
+            bg_surface: surface.panel,
+            bg_raised: surface.raised,
+            bg_overlay: surface.overlay,
+            bg_sunken: surface.sunken,
+            bg_hover: surface.hover,
+            border_subtle: s.border.subtle,
+            border_strong: s.border.strong,
+            text_primary: s.ink.primary,
+            text_secondary: s.ink.secondary,
+            text_muted: s.ink.muted,
+            text_disabled: s.ink.disabled,
+            accent_default: status.accent.fill,
+            accent_text: status.accent.on,
+            accent_faint: status.accent.soft,
+            status_up_text: status.accent.text,
+            status_up_faint: status.accent.soft,
+            status_down_text: status.danger.text,
+            status_down_faint: status.danger.soft,
+            status_warning_text: status.warning.text,
+            status_warning_faint: status.warning.soft,
+            status_info_text: status.info.text,
+            status_info_faint: status.info.soft,
+            focus: s.border.focus,
+            selection: surface.selected,
+            pressed: surface.press,
         }
     }
+}
+
+/// The shared kit's theme object, with its palette and metrics filled from the
+/// tokens so any remaining kit widget draws in Grove's colours.
+fn kit_from_tokens(theme: &tokens::Theme) -> KitTheme {
+    let mode = match theme.mode {
+        TokenMode::Light => Mode::Light,
+        TokenMode::Dark => Mode::Dark,
+    };
+    let mut kit = KitTheme::new(GROVE, mode, DENSITY);
+    let s = &theme.semantic;
+    let st = &s.status;
+    let p = &mut kit.palette;
+    p.canvas = s.surface.canvas;
+    p.surface = s.surface.panel;
+    p.control = s.surface.raised;
+    p.control_hover = s.surface.hover;
+    p.control_active = s.surface.press;
+    p.well = s.surface.sunken;
+    p.overlay = s.surface.overlay;
+    p.border = s.border.subtle;
+    p.border_strong = s.border.strong;
+    p.text = s.ink.primary;
+    p.text_muted = s.ink.secondary;
+    p.text_faint = s.ink.muted;
+    p.accent = st.accent.fill;
+    p.accent_hover = st.accent.hover;
+    p.accent_active = st.accent.active;
+    p.on_accent = st.accent.on;
+    p.accent_soft = st.accent.soft;
+    p.accent_text = st.accent.text;
+    p.danger = st.danger.fill;
+    p.danger_hover = st.danger.hover;
+    p.danger_active = st.danger.active;
+    p.on_danger = st.danger.on;
+    // Keep Grove's dense type scale (12 px body, 11 px labels); the geometry
+    // stays the kit's Dense metrics.
+    kit.metrics.font = FONT_BODY;
+    kit.metrics.font_small = FONT_SMALL;
+    kit
 }
 
 /// Type sizes in points. The dense workstation scale: no interface text goes
@@ -159,7 +202,7 @@ impl Default for TypeScale {
     }
 }
 
-/// Spacing, radius and row tokens, aligned to the kit's Dense scale.
+/// Spacing, radius and row tokens, read from the token scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spacing {
     pub grid: f32,
@@ -205,6 +248,32 @@ impl Default for Spacing {
     }
 }
 
+impl Spacing {
+    fn from_tokens(theme: &tokens::Theme) -> Self {
+        let r = &theme.core.radius;
+        let d = &theme.semantic.density;
+        Self {
+            grid: 4.0,
+            space_1: tokens::space::S2,
+            space_2: tokens::space::S3,
+            space_3: tokens::space::S4,
+            space_4: tokens::space::S5,
+            space_5: tokens::space::S6,
+            space_6: tokens::space::S7,
+            space_8: tokens::space::S8,
+            space_10: tokens::space::S9,
+            radius_xs: r.xs,
+            radius_sm: r.sm,
+            radius_md: r.md,
+            radius_lg: r.lg,
+            row_dense: d.dense.row_h,
+            row_comfortable: d.comfortable.row_h,
+            control_dense: d.dense.control_h,
+            target_min: d.dense.control_h,
+        }
+    }
+}
+
 /// Control sizes and line widths, kept for Grove's hand-drawn canvas pieces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Controls {
@@ -235,7 +304,24 @@ impl Default for Controls {
     }
 }
 
-/// One complete skin, backed by the installed kit theme.
+impl Controls {
+    fn from_tokens(theme: &tokens::Theme) -> Self {
+        let c = &theme.components;
+        Self {
+            primary_height: c.button.height,
+            secondary_height: c.button.height,
+            field_height: c.input.height,
+            slider_track: c.slider.track_h,
+            slider_handle: c.slider.thumb,
+            value_width: c.slider.value_w,
+            border: theme.core.border.thin,
+            divider: theme.core.border.divider,
+            hover_fade: theme.core.motion.base,
+        }
+    }
+}
+
+/// One complete skin, backed by the three-tier token theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     pub mode: ThemeMode,
@@ -243,7 +329,10 @@ pub struct Theme {
     pub type_scale: TypeScale,
     pub spacing: Spacing,
     pub controls: Controls,
-    /// The exact theme handed to `opencodepers_ui::install`.
+    /// The complete token theme (Tier 1 core, Tier 2 semantic, Tier 3
+    /// components) this skin was derived from.
+    pub tokens: tokens::Theme,
+    /// The kit theme, synced from the tokens for any remaining kit widget.
     pub kit: KitTheme,
 }
 
@@ -257,41 +346,53 @@ impl Theme {
     }
 
     pub fn for_mode(mode: ThemeMode) -> Self {
-        let mut kit = KitTheme::new(ACCENT, mode.to_kit(), DENSITY);
-        // Keep Grove's dense type scale (12 px body, 11 px labels); the
-        // geometry stays the kit's Dense metrics.
-        kit.metrics.font = FONT_BODY;
-        kit.metrics.font_small = FONT_SMALL;
+        Self::from_tokens(tokens::Theme::for_mode(mode.to_tokens()), mode)
+    }
+
+    /// Build a skin from an explicit token theme (with its own mode and
+    /// density).
+    pub fn from_tokens(token_theme: tokens::Theme, mode: ThemeMode) -> Self {
         Self {
             mode,
-            palette: Palette::from_kit(&kit.palette, kit.mode),
+            palette: Palette::from_tokens(&token_theme),
             type_scale: TypeScale::default(),
-            spacing: Spacing::default(),
-            controls: Controls::default(),
-            kit,
+            spacing: Spacing::from_tokens(&token_theme),
+            controls: Controls::from_tokens(&token_theme),
+            kit: kit_from_tokens(&token_theme),
+            tokens: token_theme,
         }
+    }
+
+    /// The active token theme, including the density tier.
+    pub fn token_theme(&self) -> &tokens::Theme {
+        &self.tokens
+    }
+
+    /// The active density (dense or comfortable).
+    pub fn density(&self) -> TokenDensity {
+        self.tokens.density
     }
 
     pub fn for_kit(kit: KitTheme) -> Self {
         let mode = ThemeMode::from_kit(kit.mode);
-        Self {
-            mode,
-            palette: Palette::from_kit(&kit.palette, kit.mode),
-            type_scale: TypeScale::default(),
-            spacing: Spacing::default(),
-            controls: Controls::default(),
-            kit,
-        }
+        let density = match kit.density {
+            Density::Dense => TokenDensity::Dense,
+            _ => TokenDensity::Comfortable,
+        };
+        let token_theme = tokens::Theme::with(mode.to_tokens(), density, kit.reduced_motion);
+        let mut theme = Self::from_tokens(token_theme, mode);
+        theme.kit = kit;
+        theme
     }
 
     /// Hover shade of a filled accent control.
     pub fn accent_hover(&self) -> egui::Color32 {
-        self.kit.palette.accent_hover
+        self.tokens.semantic.status.accent.hover
     }
 
     /// Pressed shade of a filled accent control.
     pub fn accent_pressed(&self) -> egui::Color32 {
-        self.kit.palette.accent_active
+        self.tokens.semantic.status.accent.active
     }
 }
 
@@ -333,8 +434,8 @@ pub fn hex(color: egui::Color32) -> u32 {
 
 // ---- shape tokens ----------------------------------------------------------
 
-/// Radii matching the kit's `radius` module (control 4 px, overlay 4 px),
-/// with the larger radii Grove's graph and panel chrome use.
+/// Radii matching the token radius scale (control 4 px, overlay 6 px), with
+/// the larger radii Grove's graph and panel chrome use.
 pub const SHAPE_XS: u8 = 2;
 pub const SHAPE_S: u8 = 4;
 pub const SHAPE_M: u8 = 6;
@@ -355,16 +456,16 @@ pub mod space {
 
 // ---- fonts -----------------------------------------------------------------
 
-/// Font families installed by the kit (`opencodepers_ui::fonts`):
-/// Source Sans 3 for interface text and Source Code Pro for numbers and paths.
+/// Font families installed by Grove's typography layer: Source Sans 3 for
+/// interface text, Source Code Pro for paths and raw code.
 pub const FONT_FAMILY: &str = "Source Sans 3";
 pub const FONT_FAMILY_SEMIBOLD: &str = "Source Sans 3 SemiBold";
 pub const FONT_MONO_FAMILY: &str = "Source Code Pro";
 
 const SEMIBOLD_FAMILY: &str = "ocp-semibold";
 
-/// Install the kit's bundled fonts (and the missing-glyph policy so a glyph no
-/// font can draw becomes a box instead of an abort in headless tests).
+/// Install the bundled fonts (and the missing-glyph policy so a glyph no font
+/// can draw becomes a box instead of an abort in headless tests).
 pub fn install_fonts(ctx: &egui::Context) -> bool {
     ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     opencodepers_ui::fonts::install(ctx);
@@ -405,7 +506,7 @@ pub fn bold(size: f32) -> egui::FontId {
     opencodepers_ui::fonts::semibold(size)
 }
 
-/// Numeric readout face (tabular figures).
+/// Numeric readout face.
 pub fn mono(size: f32) -> egui::FontId {
     opencodepers_ui::fonts::mono(size)
 }
@@ -414,48 +515,53 @@ pub fn mono(size: f32) -> egui::FontId {
 
 /// Linear mix of two colours, used for control state layers and overlays.
 pub fn mix(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let blend = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    egui::Color32::from_rgba_unmultiplied(
-        blend(a.r(), b.r()),
-        blend(a.g(), b.g()),
-        blend(a.b(), b.b()),
-        blend(a.a(), b.a()),
-    )
+    tokens::mix(a, b, t)
 }
 
-/// The same token colour with a new alpha, for viewport overlays and plates.
+/// The same token colour with a new alpha, for overlays and plates.
 pub fn with_alpha(color: egui::Color32, alpha: u8) -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+    tokens::with_alpha(color, alpha)
 }
 
 /// Texture tint that leaves an image unchanged.
 pub const IMAGE_TINT: egui::Color32 = egui::Color32::WHITE;
 
-/// Apply the kit theme to every style. Call again when the theme changes.
+/// Apply the theme to every style. Call again when the theme changes.
 pub fn apply(ctx: &egui::Context, theme: &Theme) {
-    // The kit installs its own fonts, stores the theme for every kit component
-    // and applies its palette, density spacing, visuals and scroll bars.
+    // The kit installs its own fonts, stores its theme for every remaining kit
+    // component, and applies its visuals. The token theme then takes over the
+    // styles and the data store.
     opencodepers_ui::install(ctx, &theme.kit);
     set_current(ctx, *theme);
+    tokens::set_current(ctx, theme.tokens);
 
     let theme = *theme;
+    let t = &theme.tokens;
+    let s = &t.semantic;
+    let c = &t.components;
+    let d = t.density_scale();
+    let (surface, ink, border, status) = (s.surface, s.ink, s.border, s.status);
     ctx.all_styles_mut(|style| {
-        // Grove extras the kit leaves to the host app: plain egui labels and
-        // hand-drawn text use the explicit palette colour.
-        style.visuals.override_text_color = Some(theme.palette.text_primary);
-        style.visuals.weak_text_color = Some(theme.palette.text_muted);
-        style.visuals.warn_fg_color = theme.palette.status_warning_text;
-        style.visuals.error_fg_color = theme.palette.status_down_text;
+        style.visuals.override_text_color = Some(ink.primary);
+        style.visuals.weak_text_color = Some(ink.muted);
+        style.visuals.warn_fg_color = status.warning.text;
+        style.visuals.error_fg_color = status.danger.text;
+        style.visuals.panel_fill = surface.panel;
+        style.visuals.window_fill = surface.overlay;
+        style.visuals.extreme_bg_color = surface.sunken;
+        style.visuals.faint_bg_color = surface.raised;
+        style.visuals.window_stroke = egui::Stroke::new(t.core.border.thin, border.strong);
+        style.visuals.window_corner_radius = egui::CornerRadius::same(t.core.radius.md as u8);
+        style.visuals.menu_corner_radius = egui::CornerRadius::same(t.core.radius.md as u8);
+        style.visuals.selection.bg_fill = surface.selected;
+        style.visuals.selection.stroke = egui::Stroke::new(t.core.border.thin, border.focus);
         style.visuals.slider_trailing_fill = true;
         style.visuals.disabled_alpha = 0.5;
-        style.visuals.window_shadow = egui::epaint::Shadow {
-            offset: [0, 8],
-            blur: 28,
-            spread: 0,
-            color: egui::Color32::from_black_alpha(120),
-        };
-        style.visuals.popup_shadow = style.visuals.window_shadow;
+        style.visuals.window_shadow = c.dialog.shadow;
+        style.visuals.popup_shadow = c.menu.shadow;
+        style.spacing.item_spacing = egui::vec2(d.gap, d.gap);
+        style.spacing.button_padding = egui::vec2(d.pad_x, d.pad_y);
+        style.spacing.interact_size = egui::vec2(d.control_h, d.control_h);
         style.spacing.combo_width = 144.0;
         style.spacing.slider_width = 120.0;
         style.spacing.text_edit_width = 200.0;
@@ -464,8 +570,17 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
         style.spacing.icon_width_inner = 8.0;
         style.spacing.icon_spacing = 8.0;
         style.spacing.menu_margin = egui::Margin::same(6);
+        style.spacing.scroll.bar_width = c.scrollbar.width;
+        style.spacing.scroll.handle_min_length = 24.0;
+        style.spacing.scroll.bar_inner_margin = 2.0;
+        style.spacing.scroll.bar_outer_margin = 2.0;
+        style.animation_time = anim(t, t.core.motion.base);
         style.text_styles = text_styles(&theme);
     });
+}
+
+fn anim(t: &tokens::Theme, seconds: f32) -> f32 {
+    t.anim(seconds)
 }
 
 fn text_styles(theme: &Theme) -> BTreeMap<egui::TextStyle, egui::FontId> {
@@ -499,6 +614,12 @@ pub fn current(ui: &egui::Ui) -> Theme {
     ui.ctx()
         .data(|data| data.get_temp::<Theme>(egui::Id::unique("grove_theme")))
         .unwrap_or_else(Theme::dark)
+}
+
+/// The active token theme for drawing code that wants Tier 2 or Tier 3
+/// tokens directly.
+pub fn tokens(ui: &egui::Ui) -> tokens::Theme {
+    tokens::tokens(ui)
 }
 
 // ---- saved theme choice ----------------------------------------------------
@@ -575,24 +696,24 @@ pub fn save_mode(_mode: ThemeMode) {}
 
 // ---- chrome helpers --------------------------------------------------------
 
-/// A plain panel header: 12 px semibold, main text colour and a 1 px divider.
-/// The kit's `SectionHeader` is a boxed collapsible container, not this plain
-/// in-panel heading, so Grove keeps this small helper.
+/// A plain panel header: the title role, the primary ink and a hairline
+/// divider.
 pub fn section_header(ui: &mut egui::Ui, text: &str) {
     let theme = current(ui);
+    let t = theme.tokens;
     ui.add_space(space::SPACE_1);
     ui.label(
         egui::RichText::new(text)
             .font(semibold_at(theme.type_scale.header))
-            .color(theme.palette.text_primary),
+            .color(t.semantic.ink.primary),
     );
     ui.add_space(space::SPACE_1);
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), theme.controls.divider),
+        egui::vec2(ui.available_width(), t.core.border.divider),
         egui::Sense::hover(),
     );
     ui.painter()
-        .rect_filled(rect, 0.0, theme.palette.border_subtle);
+        .rect_filled(rect, 0.0, t.semantic.border.subtle);
     ui.add_space(space::SPACE_2);
 }
 
@@ -608,11 +729,12 @@ pub fn slider_f32(
     decimals: usize,
 ) -> egui::Response {
     let theme = current(ui);
+    let t = theme.tokens;
     let (min, max) = (*range.start() as f64, *range.end() as f64);
     let mut temp = (*value as f64).clamp(min, max);
     let response = ui
         .horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().item_spacing.x = t.semantic.density.dense.gap + 2.0;
             let response = ui.add(
                 opencodepers_ui::Slider::new(&mut temp, min..=max)
                     .width(96.0)
@@ -622,7 +744,7 @@ pub fn slider_f32(
             ui.label(
                 egui::RichText::new(label)
                     .size(theme.type_scale.body)
-                    .color(theme.palette.text_primary),
+                    .color(t.semantic.ink.primary),
             );
             response
         })
@@ -660,7 +782,7 @@ fn add_kit_button(
     button: opencodepers_ui::Button<'_>,
     width: f32,
 ) -> egui::Response {
-    let height = ui.theme().metrics.control;
+    let height = current(ui).tokens.components.button.height;
     if width <= 0.0 {
         return ui.add(button);
     }
