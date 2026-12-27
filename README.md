@@ -21,10 +21,10 @@ The license is MIT, so you can use it and its output in a commercial game.
 Grove builds a tree, shows it in a real GPU viewport, poses wind on it, makes up to four levels of detail and an optional billboard, and exports meshes that you can import into Unity or Unreal.
 The shaders in [`engine/`](engine/) run the same wind maths as the app, on the GPU.
 
-Version 0.7.0. It adds grass, ferns, bushes and palms, saved species files, seeded plant variation, mixed forests with density, spacing, clusters and clearings, per-species forest materials and billboards, and reusable presets. After 0.7.0 it also bakes a forest's bark and leaf textures into one atlas per type, adds seasons and growth stages, and adds vegetation painting with a soft-edge brush. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.8.0. It adds seasons, growth stages, vegetation painting, ground ecosystems, advanced bark and leaf materials, the `opencodepers-ui` v0.2.0 design system wiring and the node shader system for bark, leaf and snow materials. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
-## What is in 0.3.0
+## What is in 0.8.0
 
 - **Shared design system (`opencodepers-ui`).** The interface uses Skyray's `opencodepers-ui` crate, pinned at git tag `v0.2.0` (commit `f01f0e1`) and built on egui 0.38. Grove selects the **GROVE** accent and **Dense** density; its palette, spacing, type, fonts and the buttons, sliders and text fields come from the kit. Grove's own Ember token copy is removed and `src/theme.rs` is a thin adapter. The SpeedTree Modeler layout, two toolbar rows, panel positions, custom icons and hand-drawn panel chrome stay Grove's own where the kit has no equivalent. See [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) and the screenshots in [`docs/shots/ds-wiring/`](docs/shots/ds-wiring/).
 - **Light and dark themes.** The whole interface switches between light and dark.

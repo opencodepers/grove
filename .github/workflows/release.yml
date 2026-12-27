@@ -20,9 +20,23 @@ jobs:
       - name: Build the app
         run: cargo build --release
 
-      - name: Check the exe
+      - name: Collect the exe and source archives
         shell: bash
-        run: ls -l target/release/grove.exe
+        run: |
+          tag="${{ github.ref_name }}"
+          mkdir -p release
+          cp target/release/grove.exe release/grove.exe
+          git archive --format=zip --prefix="grove-${tag}/" -o "release/grove-${tag}-source.zip" HEAD
+          git archive --format=tar.gz --prefix="grove-${tag}/" -o "release/grove-${tag}-source.tar.gz" HEAD
+          ls -l release
+
+      - name: Write checksums
+        shell: bash
+        run: |
+          tag="${{ github.ref_name }}"
+          cd release
+          sha256sum grove.exe "grove-${tag}-source.zip" "grove-${tag}-source.tar.gz" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Publish the release
         shell: bash
@@ -30,9 +44,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ github.ref_name }}"
+          files=(
+            release/grove.exe
+            "release/grove-${tag}-source.zip"
+            "release/grove-${tag}-source.tar.gz"
+            release/SHA256SUMS.txt
+          )
           if gh release view "$tag" > /dev/null 2>&1; then
-            gh release upload "$tag" target/release/grove.exe --clobber
+            gh release upload "$tag" "${files[@]}" --clobber
           else
-            gh release create "$tag" target/release/grove.exe \
+            gh release create "$tag" "${files[@]}" \
               --title "Grove $tag" --generate-notes
           fi
