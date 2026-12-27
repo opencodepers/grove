@@ -75,22 +75,27 @@ impl TreeMesh {
             cache.bake(self);
         }
         let same_shape = out.bark.positions.len() == self.bark.positions.len()
+            && out.roots.positions.len() == self.roots.positions.len()
             && out.leaves.positions.len() == self.leaves.positions.len()
             && out.bark.indices == self.bark.indices
+            && out.roots.indices == self.roots.indices
             && out.leaves.indices == self.leaves.indices;
         if !same_shape {
             // A new tree, a new LOD or a new growth value changes the mesh.
             // Take a copy once; the following frames reuse it.
             out.bark = self.bark.clone();
+            out.roots = self.roots.clone();
             out.leaves = self.leaves.clone();
         }
         if !time.is_finite() || !wind.is_moving() {
             out.bark.positions.copy_from_slice(&self.bark.positions);
+            out.roots.positions.copy_from_slice(&self.roots.positions);
             out.leaves.positions.copy_from_slice(&self.leaves.positions);
         } else {
             let wind = wind.clamped();
             let frame = Frame::new(&wind, time.max(0.0));
             pose_terms(&self.bark, &mut out.bark, &cache.bark, &frame, false);
+            pose_terms(&self.roots, &mut out.roots, &cache.roots, &frame, false);
             pose_terms(&self.leaves, &mut out.leaves, &cache.leaves, &frame, true);
         }
         out.bounds = Bounds::from_meshes(&[&out.bark, &out.leaves]);
@@ -105,6 +110,7 @@ impl TreeMesh {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PoseCache {
     bark: Vec<VertexTerms>,
+    roots: Vec<VertexTerms>,
     leaves: Vec<VertexTerms>,
     fingerprint: u64,
 }
@@ -129,21 +135,25 @@ impl PoseCache {
     /// Bake every term from `tree` once. A frame after this reuses them.
     pub fn bake(&mut self, tree: &TreeMesh) {
         self.bark.clear();
+        self.roots.clear();
         self.leaves.clear();
         bake_mesh(&tree.bark, &mut self.bark, false);
+        bake_mesh(&tree.roots, &mut self.roots, false);
         bake_mesh(&tree.leaves, &mut self.leaves, true);
         self.fingerprint = fingerprint(tree);
     }
 
     fn matches(&self, tree: &TreeMesh) -> bool {
         self.bark.len() == tree.bark.positions.len()
+            && self.roots.len() == tree.roots.positions.len()
             && self.leaves.len() == tree.leaves.positions.len()
             && self.fingerprint == fingerprint(tree)
     }
 
     /// The bytes one tree's cache holds, for the performance page.
     pub fn bytes(&self) -> usize {
-        (self.bark.len() + self.leaves.len()) * std::mem::size_of::<VertexTerms>()
+        (self.bark.len() + self.roots.len() + self.leaves.len())
+            * std::mem::size_of::<VertexTerms>()
     }
 }
 
@@ -185,7 +195,7 @@ fn sincos(angle: f32) -> [f32; 2] {
 /// A cheap stamp of the tree, so a cache from another tree is never used.
 fn fingerprint(tree: &TreeMesh) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for data in [&tree.bark, &tree.leaves] {
+    for data in [&tree.bark, &tree.roots, &tree.leaves] {
         hash = hash.wrapping_mul(0x100_0000_01b3) ^ data.positions.len() as u64;
         for index in [0, data.positions.len().saturating_sub(1)] {
             if let Some(position) = data.positions.get(index) {
@@ -403,7 +413,11 @@ pub fn apply(tree: &mut TreeMesh, wind: &Wind, time: f32) {
     }
     let wind = wind.clamped();
 
-    for (mesh, leaf) in [(&mut tree.bark, false), (&mut tree.leaves, true)] {
+    for (mesh, leaf) in [
+        (&mut tree.bark, false),
+        (&mut tree.roots, false),
+        (&mut tree.leaves, true),
+    ] {
         for index in 0..mesh.positions.len() {
             let position = Vec3::from_array(mesh.positions[index]);
             let vertex = vertex_at(mesh, index, position, leaf);

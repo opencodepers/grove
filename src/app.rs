@@ -492,6 +492,8 @@ pub struct AppState {
     /// The wind settings window and the scene settings window.
     pub(crate) wind_window: bool,
     pub(crate) scene_window: bool,
+    /// The root generator the Roots section shows: 0 tap, 1 lateral, 2 fine.
+    pub(crate) roots_group: u8,
     /// A small window that shows only the variation controls.
     pub variation_window: bool,
     /// The About panel with the version and license.
@@ -899,6 +901,7 @@ impl AppState {
             },
             wind_window: false,
             scene_window: false,
+            roots_group: 0,
             variation_window: false,
             about_window: false,
             atlas_run: None,
@@ -1366,6 +1369,7 @@ impl AppState {
                 .into_iter()
                 .map(|draw| crate::renderer::ForestGroup {
                     bark: draw.mesh.bark,
+                    roots: draw.mesh.roots,
                     leaves: draw.mesh.leaves,
                     cards: draw.cards.leaves,
                     materials: draw.materials,
@@ -3894,6 +3898,25 @@ impl AppState {
         self.stage_spread = amount;
         self.forest.stage_spread = amount;
         self.built_forest = None;
+        self.rebuild_if_changed();
+    }
+
+    /// The procedural root settings of the current tree.
+    pub fn roots_settings(&self) -> crate::model::Roots {
+        self.params.roots.clamped()
+    }
+
+    /// Change the root settings and regrow the tree. An edit while roots are
+    /// off leaves the classic tree unchanged.
+    pub fn set_roots(&mut self, roots: crate::model::Roots) {
+        let roots = roots.clamped();
+        if roots == self.params.roots.clamped() {
+            return;
+        }
+        self.params.roots = roots;
+        self.selected_preset = None;
+        self.selected_species = None;
+        self.built_params = None;
         self.rebuild_if_changed();
     }
 

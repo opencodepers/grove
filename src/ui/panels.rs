@@ -1529,6 +1529,188 @@ fn ground_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.add_space(3.0);
 }
 
+/// One small labelled count slider of the Roots section.
+fn root_count_slider(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    label: &str,
+    value: &mut u32,
+    range: std::ops::RangeInclusive<u32>,
+    hint: &str,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let label_width = text_width(ui, label, 10.0).max(text_width(ui, "Spread", 10.0));
+        let value_width = text_width(ui, "00", 10.0).max(26.0);
+        let fixed = label_width + value_width + 10.0;
+        ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(50.0, 190.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(label_width, 16.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(
+                    egui::RichText::new(label)
+                        .size(10.0)
+                        .color(theme.palette.text_secondary),
+                );
+            },
+        );
+        if ui
+            .add(
+                egui::Slider::new(value, range)
+                    .show_value(false)
+                    .trailing_fill(true),
+            )
+            .on_hover_text(hint)
+            .changed()
+        {
+            changed = true;
+        }
+        ui.add_sized(
+            [value_width, 16.0],
+            egui::Label::new(
+                egui::RichText::new(format!("{value}"))
+                    .size(10.0)
+                    .color(theme.palette.text_secondary),
+            ),
+        );
+    });
+    changed
+}
+
+/// The Roots section of the Generation panel: On/Off, the tap, lateral and
+/// fine root tabs, and the count, angle, taper, spread and depth sliders.
+fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    let mut roots = state.roots_settings();
+    let mut changed = state.roots_group > 2;
+    if state.roots_group > 2 {
+        state.roots_group = 0;
+    }
+    ui.add_space(3.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.label(
+            egui::RichText::new("Roots")
+                .size(10.0)
+                .font(FontId::new(10.0, theme::semibold()))
+                .color(theme.palette.text_muted),
+        );
+        ui.add_space(1.0);
+        for (label, on) in [("On", true), ("Off", false)] {
+            let hint = if on {
+                "Grow a tap root, lateral roots and fine roots under the trunk."
+            } else {
+                "Turn the root system off. The tree looks exactly as it did before."
+            };
+            if theme::compact_button(ui, label, roots.on == on, 34.0)
+                .on_hover_text(hint)
+                .clicked()
+                && roots.on != on
+            {
+                roots.on = on;
+                changed = true;
+            }
+        }
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new("Procedural roots")
+                .size(10.0)
+                .color(theme.palette.text_secondary),
+        );
+    });
+    if roots.on {
+        ui.horizontal(|ui| {
+            ui.add_space(9.0);
+            ui.spacing_mut().item_spacing.x = 3.0;
+            for (index, label) in ["Tap root", "Lateral roots", "Fine roots"]
+                .iter()
+                .enumerate()
+            {
+                let hint = match index {
+                    0 => "The deep tap root under the centre of the trunk.",
+                    1 => "Roots that spread around the trunk near the ground.",
+                    _ => "Short fine roots that branch off the tap and lateral roots.",
+                };
+                let width = text_width(ui, label, 10.5) + 14.0;
+                if theme::compact_button(ui, label, state.roots_group as usize == index, width)
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    state.roots_group = index as u8;
+                    changed = true;
+                }
+            }
+        });
+        let group = state.roots_group.min(2) as usize;
+        let mut group_gen = match group {
+            0 => roots.tap,
+            1 => roots.lateral,
+            _ => roots.fine,
+        };
+        let max_count = [2u32, 16, 6][group];
+        changed |= root_count_slider(
+            ui,
+            theme,
+            "Count",
+            &mut group_gen.count,
+            0..=max_count,
+            match group {
+                0 => "How many tap roots grow down from the centre. 0 to 2.",
+                1 => "How many lateral roots grow around the trunk. 0 to 16.",
+                _ => "How many fine roots grow on each parent root. 0 to 6.",
+            },
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Angle",
+            &mut group_gen.angle,
+            0.0..=90.0,
+            0,
+            "The angle of the root away from its start direction, in degrees.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Taper",
+            &mut group_gen.taper,
+            0.05..=0.95,
+            2,
+            "The tip radius as a fraction of the base radius.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Spread",
+            &mut group_gen.spread,
+            0.05..=12.0,
+            2,
+            "How far the root reaches away from the trunk, in metres.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Depth",
+            &mut group_gen.depth,
+            0.05..=8.0,
+            2,
+            "How deep the root reaches below the trunk base, in metres.",
+        );
+        match group {
+            0 => roots.tap = group_gen,
+            1 => roots.lateral = group_gen,
+            _ => roots.fine = group_gen,
+        }
+    }
+    if changed {
+        state.set_roots(roots);
+    }
+    ui.add_space(3.0);
+}
+
 pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
     let forest_mode = state.scene_mode().is_forest();
@@ -1559,6 +1741,9 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         ui.add_space(2.0);
         if state.scene_mode().is_forest() {
             ground_row(ui, &theme, state);
+            ui.add_space(2.0);
+        } else if state.params.form.is_tree() {
+            roots_section(ui, &theme, state);
             ui.add_space(2.0);
         }
         // Reusable presets sit at the top of the panel, never over Materials.

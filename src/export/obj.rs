@@ -86,6 +86,7 @@ pub fn obj_text_with_snow(mesh: &TreeMesh, mtl_name: &str, snow: f32) -> String 
     let mut offset = 0u32;
     for (object, material, data) in [
         ("Bark", "Bark", &mesh.bark),
+        ("Roots", "Bark", &mesh.roots),
         ("Leaves", "Leaves", &mesh.leaves),
     ] {
         if data.is_empty() {

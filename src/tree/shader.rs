@@ -1978,30 +1978,25 @@ impl ShaderGraph {
             }
         }
         // Roughness: a constant Roughness node goes straight into roughnessFactor.
-        match self.input_source(output.id, 2) {
-            Some((node_id, _)) => {
-                if let Some(node) = self.node(node_id) {
-                    if let ShaderNodeKind::Roughness {
-                        value, variation, ..
-                    } = &node.kind
-                    {
-                        if clean(*variation, 0.0, 1.0) <= 1e-6 {
-                            roughness = clean(*value, 0.02, 1.0);
-                            exported.insert(node_id);
-                        } else {
-                            roughness = evaluated.roughness;
-                            dropped.push(ShaderDrop {
-                                node: "roughness",
-                                label: "Roughness variation".to_owned(),
-                                reason: "procedural roughness variation is baked to a constant roughnessFactor"
-                                    .to_owned(),
-                            });
-                            exported.insert(node_id);
-                        }
-                    }
-                }
+        if let Some((node_id, _)) = self.input_source(output.id, 2)
+            && let Some(node) = self.node(node_id)
+            && let ShaderNodeKind::Roughness {
+                value, variation, ..
+            } = &node.kind
+        {
+            if clean(*variation, 0.0, 1.0) <= 1e-6 {
+                roughness = clean(*value, 0.02, 1.0);
+                exported.insert(node_id);
+            } else {
+                roughness = evaluated.roughness;
+                dropped.push(ShaderDrop {
+                    node: "roughness",
+                    label: "Roughness variation".to_owned(),
+                    reason: "procedural roughness variation is baked to a constant roughnessFactor"
+                        .to_owned(),
+                });
+                exported.insert(node_id);
             }
-            None => {}
         }
         // Every other reachable node is a drop with its reason.
         let reachable = self.reachable_nodes();

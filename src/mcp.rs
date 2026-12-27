@@ -496,6 +496,7 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         shader_colour: None,
         shader_roughness: None,
         shader_noise: None,
+        roots: Default::default(),
     };
     if let Some(value) = optional_str(args, "season") {
         options.season = Some(crate::tree::season::Season::parse(&value).ok_or_else(|| {
@@ -593,6 +594,40 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         optional_f32(args, "shader_roughness")?.or(optional_f32(args, "shaderRoughness")?);
     options.shader_noise =
         optional_f32(args, "shader_noise")?.or(optional_f32(args, "shaderNoise")?);
+    if let Some(value) = args.get("roots") {
+        options.roots.on = Some(match value {
+            Value::Bool(flag) => *flag,
+            Value::Number(number) => number.as_u64().is_some_and(|n| n != 0),
+            Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
+                "on" | "true" | "1" | "yes" => true,
+                "off" | "false" | "0" | "no" => false,
+                other => return Err(format!("roots must be true or false, not {other}.")),
+            },
+            Value::Null => false,
+            _ => return Err("roots must be true or false.".to_owned()),
+        });
+    }
+    for (prefix, target) in [
+        ("root_tap", &mut options.roots.tap),
+        ("root_lateral", &mut options.roots.lateral),
+        ("root_fine", &mut options.roots.fine),
+    ] {
+        let key = format!("{prefix}_count");
+        if let Some(count) = optional_u64(args, &key)? {
+            target.count = Some(count.min(u32::MAX as u64) as u32);
+        }
+        for (field, slot) in [
+            ("angle", &mut target.angle),
+            ("taper", &mut target.taper),
+            ("spread", &mut target.spread),
+            ("depth", &mut target.depth),
+        ] {
+            let key = format!("{prefix}_{field}");
+            if let Some(value) = optional_f32(args, &key)? {
+                *slot = Some(value);
+            }
+        }
+    }
     if options.variation_seed.is_none() {
         options.variation_seed =
             optional_u64(args, "variation-seed").map_err(|e| format!("{e} (variation-seed)"))?;
@@ -812,6 +847,22 @@ fn tool_list() -> Vec<Value> {
                     "shader_colour": string_arg("Base colour of the shader graph: R,G,B from 0 to 1, or #rrggbb."),
                     "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
+                    "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
+                    "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
+                    "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
+                    "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },
+                    "root_tap_spread": { "type": "number", "description": "Tap root reach in metres." },
+                    "root_tap_depth": { "type": "number", "description": "Tap root depth in metres." },
+                    "root_lateral_count": { "type": "integer", "description": "Lateral root count from 0 to 16." },
+                    "root_lateral_angle": { "type": "number", "description": "Lateral root angle in degrees." },
+                    "root_lateral_taper": { "type": "number", "description": "Lateral root taper." },
+                    "root_lateral_spread": { "type": "number", "description": "Lateral root reach in metres." },
+                    "root_lateral_depth": { "type": "number", "description": "Lateral root depth in metres." },
+                    "root_fine_count": { "type": "integer", "description": "Fine roots per parent root from 0 to 6." },
+                    "root_fine_angle": { "type": "number", "description": "Fine root angle in degrees." },
+                    "root_fine_taper": { "type": "number", "description": "Fine root taper." },
+                    "root_fine_spread": { "type": "number", "description": "Fine root reach in metres." },
+                    "root_fine_depth": { "type": "number", "description": "Fine root depth in metres." },
                 },
                 "required": ["out"],
             },
@@ -905,6 +956,22 @@ fn tool_list() -> Vec<Value> {
                     "shader_colour": string_arg("Base colour of the shader graph: R,G,B from 0 to 1, or #rrggbb."),
                     "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
+                    "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
+                    "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
+                    "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
+                    "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },
+                    "root_tap_spread": { "type": "number", "description": "Tap root reach in metres." },
+                    "root_tap_depth": { "type": "number", "description": "Tap root depth in metres." },
+                    "root_lateral_count": { "type": "integer", "description": "Lateral root count from 0 to 16." },
+                    "root_lateral_angle": { "type": "number", "description": "Lateral root angle in degrees." },
+                    "root_lateral_taper": { "type": "number", "description": "Lateral root taper." },
+                    "root_lateral_spread": { "type": "number", "description": "Lateral root reach in metres." },
+                    "root_lateral_depth": { "type": "number", "description": "Lateral root depth in metres." },
+                    "root_fine_count": { "type": "integer", "description": "Fine roots per parent root from 0 to 6." },
+                    "root_fine_angle": { "type": "number", "description": "Fine root angle in degrees." },
+                    "root_fine_taper": { "type": "number", "description": "Fine root taper." },
+                    "root_fine_spread": { "type": "number", "description": "Fine root reach in metres." },
+                    "root_fine_depth": { "type": "number", "description": "Fine root depth in metres." },
                     "out": string_arg("Optional scene file path to write, such as tree.json."),
                 },
             },
@@ -977,6 +1044,22 @@ fn tool_list() -> Vec<Value> {
                     "shader_colour": string_arg("Base colour of the shader graph: R,G,B from 0 to 1, or #rrggbb."),
                     "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
+                    "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
+                    "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
+                    "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
+                    "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },
+                    "root_tap_spread": { "type": "number", "description": "Tap root reach in metres." },
+                    "root_tap_depth": { "type": "number", "description": "Tap root depth in metres." },
+                    "root_lateral_count": { "type": "integer", "description": "Lateral root count from 0 to 16." },
+                    "root_lateral_angle": { "type": "number", "description": "Lateral root angle in degrees." },
+                    "root_lateral_taper": { "type": "number", "description": "Lateral root taper." },
+                    "root_lateral_spread": { "type": "number", "description": "Lateral root reach in metres." },
+                    "root_lateral_depth": { "type": "number", "description": "Lateral root depth in metres." },
+                    "root_fine_count": { "type": "integer", "description": "Fine roots per parent root from 0 to 6." },
+                    "root_fine_angle": { "type": "number", "description": "Fine root angle in degrees." },
+                    "root_fine_taper": { "type": "number", "description": "Fine root taper." },
+                    "root_fine_spread": { "type": "number", "description": "Fine root reach in metres." },
+                    "root_fine_depth": { "type": "number", "description": "Fine root depth in metres." },
                     "preset_file": string_arg("Optional reusable preset file to export. Use preset_file alone."),
                 },
                 "required": ["format", "out"],
@@ -1031,6 +1114,22 @@ fn tool_list() -> Vec<Value> {
                     "shader_colour": string_arg("Base colour of the shader graph: R,G,B from 0 to 1, or #rrggbb."),
                     "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
+                    "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
+                    "root_tap_count": { "type": "integer", "description": "Tap root count from 0 to 2." },
+                    "root_tap_angle": { "type": "number", "description": "Tap root angle in degrees." },
+                    "root_tap_taper": { "type": "number", "description": "Tap root tip radius as a fraction of the base radius." },
+                    "root_tap_spread": { "type": "number", "description": "Tap root reach in metres." },
+                    "root_tap_depth": { "type": "number", "description": "Tap root depth in metres." },
+                    "root_lateral_count": { "type": "integer", "description": "Lateral root count from 0 to 16." },
+                    "root_lateral_angle": { "type": "number", "description": "Lateral root angle in degrees." },
+                    "root_lateral_taper": { "type": "number", "description": "Lateral root taper." },
+                    "root_lateral_spread": { "type": "number", "description": "Lateral root reach in metres." },
+                    "root_lateral_depth": { "type": "number", "description": "Lateral root depth in metres." },
+                    "root_fine_count": { "type": "integer", "description": "Fine roots per parent root from 0 to 6." },
+                    "root_fine_angle": { "type": "number", "description": "Fine root angle in degrees." },
+                    "root_fine_taper": { "type": "number", "description": "Fine root taper." },
+                    "root_fine_spread": { "type": "number", "description": "Fine root reach in metres." },
+                    "root_fine_depth": { "type": "number", "description": "Fine root depth in metres." },
                 },
                 "required": ["out"],
             },

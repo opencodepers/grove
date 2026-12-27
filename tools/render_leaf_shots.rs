@@ -234,6 +234,7 @@ fn normal_closeup(width: u32, height: u32) -> Result<(), String> {
     let bounds = Bounds::from_meshes(&[&leaves]);
     let tree = TreeMesh {
         bark: MeshData::default(),
+        roots: MeshData::default(),
         leaves,
         bounds,
         skeleton: Default::default(),

@@ -1956,6 +1956,7 @@ impl ForestScene {
     /// sample the baked image, so they are a mesh of their own.
     pub fn compose_cards(&self, out: &mut TreeMesh) {
         out.bark = MeshData::default();
+        out.roots = MeshData::default();
         out.leaves.positions.clear();
         out.leaves.normals.clear();
         out.leaves.uvs.clear();
@@ -2024,11 +2025,13 @@ impl ForestScene {
                 append(&mut group.cards.leaves, &mesh.leaves, &tree.instance);
             } else {
                 append(&mut group.mesh.bark, &mesh.bark, &tree.instance);
+                append(&mut group.mesh.roots, &mesh.roots, &tree.instance);
                 append(&mut group.mesh.leaves, &mesh.leaves, &tree.instance);
             }
         }
         for group in &mut groups {
-            group.mesh.bounds = Bounds::from_meshes(&[&group.mesh.bark, &group.mesh.leaves]);
+            group.mesh.bounds =
+                Bounds::from_meshes(&[&group.mesh.bark, &group.mesh.roots, &group.mesh.leaves]);
             group.cards.bounds = Bounds::from_meshes(&[&group.cards.leaves]);
         }
         // The ground layer comes last, one draw group per kind, each with its
@@ -2127,6 +2130,15 @@ pub fn compose(trees: &[ForestTree], meshes: &[TreeMesh], out: &mut TreeMesh) {
     out.bark.phase.clear();
     out.bark.pivots.clear();
     out.bark.trunk.clear();
+    out.roots.positions.clear();
+    out.roots.normals.clear();
+    out.roots.uvs.clear();
+    out.roots.colors.clear();
+    out.roots.indices.clear();
+    out.roots.sway.clear();
+    out.roots.phase.clear();
+    out.roots.pivots.clear();
+    out.roots.trunk.clear();
     out.leaves.positions.clear();
     out.leaves.normals.clear();
     out.leaves.uvs.clear();
@@ -2139,9 +2151,10 @@ pub fn compose(trees: &[ForestTree], meshes: &[TreeMesh], out: &mut TreeMesh) {
 
     for (tree, mesh) in trees.iter().zip(meshes) {
         append(&mut out.bark, &mesh.bark, &tree.instance);
+        append(&mut out.roots, &mesh.roots, &tree.instance);
         append(&mut out.leaves, &mesh.leaves, &tree.instance);
     }
-    out.bounds = Bounds::from_meshes(&[&out.bark, &out.leaves]);
+    out.bounds = Bounds::from_meshes(&[&out.bark, &out.roots, &out.leaves]);
 }
 
 fn append(target: &mut MeshData, source: &MeshData, instance: &TreeInstance) {

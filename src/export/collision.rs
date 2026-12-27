@@ -112,6 +112,7 @@ pub fn to_mesh(hulls: &[Hull]) -> TreeMesh {
     let bounds = crate::mesh::Bounds::from_meshes(&[&data]);
     TreeMesh {
         bark: data,
+        roots: MeshData::default(),
         leaves: MeshData::default(),
         bounds,
         skeleton: Default::default(),

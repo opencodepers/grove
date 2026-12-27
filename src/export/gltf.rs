@@ -130,9 +130,22 @@ fn build_gltf_impl(
     let mut children: Vec<usize> = Vec::new();
     let mut snow_used = false;
 
-    for (name, data, material_index, joints) in [
-        ("bark", &mesh.bark, 0usize, &mesh.skeleton.bark_joints),
-        ("leaves", &mesh.leaves, 1usize, &mesh.skeleton.leaves_joints),
+    for (name, data, material_index, joints, skinned) in [
+        ("bark", &mesh.bark, 0usize, &mesh.skeleton.bark_joints, true),
+        (
+            "roots",
+            &mesh.roots,
+            0usize,
+            &mesh.skeleton.bark_joints,
+            false,
+        ),
+        (
+            "leaves",
+            &mesh.leaves,
+            1usize,
+            &mesh.skeleton.leaves_joints,
+            true,
+        ),
     ] {
         if data.is_empty() {
             continue;
@@ -153,7 +166,7 @@ fn build_gltf_impl(
             "TEXCOORD_2": wind2,
             "TEXCOORD_3": wind3,
         });
-        if is_baked {
+        if is_baked && skinned {
             let joint_accessor = push_joints(
                 &mut bin,
                 &mut buffer_views,
@@ -204,7 +217,7 @@ fn build_gltf_impl(
         let node_index = 1 + child_nodes.len();
         children.push(node_index);
         let mut node = json!({ "name": name, "mesh": mesh_index });
-        if is_baked {
+        if is_baked && skinned {
             node["skin"] = json!(0);
         }
         child_nodes.push(node);

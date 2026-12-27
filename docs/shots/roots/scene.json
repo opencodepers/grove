@@ -1,0 +1,32 @@
+{
+  "files": [
+    "roots-1440x900.png",
+    "roots-1280x800.png"
+  ],
+  "notes": "Single Tree mode on the oak preset. The Generation panel shows the Roots section with On active, the Tap root, Lateral roots and Fine roots tabs and the Count, Angle, Taper, Spread and Depth sliders. The viewport draws the same root meshes as the generator and exporter: the tap root goes deep under the trunk centre, lateral roots spread around the base and follow the ground shallow toward the rim, and fine roots branch off them, all with bark material.",
+  "preset": "oak",
+  "roots": {
+    "fine": {
+      "angle": 36.0,
+      "count": 3,
+      "depth": 0.4000000059604645,
+      "spread": 1.0,
+      "taper": 0.550000011920929
+    },
+    "lateral": {
+      "angle": 70.0,
+      "count": 9,
+      "depth": 1.149999976158142,
+      "spread": 3.200000047683716,
+      "taper": 0.2800000011920929
+    },
+    "on": true,
+    "tap": {
+      "angle": 84.0,
+      "count": 1,
+      "depth": 2.799999952316284,
+      "spread": 0.2199999988079071,
+      "taper": 0.3400000035762787
+    }
+  }
+}

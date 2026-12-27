@@ -158,6 +158,7 @@ struct MaterialGpu {
 #[derive(Clone)]
 pub struct ForestGroup {
     pub bark: MeshData,
+    pub roots: MeshData,
     pub leaves: MeshData,
     pub cards: MeshData,
     pub materials: Materials,
@@ -169,6 +170,7 @@ struct GpuForestGroup {
     leaves: MaterialGpu,
     cards: MaterialGpu,
     bark_mesh: Option<GpuMesh>,
+    root_mesh: Option<GpuMesh>,
     leaf_mesh: Option<GpuMesh>,
     card_mesh: Option<GpuMesh>,
     materials: Materials,
@@ -215,6 +217,7 @@ pub struct SceneRenderer {
     wire: MaterialGpu,
 
     bark_mesh: Option<GpuMesh>,
+    root_mesh: Option<GpuMesh>,
     leaf_mesh: Option<GpuMesh>,
     card_mesh: Option<GpuMesh>,
     /// One material group per species of the current mixed forest. Empty
@@ -650,6 +653,7 @@ impl SceneRenderer {
             cards,
             wire,
             bark_mesh: None,
+            root_mesh: None,
             leaf_mesh: None,
             card_mesh: None,
             forest_groups: Vec::new(),
@@ -663,6 +667,7 @@ impl SceneRenderer {
     /// Replace the GPU buffers for a new tree.
     pub fn upload_tree(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tree: &TreeMesh) {
         self.bark_mesh = GpuMesh::new(device, queue, "bark", &tree.bark);
+        self.root_mesh = GpuMesh::new(device, queue, "roots", &tree.roots);
         self.leaf_mesh = GpuMesh::new(device, queue, "leaves", &tree.leaves);
     }
 
@@ -671,8 +676,9 @@ impl SceneRenderer {
     /// topology. Falls back to a full upload when the counts differ.
     pub fn update_vertices(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tree: &TreeMesh) {
         let bark_ok = reuse_mesh(&self.bark_mesh, queue, &tree.bark);
+        let root_ok = reuse_mesh(&self.root_mesh, queue, &tree.roots);
         let leaf_ok = reuse_mesh(&self.leaf_mesh, queue, &tree.leaves);
-        if !bark_ok || !leaf_ok {
+        if !bark_ok || !root_ok || !leaf_ok {
             self.upload_tree(device, queue, tree);
         }
     }
@@ -959,9 +965,14 @@ impl SceneRenderer {
                         pass.set_bind_group(0, &self.camera_bind_group, &[]);
                         pass.set_bind_group(1, &self.wire.bind_group, &[]);
                         for group in &self.forest_groups {
-                            for mesh in [&group.bark_mesh, &group.leaf_mesh, &group.card_mesh]
-                                .into_iter()
-                                .flatten()
+                            for mesh in [
+                                &group.bark_mesh,
+                                &group.root_mesh,
+                                &group.leaf_mesh,
+                                &group.card_mesh,
+                            ]
+                            .into_iter()
+                            .flatten()
                             {
                                 mesh.draw_lines(&mut pass);
                             }
@@ -970,6 +981,12 @@ impl SceneRenderer {
                     _ => {
                         for group in &self.forest_groups {
                             if let Some(mesh) = &group.bark_mesh {
+                                pass.set_pipeline(&self.bark_pipeline);
+                                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                                pass.set_bind_group(1, &group.bark.bind_group, &[]);
+                                mesh.draw(&mut pass);
+                            }
+                            if let Some(mesh) = &group.root_mesh {
                                 pass.set_pipeline(&self.bark_pipeline);
                                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
                                 pass.set_bind_group(1, &group.bark.bind_group, &[]);
@@ -996,9 +1013,14 @@ impl SceneRenderer {
                         pass.set_pipeline(&self.line_pipeline);
                         pass.set_bind_group(0, &self.camera_bind_group, &[]);
                         pass.set_bind_group(1, &self.wire.bind_group, &[]);
-                        for mesh in [&self.bark_mesh, &self.leaf_mesh, &self.card_mesh]
-                            .into_iter()
-                            .flatten()
+                        for mesh in [
+                            &self.bark_mesh,
+                            &self.root_mesh,
+                            &self.leaf_mesh,
+                            &self.card_mesh,
+                        ]
+                        .into_iter()
+                        .flatten()
                         {
                             mesh.draw_lines(&mut pass);
                         }
@@ -1009,6 +1031,12 @@ impl SceneRenderer {
                             pass.set_bind_group(0, &self.camera_bind_group, &[]);
                             pass.set_bind_group(1, &self.bark.bind_group, &[]);
                             bark_mesh.draw(&mut pass);
+                        }
+                        if let Some(root_mesh) = &self.root_mesh {
+                            pass.set_pipeline(&self.bark_pipeline);
+                            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                            pass.set_bind_group(1, &self.bark.bind_group, &[]);
+                            root_mesh.draw(&mut pass);
                         }
                         if let Some(leaf_mesh) = &self.leaf_mesh {
                             pass.set_pipeline(&self.leaf_pipeline);
@@ -1283,6 +1311,7 @@ impl GpuForestGroup {
             cards.rebuild(device, layout, sampler);
         }
         let bark_mesh = GpuMesh::new(device, queue, "forest bark", &group.bark);
+        let root_mesh = GpuMesh::new(device, queue, "forest roots", &group.roots);
         let leaf_mesh = GpuMesh::new(device, queue, "forest leaves", &group.leaves);
         let card_mesh = GpuMesh::new(device, queue, "forest cards", &group.cards);
         Self {
@@ -1290,6 +1319,7 @@ impl GpuForestGroup {
             leaves,
             cards,
             bark_mesh,
+            root_mesh,
             leaf_mesh,
             card_mesh,
             materials: group.materials.clone(),

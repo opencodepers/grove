@@ -92,7 +92,11 @@ pub fn render_tree_materials(
     let bounds_min_y = tree.bounds.min.y;
     let bounds_span_y = (tree.bounds.max.y - tree.bounds.min.y).max(1e-4);
     let mut cache = std::collections::HashMap::new();
-    for (mesh, base, leaf) in [(&tree.bark, bark, false), (&tree.leaves, leaves, true)] {
+    for (mesh, base, leaf) in [
+        (&tree.bark, bark, false),
+        (&tree.roots, bark, false),
+        (&tree.leaves, leaves, true),
+    ] {
         let graph = if leaf {
             materials.shaders.leaf.as_ref()
         } else {
@@ -201,7 +205,11 @@ pub fn render_tree_view(
     azimuth_degrees: f32,
 ) -> RgbImage {
     let mut triangles = Vec::with_capacity(tree.triangle_count());
-    for (mesh, color) in [(&tree.bark, bark_color), (&tree.leaves, leaf_color)] {
+    for (mesh, color) in [
+        (&tree.bark, bark_color),
+        (&tree.roots, bark_color),
+        (&tree.leaves, leaf_color),
+    ] {
         for triangle in mesh.indices.chunks_exact(3) {
             let point = |slot: u32| {
                 mesh.positions
@@ -268,7 +276,7 @@ pub fn render_textured_view(
     azimuth_degrees: f32,
 ) -> RgbImage {
     let mut triangles = Vec::with_capacity(mesh.triangle_count());
-    for data in [&mesh.bark, &mesh.leaves] {
+    for data in [&mesh.bark, &mesh.roots, &mesh.leaves] {
         for triangle in data.indices.chunks_exact(3) {
             let mut points = [Vec3::ZERO; 3];
             let mut uvs = [Vec2::ZERO; 3];
@@ -317,7 +325,11 @@ pub fn render_tree_ortho(
     framing: Bounds,
 ) -> RgbImage {
     let mut triangles = Vec::with_capacity(tree.triangle_count());
-    for (mesh, color) in [(&tree.bark, bark_color), (&tree.leaves, leaf_color)] {
+    for (mesh, color) in [
+        (&tree.bark, bark_color),
+        (&tree.roots, bark_color),
+        (&tree.leaves, leaf_color),
+    ] {
         for triangle in mesh.indices.chunks_exact(3) {
             let point = |slot: u32| {
                 mesh.positions
@@ -347,7 +359,7 @@ pub fn render_textured_ortho(
     framing: Bounds,
 ) -> RgbImage {
     let mut triangles = Vec::with_capacity(mesh.triangle_count());
-    for data in [&mesh.bark, &mesh.leaves] {
+    for data in [&mesh.bark, &mesh.roots, &mesh.leaves] {
         for triangle in data.indices.chunks_exact(3) {
             let mut points = [Vec3::ZERO; 3];
             let mut uvs = [Vec2::ZERO; 3];

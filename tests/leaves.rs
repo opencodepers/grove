@@ -633,6 +633,7 @@ fn lit_leaf_render_with_the_normal_map_differs_from_flat() {
     let bounds = Bounds::from_meshes(&[&tree.leaves]);
     let leaves_only = TreeMesh {
         bark: MeshData::default(),
+        roots: MeshData::default(),
         leaves: tree.leaves.clone(),
         bounds,
         skeleton: Default::default(),

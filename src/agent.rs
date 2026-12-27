@@ -8,7 +8,8 @@ use crate::export;
 use crate::generator;
 use crate::lod::LOD_COUNT;
 use crate::model::{
-    LeafForm, LeafKind, LeafPlacement, LeafShapeKind, Materials, PlantForm, TreeParams, Wind,
+    LeafForm, LeafKind, LeafPlacement, LeafShapeKind, Materials, PlantForm, RootGen, Roots,
+    TreeParams, Wind,
 };
 use crate::presets;
 use crate::preview;
@@ -97,6 +98,8 @@ pub fn usage() -> String {
         "         --forest-density N, --forest-spacing M, --forest-cluster 0..1, --forest-cluster-size M, --forest-tilt DEG",
         "         shader options: --shader-preset bark|leaf|snow, --shader-graph FILE, --shader-target bark|leaf|snow,",
         "         --shader-colour R,G,B, --shader-roughness 0..1, --shader-noise 0..1 (export report lists every drop)",
+        "         root options: --roots on|off, --root-tap-count N, --root-tap-angle DEG, --root-tap-taper 0..1,",
+        "         --root-tap-spread M, --root-tap-depth M, and the same five controls with --root-lateral-* and --root-fine-*",
     ]
     .join("\n")
 }
@@ -195,7 +198,7 @@ impl Parsed {
 
     fn reject_unknown(&self, allowed: &[&str]) -> Result<(), String> {
         for (name, _) in &self.options {
-            if !allowed.contains(&name.as_str()) {
+            if !allowed.contains(&name.as_str()) && !is_root_option(name) {
                 return Err(format!("Unknown option --{name}."));
             }
         }
@@ -288,6 +291,13 @@ fn cmd_species_save(args: &[String]) -> Result<(), String> {
     if let Some(seed) = seed {
         params.seed = seed;
     }
+    let root_options = SceneOptions::from_parsed(&parsed)?;
+    if root_options.roots.is_set() {
+        let mut roots = params.roots.clamped();
+        root_options.roots.apply(&mut roots);
+        params.roots = roots.clamped();
+        params = params.clamped();
+    }
     let name = parsed
         .option("name")
         .map(str::trim)
@@ -326,6 +336,80 @@ fn scene_name(path: &str) -> String {
         .filter(|stem| !stem.is_empty())
         .unwrap_or("Untitled species")
         .to_owned()
+}
+
+/// True for the root system options: `roots` and `root-{tap,lateral,fine}-*`.
+fn is_root_option(name: &str) -> bool {
+    name == "roots"
+        || ["root-tap-", "root-lateral-", "root-fine-"]
+            .iter()
+            .any(|prefix| {
+                name.strip_prefix(prefix).is_some_and(|rest| {
+                    matches!(rest, "count" | "angle" | "taper" | "spread" | "depth")
+                })
+            })
+}
+
+/// Optional overrides for one root generator from the command line or MCP.
+#[derive(Clone, Debug, Default)]
+pub struct RootGenOverrides {
+    pub count: Option<u32>,
+    pub angle: Option<f32>,
+    pub taper: Option<f32>,
+    pub spread: Option<f32>,
+    pub depth: Option<f32>,
+}
+
+impl RootGenOverrides {
+    pub fn apply(&self, spec: &mut RootGen) {
+        if let Some(count) = self.count {
+            spec.count = count;
+        }
+        if let Some(angle) = self.angle {
+            spec.angle = angle;
+        }
+        if let Some(taper) = self.taper {
+            spec.taper = taper;
+        }
+        if let Some(spread) = self.spread {
+            spec.spread = spread;
+        }
+        if let Some(depth) = self.depth {
+            spec.depth = depth;
+        }
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.count.is_some()
+            || self.angle.is_some()
+            || self.taper.is_some()
+            || self.spread.is_some()
+            || self.depth.is_some()
+    }
+}
+
+/// Root system overrides from the command line or MCP.
+#[derive(Clone, Debug, Default)]
+pub struct RootOverrides {
+    pub on: Option<bool>,
+    pub tap: RootGenOverrides,
+    pub lateral: RootGenOverrides,
+    pub fine: RootGenOverrides,
+}
+
+impl RootOverrides {
+    pub fn is_set(&self) -> bool {
+        self.on.is_some() || self.tap.is_set() || self.lateral.is_set() || self.fine.is_set()
+    }
+
+    pub fn apply(&self, roots: &mut Roots) {
+        if let Some(on) = self.on {
+            roots.on = on;
+        }
+        self.tap.apply(&mut roots.tap);
+        self.lateral.apply(&mut roots.lateral);
+        self.fine.apply(&mut roots.fine);
+    }
 }
 
 /// Options that pick a variation seed, an individual or a forest when a scene
@@ -415,6 +499,8 @@ pub struct SceneOptions {
     pub shader_roughness: Option<f32>,
     /// Noise blend amount of the shader graph, 0 to 1.
     pub shader_noise: Option<f32>,
+    /// Procedural root system overrides.
+    pub roots: RootOverrides,
 }
 
 impl SceneOptions {
@@ -600,6 +686,39 @@ impl SceneOptions {
         }
         if let Some(value) = parsed.option("shader-noise") {
             options.shader_noise = Some(clean01(parse_f32(value, "shader-noise")?));
+        }
+        if let Some(value) = parsed.option("roots") {
+            options.roots.on = Some(match value.trim().to_ascii_lowercase().as_str() {
+                "on" | "true" | "1" | "yes" => true,
+                "off" | "false" | "0" | "no" => false,
+                _ => {
+                    return Err(format!("Cannot read --roots '{value}'. Use on or off."));
+                }
+            });
+        }
+        for (prefix, target) in [
+            ("root-tap", &mut options.roots.tap),
+            ("root-lateral", &mut options.roots.lateral),
+            ("root-fine", &mut options.roots.fine),
+        ] {
+            let key = format!("{prefix}-count");
+            if let Some(value) = parsed.option(&key) {
+                target.count =
+                    Some(value.trim().parse().map_err(|_| {
+                        format!("Cannot read --{key} '{value}' as a whole number.")
+                    })?);
+            }
+            for (field, slot) in [
+                ("angle", &mut target.angle),
+                ("taper", &mut target.taper),
+                ("spread", &mut target.spread),
+                ("depth", &mut target.depth),
+            ] {
+                let key = format!("{prefix}-{field}");
+                if let Some(value) = parsed.option(&key) {
+                    *slot = Some(parse_f32(value, &key)?);
+                }
+            }
         }
         Ok(options)
     }
@@ -875,6 +994,11 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
             options.shader_noise,
         );
         scene.materials.shaders.set(shader_target, graph);
+    }
+    if options.roots.is_set() {
+        let mut roots = scene.params.roots.clamped();
+        options.roots.apply(&mut roots);
+        scene.params.roots = roots.clamped();
     }
     scene.params = scene.params.clamped();
     scene.variation = scene.variation.clamped();

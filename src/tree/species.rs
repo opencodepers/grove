@@ -649,6 +649,7 @@ const TREE_KEYS: &[&str] = &[
     "forces",
     "prune",
     "knots",
+    "roots",
 ];
 
 const GRASS_KEYS: &[&str] = &[

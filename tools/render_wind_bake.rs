@@ -302,6 +302,7 @@ fn pose_from_gltf(path: &PowerPath, time: f32) -> TreeMesh {
     let bounds = Bounds::from_meshes(&[&bark, &leaves]);
     TreeMesh {
         bark,
+        roots: MeshData::default(),
         leaves,
         bounds,
         skeleton: Default::default(),

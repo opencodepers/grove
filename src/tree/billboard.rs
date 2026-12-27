@@ -578,6 +578,7 @@ fn crossed_quads(bounds: &Bounds, planes: u32) -> TreeMesh {
         let bounds = Bounds::from_meshes(&[&leaves]);
         return TreeMesh {
             bark: MeshData::default(),
+            roots: MeshData::default(),
             leaves,
             bounds,
             skeleton: Default::default(),
@@ -610,6 +611,7 @@ fn crossed_quads(bounds: &Bounds, planes: u32) -> TreeMesh {
     let bounds = Bounds::from_meshes(&[&leaves]);
     TreeMesh {
         bark: MeshData::default(),
+        roots: MeshData::default(),
         leaves,
         bounds,
         skeleton: Default::default(),

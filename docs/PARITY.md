@@ -219,8 +219,47 @@ just because the desktop implementation exists.
 - **glTF node graphs.** glTF has no node material format, so procedural nodes never travel as nodes; they bake to a base colour and roughness and are listed as drops in `extras.grove.shader` and the export report. Texture nodes do not bind `baseColorTexture`; set the Materials texture for that.
 - **Shader graph animation.** Graphs are static material definitions; there are no time or wind sockets.
 
+## Procedural roots
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Tap, lateral and fine root generators | Generation **Roots** row with **On** / **Off**, **Tap root** / **Lateral roots** / **Fine roots** tabs and **Count**, **Angle**, **Taper**, **Spread**, **Depth** sliders | `--roots on|off` and `--root-{tap,lateral,fine}-{count,angle,taper,spread,depth}` on `new`, `export`, `render`, `atlas`; same overrides on `species save` and `preset save`; MCP `roots`, `root_tap_*`, `root_lateral_*`, `root_fine_*` on `new_tree`, `export`, `render_preview`, `preset_save` | Saved in `TreeParams.roots` in scenes, species, presets and forest files | Same app controls and shared generator |
+| Ground-following shape and fade | Roots go deep near the centre, shallow at the rim and fade to a thin tip from the shared curve profiles | Same generator; `depth_profile`, `spread_profile` and `taper_profile` are public | Same mesh in previews and every export | Shared Rust generator |
+| Bark material, wind and seasons | Roots draw with the bark pipeline, wind channels and seasonal bark tint and snow | Software preview draws roots in bark; wind applies the same weights | OBJ `o Roots` / `usemtl Bark`; glTF/GLB `roots` node and mesh with `bark` material and wind UV sets; forest GLB includes roots per tree | Shared viewport shader and exporters |
+| Off leaves the classic tree unchanged | **Off** gives an empty root mesh and old bounds | `--roots off` / `roots: false` | No roots node in glTF/GLB or OBJ; old files load with roots off | Shared code |
+| Forest roots | Forest trees grow from the same species parameters | `--forest-file` and species definitions carry roots | Forest meshes and groups include roots | Shared forest builders |
+
+### What is verified
+
+- `tests/roots.rs` checks that roots off gives the classic tree and an empty
+  root mesh, old files default to off, the tap, lateral and fine generators
+  and their counts, the depth, spread and taper profiles, every control's
+  effect and clamping, non-tree exclusion, determinism, wind channels and
+  motion, seasonal colour, OBJ and glTF own nodes with bark material, baked
+  wind export skin rules, round-trips in scenes, species, presets and forest
+  files, forest generation, CLI flags, and MCP fields and schemas.
+- `docs/shots/roots/` holds the 1440x900 and 1280x800 app screenshots and
+  `scene.json`. Both images were opened and checked.
+- `docs/ROOTS.md` records the controls, profiles, export shapes, files, flags,
+  limits and proof list.
+- CI runs the full test suite, the desktop release build and the wasm32
+  browser build; the Pages workflow rebuilds and deploys the browser site from
+  the same commit.
+
+### What is not verified here
+
+- **Browser runtime.** The browser build compiles the same roots generator,
+  viewport draw and exporters; it was not driven in an interactive browser
+  session by this repository.
+- **Roots in forest ground cover.** Dense forest ground cover and the forest
+  ground heightfield can hide roots in a forest view; they are still in the
+  mesh and exports.
+- **Root physics.** Roots follow fixed profile curves and wind weights; they
+  do not collide with rocks, slopes or each other.
+
 ## Related docs
 
+- [`ROOTS.md`](ROOTS.md) — root controls, profiles, exports, flags and proofs.
 - [`SHADERS.md`](SHADERS.md) — node list, sockets, saving, export limits and proofs.
 - [`SEASONS.md`](SEASONS.md) — season looks, overrides, files, CLI and proofs.
 - [`GROWTH.md`](GROWTH.md) — growth stage looks, blend, stage spread, files, CLI and proofs.

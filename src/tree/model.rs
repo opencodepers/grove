@@ -257,6 +257,131 @@ impl PlantForm {
     }
 }
 
+/// One root generator: how many roots it makes, the angle away from the
+/// surface, the tip taper, the spread radius and the depth.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RootGen {
+    /// Number of roots this generator makes. For fine roots it is the number
+    /// of fine roots on each tap or lateral root.
+    pub count: u32,
+    /// Angle away from the root's start direction, in degrees. 0 is straight
+    /// down for the tap root and horizontal for the lateral roots.
+    pub angle: f32,
+    /// Tip radius as a fraction of the base radius, 0.05 to 0.95.
+    pub taper: f32,
+    /// Reach of the root away from the trunk, in meters.
+    pub spread: f32,
+    /// How deep the root reaches below the trunk base, in meters.
+    pub depth: f32,
+}
+
+impl Default for RootGen {
+    fn default() -> Self {
+        Self {
+            count: 1,
+            angle: 45.0,
+            taper: 0.4,
+            spread: 1.0,
+            depth: 1.0,
+        }
+    }
+}
+
+impl RootGen {
+    pub fn clamped(&self) -> Self {
+        let count = self.count.min(16);
+        Self {
+            count,
+            angle: if self.angle.is_finite() {
+                self.angle.clamp(0.0, 90.0)
+            } else {
+                45.0
+            },
+            taper: if self.taper.is_finite() {
+                self.taper.clamp(0.05, 0.95)
+            } else {
+                0.4
+            },
+            spread: if self.spread.is_finite() {
+                self.spread.clamp(0.05, 12.0)
+            } else {
+                1.0
+            },
+            depth: if self.depth.is_finite() {
+                self.depth.clamp(0.05, 8.0)
+            } else {
+                1.0
+            },
+        }
+    }
+}
+
+/// Procedural roots: a tap root, lateral roots and fine roots. Off by default,
+/// so a tree without roots is exactly the classic tree.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Roots {
+    pub on: bool,
+    pub tap: RootGen,
+    pub lateral: RootGen,
+    pub fine: RootGen,
+}
+
+impl Default for Roots {
+    fn default() -> Self {
+        Self {
+            on: false,
+            tap: RootGen {
+                count: 1,
+                angle: 82.0,
+                taper: 0.35,
+                spread: 0.18,
+                depth: 2.4,
+            },
+            lateral: RootGen {
+                count: 6,
+                angle: 68.0,
+                taper: 0.3,
+                spread: 2.6,
+                depth: 1.0,
+            },
+            fine: RootGen {
+                count: 3,
+                angle: 38.0,
+                taper: 0.55,
+                spread: 0.9,
+                depth: 0.45,
+            },
+        }
+    }
+}
+
+impl Roots {
+    pub fn clamped(&self) -> Self {
+        Self {
+            on: self.on,
+            tap: RootGen {
+                count: self.tap.count.min(2),
+                ..self.tap.clamped()
+            },
+            lateral: RootGen {
+                count: self.lateral.count.min(16),
+                ..self.lateral.clamped()
+            },
+            fine: RootGen {
+                count: self.fine.count.min(6),
+                ..self.fine.clamped()
+            },
+        }
+    }
+
+    /// True when at least one generator can write a root.
+    pub fn is_active(&self) -> bool {
+        self.on && (self.tap.count > 0 || self.lateral.count > 0)
+    }
+}
+
 /// Everything the generator needs. Distances are in meters, angles in degrees.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -420,6 +545,9 @@ pub struct TreeParams {
     /// Knots add a stub where a branch was pruned.
     #[serde(default)]
     pub knots: crate::tree::zones::Knots,
+    /// Procedural roots under the trunk. Off leaves the tree unchanged.
+    #[serde(default)]
+    pub roots: Roots,
 }
 
 fn default_lod_switch() -> [f32; 3] {
@@ -584,6 +712,7 @@ impl Default for TreeParams {
             forces: crate::tree::zones::Forces::default(),
             prune: crate::tree::zones::Prune::default(),
             knots: crate::tree::zones::Knots::default(),
+            roots: Roots::default(),
         }
     }
 }
@@ -625,6 +754,7 @@ impl TreeParams {
         p.prune.height = p.prune.height.clamp(0.0, 30.0);
         p.prune.radius = p.prune.radius.clamp(0.0, 1.0);
         p.knots.size = p.knots.size.clamp(0.02, 0.6);
+        p.roots = p.roots.clamped();
         for zone in p.zones.iter_mut() {
             zone.properties.height = zone.properties.height.clamp(1.0, 40.0);
             zone.properties.radius = zone.properties.radius.clamp(0.02, 2.0);

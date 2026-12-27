@@ -514,6 +514,7 @@ pub fn billboard_plane(bounds: &Bounds, atlas: &ImpostorAtlas) -> TreeMesh {
     let plane_bounds = Bounds::from_meshes(&[&leaves]);
     TreeMesh {
         bark: MeshData::default(),
+        roots: MeshData::default(),
         leaves,
         bounds: plane_bounds,
         skeleton: Default::default(),

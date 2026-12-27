@@ -604,11 +604,15 @@ pub struct Skeleton {
     pub leaves_joints: Vec<u32>,
 }
 
-/// The generated tree: bark tubes plus leaf cards.
+/// The generated tree: bark tubes, roots below the trunk and leaf cards.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TreeMesh {
     pub bark: MeshData,
+    /// Root tubes under the trunk base, with bark material and wind channels.
+    /// Empty when the root system is off.
+    pub roots: MeshData,
     pub leaves: MeshData,
+    /// Bounds of the above-ground tree. Root meshes carry their own bounds.
     pub bounds: Bounds,
     /// The wind bones and per-vertex bone indices. Empty for meshes that are
     /// not generated trees, such as billboards and collision proxies.
@@ -617,15 +621,15 @@ pub struct TreeMesh {
 
 impl TreeMesh {
     pub fn triangle_count(&self) -> usize {
-        self.bark.triangle_count() + self.leaves.triangle_count()
+        self.bark.triangle_count() + self.roots.triangle_count() + self.leaves.triangle_count()
     }
 
     pub fn vertex_count(&self) -> usize {
-        self.bark.vertex_count() + self.leaves.vertex_count()
+        self.bark.vertex_count() + self.roots.vertex_count() + self.leaves.vertex_count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bark.is_empty() && self.leaves.is_empty()
+        self.bark.is_empty() && self.roots.is_empty() && self.leaves.is_empty()
     }
 }
 

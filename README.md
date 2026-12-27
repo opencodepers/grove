@@ -6,6 +6,8 @@
 
 ![The Grove window with the Surface material controls and a tree that uses translucent leaves, bark bump, bark wetness and seeded plant variation](docs/shots/materials/materials-1440x900.png)
 
+![The Grove window with the Roots section on and the procedural root system drawn in bark under the oak](docs/shots/roots/roots-1440x900.png)
+
 ![The Grove window wired onto the opencodepers-ui design system crate with the GROVE accent and Dense density](docs/shots/ds-wiring/ds-wiring-1440x900.png)
 
 Grove is a free, open source procedural tree and plant generator for game foliage.
@@ -33,6 +35,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 
 ## What Grove does today
 
+- **Procedural roots.** Trees grow a tap root, lateral roots and fine roots under the trunk. The **Roots** section of the Generation panel has **On** / **Off** and **Tap root**, **Lateral roots** and **Fine roots** tabs, each with **Count**, **Angle**, **Taper**, **Spread** and **Depth**; roots off keeps the classic tree. Roots follow the ground (deep near the centre, shallow at the rim), fade to thin tips, use the bark material, wind and seasonal colour, and export in OBJ and glTF/GLB as their own `Roots` / `roots` node with bark material. Settings save in scenes, species, presets and forest files; CLI and MCP take the same flags. Docs in [`docs/ROOTS.md`](docs/ROOTS.md). See screenshots in [`docs/shots/roots/`](docs/shots/roots/).
 - **Eight plant presets.** Oak, pine, birch, palm, bush, grass tuft, fern and dead tree. Each is a full set of parameters with its own bark and leaf color. Click one, then keep editing.
 - **A generator, not a modeler.** Zones for the trunk, each branch level and the leaves. Numbers for height, radius, taper, curve and lean; branch count, angle, length, taper, spacing and children; leaf density, size and aspect; the sides and segments of the tubes.
 - **Editable node graph.** Tiles for the trunk, each branch level, the fronds and the leaf mesh, with links the generator reads. Add, delete, link and cut nodes. The tree follows at once.

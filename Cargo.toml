@@ -152,6 +152,11 @@ path = "tools/render_shaders.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_roots"
+path = "tools/render_roots.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "wind_samples"
 path = "tools/wind_samples.rs"
 required-features = ["desktop"]

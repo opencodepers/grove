@@ -881,11 +881,13 @@ impl FormStructure {
             cap_tris: 0,
             frond_tris: 0,
             leaf_tris: leaves.triangle_count(),
+            root_tris: 0,
             bones: skeleton.bones.len(),
         };
         (
             TreeMesh {
                 bark,
+                roots: MeshData::default(),
                 leaves,
                 bounds,
                 skeleton,

@@ -320,6 +320,7 @@ pub(crate) fn tree_primitives(
     let mut primitives: Vec<Value> = Vec::new();
     for (data, material_index) in [
         (&mesh.bark, material_base),
+        (&mesh.roots, material_base),
         (&mesh.leaves, material_base + 1),
     ] {
         if data.is_empty() {
@@ -623,12 +624,13 @@ pub fn forest_obj_text(trees: &[ForestTree], mtl_name: &str) -> String {
         );
         // One object per tree, with the two materials inside it, so every tree
         // has one name and one block.
-        if world.bark.is_empty() && world.leaves.is_empty() {
+        if world.bark.is_empty() && world.roots.is_empty() && world.leaves.is_empty() {
             continue;
         }
         let _ = writeln!(out, "o {}", tree_name_for(index, &tree.species_name));
         let snow = tree.materials.snow;
         vertex_offset = write_obj_part(&mut out, "Bark", &world.bark, vertex_offset, snow);
+        vertex_offset = write_obj_part(&mut out, "Bark", &world.roots, vertex_offset, snow);
         vertex_offset = write_obj_part(&mut out, "Leaves", &world.leaves, vertex_offset, snow);
     }
     out

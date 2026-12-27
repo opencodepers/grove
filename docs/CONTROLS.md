@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 179 controls work, 0 is disabled.
+Totals: 189 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -187,6 +187,16 @@ Totals: 179 controls work, 0 is disabled.
 | Output | Export all | works | Runs every row in order. |
 | Output | Clear | works | Empties the log. |
 | Output | Copy | works | Copies the log to the clipboard. |
+| Roots | On | works | Turns the procedural root system on. |
+| Roots | Off | works | Turns the root system off; the tree is exactly the classic tree. |
+| Roots | Tap root | works | Shows the tap root generator in the Roots section. |
+| Roots | Lateral roots | works | Shows the lateral root generator in the Roots section. |
+| Roots | Fine roots | works | Shows the fine root generator in the Roots section. |
+| Roots | Count | works | Number of roots of the selected generator. |
+| Roots | Angle | works | Angle of the root away from its start direction, in degrees. |
+| Roots | Taper | works | Tip radius as a fraction of the base radius. |
+| Roots | Spread | works | Reach of the root away from the trunk, in metres. |
+| Roots | Depth | works | Depth of the root below the trunk base, in metres. |
 
 ## Why a control can be disabled
 

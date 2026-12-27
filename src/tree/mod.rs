@@ -17,6 +17,7 @@ pub mod model;
 pub mod paint;
 pub mod presets;
 pub mod reuse;
+pub mod roots;
 pub mod scene;
 pub mod season;
 pub mod shader;

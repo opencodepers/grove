@@ -142,6 +142,8 @@ pub struct RenderOptions {
     /// Canvas zoom and pan for the Shader window image.
     pub shader_zoom: Option<f32>,
     pub shader_pan: Option<[f32; 2]>,
+    /// Procedural root settings applied before the image is drawn.
+    pub roots: Option<crate::model::Roots>,
 }
 
 impl Default for RenderOptions {
@@ -213,6 +215,7 @@ impl Default for RenderOptions {
             shader_selected: None,
             shader_zoom: None,
             shader_pan: None,
+            roots: None,
         }
     }
 }
@@ -528,6 +531,22 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if let Some(ground) = &options.ground {
         state.set_ground(ground.clone());
+    }
+    if let Some(roots) = options.roots {
+        state.set_roots(roots);
+        // Keep the whole root system in view: frame the bounds, which include
+        // the roots when they are on.
+        let bounds = state.tree().bounds;
+        if bounds.is_valid() {
+            let height = bounds.size().y.max(1.0);
+            state.camera.target = glam::Vec3::new(
+                (bounds.min.x + bounds.max.x) * 0.5,
+                (bounds.min.y + bounds.max.y) * 0.5,
+                (bounds.min.z + bounds.max.z) * 0.5,
+            );
+            state.camera.distance = height * 1.75;
+            state.camera.pitch = 0.16;
+        }
     }
 
     let raw_input = egui::RawInput {

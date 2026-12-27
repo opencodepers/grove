@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Procedural root systems.** Trees grow a tap root, lateral roots and fine roots under the trunk from the same curve approach as the trunk. Each generator has branching **Count**, **Angle**, **Taper**, **Spread** and **Depth** controls in the new **Roots** section of the Generation panel, with **On** and **Off**; roots off keeps the classic tree exactly. Roots grow down and outward from the trunk base, follow the ground surface (deeper near the centre, shallower at the rim) and fade to a thin tip. They carry the bark material, draw in the viewport and previews through the bark pipeline, wind with the bark wind channels and take seasonal bark colour and snow. OBJ writes a `Roots` object with `Bark`; glTF/GLB writes its own `roots` node, mesh and primitive with the `bark` material and wind channels (static in a baked wind export). Root settings save in scenes, species, presets and forest files. CLI: `--roots on|off` and `--root-{tap,lateral,fine}-{count,angle,taper,spread,depth}` on `new`, `export`, `render`, `atlas`, `species save` and `preset save`; MCP `roots`, `root_tap_*`, `root_lateral_*` and `root_fine_*` on `new_tree`, `export`, `render_preview` and `preset_save`. Docs: `docs/ROOTS.md`, `docs/PARITY.md`, `docs/CONTROLS.md` (189 controls). Proof tests are in `tests/roots.rs`; screenshots and `scene.json` are in `docs/shots/roots/`. Also fixes the clippy style warning in `src/tree/shader.rs`.
+
 ## 0.8.0 - 2026-12-27
 
 ### Added

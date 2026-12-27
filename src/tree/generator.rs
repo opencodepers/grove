@@ -67,6 +67,9 @@ struct LeafCard {
 /// The full tree before tessellation. Every LOD is a view of this structure.
 struct TreeStructure {
     tubes: Vec<Tube>,
+    /// Root tubes below the trunk base. They are separate from the branch
+    /// tubes so growth, pruning, knots and the crown bounds never touch them.
+    root_tubes: Vec<Tube>,
     leaves: Vec<LeafCard>,
     seed: u64,
     /// How the leaves are built, carried from the parameters.
@@ -206,6 +209,7 @@ impl TreeStructure {
     fn mesh_with_stats(&self, lod: &LodSettings, lod_index: u32) -> (TreeMesh, MeshStats) {
         let mut bark = MeshData::default();
         let mut leaves = MeshData::default();
+        let mut roots = MeshData::default();
         let mut stats = MeshStats::default();
 
         // The silhouette of the full tree, used to keep a few cards at the
@@ -312,6 +316,28 @@ impl TreeStructure {
             }
         }
 
+        // Roots carry bark material and wind channels. They keep their own
+        // mesh so the bark, leaf and root draw calls and export nodes stay
+        // separate.
+        for tube in &self.root_tubes {
+            let sides = tube.sides.min(lod.sides.max(3)).max(3);
+            let segments = tube.spine.len().saturating_sub(1);
+            let caps = tube.cap_start as usize + tube.cap_end as usize;
+            let first = roots.positions.len();
+            roots.push_tube(
+                &tube.spine,
+                &tube.radii,
+                sides,
+                tube.cap_start,
+                tube.cap_end,
+                tube.uv_scale,
+                tube.sway,
+            );
+            if roots.positions.len() > first {
+                stats.root_tris += segments * sides as usize * 2 + caps * sides as usize;
+            }
+        }
+
         for (index, card) in self.leaves.iter().enumerate() {
             if lod_index >= self.zone_lods(0) {
                 continue;
@@ -400,6 +426,14 @@ impl TreeStructure {
         let mut bounds = Bounds::from_meshes(&[&bark, &leaves]);
         bark.fill_trunk_weights(&bounds);
         leaves.fill_trunk_weights(&bounds);
+        // Roots sit below the ground, so they stay still at the trunk and
+        // keep their own small sway weight at the tips.
+        if roots.positions.len() > roots.trunk.len() {
+            roots.trunk.resize(roots.positions.len(), 0.0);
+        }
+        for weight in &mut roots.trunk {
+            *weight = 0.0;
+        }
 
         // The baked displacements are a second pass over the built mesh: they
         // move the vertices in place, so the tree keeps the shape it had when
@@ -424,11 +458,20 @@ impl TreeStructure {
             transform_skeleton(&mut skeleton, &bounds, &self.bakes, &self.forces, height);
             bounds = Bounds::from_meshes(&[&bark, &leaves]);
         }
+        // Roots take part in the bounds only when they are on, so the camera
+        // and the previews keep the root system in view. With roots off the
+        // bounds are exactly the bark and leaf bounds of the classic tree.
+        let mesh_bounds = if roots.is_empty() {
+            bounds
+        } else {
+            Bounds::from_meshes(&[&bark, &roots, &leaves])
+        };
         (
             TreeMesh {
                 bark,
+                roots,
                 leaves,
-                bounds,
+                bounds: mesh_bounds,
                 skeleton,
             },
             stats,
@@ -743,13 +786,15 @@ pub struct MeshStats {
     pub frond_tris: usize,
     /// Leaf card triangles.
     pub leaf_tris: usize,
+    /// Root tube triangles, below the ground.
+    pub root_tris: usize,
     /// One bone per bark tube: the wind pivots.
     pub bones: usize,
 }
 
 impl MeshStats {
     pub fn total(&self) -> usize {
-        self.branch_tris + self.cap_tris + self.frond_tris + self.leaf_tris
+        self.branch_tris + self.cap_tris + self.frond_tris + self.leaf_tris + self.root_tris
     }
 }
 
@@ -992,6 +1037,40 @@ fn build_structure(params: &TreeParams, growth: f32) -> TreeStructure {
     let mut structure = Builder::new(params).build();
     structure.apply_growth(growth);
     structure.prune_and_knot();
+    let growth_scale = 0.35 + 0.65 * growth.clamp(0.0, 1.0);
+    structure.root_tubes = crate::tree::roots::build(params)
+        .into_iter()
+        .map(|root| {
+            let mut spine = root.spine;
+            let mut radii = root.radii;
+            if growth_scale < 0.999 {
+                for point in &mut spine {
+                    point.x *= growth_scale;
+                    point.z *= growth_scale;
+                    point.y *= growth_scale;
+                }
+                for radius in &mut radii {
+                    *radius *= growth_scale;
+                }
+            }
+            Tube {
+                spine,
+                radii,
+                sides: root.sides,
+                level: 0,
+                cap_start: false,
+                cap_end: true,
+                uv_scale: root.uv_scale,
+                sway: Sway {
+                    start: root.sway_start,
+                    end: root.sway_end,
+                    phase_start: root.phase,
+                    phase_end: root.phase,
+                },
+                parent: None,
+            }
+        })
+        .collect();
     structure
 }
 
@@ -1104,6 +1183,7 @@ impl<'a> Builder<'a> {
         self.tree();
         TreeStructure {
             tubes: self.tubes,
+            root_tubes: Vec::new(),
             leaves: self.leaves,
             seed: self.params.seed,
             leaf_shape: self.params.leaf_shape(),
