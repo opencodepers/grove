@@ -205,3 +205,15 @@ just because the desktop implementation exists.
 - [`MATERIALS.md`](MATERIALS.md) — Surface material controls, exports, flags and proofs.
 - [`AI.md`](AI.md) — command line and MCP reference.
 - [`ROADMAP.md`](ROADMAP.md) — what is done and what is next.
+
+
+## Shared design system (`opencodepers-ui` v0.2.0)
+
+| Area | Result |
+| --- | --- |
+| Dependency | `opencodepers-ui = { git = "https://github.com/opencodepers/opencodepers-ui", tag = "v0.2.0" }`, MIT, commit `f01f0e1`; matches Grove's egui 0.38.0 (one egui in `Cargo.lock`) |
+| Theme, palette, spacing, fonts | Moved onto the kit by `src/theme.rs`; `Theme::new(GROVE, Mode, Density::Dense)`, kit palette, kit fonts, `src/ember_tokens.rs` and old font assets deleted |
+| Widgets | Grove `button`, `primary_button`, `preset_button`, `compact_button`, `slider_f32`/`slider_u32`, `text_field` now use kit `Button`, `Slider` and `TextInput` |
+| Kept Grove's own | SpeedTree layout, two toolbar rows, panel frames/positions/splitters, custom icon set and rect-based toolbar toggles/icon buttons, graph/curve/timeline painting, plain section header, top-bar theme switch, warning/info status colours |
+| Verified | Full release tests (including `tests/theme.rs` and `tests/design_system.rs`), fmt/check/clippy, desktop build, wasm32 check and `tools/build-web.sh` browser bundle; screenshots in `docs/shots/ds-wiring/` |
+| Not verified | Live browser interaction (the wasm bundle is built, not driven in a browser by this repository); pixel parity with the removed Ember palette (intentionally replaced by the kit palette with GROVE accent) |

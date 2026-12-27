@@ -1,19 +1,25 @@
-//! Grove's Ember theme: Ember DS v1.0.0.
+//! Grove's theme: a thin adapter over the shared `opencodepers-ui` design
+//! system crate, pinned at tag `v0.2.0`.
 //!
-//! Every colour comes from [`crate::ember_tokens`] (`DARK` and `LIGHT`), the
-//! same token set Stream uses. This module adds the runtime theme switch, the
-//! Ember type scale and the small set of chrome controls Grove draws by hand.
-//! The interface starts in the dark theme and remembers the user's choice.
+//! The kit owns the palette, type, spacing, component metrics and widgets.
+//! Grove selects the **GROVE** accent with the **Dense** density (the dense
+//! workstation scale the SpeedTree-style layout uses), adds a few compatibility
+//! names for the existing drawing code, and keeps the runtime theme switch and
+//! the saved-theme setting.
 
-use crate::ember_tokens::{self, EmberPalette, metrics};
 use eframe::egui;
+use opencodepers_ui::{Density, GROVE, Mode, Theme as KitTheme, ThemeExt as _};
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-/// The active colour palette. The same field names as Stream's token module.
-pub type Palette = EmberPalette;
+/// The density Grove uses from the shared kit. Dense gives 22 px controls,
+/// 3 px gaps and 7 px padding, which is the scale the SpeedTree-style layout
+/// was designed for.
+pub const DENSITY: Density = Density::Dense;
+
+/// Grove's accent in the shared kit.
+pub const ACCENT: opencodepers_ui::Accent = GROVE;
 
 /// The two themes. Dark is the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,10 +40,104 @@ impl ThemeMode {
     pub fn is_dark(self) -> bool {
         self == Self::Dark
     }
+
+    pub fn to_kit(self) -> Mode {
+        match self {
+            Self::Light => Mode::Light,
+            Self::Dark => Mode::Dark,
+        }
+    }
+
+    pub fn from_kit(mode: Mode) -> Self {
+        match mode {
+            Mode::Light => Self::Light,
+            Mode::Dark => Self::Dark,
+        }
+    }
 }
 
-/// Type sizes in points. The dense Ember workstation scale: no interface text
-/// goes below 11 px.
+/// The kit palette under Grove's existing field names. Existing drawing code
+/// reads these names; every value comes from the kit's `GROVE` palette, with
+/// the status warning/info colours kept as small Grove extras because the kit
+/// has no warning or info roles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    pub bg_canvas: egui::Color32,
+    pub bg_surface: egui::Color32,
+    pub bg_raised: egui::Color32,
+    pub bg_overlay: egui::Color32,
+    pub bg_sunken: egui::Color32,
+    pub bg_hover: egui::Color32,
+    pub border_subtle: egui::Color32,
+    pub border_strong: egui::Color32,
+    pub text_primary: egui::Color32,
+    pub text_secondary: egui::Color32,
+    pub text_muted: egui::Color32,
+    pub text_disabled: egui::Color32,
+    pub accent_default: egui::Color32,
+    pub accent_text: egui::Color32,
+    pub accent_faint: egui::Color32,
+    pub status_up_text: egui::Color32,
+    pub status_up_faint: egui::Color32,
+    pub status_down_text: egui::Color32,
+    pub status_down_faint: egui::Color32,
+    pub status_warning_text: egui::Color32,
+    pub status_warning_faint: egui::Color32,
+    pub status_info_text: egui::Color32,
+    pub status_info_faint: egui::Color32,
+    pub focus: egui::Color32,
+    pub selection: egui::Color32,
+    pub pressed: egui::Color32,
+}
+
+fn rgb(hex: u32) -> egui::Color32 {
+    egui::Color32::from_rgb(
+        ((hex >> 16) & 0xFF) as u8,
+        ((hex >> 8) & 0xFF) as u8,
+        (hex & 0xFF) as u8,
+    )
+}
+
+impl Palette {
+    pub fn from_kit(p: &opencodepers_ui::Palette, mode: Mode) -> Self {
+        let (warning_text, info_text) = match mode {
+            Mode::Dark => (rgb(0xEBC788), rgb(0x94C8FF)),
+            Mode::Light => (rgb(0x754E06), rgb(0x1473E6)),
+        };
+        let danger_text = p.danger_text();
+        Self {
+            bg_canvas: p.canvas,
+            bg_surface: p.surface,
+            bg_raised: p.control,
+            bg_overlay: p.overlay,
+            bg_sunken: p.well,
+            bg_hover: p.control_hover,
+            border_subtle: p.border,
+            border_strong: p.border_strong,
+            text_primary: p.text,
+            text_secondary: p.text_muted,
+            text_muted: p.text_faint,
+            text_disabled: p.text_faint,
+            accent_default: p.accent,
+            accent_text: p.on_accent,
+            accent_faint: p.accent_soft,
+            status_up_text: p.accent_text,
+            status_up_faint: p.accent_soft,
+            status_down_text: danger_text,
+            status_down_faint: mix(p.surface, danger_text, 0.22),
+            status_warning_text: warning_text,
+            status_warning_faint: mix(p.surface, warning_text, 0.22),
+            status_info_text: info_text,
+            status_info_faint: mix(p.surface, info_text, 0.22),
+            focus: p.accent_text,
+            selection: p.accent_soft,
+            pressed: p.control_active,
+        }
+    }
+}
+
+/// Type sizes in points. The dense workstation scale: no interface text goes
+/// below 11 px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeScale {
     pub label: f32,
@@ -59,7 +159,7 @@ impl Default for TypeScale {
     }
 }
 
-/// The Ember spacing, radius and size tokens.
+/// Spacing, radius and row tokens, aligned to the kit's Dense scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spacing {
     pub grid: f32,
@@ -84,28 +184,28 @@ pub struct Spacing {
 impl Default for Spacing {
     fn default() -> Self {
         Self {
-            grid: metrics::SPACE_1,
-            space_1: metrics::SPACE_1,
-            space_2: metrics::SPACE_2,
-            space_3: metrics::SPACE_3,
-            space_4: metrics::SPACE_4,
+            grid: 4.0,
+            space_1: 4.0,
+            space_2: 8.0,
+            space_3: 12.0,
+            space_4: 16.0,
             space_5: 20.0,
             space_6: 24.0,
             space_8: 32.0,
             space_10: 40.0,
             radius_xs: 2.0,
-            radius_sm: metrics::RADIUS_SM as f32,
-            radius_md: metrics::RADIUS_MD as f32,
-            radius_lg: metrics::RADIUS_LG as f32,
-            row_dense: metrics::ROW_DENSE,
-            row_comfortable: metrics::ROW_COMFORTABLE,
-            control_dense: metrics::CONTROL_DENSE,
-            target_min: metrics::TARGET_MIN,
+            radius_sm: 4.0,
+            radius_md: 6.0,
+            radius_lg: 8.0,
+            row_dense: 20.0,
+            row_comfortable: 24.0,
+            control_dense: 22.0,
+            target_min: 22.0,
         }
     }
 }
 
-/// Control sizes and line widths.
+/// Control sizes and line widths, kept for Grove's hand-drawn canvas pieces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Controls {
     pub primary_height: f32,
@@ -122,20 +222,20 @@ pub struct Controls {
 impl Default for Controls {
     fn default() -> Self {
         Self {
-            primary_height: 24.0,
-            secondary_height: 24.0,
-            field_height: 24.0,
+            primary_height: 22.0,
+            secondary_height: 22.0,
+            field_height: 22.0,
             slider_track: 4.0,
             slider_handle: 11.0,
             value_width: 52.0,
             border: 1.0,
             divider: 1.0,
-            hover_fade: metrics::MOTION_FAST,
+            hover_fade: 0.14,
         }
     }
 }
 
-/// One complete skin.
+/// One complete skin, backed by the installed kit theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     pub mode: ThemeMode,
@@ -143,77 +243,57 @@ pub struct Theme {
     pub type_scale: TypeScale,
     pub spacing: Spacing,
     pub controls: Controls,
+    /// The exact theme handed to `opencodepers_ui::install`.
+    pub kit: KitTheme,
 }
 
 impl Theme {
     pub fn light() -> Self {
-        Self {
-            mode: ThemeMode::Light,
-            palette: ember_tokens::LIGHT,
-            type_scale: TypeScale::default(),
-            spacing: Spacing::default(),
-            controls: Controls::default(),
-        }
+        Self::for_mode(ThemeMode::Light)
     }
 
     pub fn dark() -> Self {
-        Self {
-            mode: ThemeMode::Dark,
-            palette: ember_tokens::DARK,
-            type_scale: TypeScale::default(),
-            spacing: Spacing::default(),
-            controls: Controls::default(),
-        }
+        Self::for_mode(ThemeMode::Dark)
     }
 
     pub fn for_mode(mode: ThemeMode) -> Self {
-        match mode {
-            ThemeMode::Light => Self::light(),
-            ThemeMode::Dark => Self::dark(),
+        let mut kit = KitTheme::new(ACCENT, mode.to_kit(), DENSITY);
+        // Keep Grove's dense type scale (12 px body, 11 px labels); the
+        // geometry stays the kit's Dense metrics.
+        kit.metrics.font = FONT_BODY;
+        kit.metrics.font_small = FONT_SMALL;
+        Self {
+            mode,
+            palette: Palette::from_kit(&kit.palette, kit.mode),
+            type_scale: TypeScale::default(),
+            spacing: Spacing::default(),
+            controls: Controls::default(),
+            kit,
         }
     }
 
-    /// Hover shade of a filled accent control (accent mixed toward surface).
+    pub fn for_kit(kit: KitTheme) -> Self {
+        let mode = ThemeMode::from_kit(kit.mode);
+        Self {
+            mode,
+            palette: Palette::from_kit(&kit.palette, kit.mode),
+            type_scale: TypeScale::default(),
+            spacing: Spacing::default(),
+            controls: Controls::default(),
+            kit,
+        }
+    }
+
+    /// Hover shade of a filled accent control.
     pub fn accent_hover(&self) -> egui::Color32 {
-        mix(self.palette.accent_default, self.palette.bg_surface, 0.12)
+        self.kit.palette.accent_hover
     }
 
     /// Pressed shade of a filled accent control.
     pub fn accent_pressed(&self) -> egui::Color32 {
-        mix(self.palette.accent_default, self.palette.bg_surface, 0.24)
+        self.kit.palette.accent_active
     }
 }
-
-/// The Ember colour tokens, as (name, dark, light) hex values. The test checks
-/// every palette field against this list.
-pub const TOKENS: &[(&str, u32, u32)] = &[
-    ("bg.canvas", 0x111214, 0xF4F3F0),
-    ("bg.surface", 0x17191C, 0xFFFFFF),
-    ("bg.raised", 0x1D2024, 0xFAF9F7),
-    ("bg.overlay", 0x24272C, 0xFFFFFF),
-    ("bg.sunken", 0x0C0D0F, 0xE9E8E4),
-    ("bg.hover", 0x2B2F35, 0xEFEEEA),
-    ("border.subtle", 0x2A2E34, 0xDCDAD4),
-    ("border.strong", 0x40464F, 0xB9B7B0),
-    ("text.primary", 0xF2F3F5, 0x1B1D20),
-    ("text.secondary", 0xC5C9CF, 0x3D434B),
-    ("text.muted", 0xAAB0B8, 0x4D555F),
-    ("text.disabled", 0x969DA7, 0x5D6570),
-    ("accent.default", 0xE2E5EA, 0x1B1D20),
-    ("accent.text", 0x111214, 0xFFFFFF),
-    ("accent.faint", 0x26292F, 0xE9E8E4),
-    ("status.up.text", 0x8DD8A9, 0x14643B),
-    ("status.up.faint", 0x173326, 0xE0F0E6),
-    ("status.down.text", 0xF3A0A5, 0xA12D36),
-    ("status.down.faint", 0x3A2025, 0xF6E3E4),
-    ("status.warning.text", 0xEBC788, 0x754E06),
-    ("status.warning.faint", 0x382D1B, 0xF5EAD5),
-    ("status.info.text", 0x9DBEEB, 0x28578F),
-    ("status.info.faint", 0x1C2B3D, 0xE1EAF5),
-    ("focus", 0xF2F3F5, 0x1B1D20),
-    ("selection", 0x30343C, 0xDFDDD7),
-    ("pressed", 0x343941, 0xDFDDD7),
-];
 
 /// Every palette field with its token name, for the tests.
 pub fn palette_tokens(palette: &Palette) -> Vec<(&'static str, egui::Color32)> {
@@ -251,16 +331,16 @@ pub fn hex(color: egui::Color32) -> u32 {
     ((color.r() as u32) << 16) | ((color.g() as u32) << 8) | color.b() as u32
 }
 
-// ---- shape and motion tokens -----------------------------------------------
+// ---- shape tokens ----------------------------------------------------------
 
-/// Radii: xs 2 (bars), sm 4 (buttons, inputs, tabs), md 6 (nodes, menus),
-/// lg 8 (panels, dialogs).
-pub const SHAPE_XS: u8 = metrics::RADIUS_SM - 2;
-pub const SHAPE_S: u8 = metrics::RADIUS_SM;
-pub const SHAPE_M: u8 = metrics::RADIUS_MD;
-pub const SHAPE_XL: u8 = metrics::RADIUS_LG;
+/// Radii matching the kit's `radius` module (control 4 px, overlay 4 px),
+/// with the larger radii Grove's graph and panel chrome use.
+pub const SHAPE_XS: u8 = 2;
+pub const SHAPE_S: u8 = 4;
+pub const SHAPE_M: u8 = 6;
+pub const SHAPE_XL: u8 = 8;
 
-/// Space scale from `tokens.json`: 0, 4, 8, 12, 16, 20, 24, 32, 40 px.
+/// Space scale: 0, 4, 8, 12, 16, 20, 24, 32, 40 px.
 pub mod space {
     pub const SPACE_0: f32 = 0.0;
     pub const SPACE_1: f32 = 4.0;
@@ -273,124 +353,22 @@ pub mod space {
     pub const SPACE_10: f32 = 40.0;
 }
 
-// ---- bundled fonts ---------------------------------------------------------
+// ---- fonts -----------------------------------------------------------------
 
-// Inter (interface text) and JetBrains Mono (numbers and paths), both SIL OFL
-// 1.1. The licence files sit next to the fonts.
-pub const FONT_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
-pub const FONT_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
-pub const FONT_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
-pub const FONT_BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
-pub const FONT_MONO_REGULAR: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
-pub const FONT_MONO_MEDIUM: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf");
-pub const FONT_FAMILY: &str = "Inter";
-pub const FONT_FAMILY_SEMIBOLD: &str = "Inter SemiBold";
-pub const FONT_MONO_FAMILY: &str = "JetBrains Mono";
-pub const FONT_MONO_PATH: &str = "assets/fonts/JetBrainsMono-Regular.ttf";
+/// Font families installed by the kit (`opencodepers_ui::fonts`):
+/// Source Sans 3 for interface text and Source Code Pro for numbers and paths.
+pub const FONT_FAMILY: &str = "Source Sans 3";
+pub const FONT_FAMILY_SEMIBOLD: &str = "Source Sans 3 SemiBold";
+pub const FONT_MONO_FAMILY: &str = "Source Code Pro";
 
-const MEDIUM_FAMILY: &str = "inter-medium";
-const SEMIBOLD_FAMILY: &str = "inter-semibold";
-const BOLD_FAMILY: &str = "inter-bold";
-const READOUT_FAMILY: &str = "jetbrains-readout";
+const SEMIBOLD_FAMILY: &str = "ocp-semibold";
 
-/// Install the bundled fonts. Returns false and leaves the system font in place
-/// when the bundled bytes are not fonts.
+/// Install the kit's bundled fonts (and the missing-glyph policy so a glyph no
+/// font can draw becomes a box instead of an abort in headless tests).
 pub fn install_fonts(ctx: &egui::Context) -> bool {
-    // A character that no installed font can draw must draw an empty box, not
-    // stop the program. The bundled fonts have no emoji, and a headless Linux
-    // runner has no system emoji font, so a glyph that Windows draws from
-    // Segoe UI Emoji would otherwise abort every test that lays out that text.
     ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
-    for bytes in [
-        FONT_REGULAR,
-        FONT_MEDIUM,
-        FONT_SEMIBOLD,
-        FONT_BOLD,
-        FONT_MONO_REGULAR,
-        FONT_MONO_MEDIUM,
-    ] {
-        if !looks_like_font(bytes) {
-            return false;
-        }
-    }
-    let mut fonts = egui::FontDefinitions::default();
-    let mut insert = |name: &str, bytes: &'static [u8]| {
-        fonts.font_data.insert(
-            name.to_owned(),
-            Arc::new(egui::FontData::from_static(bytes)),
-        );
-    };
-    insert("inter", FONT_REGULAR);
-    insert("inter-medium-font", FONT_MEDIUM);
-    insert("inter-semibold-font", FONT_SEMIBOLD);
-    insert("inter-bold-font", FONT_BOLD);
-    insert("jbmono", FONT_MONO_REGULAR);
-    insert("jbmono-medium", FONT_MONO_MEDIUM);
-
-    let proportional = fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default();
-    proportional.insert(0, "inter".to_owned());
-    proportional.push("jbmono".to_owned());
-
-    let families = [
-        (
-            MEDIUM_FAMILY,
-            vec![
-                "inter-medium-font".to_owned(),
-                "inter".to_owned(),
-                "jbmono".to_owned(),
-            ],
-        ),
-        (
-            SEMIBOLD_FAMILY,
-            vec![
-                "inter-semibold-font".to_owned(),
-                "inter".to_owned(),
-                "jbmono".to_owned(),
-            ],
-        ),
-        (
-            BOLD_FAMILY,
-            vec![
-                "inter-bold-font".to_owned(),
-                "inter".to_owned(),
-                "jbmono".to_owned(),
-            ],
-        ),
-        (
-            READOUT_FAMILY,
-            vec![
-                "jbmono-medium".to_owned(),
-                "jbmono".to_owned(),
-                "inter".to_owned(),
-            ],
-        ),
-    ];
-    for (name, list) in families {
-        fonts
-            .families
-            .insert(egui::FontFamily::Name(name.into()), list);
-    }
-    fonts.families.insert(
-        egui::FontFamily::Monospace,
-        vec![
-            "jbmono".to_owned(),
-            "jbmono-medium".to_owned(),
-            "inter".to_owned(),
-        ],
-    );
-    ctx.set_fonts(fonts);
+    opencodepers_ui::fonts::install(ctx);
     true
-}
-
-fn looks_like_font(bytes: &[u8]) -> bool {
-    bytes.len() > 4
-        && (bytes.starts_with(&[0, 1, 0, 0])
-            || bytes.starts_with(b"OTTO")
-            || bytes.starts_with(b"true")
-            || bytes.starts_with(b"ttcf"))
 }
 
 // ---- type scale ------------------------------------------------------------
@@ -407,11 +385,11 @@ pub const FONT_MONO: f32 = 11.0;
 pub const FONT_CAPTION_LINE: f32 = 16.0;
 
 pub fn regular(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Proportional)
+    opencodepers_ui::fonts::regular(size)
 }
 
 pub fn medium(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Name(MEDIUM_FAMILY.into()))
+    opencodepers_ui::fonts::medium(size)
 }
 
 /// The semibold family, for callers that build their own `FontId`.
@@ -420,16 +398,16 @@ pub fn semibold() -> egui::FontFamily {
 }
 
 pub fn semibold_at(size: f32) -> egui::FontId {
-    egui::FontId::new(size, semibold())
+    opencodepers_ui::fonts::semibold(size)
 }
 
 pub fn bold(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Name(BOLD_FAMILY.into()))
+    opencodepers_ui::fonts::semibold(size)
 }
 
 /// Numeric readout face (tabular figures).
 pub fn mono(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Name(READOUT_FAMILY.into()))
+    opencodepers_ui::fonts::mono(size)
 }
 
 // ---- helpers ---------------------------------------------------------------
@@ -454,104 +432,40 @@ pub fn with_alpha(color: egui::Color32, alpha: u8) -> egui::Color32 {
 /// Texture tint that leaves an image unchanged.
 pub const IMAGE_TINT: egui::Color32 = egui::Color32::WHITE;
 
-/// Apply the skin to every style. Call again when the theme changes.
+/// Apply the kit theme to every style. Call again when the theme changes.
 pub fn apply(ctx: &egui::Context, theme: &Theme) {
-    let dark = theme.mode.is_dark();
-    ctx.set_theme(if dark {
-        egui::ThemePreference::Dark
-    } else {
-        egui::ThemePreference::Light
-    });
-    let p = &theme.palette;
-    ember_tokens::apply_ember_style(ctx, dark);
+    // The kit installs its own fonts, stores the theme for every kit component
+    // and applies its palette, density spacing, visuals and scroll bars.
+    opencodepers_ui::install(ctx, &theme.kit);
+    set_current(ctx, *theme);
 
-    let mut v = if dark {
-        egui::Visuals::dark()
-    } else {
-        egui::Visuals::light()
-    };
-    v.dark_mode = dark;
-    v.override_text_color = Some(p.text_primary);
-    v.panel_fill = p.bg_surface;
-    v.window_fill = p.bg_overlay;
-    v.faint_bg_color = p.bg_raised;
-    v.extreme_bg_color = p.bg_sunken;
-    v.text_edit_bg_color = Some(p.bg_sunken);
-    v.selection.bg_fill = p.selection;
-    v.selection.stroke = egui::Stroke::new(1.0, p.accent_default);
-    v.hyperlink_color = p.accent_default;
-    v.warn_fg_color = p.status_warning_text;
-    v.error_fg_color = p.status_down_text;
-    v.window_shadow = egui::epaint::Shadow {
-        offset: [0, 8],
-        blur: 28,
-        spread: 0,
-        color: egui::Color32::from_black_alpha(120),
-    };
-    v.popup_shadow = egui::epaint::Shadow {
-        offset: [0, 8],
-        blur: 28,
-        spread: 0,
-        color: egui::Color32::from_black_alpha(120),
-    };
-    v.window_stroke = egui::Stroke::new(1.0, p.border_strong);
-    v.window_corner_radius = egui::CornerRadius::same(metrics::RADIUS_LG);
-    v.menu_corner_radius = egui::CornerRadius::same(metrics::RADIUS_MD);
-    v.slider_trailing_fill = true;
-    v.handle_shape = egui::style::HandleShape::Circle;
-    v.text_cursor.stroke = egui::Stroke::new(1.0, p.focus);
-    v.weak_text_color = Some(p.text_muted);
-    v.button_frame = true;
-    v.collapsing_header_frame = false;
-    v.indent_has_left_vline = false;
-    // egui fades disabled widgets instead of using a separate visual.
-    v.disabled_alpha = 0.5;
-    v.widgets.noninteractive = widget(
-        p.bg_surface,
-        p.bg_surface,
-        p.border_subtle,
-        p.text_secondary,
-    );
-    v.widgets.inactive = widget(p.bg_raised, p.bg_raised, p.border_strong, p.text_primary);
-    v.widgets.hovered = widget(p.bg_hover, p.bg_hover, p.border_strong, p.text_primary);
-    v.widgets.active = widget(p.pressed, p.pressed, p.accent_default, p.text_primary);
-    v.widgets.open = widget(p.bg_overlay, p.bg_overlay, p.border_subtle, p.text_primary);
-
-    let text_styles = text_styles(theme);
+    let theme = *theme;
     ctx.all_styles_mut(|style| {
-        style.visuals = v.clone();
-        style.text_styles = text_styles.clone();
-        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-        style.spacing.button_padding = egui::vec2(8.0, 3.0);
-        style.spacing.interact_size = egui::vec2(metrics::TARGET_MIN, metrics::TARGET_MIN);
+        // Grove extras the kit leaves to the host app: plain egui labels and
+        // hand-drawn text use the explicit palette colour.
+        style.visuals.override_text_color = Some(theme.palette.text_primary);
+        style.visuals.weak_text_color = Some(theme.palette.text_muted);
+        style.visuals.warn_fg_color = theme.palette.status_warning_text;
+        style.visuals.error_fg_color = theme.palette.status_down_text;
+        style.visuals.slider_trailing_fill = true;
+        style.visuals.disabled_alpha = 0.5;
+        style.visuals.window_shadow = egui::epaint::Shadow {
+            offset: [0, 8],
+            blur: 28,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(120),
+        };
+        style.visuals.popup_shadow = style.visuals.window_shadow;
         style.spacing.combo_width = 144.0;
         style.spacing.slider_width = 120.0;
-        style.spacing.slider_rail_height = theme.controls.slider_track;
         style.spacing.text_edit_width = 200.0;
         style.spacing.indent = 14.0;
         style.spacing.icon_width = 16.0;
         style.spacing.icon_width_inner = 8.0;
         style.spacing.icon_spacing = 8.0;
-        style.spacing.window_margin = egui::Margin::same(metrics::SPACE_4 as i8);
         style.spacing.menu_margin = egui::Margin::same(6);
-        style.animation_time = theme.controls.hover_fade;
+        style.text_styles = text_styles(&theme);
     });
-}
-
-fn widget(
-    bg_fill: egui::Color32,
-    weak_bg_fill: egui::Color32,
-    border: egui::Color32,
-    text: egui::Color32,
-) -> egui::style::WidgetVisuals {
-    egui::style::WidgetVisuals {
-        bg_fill,
-        weak_bg_fill,
-        bg_stroke: egui::Stroke::new(1.0, border),
-        corner_radius: egui::CornerRadius::same(metrics::RADIUS_SM),
-        fg_stroke: egui::Stroke::new(1.0, text),
-        expansion: 0.0,
-    }
 }
 
 fn text_styles(theme: &Theme) -> BTreeMap<egui::TextStyle, egui::FontId> {
@@ -575,7 +489,8 @@ fn text_styles(theme: &Theme) -> BTreeMap<egui::TextStyle, egui::FontId> {
     styles
 }
 
-/// Store the active theme for the small helpers below.
+/// Store the active Grove theme adapter for the helpers below. `apply` does
+/// this too.
 pub fn set_current(ctx: &egui::Context, theme: Theme) {
     ctx.data_mut(|data| data.insert_temp(egui::Id::unique("grove_theme"), theme));
 }
@@ -660,26 +575,30 @@ pub fn save_mode(_mode: ThemeMode) {}
 
 // ---- chrome helpers --------------------------------------------------------
 
-/// A panel header: 12 px semibold, main text colour, 1 px divider under it.
+/// A plain panel header: 12 px semibold, main text colour and a 1 px divider.
+/// The kit's `SectionHeader` is a boxed collapsible container, not this plain
+/// in-panel heading, so Grove keeps this small helper.
 pub fn section_header(ui: &mut egui::Ui, text: &str) {
     let theme = current(ui);
-    ui.add_space(metrics::SPACE_1);
+    ui.add_space(space::SPACE_1);
     ui.label(
         egui::RichText::new(text)
             .font(semibold_at(theme.type_scale.header))
             .color(theme.palette.text_primary),
     );
-    ui.add_space(metrics::SPACE_1);
+    ui.add_space(space::SPACE_1);
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), theme.controls.divider),
         egui::Sense::hover(),
     );
     ui.painter()
         .rect_filled(rect, 0.0, theme.palette.border_subtle);
-    ui.add_space(metrics::SPACE_2);
+    ui.add_space(space::SPACE_2);
 }
 
-/// A slider with a 4 px track, accent fill, 10 px thumb and a fixed-width value.
+/// A row with the kit Slider and Grove's name beside it. The kit's value field
+/// shows the value inside its fill bar; keeping the name in the same row keeps
+/// the existing SpeedTree layout and the label still at every value.
 pub fn slider_f32(
     ui: &mut egui::Ui,
     value: &mut f32,
@@ -689,76 +608,27 @@ pub fn slider_f32(
     decimals: usize,
 ) -> egui::Response {
     let theme = current(ui);
-    let (min, max) = (*range.start(), *range.end());
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let response = ui
-            .scope(|ui| {
-                let mut style = (**ui.style()).clone();
-                let hidden = theme.palette.bg_surface;
-                for visuals in [
-                    &mut style.visuals.widgets.inactive,
-                    &mut style.visuals.widgets.hovered,
-                    &mut style.visuals.widgets.active,
-                    &mut style.visuals.widgets.open,
-                ] {
-                    visuals.bg_fill = hidden;
-                    visuals.fg_stroke = egui::Stroke::NONE;
-                    visuals.bg_stroke = egui::Stroke::NONE;
-                }
-                style.visuals.selection.bg_fill = hidden;
-                ui.set_style(style);
-                ui.add(egui::Slider::new(value, range.clone()).show_value(false))
-            })
-            .inner;
-        let rect = response.rect;
-        let track = egui::Rect::from_center_size(
-            rect.center(),
-            egui::vec2(
-                (rect.width() - theme.controls.slider_handle).max(0.0),
-                theme.controls.slider_track,
-            ),
-        );
-        let t = if (max - min).abs() > f32::EPSILON {
-            ((*value - min) / (max - min)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let x = egui::lerp(track.left()..=track.right(), t);
-        let painter = ui.painter();
-        painter.rect_filled(track, 2.0, theme.palette.border_strong);
-        let fill =
-            egui::Rect::from_min_max(track.min, egui::pos2(x.max(track.left()), track.max.y));
-        painter.rect_filled(fill, 2.0, theme.palette.accent_default);
-        painter.circle(
-            egui::pos2(x, rect.center().y),
-            theme.controls.slider_handle / 2.0,
-            theme.palette.bg_surface,
-            egui::Stroke::new(theme.controls.border, theme.palette.accent_default),
-        );
-        // The value is painted in a column of fixed width. A label here would
-        // widen its row when a longer number appears, and the name beside it
-        // would jump; painting keeps the name still at every value.
-        let number = format!("{:.decimals$}{suffix}", *value);
-        let (value_rect, _) = ui.allocate_exact_size(
-            egui::vec2(theme.controls.value_width, theme.spacing.row_dense),
-            egui::Sense::hover(),
-        );
-        ui.painter().text(
-            value_rect.left_center(),
-            egui::Align2::LEFT_CENTER,
-            number,
-            mono(FONT_CAPTION),
-            theme.palette.text_secondary,
-        );
-        ui.label(
-            egui::RichText::new(label)
-                .size(theme.type_scale.body)
-                .color(theme.palette.text_primary),
-        );
-        response
-    })
-    .inner
+    let (min, max) = (*range.start() as f64, *range.end() as f64);
+    let mut temp = (*value as f64).clamp(min, max);
+    let response = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let response = ui.add(
+                opencodepers_ui::Slider::new(&mut temp, min..=max)
+                    .width(96.0)
+                    .decimals(decimals)
+                    .unit(suffix),
+            );
+            ui.label(
+                egui::RichText::new(label)
+                    .size(theme.type_scale.body)
+                    .color(theme.palette.text_primary),
+            );
+            response
+        })
+        .inner;
+    *value = temp as f32;
+    response
 }
 
 pub fn slider_u32(
@@ -776,100 +646,63 @@ pub fn slider_u32(
     response
 }
 
-/// A compact Ember text field: sunken fill, strong border, 4 px radius.
+/// A compact text field using the kit's `TextInput`.
 pub fn text_field(ui: &mut egui::Ui, text: &mut String, width: f32, hint: &str) -> egui::Response {
-    let theme = current(ui);
-    let frame = egui::Frame::new()
-        .fill(theme.palette.bg_sunken)
-        .stroke(egui::Stroke::new(
-            theme.controls.border,
-            theme.palette.border_strong,
-        ))
-        .corner_radius(egui::CornerRadius::same(SHAPE_S))
-        .inner_margin(egui::Margin::symmetric(6, 2));
-    ui.add_sized(
-        [width, theme.controls.field_height],
-        egui::TextEdit::singleline(text)
-            .frame(frame)
-            .hint_text(hint)
-            .font(regular(FONT_SMALL))
-            .desired_width(f32::INFINITY),
+    ui.add(
+        opencodepers_ui::TextInput::new(text)
+            .hint(hint)
+            .width(width.max(1.0)),
     )
 }
 
-/// A secondary button: raised fill, 1 px strong border, dense 22 px tall.
-pub fn button(ui: &mut egui::Ui, text: &str, width: f32) -> egui::Response {
-    let theme = current(ui);
-    ui.add_sized(
-        [width, theme.controls.secondary_height],
-        egui::Button::new(text),
+fn add_kit_button(
+    ui: &mut egui::Ui,
+    button: opencodepers_ui::Button<'_>,
+    width: f32,
+) -> egui::Response {
+    let height = ui.theme().metrics.control;
+    if width <= 0.0 {
+        return ui.add(button);
+    }
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_width(width);
+            ui.add(button.full_width())
+        },
     )
-}
-
-/// The one primary action in an area: accent fill, accent text, 22 px tall.
-pub fn primary_button(ui: &mut egui::Ui, text: &str, width: f32) -> egui::Response {
-    let theme = current(ui);
-    ui.scope(|ui| {
-        let mut style = (**ui.style()).clone();
-        let widgets = &mut style.visuals.widgets;
-        widgets.inactive.weak_bg_fill = theme.palette.accent_default;
-        widgets.inactive.bg_fill = theme.palette.accent_default;
-        widgets.hovered.weak_bg_fill = theme.accent_hover();
-        widgets.hovered.bg_fill = theme.accent_hover();
-        widgets.active.weak_bg_fill = theme.accent_pressed();
-        widgets.active.bg_fill = theme.accent_pressed();
-        widgets.open.weak_bg_fill = theme.accent_pressed();
-        widgets.open.bg_fill = theme.accent_pressed();
-        for visuals in [
-            &mut widgets.inactive,
-            &mut widgets.hovered,
-            &mut widgets.active,
-            &mut widgets.open,
-        ] {
-            visuals.bg_stroke =
-                egui::Stroke::new(theme.controls.border, theme.palette.accent_default);
-            visuals.fg_stroke = egui::Stroke::new(theme.controls.border, theme.palette.accent_text);
-        }
-        ui.set_style(style);
-        ui.add_sized(
-            [width, theme.controls.primary_height],
-            egui::Button::new(egui::RichText::new(text).color(theme.palette.accent_text)),
-        )
-    })
     .inner
 }
 
-/// A preset button. The selected one uses the accent-faint state.
-pub fn preset_button(ui: &mut egui::Ui, text: &str, selected: bool, width: f32) -> egui::Response {
-    let theme = current(ui);
-    let mut button = egui::Button::new(egui::RichText::new(text).color(theme.palette.text_primary));
-    if selected {
-        button = button
-            .fill(theme.palette.accent_faint)
-            .stroke(egui::Stroke::new(
-                theme.controls.border,
-                theme.palette.accent_default,
-            ));
-    }
-    ui.add_sized([width, theme.controls.secondary_height], button)
+/// A secondary button using the kit's `Button` in its Secondary variant.
+pub fn button(ui: &mut egui::Ui, text: &str, width: f32) -> egui::Response {
+    add_kit_button(ui, opencodepers_ui::Button::new(text), width)
 }
 
-/// A shorter preset button for the compact Season and Growth rows. It has the
-/// same selected state as `preset_button` but a smaller label and height.
+/// The one primary action in an area: the kit's Primary button in GROVE.
+pub fn primary_button(ui: &mut egui::Ui, text: &str, width: f32) -> egui::Response {
+    add_kit_button(ui, opencodepers_ui::Button::primary(text), width)
+}
+
+/// A preset button. The selected one uses the kit's Primary fill so the accent
+/// is visible; unselected ones use the kit's subtle state.
+pub fn preset_button(ui: &mut egui::Ui, text: &str, selected: bool, width: f32) -> egui::Response {
+    let button = if selected {
+        opencodepers_ui::Button::primary(text)
+    } else {
+        opencodepers_ui::Button::subtle(text)
+    };
+    add_kit_button(ui, button, width)
+}
+
+/// A shorter preset button for the compact Season and Growth rows. It shares
+/// the kit's selected and rest states with `preset_button`.
 pub fn compact_button(ui: &mut egui::Ui, text: &str, selected: bool, width: f32) -> egui::Response {
-    let theme = current(ui);
-    let mut button = egui::Button::new(
-        egui::RichText::new(text)
-            .size(10.5)
-            .color(theme.palette.text_primary),
-    );
-    if selected {
-        button = button
-            .fill(theme.palette.accent_faint)
-            .stroke(egui::Stroke::new(
-                theme.controls.border,
-                theme.palette.accent_default,
-            ));
-    }
-    ui.add_sized([width, 21.0], button)
+    let button = if selected {
+        opencodepers_ui::Button::primary(text)
+    } else {
+        opencodepers_ui::Button::subtle(text)
+    };
+    add_kit_button(ui, button, width)
 }

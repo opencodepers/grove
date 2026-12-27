@@ -1,91 +1,121 @@
-//! Grove's Ember skin. These tests prove the token sets load, match Stream's
-//! Ember DS values, differ between the light and dark themes, and that the
-//! bundled fonts and the saved theme choice work.
+//! Grove's theme is the shared `opencodepers-ui` kit at tag `v0.2.0`:
+//! GROVE accent, Dense density, the kit's fonts and visuals. These tests prove
+//! the adapter reads the kit palette for both modes, installs the kit theme on
+//! the context, keeps the saved theme choice, and uses the kit's fonts.
 
 use eframe::egui;
 use grove::app::UiOptions;
-use grove::ember_tokens::{self, DARK, LIGHT, metrics};
 use grove::theme::{
-    self, FONT_BODY, FONT_CAPTION, FONT_DISPLAY, FONT_FAMILY, FONT_HEADING, FONT_MONO, FONT_SMALL,
-    FONT_TITLE, TOKENS, Theme, ThemeMode, hex, palette_tokens,
+    self, ACCENT, DENSITY, FONT_BODY, FONT_CAPTION, FONT_DISPLAY, FONT_FAMILY, FONT_HEADING,
+    FONT_MONO, FONT_SMALL, FONT_TITLE, Theme, ThemeMode, hex, mix, palette_tokens,
 };
+use opencodepers_ui::{Density, GROVE, Mode, Theme as KitTheme, ThemeExt};
 
 #[test]
-fn dark_theme_loads_the_ember_dark_tokens() {
-    let palette = ember_tokens::DARK;
-    assert_eq!(hex(palette.bg_canvas), 0x111214);
-    assert_eq!(hex(palette.bg_surface), 0x17191C);
-    assert_eq!(hex(palette.bg_raised), 0x1D2024);
-    assert_eq!(hex(palette.bg_overlay), 0x24272C);
-    assert_eq!(hex(palette.bg_sunken), 0x0C0D0F);
-    assert_eq!(hex(palette.bg_hover), 0x2B2F35);
-    assert_eq!(hex(palette.border_subtle), 0x2A2E34);
-    assert_eq!(hex(palette.border_strong), 0x40464F);
-    assert_eq!(hex(palette.text_primary), 0xF2F3F5);
-    assert_eq!(hex(palette.text_secondary), 0xC5C9CF);
-    assert_eq!(hex(palette.text_muted), 0xAAB0B8);
-    assert_eq!(hex(palette.text_disabled), 0x969DA7);
-    assert_eq!(hex(palette.accent_default), 0xE2E5EA);
-    assert_eq!(hex(palette.accent_text), 0x111214);
-    assert_eq!(hex(palette.accent_faint), 0x26292F);
-    assert_eq!(hex(palette.status_up_text), 0x8DD8A9);
-    assert_eq!(hex(palette.status_down_text), 0xF3A0A5);
-    assert_eq!(hex(palette.status_warning_text), 0xEBC788);
-    assert_eq!(hex(palette.status_info_text), 0x9DBEEB);
-    assert_eq!(hex(palette.focus), 0xF2F3F5);
-    assert_eq!(hex(palette.selection), 0x30343C);
-    assert_eq!(hex(palette.pressed), 0x343941);
+fn grove_uses_the_grove_accent_and_dense_density_from_the_kit() {
+    assert_eq!(ACCENT, GROVE);
+    assert_eq!(ACCENT.name, "Grove");
+    assert_eq!(ACCENT.fill, 0x12805C);
+    assert_eq!(ACCENT.on_dark, 0x7CDDB4);
+    assert_eq!(DENSITY, Density::Dense);
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let theme = Theme::for_mode(mode);
+        assert_eq!(theme.kit.accent, GROVE);
+        assert_eq!(theme.kit.mode, mode.to_kit());
+        assert_eq!(theme.kit.density, DENSITY);
+        assert_eq!(theme.kit.metrics.control, 22.0);
+        assert_eq!(theme.kit.metrics.gap, 3.0);
+        assert_eq!(theme.kit.metrics.pad, 7.0);
+        assert_eq!(hex(theme.kit.palette.accent), 0x12805C);
+        assert_eq!(theme.palette.accent_default, theme.kit.palette.accent);
+    }
+}
 
+#[test]
+fn dark_theme_reads_the_kit_grove_dark_palette() {
     let theme = Theme::dark();
+    let kit = KitTheme::new(GROVE, Mode::Dark, Density::Dense).palette;
     assert_eq!(theme.mode, ThemeMode::Dark);
-    assert_eq!(theme.palette, DARK);
+    assert_eq!(hex(theme.palette.bg_canvas), 0x1D1D1D);
+    assert_eq!(hex(theme.palette.bg_surface), 0x323232);
+    assert_eq!(hex(theme.palette.bg_raised), 0x505050);
+    assert_eq!(hex(theme.palette.bg_overlay), 0x2C2C2C);
+    assert_eq!(hex(theme.palette.bg_sunken), 0x262626);
+    assert_eq!(hex(theme.palette.bg_hover), 0x5C5C5C);
+    assert_eq!(hex(theme.palette.border_subtle), 0x454545);
+    assert_eq!(hex(theme.palette.border_strong), 0x808080);
+    assert_eq!(hex(theme.palette.text_primary), 0xEFEFEF);
+    assert_eq!(hex(theme.palette.text_secondary), 0xC4C4C4);
+    assert_eq!(hex(theme.palette.accent_default), hex(kit.accent));
+    assert_eq!(hex(theme.palette.accent_text), hex(kit.on_accent));
+    assert_eq!(hex(theme.palette.accent_faint), hex(kit.accent_soft));
+    assert_eq!(theme.palette.bg_canvas, kit.canvas);
+    assert_eq!(theme.palette.bg_surface, kit.surface);
+    assert_eq!(theme.palette.border_strong, kit.border_strong);
+    assert_eq!(theme.palette.text_primary, kit.text);
+    assert_eq!(theme.palette.text_secondary, kit.text_muted);
+    assert_eq!(theme.palette.focus, kit.accent_text);
+    assert_eq!(theme.palette.selection, kit.accent_soft);
+    assert_eq!(theme.palette.status_up_text, kit.accent_text);
+    assert_eq!(theme.palette.status_down_text, kit.danger_text());
 }
 
 #[test]
-fn light_theme_loads_the_ember_light_tokens() {
-    let palette = ember_tokens::LIGHT;
-    assert_eq!(hex(palette.bg_canvas), 0xF4F3F0);
-    assert_eq!(hex(palette.bg_surface), 0xFFFFFF);
-    assert_eq!(hex(palette.bg_raised), 0xFAF9F7);
-    assert_eq!(hex(palette.bg_overlay), 0xFFFFFF);
-    assert_eq!(hex(palette.bg_sunken), 0xE9E8E4);
-    assert_eq!(hex(palette.bg_hover), 0xEFEEEA);
-    assert_eq!(hex(palette.border_subtle), 0xDCDAD4);
-    assert_eq!(hex(palette.border_strong), 0xB9B7B0);
-    assert_eq!(hex(palette.text_primary), 0x1B1D20);
-    assert_eq!(hex(palette.text_secondary), 0x3D434B);
-    assert_eq!(hex(palette.text_muted), 0x4D555F);
-    assert_eq!(hex(palette.text_disabled), 0x5D6570);
-    assert_eq!(hex(palette.accent_default), 0x1B1D20);
-    assert_eq!(hex(palette.accent_text), 0xFFFFFF);
-    assert_eq!(hex(palette.accent_faint), 0xE9E8E4);
-    assert_eq!(hex(palette.status_up_text), 0x14643B);
-    assert_eq!(hex(palette.status_down_text), 0xA12D36);
-    assert_eq!(hex(palette.status_warning_text), 0x754E06);
-    assert_eq!(hex(palette.status_info_text), 0x28578F);
-    assert_eq!(hex(palette.focus), 0x1B1D20);
-    assert_eq!(hex(palette.selection), 0xDFDDD7);
-    assert_eq!(hex(palette.pressed), 0xDFDDD7);
-
+fn light_theme_reads_the_kit_grove_light_palette() {
     let theme = Theme::light();
+    let kit = KitTheme::new(GROVE, Mode::Light, Density::Dense).palette;
     assert_eq!(theme.mode, ThemeMode::Light);
-    assert_eq!(theme.palette, LIGHT);
+    assert_eq!(theme.palette.bg_canvas, kit.canvas);
+    assert_eq!(theme.palette.bg_surface, kit.surface);
+    assert_eq!(theme.palette.bg_raised, kit.control);
+    assert_eq!(theme.palette.bg_overlay, kit.overlay);
+    assert_eq!(theme.palette.bg_sunken, kit.well);
+    assert_eq!(theme.palette.border_subtle, kit.border);
+    assert_eq!(theme.palette.border_strong, kit.border_strong);
+    assert_eq!(theme.palette.text_primary, kit.text);
+    assert_eq!(theme.palette.text_secondary, kit.text_muted);
+    assert_eq!(theme.palette.accent_default, kit.accent);
+    assert_eq!(hex(theme.palette.accent_default), 0x12805C);
+    assert_eq!(theme.palette.accent_text, kit.on_accent);
+    assert_eq!(theme.palette.accent_faint, kit.accent_soft);
+    assert_eq!(theme.palette.focus, kit.accent_text);
+    assert_eq!(theme.palette.selection, kit.accent_soft);
+    assert_eq!(theme.palette.status_down_text, kit.danger_text());
 }
 
 #[test]
-fn every_palette_field_matches_the_token_table() {
+fn every_palette_field_is_mapped_from_the_kit_theme() {
     for theme in [Theme::dark(), Theme::light()] {
-        let dark = theme.mode == ThemeMode::Dark;
         let fields = palette_tokens(&theme.palette);
-        assert_eq!(fields.len(), TOKENS.len());
-        for (name, color) in fields {
-            let (_, dark_hex, light_hex) = TOKENS
+        assert_eq!(fields.len(), 26);
+        let kit = &theme.kit.palette;
+        let get = |name: &str| {
+            fields
                 .iter()
-                .find(|(token, _, _)| *token == name)
-                .unwrap_or_else(|| panic!("{name} is not in the Ember token table"));
-            let expected = if dark { *dark_hex } else { *light_hex };
-            assert_eq!(hex(color), expected, "{name} does not match its token");
-        }
+                .find(|(token, _)| *token == name)
+                .unwrap_or_else(|| panic!("{name} is missing"))
+                .1
+        };
+        assert_eq!(get("bg.canvas"), kit.canvas);
+        assert_eq!(get("bg.surface"), kit.surface);
+        assert_eq!(get("bg.raised"), kit.control);
+        assert_eq!(get("bg.overlay"), kit.overlay);
+        assert_eq!(get("bg.sunken"), kit.well);
+        assert_eq!(get("bg.hover"), kit.control_hover);
+        assert_eq!(get("border.subtle"), kit.border);
+        assert_eq!(get("border.strong"), kit.border_strong);
+        assert_eq!(get("text.primary"), kit.text);
+        assert_eq!(get("text.secondary"), kit.text_muted);
+        assert_eq!(get("text.muted"), kit.text_faint);
+        assert_eq!(get("accent.default"), kit.accent);
+        assert_eq!(get("accent.text"), kit.on_accent);
+        assert_eq!(get("accent.faint"), kit.accent_soft);
+        assert_eq!(get("selection"), kit.accent_soft);
+        assert_eq!(get("pressed"), kit.control_active);
+        // Warning and info are small Grove extras because the kit has no
+        // warning or info roles; they still follow light and dark mode.
+        assert_ne!(get("status.warning.text"), kit.text);
+        assert_ne!(get("status.info.text"), kit.text);
     }
 }
 
@@ -112,8 +142,6 @@ fn light_and_dark_differ_in_the_expected_tokens() {
     assert_ne!(light.palette.text_primary, dark.palette.text_primary);
     assert_ne!(light.palette.text_secondary, dark.palette.text_secondary);
     assert_ne!(light.palette.text_muted, dark.palette.text_muted);
-    assert_ne!(light.palette.accent_default, dark.palette.accent_default);
-    assert_ne!(light.palette.accent_text, dark.palette.accent_text);
     assert_ne!(light.palette.accent_faint, dark.palette.accent_faint);
     assert_ne!(light.palette.selection, dark.palette.selection);
     assert_ne!(light.palette.status_up_text, dark.palette.status_up_text);
@@ -143,25 +171,8 @@ fn field_value(theme: &Theme, token: &str) -> u32 {
 }
 
 #[test]
-fn radii_spacing_and_motion_match_the_ember_tokens() {
+fn spacing_and_shape_tokens_match_the_dense_scale() {
     for t in [Theme::light(), Theme::dark()] {
-        assert_eq!(metrics::SPACE_1, 4.0);
-        assert_eq!(metrics::SPACE_2, 8.0);
-        assert_eq!(metrics::SPACE_3, 12.0);
-        assert_eq!(metrics::SPACE_4, 16.0);
-        assert_eq!(metrics::RADIUS_SM, 4);
-        assert_eq!(metrics::RADIUS_MD, 6);
-        assert_eq!(metrics::RADIUS_LG, 8);
-        assert_eq!(metrics::ROW_DENSE, 22.0);
-        assert_eq!(metrics::ROW_COMFORTABLE, 28.0);
-        assert_eq!(metrics::CONTROL_DENSE, 22.0);
-        assert_eq!(metrics::TARGET_MIN, 22.0);
-        assert_eq!(metrics::PANEL_MIN, 200.0);
-        assert_eq!(metrics::PANEL_MAX, 480.0);
-        assert_eq!(metrics::MOTION_FAST, 0.090);
-        assert_eq!(metrics::MOTION_BASE, 0.160);
-        assert_eq!(metrics::MOTION_SLOW, 0.240);
-
         assert_eq!(t.spacing.grid, 4.0);
         assert_eq!(t.spacing.space_1, 4.0);
         assert_eq!(t.spacing.space_2, 8.0);
@@ -175,10 +186,15 @@ fn radii_spacing_and_motion_match_the_ember_tokens() {
         assert_eq!(t.spacing.radius_sm, 4.0);
         assert_eq!(t.spacing.radius_md, 6.0);
         assert_eq!(t.spacing.radius_lg, 8.0);
-        assert_eq!(t.spacing.row_dense, 22.0);
-        assert_eq!(t.spacing.row_comfortable, 28.0);
+        assert_eq!(t.spacing.row_dense, 20.0);
         assert_eq!(t.spacing.control_dense, 22.0);
         assert_eq!(t.spacing.target_min, 22.0);
+        assert_eq!(t.kit.metrics, {
+            let mut metrics = opencodepers_ui::Metrics::new(DENSITY);
+            metrics.font = FONT_BODY;
+            metrics.font_small = FONT_SMALL;
+            metrics
+        });
 
         assert_eq!(theme::space::SPACE_0, 0.0);
         assert_eq!(theme::space::SPACE_1, 4.0);
@@ -197,7 +213,7 @@ fn radii_spacing_and_motion_match_the_ember_tokens() {
 }
 
 #[test]
-fn type_scale_matches_ember() {
+fn type_scale_matches_the_dense_workstation_scale() {
     assert_eq!(FONT_DISPLAY, 24.0);
     assert_eq!(FONT_TITLE, 12.0);
     assert_eq!(FONT_HEADING, 12.0);
@@ -213,7 +229,6 @@ fn type_scale_matches_ember() {
         assert_eq!(t.type_scale.line_height, 16.0);
         assert_eq!(t.controls.border, 1.0);
         assert_eq!(t.controls.divider, 1.0);
-        assert_eq!(t.controls.hover_fade, 0.090);
     }
 }
 
@@ -228,11 +243,15 @@ fn dark_is_the_default_theme() {
 }
 
 #[test]
-fn apply_installs_the_ember_visuals_for_both_themes() {
+fn apply_installs_the_kit_theme_and_dense_styles_for_both_modes() {
     let ctx = egui::Context::default();
     assert!(theme::install_fonts(&ctx));
     for theme in [Theme::dark(), Theme::light()] {
         theme::apply(&ctx, &theme);
+        let installed = ThemeExt::theme(&ctx);
+        assert_eq!(installed, theme.kit);
+        assert_eq!(installed.accent, GROVE);
+        assert_eq!(installed.density, DENSITY);
         for egui_theme in [egui::Theme::Dark, egui::Theme::Light] {
             let style = ctx.style_of(egui_theme);
             assert_eq!(style.visuals.panel_fill, theme.palette.bg_surface);
@@ -252,38 +271,23 @@ fn apply_installs_the_ember_visuals_for_both_themes() {
 }
 
 #[test]
-fn the_bundled_fonts_are_inter_and_jetbrains_mono() {
-    assert_eq!(FONT_FAMILY, "Inter");
-    assert_eq!(theme::FONT_MONO_FAMILY, "JetBrains Mono");
-    for bytes in [
-        theme::FONT_REGULAR,
-        theme::FONT_MEDIUM,
-        theme::FONT_SEMIBOLD,
-        theme::FONT_BOLD,
-        theme::FONT_MONO_REGULAR,
-        theme::FONT_MONO_MEDIUM,
-    ] {
-        assert!(bytes.len() > 4);
-        assert!(
-            bytes.starts_with(&[0, 1, 0, 0])
-                || bytes.starts_with(b"OTTO")
-                || bytes.starts_with(b"true")
-                || bytes.starts_with(b"ttcf"),
-            "the bundled file is not a font"
-        );
-    }
+fn the_bundled_fonts_come_from_the_kit() {
+    assert_eq!(FONT_FAMILY, "Source Sans 3");
+    assert_eq!(theme::FONT_MONO_FAMILY, "Source Code Pro");
     let ctx = egui::Context::default();
     assert!(theme::install_fonts(&ctx));
-}
-
-#[test]
-fn the_font_licences_are_shipped() {
-    let inter = include_str!("../assets/fonts/Inter-OFL.txt");
-    let mono = include_str!("../assets/fonts/JetBrainsMono-OFL.txt");
-    assert!(inter.contains("SIL OPEN FONT LICENSE"));
-    assert!(inter.contains("Inter"));
-    assert!(mono.contains("SIL OPEN FONT LICENSE"));
-    assert!(mono.contains("JetBrains Mono"));
+    let theme = Theme::dark();
+    theme::apply(&ctx, &theme);
+    assert_eq!(theme::regular(12.0).size, 12.0);
+    assert_eq!(theme::mono(11.0).size, 11.0);
+    assert!(matches!(
+        theme::regular(12.0).family,
+        egui::FontFamily::Proportional
+    ));
+    assert!(matches!(
+        theme::semibold(),
+        egui::FontFamily::Name(name) if name.as_ref() == "ocp-semibold"
+    ));
 }
 
 #[test]
@@ -300,4 +304,15 @@ fn the_theme_choice_is_saved_and_loaded() {
 
     std::fs::write(&path, "not json").expect("write bad settings");
     assert_eq!(theme::load_saved_mode(&path), None);
+}
+
+#[test]
+fn mix_uses_kit_palette_colours() {
+    let a = egui::Color32::from_rgb(0, 0, 0);
+    let b = egui::Color32::from_rgb(100, 200, 40);
+    assert_eq!(mix(a, b, 0.5), egui::Color32::from_rgb(50, 100, 20));
+    assert_eq!(
+        Theme::dark().accent_hover(),
+        Theme::dark().kit.palette.accent_hover
+    );
 }

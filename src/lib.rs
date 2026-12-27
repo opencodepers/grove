@@ -11,7 +11,6 @@ pub mod agent;
 pub mod app;
 pub mod assets;
 pub mod camera;
-pub mod ember_tokens;
 pub mod export;
 pub mod game_export;
 #[cfg(not(target_arch = "wasm32"))]

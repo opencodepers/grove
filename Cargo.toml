@@ -142,11 +142,17 @@ path = "tools/render_materials.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_ds_wiring"
+path = "tools/render_ds_wiring.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "wind_samples"
 path = "tools/wind_samples.rs"
 required-features = ["desktop"]
 
 [dependencies]
+opencodepers-ui = { git = "https://github.com/opencodepers/opencodepers-ui", tag = "v0.2.0" }
 eframe = { version = "0.38", default-features = false, features = [
     "wgpu",
     "default_fonts",

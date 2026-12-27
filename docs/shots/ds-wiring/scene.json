@@ -1,0 +1,22 @@
+{
+  "design_system": {
+    "accent": "Grove",
+    "accent_fill": "#12805C",
+    "body_font": 12.0,
+    "commit": "f01f0e1",
+    "control_height": 22.0,
+    "crate": "opencodepers-ui",
+    "density": "Dense",
+    "fonts": "Source Sans 3 / Source Code Pro",
+    "gap": 3.0,
+    "label_font": 11.0,
+    "tag": "v0.2.0"
+  },
+  "files": [
+    "ds-wiring-1440x900.png",
+    "ds-wiring-1280x800.png"
+  ],
+  "notes": "The real Grove editor rendered offscreen at 1440x900 and 1280x800 with the SpeedTree Modeler layout, two toolbar rows, panel positions, kit theme and kit widgets (buttons, sliders, text fields). GROVE accent fill #12805C, Dense density (22 px controls).",
+  "preset": "oak",
+  "theme": "dark"
+}

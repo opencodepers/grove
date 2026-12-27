@@ -4,9 +4,7 @@
 
 ![The Grove window with the Surface material controls and a tree that uses translucent leaves, bark bump, bark wetness and seeded plant variation](docs/shots/materials/materials-1440x900.png)
 
-![The Grove window in the dark Ember theme](docs/shots/theme/grove-1920-dark.png)
-
-![The Grove window in the light Ember theme](docs/shots/theme/grove-1920-light.png)
+![The Grove window wired onto the opencodepers-ui design system crate with the GROVE accent and Dense density](docs/shots/ds-wiring/ds-wiring-1440x900.png)
 
 Grove is a free, open source procedural tree and plant generator for game foliage.
 You set numbers and a seed, and Grove grows the tree for you.
@@ -26,7 +24,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 
 ## What is in 0.3.0
 
-- **Ember design system.** Shared tokens for surfaces, lines, text, spacing, radii, type and fonts across the interface.
+- **Shared design system (`opencodepers-ui`).** The interface uses Skyray's `opencodepers-ui` crate, pinned at git tag `v0.2.0` (commit `f01f0e1`) and built on egui 0.38. Grove selects the **GROVE** accent and **Dense** density; its palette, spacing, type, fonts and the buttons, sliders and text fields come from the kit. Grove's own Ember token copy is removed and `src/theme.rs` is a thin adapter. The SpeedTree Modeler layout, two toolbar rows, panel positions, custom icons and hand-drawn panel chrome stay Grove's own where the kit has no equivalent. See [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) and the screenshots in [`docs/shots/ds-wiring/`](docs/shots/ds-wiring/).
 - **Light and dark themes.** The whole interface switches between light and dark.
 - **Theme switch in the top bar.** Change the theme from the top bar.
 - **Saved theme choice.** Grove remembers the chosen theme between runs and starts in dark.
@@ -67,7 +65,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - A graphics driver with Vulkan or DirectX 12. wgpu uses one of them.
 
 Grove has no other system dependency.
-The fonts, the leaf image and the shaders are inside the repository.
+The leaf image and the shaders are inside the repository. The interface fonts come bundled in the `opencodepers-ui` dependency.
 
 ### Commands
 
@@ -109,7 +107,7 @@ cargo run --release --bin measure 1600 900
 cargo run --release --bin bench_wind
 ```
 
-`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `render_paint`, `render_ground`, `render_materials`, `wind_samples` and `make_examples` work the same way.
+`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `render_paint`, `render_ground`, `render_materials`, `render_ds_wiring`, `wind_samples` and `make_examples` work the same way.
 `render_ui` and `render_presets` draw the app without a window.
 
 ## Interface tour
@@ -486,6 +484,7 @@ Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first.
 - [`docs/WIND.md`](docs/WIND.md) explains the wind weights and the formulas.
 - [`docs/SEASONS.md`](docs/SEASONS.md) explains the season looks, blends, overrides and files; [`docs/GROWTH.md`](docs/GROWTH.md) explains the growth stages, blend, forest spread and files; [`docs/PAINT.md`](docs/PAINT.md) explains the paint brush, soft edge, tiles and saved strokes; [`docs/GROUND.md`](docs/GROUND.md) explains the ground layer, species settings, flags and GLB materials; [`docs/PARITY.md`](docs/PARITY.md) records what each surface supports.
 - [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) has the numbers and how to reproduce them.
+- [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) explains the `opencodepers-ui` dependency at tag `v0.2.0`, what moved onto the kit, and what stays Grove's own.
 - A control either works or is absent. Do not add a greyed-out button without a reason.
 
 ## License
