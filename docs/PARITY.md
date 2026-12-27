@@ -349,7 +349,7 @@ responses extend it and no copy replaces it.
 
 | Feature | App path | CLI and MCP | Exports and engine | Parity |
 | --- | --- | --- | --- | --- |
-| Instanced forest view | `src/renderer.rs` draws one instance buffer per species and LOD (and billboard view) with `pass.draw_indexed(..., 0..count)`; each instance stores the transform rows, tint and wind place (origin x, z and seed phase); the instanced WGSL vertex shader applies the same wind, gust and zone maths as `src/wind.rs` from one 48-byte uniform per frame | No new flags; `grove render` previews and all exports keep using the CPU forest meshes | Exports, billboard bake, `--wind-bake` and the engine shaders are unchanged and keep the full per-tree varied meshes | **Same wind maths.** `tests/forest_perf.rs` renders the instanced path on a real GPU device and checks that the wind frame differs from the still frame and changes with time; `tests/wind_channels.rs` still covers the CPU and engine sample parity |
+| Instanced forest view | `src/renderer.rs` draws one instance buffer per species and LOD (and billboard view) with `pass.draw_indexed(..., 0..count)`; each instance stores the transform rows, tint, wind place (origin x, z and seed phase) and per-tree shape variation (height and width scale, twist, top lean, lump); the instanced WGSL vertex shader applies the shape variation locally, then the same wind, gust and zone maths as `src/wind.rs` from one 48-byte uniform per frame. The single tree in the viewport uses the same instanced path with an identity transform and neutral shape | No new flags; `grove render` previews and all exports keep using the CPU forest meshes | Exports, billboard bake, `--wind-bake` and the engine shaders are unchanged and keep the full per-tree varied meshes | **Same wind maths.** `tests/forest_perf.rs` renders the instanced path on a real GPU device and checks that the wind frame differs from the still frame and changes with time; `tests/wind_channels.rs` still covers the CPU and engine sample parity |
 | Draw-call counter | `ForestScene::perf_report` reports trees, species, groups, instanced draw calls, one-per-tree draw calls, saved factor and instance bytes; the renderer records the draw calls of the last frame and the status bar shows them | n/a (tests and `bench_forest`) | n/a | **Same group model.** `tests/forest_perf.rs` requires 500 trees to draw in at most 20 calls, an order of magnitude below one call per tree |
 | Incremental regeneration | A change to one species entry in the Forest panel calls `ForestScene::rebuild_tiles` with that species' 8 m tiles and a species filter; paint strokes keep using `update_instances`, which now reuses the posed copy and cache of every kept tree (moved by its old index) and builds only the new trees; a variation seed change rebuilds all affected tiles | n/a | Exports build from the same `ForestScene` trees | **Same tiles.** `tests/forest_perf.rs` checks a one-species change rebuilds exactly that species' trees, that no other tree changes, and that a paint stroke builds only its new trees; `tests/paint.rs` covers the kept trees keeping their cached meshes |
 | LOD hysteresis | `ForestCamera::level_for_stable` keeps the current level inside a 12 percent band around every LOD and billboard switch threshold; `ForestScene::relevel` uses it; the first build uses the plain threshold rule | n/a | Exports pick levels by the plain distance rule | **App view only.** `tests/forest_perf.rs` moves a camera back and forth across the LOD0/1 and billboard thresholds and checks the level holds, then changes clearly beyond the band |
@@ -363,14 +363,49 @@ responses extend it and no copy replaces it.
 
 ### What is not verified here
 
-- **Per-tree shape variation in the viewport.** An instanced group of a species and LOD shares one canonical mesh, so the viewport shows the same shape for every tree in the group, varied by transform, tint and wind phase. Per-tree variation (trunk shape from the variation seed) is still built for exports, the billboard bake and the software preview, not for the instanced viewport groups.
+- **Per-tree mesh variation in the viewport.** An instanced group of a species and LOD shares one canonical mesh; per-tree shape variation (height and width scale, slow twist, top lean and a branch-spread lump derived from the tree seed offset and index) is baked into its instance data and applied by the instanced vertex shader. Full per-tree variation-seed meshes (different branch counts or curves) are still built for exports, the billboard bake and the software preview, not for the instanced viewport groups.
 - **Browser runtime.** The browser build compiles the same instanced pipelines and WGSL shader; it was not driven interactively by an automated browser test here.
 - **Vendor GPUs.** The GPU render check ran on Mesa lavapipe (software Vulkan) in this environment, not on a hardware card.
+
+## GPU wind and growth bake
+
+| Capability | Desktop app | CLI, headless and MCP | Exports and engine path | Browser build |
+| --- | --- | --- | --- | --- |
+| GPU wind on the single tree | Single-tree viewport draws through the instanced wind pipeline and uniform; a frame writes the wind and clock, not vertices | n/a (shared renderer) | CPU pose in `src/wind.rs` and `src/wind_shader.rs` stays the reference | Same wasm viewport shader |
+| Per-tree shape variation in instances | Height and width scale, twist, lean and lump in the instance data; one shared mesh and draw call per material part | n/a | Exports keep full per-tree meshes | Shared shader and instance data |
+| GPU pose matches CPU pose | `SceneRenderer::debug_world_positions` reads the instanced shader's world positions back from the GPU | `tests/wind_channels.rs` holds every bark, root and leaf vertex to `wind::apply_place` within 0.1 mm | n/a | Shared shader |
+| Growth animation bake | Output panel **Growth bake (glTF)** row with seconds (0.5 to 10) | `--growth-bake on\|off`, `--growth-seconds`; MCP `growth_bake`, `growth_seconds`; rejects OBJ and forest exports | `growth` clip: one scale channel per skeleton joint, 30 keys/s, trunk first then branch order, leafy bones later, seed shifts timing, last key 1.0 | Same exporter and browser download |
+| Wind and growth in one GLB | Both rows on in the Output panel | `--wind-bake on --growth-bake on`; MCP both flags | One skin and joint set, `wind` rotation clips and `growth` scale clip side by side | Shared exporter |
+
+### What is verified
+
+- `tests/growth_bake.rs` checks the static default, the growth clip timing
+  and clamping, seed shifts, GLB scale channels, both clips in one GLB on one
+  skin, the CLI flags and errors, and the MCP tool schema and exports.
+- `tests/wind_channels.rs` checks the instanced GPU single-tree pose against
+  `wind::apply_place` within 0.1 mm at three wind moments and checks that two
+  trees of one instanced group differ in shape from instance data alone.
+- `docs/shots/growth-bake/` holds the 1440x900 and 1280x800 app screenshots
+  (GPU-wound single tree, Output panel with Wind bake and Growth bake on) and
+  `scene.json`. Both images were opened and checked.
+- `docs/GROWTH.md` records the growth bake timing, flags, GPU single-tree wind
+  and proofs.
+
+### What is not verified here
+
+- **Browser runtime.** The browser build compiles the same shader, instance
+  data and exporters; it was not driven interactively by an automated browser
+  test here.
+- **Vendor GPUs.** The GPU pose comparison ran on Mesa lavapipe (software
+  Vulkan), not on a hardware card.
+- **Growth bake in forest exports.** Forest exports reject the bake; growth
+  animation spans the single tree skeleton only.
 
 ## Related docs
 
 - [`ENVIRONMENT.md`](ENVIRONMENT.md) — terrain, surface, light and obstacle growth controls, files, flags and proofs.
 - [`ECOSYSTEMS.md`](ECOSYSTEMS.md) — ecosystem density map, species preferences, competition, canopy layers, Ground cover window, flags and proofs.
+- [`GROWTH.md`](GROWTH.md) — growth stages and blends, GPU wind on the single tree, the glTF growth bake, flags and proofs.
 - [`ROOTS.md`](ROOTS.md) — root controls, profiles, exports, flags and proofs.
 - [`WIND.md`](WIND.md) — wind controls, travelling gusts, per-zone response, flags and proofs.
 - [`PERFORMANCE.md`](PERFORMANCE.md) — measured frame times, wind pose, forest cook and large-forest cost.

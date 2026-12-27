@@ -5,6 +5,7 @@
 //! cards are double sided. The bark and leaf images are embedded in the same
 //! buffer as the mesh data, so the file needs no external textures.
 
+use crate::export::growth_bake::{self, GrowthBake};
 use crate::export::wind_bake::{self, ANIMATION_NAME, WindBake};
 use crate::mesh::{MeshData, TreeMesh};
 use crate::model::{Materials, Wind};
@@ -31,7 +32,7 @@ pub fn export_gltf_named(
     materials: &Materials,
     node_name: &str,
 ) -> Result<(), String> {
-    export_gltf_named_with(path, mesh, materials, node_name, None)
+    export_gltf_named_with(path, mesh, materials, node_name, None, None)
 }
 
 /// Write glTF with the wind clip baked in. With `bake.enabled` false this is
@@ -46,7 +47,26 @@ pub fn export_gltf_with(
     if !bake.enabled {
         return export_gltf(path, mesh, materials);
     }
-    export_gltf_named_with(path, mesh, materials, "LOD0", Some((wind, bake)))
+    export_gltf_named_with(path, mesh, materials, "LOD0", Some((wind, bake)), None)
+}
+
+/// Write glTF with the wind and growth clips, each baked when its settings
+/// are on. With both off this is the same static export as [`export_gltf`].
+pub fn export_gltf_with_animations(
+    path: &Path,
+    mesh: &TreeMesh,
+    materials: &Materials,
+    wind: &Wind,
+    wind_bake: &WindBake,
+    seed: u64,
+    growth_bake: &GrowthBake,
+) -> Result<(), String> {
+    let wind = wind_bake.enabled.then_some((wind, wind_bake));
+    let growth = growth_bake.enabled.then_some((growth_bake, seed));
+    if wind.is_none() && growth.is_none() {
+        return export_gltf(path, mesh, materials);
+    }
+    export_gltf_named_with(path, mesh, materials, "LOD0", wind, growth)
 }
 
 fn export_gltf_named_with(
@@ -54,7 +74,8 @@ fn export_gltf_named_with(
     mesh: &TreeMesh,
     materials: &Materials,
     node_name: &str,
-    baked: Option<(&Wind, &WindBake)>,
+    wind: Option<(&Wind, &WindBake)>,
+    growth: Option<(&GrowthBake, u64)>,
 ) -> Result<(), String> {
     let is_gltf = path
         .extension()
@@ -68,7 +89,8 @@ fn export_gltf_named_with(
             .filter(|s| !s.is_empty())
             .unwrap_or("grove");
         let bin_name = format!("{stem}.bin");
-        let (document, bin) = build_gltf_impl(mesh, materials, Some(&bin_name), node_name, baked)?;
+        let (document, bin) =
+            build_gltf_impl(mesh, materials, Some(&bin_name), node_name, wind, growth)?;
         let text = serde_json::to_string_pretty(&document)
             .map_err(|e| format!("Cannot write glTF JSON: {e}"))?;
         let bin_path = path.with_file_name(&bin_name);
@@ -76,7 +98,7 @@ fn export_gltf_named_with(
             .map_err(|e| format!("Cannot write {}: {e}", bin_path.display()))?;
         fs::write(path, text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     } else {
-        let (document, bin) = build_gltf_impl(mesh, materials, None, node_name, baked)?;
+        let (document, bin) = build_gltf_impl(mesh, materials, None, node_name, wind, growth)?;
         let bytes = to_glb(&document, &bin)?;
         fs::write(path, bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     }
@@ -90,7 +112,7 @@ pub fn build_gltf(
     buffer_uri: Option<&str>,
     node_name: &str,
 ) -> Result<(Value, Vec<u8>), String> {
-    build_gltf_impl(mesh, materials, buffer_uri, node_name, None)
+    build_gltf_impl(mesh, materials, buffer_uri, node_name, None, None)
 }
 
 /// Build the glTF document with the wind clip baked in.
@@ -102,12 +124,30 @@ pub fn build_gltf_baked(
     wind: &Wind,
     bake: &WindBake,
 ) -> Result<(Value, Vec<u8>), String> {
-    let baked = if bake.enabled {
+    let wind = if bake.enabled {
         Some((wind, bake))
     } else {
         None
     };
-    build_gltf_impl(mesh, materials, buffer_uri, node_name, baked)
+    build_gltf_impl(mesh, materials, buffer_uri, node_name, wind, None)
+}
+
+/// Build the glTF document with the wind and growth clips baked in when their
+/// settings are on.
+#[allow(clippy::too_many_arguments)]
+pub fn build_gltf_with_animations(
+    mesh: &TreeMesh,
+    materials: &Materials,
+    buffer_uri: Option<&str>,
+    node_name: &str,
+    wind: &Wind,
+    wind_bake: &WindBake,
+    seed: u64,
+    growth_bake: &GrowthBake,
+) -> Result<(Value, Vec<u8>), String> {
+    let wind = wind_bake.enabled.then_some((wind, wind_bake));
+    let growth = growth_bake.enabled.then_some((growth_bake, seed));
+    build_gltf_impl(mesh, materials, buffer_uri, node_name, wind, growth)
 }
 
 fn build_gltf_impl(
@@ -115,13 +155,18 @@ fn build_gltf_impl(
     materials: &Materials,
     buffer_uri: Option<&str>,
     node_name: &str,
-    baked: Option<(&Wind, &WindBake)>,
+    wind: Option<(&Wind, &WindBake)>,
+    growth: Option<(&GrowthBake, u64)>,
 ) -> Result<(Value, Vec<u8>), String> {
-    let clip = match baked {
+    let clip = match wind {
         Some((wind, bake)) => Some(wind_bake::bake_clip(mesh, wind, bake)?),
         None => None,
     };
-    let is_baked = clip.is_some();
+    let growth_clip = match growth {
+        Some((bake, seed)) => Some(growth_bake::bake_clip(mesh, seed, bake)?),
+        None => None,
+    };
+    let is_baked = clip.is_some() || growth_clip.is_some();
     let mut bin: Vec<u8> = Vec::new();
     let mut buffer_views: Vec<Value> = Vec::new();
     let mut accessors: Vec<Value> = Vec::new();
@@ -293,7 +338,7 @@ fn build_gltf_impl(
     let mut joint_nodes: Vec<Value> = Vec::new();
     let mut skins: Vec<Value> = Vec::new();
     let mut animations: Vec<Value> = Vec::new();
-    if let Some(clip) = &clip {
+    if is_baked {
         let bones = &mesh.skeleton.bones;
         let joint_base = 1 + child_nodes.len();
         let mut bone_children: Vec<Vec<usize>> = vec![Vec::new(); bones.len()];
@@ -357,65 +402,128 @@ fn build_gltf_impl(
             "skeleton": joint_base + root_joint,
         }));
 
-        // One shared input accessor for time, one output accessor per bone.
-        let mut time_bytes = Vec::with_capacity(clip.times.len() * 4);
-        for time in &clip.times {
-            time_bytes.extend_from_slice(&time.to_le_bytes());
-        }
-        let time_view = add_view(&mut bin, &mut buffer_views, &time_bytes, None);
-        let first_time = clip.times.first().copied().unwrap_or(0.0);
-        let last_time = clip.times.last().copied().unwrap_or(0.0);
-        accessors.push(json!({
-            "bufferView": time_view,
-            "componentType": COMPONENT_FLOAT,
-            "count": clip.times.len(),
-            "type": "SCALAR",
-            "min": [first_time],
-            "max": [last_time],
-        }));
-        let time_accessor = accessors.len() - 1;
-        let key_count = clip.times.len();
-        let mut rotation_bytes = Vec::with_capacity(bones.len() * key_count * 16);
-        for keys in &clip.rotations {
-            for quat in keys {
-                for value in quat {
-                    rotation_bytes.extend_from_slice(&value.to_le_bytes());
+        if let Some(clip) = &clip {
+            // One shared input accessor for time, one output accessor per bone.
+            let mut time_bytes = Vec::with_capacity(clip.times.len() * 4);
+            for time in &clip.times {
+                time_bytes.extend_from_slice(&time.to_le_bytes());
+            }
+            let time_view = add_view(&mut bin, &mut buffer_views, &time_bytes, None);
+            let first_time = clip.times.first().copied().unwrap_or(0.0);
+            let last_time = clip.times.last().copied().unwrap_or(0.0);
+            accessors.push(json!({
+                "bufferView": time_view,
+                "componentType": COMPONENT_FLOAT,
+                "count": clip.times.len(),
+                "type": "SCALAR",
+                "min": [first_time],
+                "max": [last_time],
+            }));
+            let time_accessor = accessors.len() - 1;
+            let key_count = clip.times.len();
+            let mut rotation_bytes = Vec::with_capacity(bones.len() * key_count * 16);
+            for keys in &clip.rotations {
+                for quat in keys {
+                    for value in quat {
+                        rotation_bytes.extend_from_slice(&value.to_le_bytes());
+                    }
                 }
             }
-        }
-        let rotation_view = add_view(&mut bin, &mut buffer_views, &rotation_bytes, None);
-        let rotation_base = accessors.len();
-        for bone in 0..bones.len() {
-            accessors.push(json!({
-                "bufferView": rotation_view,
-                "byteOffset": bone * key_count * 16,
-                "componentType": COMPONENT_FLOAT,
-                "count": key_count,
-                "type": "VEC4",
+            let rotation_view = add_view(&mut bin, &mut buffer_views, &rotation_bytes, None);
+            let rotation_base = accessors.len();
+            for bone in 0..bones.len() {
+                accessors.push(json!({
+                    "bufferView": rotation_view,
+                    "byteOffset": bone * key_count * 16,
+                    "componentType": COMPONENT_FLOAT,
+                    "count": key_count,
+                    "type": "VEC4",
+                }));
+            }
+            let samplers: Vec<Value> = (0..bones.len())
+                .map(|bone| {
+                    json!({
+                        "input": time_accessor,
+                        "output": rotation_base + bone,
+                        "interpolation": "LINEAR",
+                    })
+                })
+                .collect();
+            let channels: Vec<Value> = (0..bones.len())
+                .map(|bone| {
+                    json!({
+                        "sampler": bone,
+                        "target": { "node": joint_base + bone, "path": "rotation" },
+                    })
+                })
+                .collect();
+            animations.push(json!({
+                "name": ANIMATION_NAME,
+                "samplers": samplers,
+                "channels": channels,
             }));
         }
-        let samplers: Vec<Value> = (0..bones.len())
-            .map(|bone| {
-                json!({
-                    "input": time_accessor,
-                    "output": rotation_base + bone,
-                    "interpolation": "LINEAR",
+
+        if let Some(clip) = &growth_clip {
+            let mut time_bytes = Vec::with_capacity(clip.times.len() * 4);
+            for time in &clip.times {
+                time_bytes.extend_from_slice(&time.to_le_bytes());
+            }
+            let time_view = add_view(&mut bin, &mut buffer_views, &time_bytes, None);
+            let first_time = clip.times.first().copied().unwrap_or(0.0);
+            let last_time = clip.times.last().copied().unwrap_or(0.0);
+            accessors.push(json!({
+                "bufferView": time_view,
+                "componentType": COMPONENT_FLOAT,
+                "count": clip.times.len(),
+                "type": "SCALAR",
+                "min": [first_time],
+                "max": [last_time],
+            }));
+            let time_accessor = accessors.len() - 1;
+            let key_count = clip.times.len();
+            let mut scale_bytes = Vec::with_capacity(bones.len() * key_count * 12);
+            for keys in &clip.scales {
+                for scale in keys {
+                    for value in scale {
+                        scale_bytes.extend_from_slice(&value.to_le_bytes());
+                    }
+                }
+            }
+            let scale_view = add_view(&mut bin, &mut buffer_views, &scale_bytes, None);
+            let scale_base = accessors.len();
+            for bone in 0..bones.len() {
+                accessors.push(json!({
+                    "bufferView": scale_view,
+                    "byteOffset": bone * key_count * 12,
+                    "componentType": COMPONENT_FLOAT,
+                    "count": key_count,
+                    "type": "VEC3",
+                }));
+            }
+            let samplers: Vec<Value> = (0..bones.len())
+                .map(|bone| {
+                    json!({
+                        "input": time_accessor,
+                        "output": scale_base + bone,
+                        "interpolation": "LINEAR",
+                    })
                 })
-            })
-            .collect();
-        let channels: Vec<Value> = (0..bones.len())
-            .map(|bone| {
-                json!({
-                    "sampler": bone,
-                    "target": { "node": joint_base + bone, "path": "rotation" },
+                .collect();
+            let channels: Vec<Value> = (0..bones.len())
+                .map(|bone| {
+                    json!({
+                        "sampler": bone,
+                        "target": { "node": joint_base + bone, "path": "scale" },
+                    })
                 })
-            })
-            .collect();
-        animations.push(json!({
-            "name": ANIMATION_NAME,
-            "samplers": samplers,
-            "channels": channels,
-        }));
+                .collect();
+            animations.push(json!({
+                "name": growth_bake::ANIMATION_NAME,
+                "samplers": samplers,
+                "channels": channels,
+            }));
+        }
     }
 
     let mut root_node = json!({ "name": node_name });

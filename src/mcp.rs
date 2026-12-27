@@ -347,8 +347,34 @@ impl Server {
             "export" => {
                 let format = require_str(args, "format")?;
                 let out = PathBuf::from(require_str(args, "out")?);
+                let mut wind_bake = crate::export::wind_bake::WindBake::default();
+                if let Some(flag) = bake_flag(args, "wind_bake")? {
+                    wind_bake.enabled = flag;
+                }
+                if let Some(value) = optional_f32(args, "wind_seconds")? {
+                    wind_bake.seconds = value;
+                }
+                if let Some(value) = optional_u64(args, "wind_fps")? {
+                    wind_bake.fps = value.min(u32::MAX as u64) as u32;
+                }
+                let mut growth_bake = crate::export::growth_bake::GrowthBake::default();
+                if let Some(flag) = bake_flag(args, "growth_bake")? {
+                    growth_bake.enabled = flag;
+                }
+                if let Some(value) = optional_f32(args, "growth_seconds")? {
+                    growth_bake.seconds = value;
+                }
                 let scene = self.scene_for(args)?;
-                agent::export_scene(scene, &format, &out)
+                agent::export_scene_with_bakes(
+                    scene,
+                    &format,
+                    &out,
+                    &wind_bake,
+                    &growth_bake,
+                    crate::billboard::BillboardSettings::default(),
+                    false,
+                    None,
+                )
             }
             "render_preview" => {
                 let out = PathBuf::from(require_str(args, "out")?);
@@ -957,6 +983,22 @@ fn mcp_flag(value: &Value, key: &str) -> Result<bool, String> {
     }
 }
 
+/// A bake switch given either as a JSON bool or as on/off text.
+fn bake_flag(args: &Value, key: &str) -> Result<Option<bool>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(flag)) => Ok(Some(*flag)),
+        Some(Value::String(text)) => match text.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" => Ok(Some(true)),
+            "off" | "false" | "0" => Ok(Some(false)),
+            other => Err(format!(
+                "Argument {key} must be true or false, not '{other}'."
+            )),
+        },
+        Some(_) => Err(format!("Argument {key} must be true or false.")),
+    }
+}
+
 fn optional_f32(args: &Value, key: &str) -> Result<Option<f32>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -1345,6 +1387,11 @@ fn tool_list() -> Vec<Value> {
                 "properties": {
                     "format": string_arg("One of glb, obj, lod, billboard."),
                     "out": string_arg("Output file path, or a folder for lod."),
+                    "wind_bake": { "type": "boolean", "description": "Bake the looping wind clip into a glb or gltf export." },
+                    "wind_seconds": { "type": "number", "description": "Wind clip length in seconds, 0.5 to 10." },
+                    "wind_fps": { "type": "integer", "description": "Wind clip keys per second, 5 to 60." },
+                    "growth_bake": { "type": "boolean", "description": "Bake the seedling-to-full-size growth clip into a glb or gltf export." },
+                    "growth_seconds": { "type": "number", "description": "Growth clip length in seconds, 0.5 to 10." },
                     "path": string_arg("Optional scene file to export instead of the tree in memory."),
                     "species": string_arg("Optional species file to export instead of the tree in memory."),
                     "variation_seed": { "type": "integer", "description": "Optional variation seed override." },

@@ -393,6 +393,8 @@ pub struct AppState {
     pub export_wind_bake: bool,
     pub export_wind_seconds: f32,
     pub export_wind_fps: u32,
+    pub export_growth_bake: bool,
+    pub export_growth_seconds: f32,
     /// Billboard export settings: 1, 4 or 8 views and the total atlas height.
     pub export_billboard_views: u32,
     pub export_billboard_atlas: u32,
@@ -565,6 +567,9 @@ pub struct AppState {
     /// One-shot scroll offset for the Forest panel controls, used by the
     /// screenshot tool.
     pub forest_controls_scroll: Option<f32>,
+    /// One-shot scroll offset for the Output panel, used by the screenshot
+    /// tool.
+    pub output_scroll: Option<f32>,
     /// The five stage previews rendered with the real GPU pipeline.
     pub(crate) growth_thumbs: Vec<(GrowthStage, image::RgbaImage)>,
     /// What the previews were rendered from, so a change renders them again.
@@ -797,7 +802,13 @@ impl AppState {
         let still_tree = lods[0].clone();
         let tree = still_tree.clone();
         let mut viewport = Viewport::new(&render_state);
-        viewport.upload_tree(&render_state, &still_tree);
+        viewport.upload_single_tree(
+            &render_state,
+            &still_tree,
+            &TreeMesh::default(),
+            &materials,
+            params.seed,
+        );
         if let Some(path) = &options.leaf_texture {
             viewport.load_texture(&render_state, MaterialSlot::Leaves, path)?;
         }
@@ -840,6 +851,8 @@ impl AppState {
             export_wind_bake: false,
             export_wind_seconds: crate::export::wind_bake::WindBake::default().seconds,
             export_wind_fps: crate::export::wind_bake::WindBake::default().fps,
+            export_growth_bake: false,
+            export_growth_seconds: crate::export::growth_bake::GrowthBake::default().seconds,
             export_billboard_views: crate::billboard::DEFAULT_VIEWS,
             export_billboard_atlas: crate::billboard::DEFAULT_ATLAS_SIZE,
             export_progress: String::new(),
@@ -951,6 +964,7 @@ impl AppState {
             ground_cover_window: false,
             generation_scroll: None,
             forest_controls_scroll: None,
+            output_scroll: None,
             growth_thumbs: Vec::new(),
             growth_thumb_key: None,
             growth_thumb_revision: 0,
@@ -1119,7 +1133,13 @@ impl AppState {
             self.graph = generator::node_graph(&effective, self.growth);
             self.stats = generator::mesh_stats(&effective, self.growth, 0);
             let shown = self.shown_tree().clone();
-            self.viewport.upload_tree(&self.render_state, &shown);
+            self.viewport.upload_single_tree(
+                &self.render_state,
+                &shown,
+                &self.forest_cards,
+                &self.materials,
+                self.params.seed,
+            );
             // The billboard is baked from the still tree, so a new tree makes
             // the old bake stale even when its own settings did not change.
             self.built_billboard = None;
@@ -1127,7 +1147,13 @@ impl AppState {
         if preview_stale {
             self.built_lod_preview = self.toggles.lod_preview;
             let shown = self.shown_tree().clone();
-            self.viewport.upload_tree(&self.render_state, &shown);
+            self.viewport.upload_single_tree(
+                &self.render_state,
+                &shown,
+                &self.forest_cards,
+                &self.materials,
+                self.params.seed,
+            );
             self.tree_posed = false;
         }
         if self.built_billboard.as_ref() != Some(&key) {
@@ -1203,38 +1229,15 @@ impl AppState {
             return;
         }
         let wind_on = self.toggles.wind_on && self.wind.is_moving() && self.wind.speed > 0.0;
-        if wind_on {
-            let time = self.timeline.time;
-            let wind = self.wind.clone();
-            let level = self.lod_for_projected_height();
-            let lod_preview = self.toggles.lod_preview;
-            let started = Instant::now();
-            {
-                let source = if lod_preview {
-                    &self.lods[level.min(self.lods.len().saturating_sub(1))]
-                } else {
-                    &self.still_tree
-                };
-                source.wind_into_place(
-                    &mut self.tree,
-                    &mut self.pose_cache,
-                    &wind,
-                    time,
-                    crate::wind::WindPlace::from_seed(self.params.seed),
-                );
-            }
-            self.wind_pose_ms = started.elapsed().as_secs_f64() * 1000.0;
-            self.tree_posed = true;
-            self.viewport
-                .update_vertices(&self.render_state, &self.tree);
-            if self.timeline.playing {
-                ui.ctx().request_repaint();
-            }
-        } else if self.tree_posed {
-            self.tree = self.shown_tree().clone();
-            self.tree_posed = false;
-            self.viewport
-                .update_vertices(&self.render_state, &self.tree);
+        // The single tree bends on the GPU through the same instanced shader
+        // and wind uniform as the forest, so a frame writes the clock and the
+        // wind settings, not the vertices. The CPU pose stays in `wind.rs`
+        // as the reference the GPU shader is tested against.
+        self.push_forest_wind();
+        self.wind_pose_ms = 0.0;
+        self.tree_posed = wind_on;
+        if wind_on && self.timeline.playing {
+            ui.ctx().request_repaint();
         }
     }
 
@@ -1654,11 +1657,17 @@ impl AppState {
             ));
         } else {
             self.tree = self.shown_tree().clone();
-            self.viewport.upload_tree(&self.render_state, &self.tree);
             // The single tree has no cards, so the forest cards go away.
             self.forest_cards = TreeMesh::default();
             self.viewport
                 .upload_cards(&self.render_state, &self.forest_cards);
+            self.viewport.upload_single_tree(
+                &self.render_state,
+                &self.tree,
+                &self.forest_cards,
+                &self.materials,
+                self.params.seed,
+            );
             self.viewport.clear_forest();
             self.viewport.upload_terrain(&self.render_state, &[]);
             self.camera.frame(self.params.trunk_height);
@@ -3010,15 +3019,22 @@ Variation seed {} · base seed {} · shape seed {}",
             fps: self.export_wind_fps,
         }
         .clamped();
+        let growth_bake = crate::export::growth_bake::GrowthBake {
+            enabled: self.export_growth_bake,
+            seconds: self.export_growth_seconds,
+        }
+        .clamped();
         #[cfg(not(target_arch = "wasm32"))]
         {
             let path = self.export_path(extension);
-            match export::export_gltf_with(
+            match export::export_gltf_with_animations(
                 &path,
                 &self.still_tree,
                 &self.materials,
                 &self.wind,
                 &bake,
+                self.params.seed,
+                &growth_bake,
             ) {
                 Ok(()) => self.status.ok(format!("Exported {}", path.display())),
                 Err(error) => self.status.error(error),
@@ -3039,6 +3055,8 @@ Variation seed {} · base seed {} · shape seed {}",
                 &self.materials,
                 &self.wind,
                 &bake,
+                self.params.seed,
+                &growth_bake,
             ) {
                 Ok(file) => {
                     let line = format!("glTF: downloaded {file}.");
@@ -4790,6 +4808,11 @@ impl AppState {
                 fps: self.export_wind_fps,
             }
             .clamped(),
+            growth_bake: crate::export::growth_bake::GrowthBake {
+                enabled: self.export_growth_bake,
+                seconds: self.export_growth_seconds,
+            }
+            .clamped(),
             cast_shadow: self.params.cast_shadow,
             billboard_planes: self.params.billboard_planes,
             billboard_views: billboard_settings.views,
@@ -5234,6 +5257,13 @@ impl AppState {
     /// The tree as the viewport shows it: posed in the wind at the playhead.
     pub fn posed_tree(&self) -> &TreeMesh {
         &self.tree
+    }
+
+    /// The wind clock the instanced GPU shader last received, in seconds.
+    /// The single tree is bent on the GPU from this clock, not posed on the
+    /// CPU, so the mesh in `posed_tree` stays the still tree.
+    pub fn gpu_wind_time(&self) -> f32 {
+        self.viewport.wind_time()
     }
 
     /// The last status line shown in the panel.

@@ -179,6 +179,47 @@ The same staged plant reaches every output:
   Growth window is desktop-only, like the Season window; the browser shows the
   selected stage in the viewport and a note in the window.
 
+## GPU wind on the single tree
+
+The single-tree viewport uses the same instanced GPU wind path as the forest.
+The tree is uploaded once with an identity transform, neutral shape variation
+and the plant seed as its wind place; each frame writes only the wind uniform
+and the clock, so the mesh is not re-posed on the CPU or re-uploaded. The CPU
+pose in `src/wind.rs` stays the reference, and `src/wind_shader.rs` keeps the
+shared engine copy. `tests/wind_channels.rs` reads the instanced shader's world
+positions back from the GPU for bark, roots and leaves at three wind moments
+and holds every vertex to `wind::apply_place` within 0.1 mm.
+
+The instanced forest viewport now also keeps per-tree shape variation in its
+instance data: height and width scale, a slow twist about Y, a lean of the top
+and a lump that changes the branch spread, all derived from the tree seed
+offset and index. One shared mesh per species and LOD still costs one draw call
+per material part, and `tests/wind_channels.rs` checks that two trees in one
+group have different shapes while the single tree stays exact to the CPU pose.
+
+## Growth animation bake (glTF)
+
+Export a seedling-to-final clip next to the static mesh and the wind clip:
+
+- App: Output panel **Growth bake (glTF)** checkbox and seconds field (0.5 to
+  10, default 3.0), under the **Wind bake (glTF)** row. Both can be on at once.
+- CLI: `grove export tree.json --format glb --out oak.glb --growth-bake on --growth-seconds 3`
+  (default 3.0 s, 30 keys per second, clamped to 0.5 to 10 s).
+- MCP: `export` tool arguments `growth_bake` (bool or on/off), `growth_seconds`,
+  plus `wind_bake`, `wind_seconds`, `wind_fps`.
+
+The bake writes a `growth` animation with one scale channel per skeleton joint
+(no rotation or translation channels). Each bone grows from 0.4% to full size
+with an ease-out curve between its birth time and the clip end. Birth order
+follows the branch order: the trunk bone starts first (about 5% into the clip),
+deeper branch orders start later, bones that carry leaves open after their own
+branch, and the tree seed shifts each bone by up to 0.10 of the clip so two
+seeds grow on different timings. The last key is always exactly 1.0 on every
+bone. When wind and growth are both on, the GLB has one skin, one joint set,
+a `wind` clip with rotation channels and a `growth` clip with scale channels.
+Forest exports reject the bake, and so do OBJ exports; the bake is for the
+single tree glTF row. The browser build downloads the same baked GLB.
+
 ## Proof and pictures
 
 - `tests/growth.rs` checks the stage looks and blend endpoints, Mature
@@ -190,3 +231,14 @@ The same staged plant reaches every output:
 - `docs/shots/growth/` holds the 1440x900 and 1280x800 app screenshots with the
   Growth window open, a forest view with the Stage spread slider, the
   five-stage comparison strip drawn by the real GPU renderer, and `scene.json`.
+- `tests/growth_bake.rs` checks the off-by-default static export (byte equal),
+  the growth clip (seedling start, full-size end, monotonic bones, trunk before
+  deepest branches, leaf-bearing bones after bare ones), seed timing, clamping,
+  GLB scale channels, wind and growth beside each other on one skin, the CLI
+  flags and errors, and the MCP arguments and export tool schema.
+- `tests/wind_channels.rs` holds the instanced GPU single-tree pose to the CPU
+  pose within 0.1 mm and checks the per-tree instance shape variation.
+- `docs/shots/growth-bake/` holds the 1440x900 and 1280x800 app screenshots
+  with the single tree bent by GPU wind and the Output panel scrolled to the
+  Wind bake and Growth bake rows, plus `scene.json`. Both images were opened
+  and checked.

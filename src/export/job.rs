@@ -79,6 +79,8 @@ pub struct ExportInput {
     pub wind: Wind,
     /// The glTF wind bake settings. Off writes the static glTF as before.
     pub wind_bake: crate::export::wind_bake::WindBake,
+    /// The glTF growth bake settings. Off writes no growth clip.
+    pub growth_bake: crate::export::growth_bake::GrowthBake,
     pub cast_shadow: bool,
     pub billboard_planes: u32,
     /// Billboard export settings: 1, 4 or 8 views and the total atlas height.
@@ -206,9 +208,9 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         }
         ExportKind::Gltf => {
             if let Some(forest) = &input.forest {
-                if input.wind_bake.enabled {
+                if input.wind_bake.enabled || input.growth_bake.enabled {
                     return Err(
-                        "wind bake works on the single tree glTF row, not the forest export"
+                        "wind and growth bake work on the single tree glTF row, not the forest export"
                             .to_owned(),
                     );
                 }
@@ -252,12 +254,14 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 ));
             }
             let path = input.folder.join(format!("{}.glb", input.name));
-            export::export_gltf_with(
+            export::export_gltf_with_animations(
                 &path,
                 &input.tree,
                 &single_materials,
                 &input.wind,
                 &input.wind_bake,
+                input.params.seed,
+                &input.growth_bake,
             )?;
             Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))
         }

@@ -35,7 +35,7 @@ pub const LOD_HYSTERESIS: f32 = 0.12;
 
 /// Bytes one instance takes in a GPU instance buffer: three transform rows,
 /// a tint and seed word, and the ground place for the travelling gust.
-pub const INSTANCE_BYTES: usize = 20 * 4;
+pub const INSTANCE_BYTES: usize = 28 * 4;
 
 /// The two ways one scene can grow its trees.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2624,7 +2624,7 @@ pub struct TileRebuild {
 
 /// Concatenate two meshes of the same tree, keeping every wind channel so the
 /// merged bark still bends in the wind.
-fn merge_meshes(a: &MeshData, b: &MeshData) -> MeshData {
+pub fn merge_meshes(a: &MeshData, b: &MeshData) -> MeshData {
     let mut out = a.clone();
     if b.is_empty() {
         return out;

@@ -35,6 +35,9 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 - Ecosystems and natural distribution: forest scatter combines an **elevation band**, a **slope limit**, a **moisture map** (image or seeded field), **exclusion areas** (circles and rectangles) and a **distribution mask** image into one density map that the existing cluster and spacing rules place trees from. Each species entry has its own elevation, slope and moisture ranges and a mixed forest sorts species onto the ground where they fit. A competition spacing floor thins crowded trees, and every tree gets a canopy layer (emergent, canopy, understory, ground) from its height. The **ECOSYSTEM** section of the Forest panel edits every field and opens the **Ground cover** window with the density map and the layer dots; CLI (`--eco`, `--eco-*`), MCP (`eco_*`) and forest files carry them, and `forest.json` exports them. Proof tests are in `tests/ecosystems.rs`; screenshots and `scene.json` are in `docs/shots/ecosystems/`; details in `docs/ECOSYSTEMS.md` and `docs/PARITY.md`.
 - Faster paint strokes: `ForestScene::update_instances` now reuses the posed copy and cache of every kept tree (moved by its old index) and builds only the new trees a stroke adds, instead of refreshing the whole per-tree mesh cache.
 
+- GPU wind on the single tree: the single-tree viewport draws through the same instanced wind pipeline and uniform as the forest, so a frame writes the clock and wind settings rather than re-posing the CPU mesh or re-uploading vertices. The instanced viewport also keeps per-tree shape variation (height and width scale, twist, top lean and branch-spread lump from the tree seed offset and index) baked into its instance data, so one shared mesh per species and LOD still costs one draw call per material part. `tests/wind_channels.rs` reads the instanced shader's world positions back from the GPU and holds every bark, root and leaf vertex to the CPU reference pose in `src/wind.rs` within 0.1 mm. Details in `docs/GROWTH.md` and `docs/PARITY.md`.
+- Bakeable growth animation: `grove export --format glb --growth-bake on --growth-seconds N`, MCP `growth_bake` / `growth_seconds`, and a **Growth bake (glTF)** row in the Output panel write a `growth` scale clip on the skeleton (trunk first, deeper branch orders later, leaf-bearing bones after their branch, seed-shifted timing, final key 1.0). Wind and growth clips can sit side by side on one skin in one GLB. Proof tests are in `tests/growth_bake.rs` and `tests/wind_channels.rs`; screenshots are in `docs/shots/growth-bake/`; details in `docs/GROWTH.md`.
+
 ## Next
 
 Nothing is scheduled for the next release. Open work is under **Later** below.
@@ -69,9 +72,6 @@ Nothing is scheduled for the next release. Open work is under **Later** below.
 ### Materials and appearance
 
 ### Animation and performance
-
-- Wind on the GPU in the app, so the tree is not re-uploaded each frame.
-- Bakeable growth and environmental animation data for external engines.
 
 ### Automation and extensibility
 

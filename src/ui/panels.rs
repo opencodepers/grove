@@ -4220,11 +4220,14 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
         }
 
         // The whole panel scrolls as one block, so nothing is ever cut off.
-        egui::ScrollArea::vertical()
+        let mut scroll_area = egui::ScrollArea::vertical()
             .id_salt("output_scroll")
             .auto_shrink([false, false])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-            .show(ui, |ui| {
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
+        if let Some(offset) = state.output_scroll.take() {
+            scroll_area = scroll_area.vertical_scroll_offset(offset);
+        }
+        scroll_area.show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 5.0;
                 super::export_panel::game_export_section(ui, state, &theme);
 
@@ -4377,6 +4380,28 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                             .suffix(" fps"),
                     )
                     .on_hover_text("Keys per second in the wind clip.");
+                });
+
+                // glTF growth bake: seedling to full size over the clip.
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.checkbox(
+                        &mut state.export_growth_bake,
+                        egui::RichText::new("Growth bake (glTF)").size(11.0),
+                    )
+                    .on_hover_text(
+                        "Bake the plant's growth as a 'growth' animation on the glTF skeleton: the trunk grows first, then each branch order and its leaves. Can sit beside the wind clip.",
+                    );
+                    ui.add_space(4.0);
+                    ui.add_enabled(
+                        state.export_growth_bake,
+                        egui::DragValue::new(&mut state.export_growth_seconds)
+                            .speed(0.1)
+                            .range(0.5..=10.0)
+                            .fixed_decimals(1)
+                            .suffix(" s"),
+                    )
+                    .on_hover_text("Length of the growth clip in seconds.");
                 });
 
                 // Billboard export format: views around the tree and the total

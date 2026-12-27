@@ -1821,6 +1821,8 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "wind-bake",
         "wind-seconds",
         "wind-fps",
+        "growth-bake",
+        "growth-seconds",
         "atlas",
         "atlas-size",
         "atlas-padding",
@@ -1927,6 +1929,24 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
             .parse::<u32>()
             .map_err(|_| format!("Cannot read --wind-fps '{value}' as a whole number."))?;
     }
+    let mut growth = crate::export::growth_bake::GrowthBake::default();
+    if let Some(value) = parsed.option("growth-bake") {
+        growth.enabled = match value.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" => true,
+            "off" | "false" | "0" => false,
+            other => {
+                return Err(format!(
+                    "Cannot read --growth-bake '{other}'. Use on or off."
+                ));
+            }
+        };
+    }
+    if let Some(value) = parsed.option("growth-seconds") {
+        growth.seconds = value
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| format!("Cannot read --growth-seconds '{value}' as a number."))?;
+    }
     let scene = species_scene(&parsed, "export")?;
     let atlas = if let Some(value) = parsed.option("atlas") {
         match value.trim().to_ascii_lowercase().as_str() {
@@ -1939,11 +1959,12 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
     } else {
         None
     };
-    let summary = export_scene_with_atlas(
+    let summary = export_scene_with_bakes(
         &scene,
         format,
         &out,
         &bake,
+        &growth,
         billboard,
         billboard_chosen,
         atlas,
@@ -2620,9 +2641,35 @@ pub fn export_scene_with_atlas(
     include_billboard: bool,
     atlas: Option<crate::export::atlas::AtlasOptions>,
 ) -> Result<String, String> {
+    export_scene_with_bakes(
+        scene,
+        format,
+        out,
+        bake,
+        &crate::export::growth_bake::GrowthBake::default(),
+        billboard_settings,
+        include_billboard,
+        atlas,
+    )
+}
+
+/// Export a scene with the optional wind and growth bakes for glTF.
+#[allow(clippy::too_many_arguments)]
+pub fn export_scene_with_bakes(
+    scene: &SceneFile,
+    format: &str,
+    out: &Path,
+    bake: &crate::export::wind_bake::WindBake,
+    growth: &crate::export::growth_bake::GrowthBake,
+    billboard_settings: crate::billboard::BillboardSettings,
+    include_billboard: bool,
+    atlas: Option<crate::export::atlas::AtlasOptions>,
+) -> Result<String, String> {
     let format = format.trim().to_ascii_lowercase();
-    if bake.enabled && !matches!(format.as_str(), "glb" | "gltf") {
-        return Err("Wind bake works only with glTF exports (--format glb or gltf).".to_owned());
+    if (bake.enabled || growth.enabled) && !matches!(format.as_str(), "glb" | "gltf") {
+        return Err(
+            "Wind and growth bake work only with glTF exports (--format glb or gltf).".to_owned(),
+        );
     }
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty());
     if let Some(options) = atlas {
@@ -2669,6 +2716,12 @@ pub fn export_scene_with_atlas(
         ));
     }
     if scene.mode.is_forest() && matches!(format.as_str(), "glb" | "gltf" | "obj") {
+        if (bake.enabled || growth.enabled) && matches!(format.as_str(), "glb" | "gltf") {
+            return Err(
+                "Wind and growth bake work on the single tree glTF export, not the forest export."
+                    .to_owned(),
+            );
+        }
         if let Some(parent) = parent {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
@@ -2736,7 +2789,15 @@ pub fn export_scene_with_atlas(
                     .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
             }
             let tree = tree_for(scene);
-            export::export_gltf_with(out, &tree, &scene.materials, &scene.wind, bake)?;
+            export::export_gltf_with_animations(
+                out,
+                &tree,
+                &scene.materials,
+                &scene.wind,
+                bake,
+                scene.params.seed,
+                growth,
+            )?;
             let bytes = file_size(out);
             Ok(format!(
                 "Exported {} as glTF ({} triangles, {} bytes).{}",

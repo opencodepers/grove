@@ -92,10 +92,12 @@ pub fn export_gltf(
         materials,
         &crate::model::Wind::default(),
         &Default::default(),
+        0,
+        &Default::default(),
     )
 }
 
-/// The same, with the optional wind bake.
+/// The same, with the optional wind and growth bakes.
 pub fn export_gltf_with(
     name: &str,
     extension: &str,
@@ -103,18 +105,37 @@ pub fn export_gltf_with(
     materials: &Materials,
     wind: &crate::model::Wind,
     bake: &crate::export::wind_bake::WindBake,
+    seed: u64,
+    growth_bake: &crate::export::growth_bake::GrowthBake,
 ) -> Result<String, String> {
     let (document, bin) = if extension.eq_ignore_ascii_case("gltf") {
         let bin_name = format!("{name}.bin");
-        let (document, bin) =
-            export::gltf::build_gltf_baked(tree, materials, Some(&bin_name), "LOD0", wind, bake)?;
+        let (document, bin) = export::gltf::build_gltf_with_animations(
+            tree,
+            materials,
+            Some(&bin_name),
+            "LOD0",
+            wind,
+            bake,
+            seed,
+            growth_bake,
+        )?;
         let text = serde_json::to_string_pretty(&document)
             .map_err(|e| format!("Cannot write glTF JSON: {e}"))?;
         download(&format!("{name}.gltf"), "model/gltf+json", text.as_bytes())?;
         download(&bin_name, "application/octet-stream", &bin)?;
         return Ok(format!("{name}.gltf, {bin_name}"));
     } else {
-        export::gltf::build_gltf_baked(tree, materials, None, "LOD0", wind, bake)?
+        export::gltf::build_gltf_with_animations(
+            tree,
+            materials,
+            None,
+            "LOD0",
+            wind,
+            bake,
+            seed,
+            growth_bake,
+        )?
     };
     if extension.eq_ignore_ascii_case("gltf") {
         return Ok(format!("{name}.gltf"));
@@ -192,9 +213,9 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         }
         ExportKind::Gltf => {
             if let Some(forest) = &input.forest {
-                if input.wind_bake.enabled {
+                if input.wind_bake.enabled || input.growth_bake.enabled {
                     return Err(
-                        "wind bake works on the single tree glTF row, not the forest export"
+                        "wind and growth bake work on the single tree glTF row, not the forest export"
                             .to_owned(),
                     );
                 }
@@ -237,6 +258,8 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 &input.materials,
                 &input.wind,
                 &input.wind_bake,
+                input.params.seed,
+                &input.growth_bake,
             )?;
             Ok(downloaded("glTF", &[file]))
         }

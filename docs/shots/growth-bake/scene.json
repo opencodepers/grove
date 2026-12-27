@@ -1,0 +1,41 @@
+{
+  "files": [
+    "growth-bake-1440x900.png",
+    "growth-bake-1280x800.png"
+  ],
+  "growth": {
+    "animation": "growth",
+    "channels": "scale on every joint",
+    "deepest_branch_depth": 3,
+    "deepest_branch_half_time_s": 2.066666603088379,
+    "fps": 30,
+    "growth_bake": true,
+    "keys": 91,
+    "notes": "Bones grow from a seedling to full size along the branch order (trunk first, deepest branches last), leaf-bearing bones open after their branch, and the seed shifts the timing. Both clips share one skin and sit side by side in one GLB.",
+    "seconds": 3.0,
+    "seed": 7,
+    "trunk_half_time_s": 0.699999988079071
+  },
+  "notes": "The single tree bends through the same instanced GPU wind shader and wind uniform as the forest (no CPU re-pose or vertex re-upload per frame). The Output panel is scrolled to the Wind bake (4.0 s, 30 fps) and Growth bake (3.0 s) rows, both on. The two sizes are 1440x900 and 1280x800.",
+  "tree": {
+    "bones": 166,
+    "preset": "oak",
+    "seed": 7,
+    "triangles": 63032
+  },
+  "wind": {
+    "animation": "wind",
+    "channels": "rotation on every joint",
+    "fps": 30,
+    "gpu_instanced_single_tree": true,
+    "seconds": 4.0,
+    "wind_bake": true
+  },
+  "window": {
+    "generation_height_px": 430.0,
+    "gust": true,
+    "mode": "single tree",
+    "output_scroll_px": 150.0,
+    "wind_time_s": 2.450000047683716
+  }
+}

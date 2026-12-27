@@ -167,6 +167,18 @@ pub struct RenderOptions {
     pub generation_height: Option<f32>,
     /// Start the Forest panel controls scrolled by this many pixels.
     pub forest_controls_scroll: Option<f32>,
+    /// Start the Output panel scrolled by this many pixels.
+    pub output_scroll: Option<f32>,
+    /// Turn the glTF wind bake row on in the Output panel.
+    pub export_wind_bake: bool,
+    /// Wind clip seconds shown in the Output panel.
+    pub export_wind_seconds: Option<f32>,
+    /// Wind clip frames per second shown in the Output panel.
+    pub export_wind_fps: Option<u32>,
+    /// Turn the glTF growth bake row on in the Output panel.
+    pub export_growth_bake: bool,
+    /// Growth clip seconds shown in the Output panel.
+    pub export_growth_seconds: Option<f32>,
 }
 
 impl Default for RenderOptions {
@@ -250,6 +262,12 @@ impl Default for RenderOptions {
             generation_scroll: None,
             generation_height: None,
             forest_controls_scroll: None,
+            output_scroll: None,
+            export_wind_bake: false,
+            export_wind_seconds: None,
+            export_wind_fps: None,
+            export_growth_bake: false,
+            export_growth_seconds: None,
         }
     }
 }
@@ -486,6 +504,18 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.params_mut().prune.radius = 0.0;
     }
     state.timeline.time = options.wind_time.max(0.0);
+    state.output_scroll = options.output_scroll;
+    state.export_wind_bake = options.export_wind_bake;
+    if let Some(seconds) = options.export_wind_seconds {
+        state.export_wind_seconds = seconds;
+    }
+    if let Some(fps) = options.export_wind_fps {
+        state.export_wind_fps = fps;
+    }
+    state.export_growth_bake = options.export_growth_bake;
+    if let Some(seconds) = options.export_growth_seconds {
+        state.export_growth_seconds = seconds;
+    }
     state.wind_window = options.wind_panel;
     if options.gust {
         state.wind_mut().strength = 0.9;

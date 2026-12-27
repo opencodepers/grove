@@ -617,16 +617,31 @@ fn play_advances_the_playhead_and_the_pose() {
             harness.state().timeline().time > start,
             "the playhead did not move"
         );
-        // The viewport pose follows the playhead.
+        // The viewport wind follows the playhead. The single tree bends on
+        // the GPU from the instanced wind clock, so the still mesh does not
+        // change while the clock written to the shader does.
+        let still = harness.state().posed_tree().bark.positions.clone();
         harness.state_mut().timeline_mut().time = 0.5;
         harness.run_steps(1);
-        let before = harness.state().posed_tree().bark.positions.clone();
+        let before = harness.state().gpu_wind_time();
+        let playhead = harness.state().timeline().time;
+        assert!(
+            (before - playhead).abs() < 1e-4,
+            "the GPU wind clock {before} must follow the playhead {playhead}"
+        );
         harness.state_mut().timeline_mut().time = 1.5;
         harness.run_steps(1);
-        assert_ne!(
-            before,
+        let after = harness.state().gpu_wind_time();
+        let playhead = harness.state().timeline().time;
+        assert!(
+            (after - playhead).abs() < 1e-4,
+            "the GPU wind clock {after} must follow the playhead {playhead}"
+        );
+        assert_ne!(before, after, "the wind pose did not change");
+        assert_eq!(
+            still,
             harness.state().posed_tree().bark.positions,
-            "the pose did not change"
+            "the single tree must not be re-posed on the CPU"
         );
     }
 }

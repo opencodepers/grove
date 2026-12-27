@@ -145,12 +145,18 @@ pub struct GpuInstance {
     rows: [[f32; 4]; 3],
     tint_seed: [f32; 4],
     place: [f32; 4],
+    /// (height scale, width scale, twist over the full height in radians,
+    /// lean of the top along x as a fraction of the height).
+    shape: [f32; 4],
+    /// (lean along z, lump amplitude, lump frequency, reference height).
+    shape2: [f32; 4],
 }
 
 impl GpuInstance {
-    /// The instance data of one placed tree: its transform, its colour tint
-    /// and its wind phase (seed offset and ground position for the gust).
-    pub fn from_tree(instance: &TreeInstance) -> Self {
+    /// The instance data of one placed tree: its transform, its colour tint,
+    /// its wind phase (seed offset and ground position for the gust) and its
+    /// own shape variation.
+    pub fn from_tree(instance: &TreeInstance, height: f32) -> Self {
         let rotation =
             if instance.tilt_degrees[0].abs() > 1e-6 || instance.tilt_degrees[1].abs() > 1e-6 {
                 glam::Quat::from_rotation_y(instance.rotation_degrees.to_radians())
@@ -162,6 +168,7 @@ impl GpuInstance {
         let m = glam::Mat3::from_quat(rotation) * instance.scale;
         let origin = instance.origin();
         let seed_phase = (instance.seed_offset % 997) as f32 / 997.0;
+        let (shape, shape2) = shape_for(instance.seed_offset, instance.index, height);
         Self {
             rows: [
                 [m.x_axis.x, m.y_axis.x, m.z_axis.x, origin.x],
@@ -175,8 +182,64 @@ impl GpuInstance {
                 seed_phase,
             ],
             place: [instance.position[0], instance.position[1], seed_phase, 0.0],
+            shape,
+            shape2,
         }
     }
+
+    /// The instance data of the single tree in the viewport: identity
+    /// transform, white tint, the tree's own seed phase and no shape
+    /// variation, so the GPU pose matches the CPU reference pose exactly.
+    /// The seed is the u64 tree seed; only its phase in 997 steps matters
+    /// here, matching `WindPlace::from_seed`.
+    pub fn single(seed: u64, height: f32) -> Self {
+        let seed_phase = (seed % 997) as f32 / 997.0;
+        Self {
+            rows: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ],
+            tint_seed: [1.0, 1.0, 1.0, seed_phase],
+            place: [0.0, 0.0, seed_phase, 0.0],
+            shape: [1.0, 1.0, 0.0, 0.0],
+            shape2: [0.0, 0.0, 0.0, height.max(0.25)],
+        }
+    }
+}
+
+/// A stable pseudo random value in `[0, 1)` from the tree's seed offset, its
+/// index and a salt.
+fn shape_unit(seed_offset: u64, index: u32, salt: u32) -> f32 {
+    let mut x = (seed_offset as u32)
+        .wrapping_mul(0x9E37_79B9)
+        .wrapping_add((seed_offset >> 32) as u32)
+        .wrapping_add(index.wrapping_mul(0x85EB_CA6B))
+        .wrapping_add(salt.wrapping_mul(0xC2B2_AE35));
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7FEB_352D);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846C_A68B);
+    x ^= x >> 16;
+    (x >> 8) as f32 / 16_777_216.0
+}
+
+/// The per-tree shape variation baked into instance data: height and width
+/// scale, a gentle twist along the trunk, a lean at the top and a lump that
+/// varies the branch spread. Each tree of a species and LOD gets its own
+/// values, so the shared mesh still reads as many different plants.
+fn shape_for(seed_offset: u64, index: u32, height: f32) -> ([f32; 4], [f32; 4]) {
+    let height_scale = 0.86 + 0.30 * shape_unit(seed_offset, index, 1);
+    let width_scale = 0.86 + 0.28 * shape_unit(seed_offset, index, 2);
+    let twist = (shape_unit(seed_offset, index, 3) - 0.5) * 0.8;
+    let lean_x = (shape_unit(seed_offset, index, 4) - 0.5) * 0.12;
+    let lean_z = (shape_unit(seed_offset, index, 5) - 0.5) * 0.12;
+    let lump = (shape_unit(seed_offset, index, 6) - 0.5) * 0.16;
+    let lump_freq = 2.5 + 3.5 * shape_unit(seed_offset, index, 7);
+    (
+        [height_scale, width_scale, twist, lean_x],
+        [lean_z, lump, lump_freq, height.max(0.25)],
+    )
 }
 
 /// The forest wind settings the instanced vertex shader reads: direction on
@@ -292,6 +355,8 @@ pub struct SceneRenderer {
     camera_buffer: wgpu::Buffer,
     /// The forest wind uniform (group 0, binding 1).
     forest_wind: wgpu::Buffer,
+    /// The wind clock last written to the instanced shader, in seconds.
+    wind_time: Cell<f32>,
     camera_bind_group: wgpu::BindGroup,
     material_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -310,6 +375,12 @@ pub struct SceneRenderer {
     /// One instanced group per species and LOD of the current forest. Empty
     /// draws the single tree.
     forest_groups: Vec<GpuForestGroup>,
+    /// The single tree in the viewport, drawn through the same instanced
+    /// wind shader as the forest. None keeps the non-instanced path.
+    single_group: Option<GpuForestGroup>,
+    /// The layout shared by every material pipeline, kept so the debug
+    /// readback pipeline can use the same bind groups.
+    material_pipeline_layout: wgpu::PipelineLayout,
     /// Draw calls issued by the last frame.
     draw_calls: Cell<u32>,
 
@@ -541,6 +612,16 @@ impl SceneRenderer {
                     format: wgpu::VertexFormat::Float32x4,
                     offset: 64,
                     shader_location: 11,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 80,
+                    shader_location: 12,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 96,
+                    shader_location: 13,
                 },
             ],
         };
@@ -852,6 +933,7 @@ impl SceneRenderer {
             ao_uniform,
             camera_buffer,
             forest_wind,
+            wind_time: Cell::new(0.0),
             camera_bind_group,
             material_layout,
             sampler,
@@ -864,6 +946,8 @@ impl SceneRenderer {
             leaf_mesh: None,
             card_mesh: None,
             forest_groups: Vec::new(),
+            single_group: None,
+            material_pipeline_layout,
             draw_calls: Cell::new(0),
             grid,
             grid_lines: grid_data,
@@ -877,6 +961,63 @@ impl SceneRenderer {
         self.bark_mesh = GpuMesh::new(device, queue, "bark", &tree.bark, false);
         self.root_mesh = GpuMesh::new(device, queue, "roots", &tree.roots, false);
         self.leaf_mesh = GpuMesh::new(device, queue, "leaves", &tree.leaves, true);
+    }
+
+    /// Upload the single tree for the instanced GPU wind path: identity
+    /// transform, neutral shape, roots merged into the bark and the cards as
+    /// they are. A frame then bends it on the GPU without a CPU pose or a
+    /// vertex re-upload.
+    pub fn upload_single_tree(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tree: &TreeMesh,
+        cards: &TreeMesh,
+        materials: &Materials,
+        seed: u64,
+    ) {
+        self.upload_tree(device, queue, tree);
+        self.card_mesh = GpuMesh::new(device, queue, "cards", &cards.leaves, true);
+        let group = ForestGroup {
+            name: "single tree".to_owned(),
+            bark: crate::tree::forest::merge_meshes(&tree.bark, &tree.roots),
+            leaves: tree.leaves.clone(),
+            cards: cards.leaves.clone(),
+            materials: materials.clone(),
+            card_texture: None,
+            instances: vec![TreeInstance {
+                index: 0,
+                position: [0.0, 0.0],
+                ground_height: 0.0,
+                rotation_degrees: 0.0,
+                scale: 1.0,
+                seed_offset: seed,
+                species: 0,
+                tint: [1.0; 3],
+                tilt_degrees: [0.0; 2],
+            }],
+        };
+        self.single_group = Some(GpuForestGroup::new(
+            device,
+            queue,
+            &self.material_layout,
+            &self.sampler,
+            &group,
+            true,
+        ));
+    }
+
+    /// Replace the cards of the single-tree instanced group. An empty mesh
+    /// clears them.
+    pub fn update_single_cards(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cards: &TreeMesh,
+    ) {
+        if let Some(group) = &mut self.single_group {
+            group.card_mesh = GpuMesh::new(device, queue, "single cards", &cards.leaves, true);
+        }
     }
 
     /// Replace the vertices of the current mesh, keeping its buffers and
@@ -895,6 +1036,264 @@ impl SceneRenderer {
     /// mesh clears them, so the single tree shows no card.
     pub fn upload_cards(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, cards: &TreeMesh) {
         self.card_mesh = GpuMesh::new(device, queue, "cards", &cards.leaves, true);
+        self.update_single_cards(device, queue, cards);
+    }
+
+    /// Read back the world position the instanced shader gives every vertex
+    /// of the current instanced groups for one instance, one list per mesh in
+    /// draw order (bark, leaves, cards). The GPU wind tests use this to hold
+    /// the instanced shader to the CPU reference pose and to compare the shape
+    /// variation of two trees. Needs a device that can render to Rgba32Float.
+    pub fn debug_world_positions(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instance: usize,
+    ) -> Result<Vec<Vec<[f32; 3]>>, String> {
+        const WIDTH: u32 = 4096;
+        const HEIGHT: u32 = 256;
+        let groups: Vec<&GpuForestGroup> = if !self.forest_groups.is_empty() {
+            self.forest_groups.iter().collect()
+        } else {
+            self.single_group.iter().collect()
+        };
+        let mut out = Vec::new();
+        if groups.is_empty() {
+            return Ok(out);
+        }
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("grove debug world shader"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GpuVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 12,
+                    shader_location: 1,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x2,
+                    offset: 24,
+                    shader_location: 2,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 32,
+                    shader_location: 3,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 44,
+                    shader_location: 4,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 60,
+                    shader_location: 5,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32,
+                    offset: 76,
+                    shader_location: 6,
+                },
+            ],
+        };
+        let instance_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GpuInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 0,
+                    shader_location: 7,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 16,
+                    shader_location: 8,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 32,
+                    shader_location: 9,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 48,
+                    shader_location: 10,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 64,
+                    shader_location: 11,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 80,
+                    shader_location: 12,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 96,
+                    shader_location: 13,
+                },
+            ],
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("debug world positions pipeline"),
+            layout: Some(&self.material_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("mesh_instanced_debug_vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(vertex_layout), Some(instance_layout)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("mesh_world_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba32Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::PointList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("debug world positions"),
+            size: wgpu::Extent3d {
+                width: WIDTH,
+                height: HEIGHT,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bytes_per_row = WIDTH * 16;
+        for group in groups {
+            for (mesh, bind_group) in [
+                (&group.bark_mesh, &group.bark.bind_group),
+                (&group.leaf_mesh, &group.leaves.bind_group),
+                (&group.card_mesh, &group.cards.bind_group),
+            ] {
+                let Some(mesh) = mesh else {
+                    continue;
+                };
+                if mesh.vertex_count == 0 {
+                    out.push(Vec::new());
+                    continue;
+                }
+                if mesh.vertex_count > WIDTH * 64 {
+                    return Err("mesh too large for the debug world readback".to_owned());
+                }
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("debug world positions"),
+                });
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("debug world positions pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_pipeline(&pipeline);
+                    pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    pass.set_bind_group(1, bind_group, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    pass.set_vertex_buffer(1, group.instance_buffer.slice(..));
+                    let first = instance as u32;
+                    pass.draw(0..mesh.vertex_count, first..first + 1);
+                }
+                let readback = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("debug world readback"),
+                    size: u64::from(bytes_per_row) * u64::from(HEIGHT),
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                encoder.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &readback,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(bytes_per_row),
+                            rows_per_image: Some(HEIGHT),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: WIDTH,
+                        height: HEIGHT,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                queue.submit(Some(encoder.finish()));
+                let slice = readback.slice(..);
+                let (sender, receiver) = std::sync::mpsc::channel();
+                slice.map_async(wgpu::MapMode::Read, move |result| {
+                    let _ = sender.send(result);
+                });
+                device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|error| format!("The GPU did not finish the readback: {error}"))?;
+                match receiver.recv() {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => return Err(format!("The readback failed: {error}")),
+                    Err(_) => return Err("The readback channel closed.".to_owned()),
+                }
+                let data = slice
+                    .get_mapped_range()
+                    .map_err(|error| format!("The readback map failed: {error}"))?;
+                let mut positions = Vec::with_capacity(mesh.vertex_count as usize);
+                for index in 0..mesh.vertex_count {
+                    let offset = ((index / WIDTH) * bytes_per_row + (index % WIDTH) * 16) as usize;
+                    let x = f32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
+                    let y = f32::from_le_bytes(data[offset + 4..offset + 8].try_into().unwrap());
+                    let z = f32::from_le_bytes(data[offset + 8..offset + 12].try_into().unwrap());
+                    positions.push([x, y, z]);
+                }
+                drop(data);
+                readback.unmap();
+                out.push(positions);
+            }
+        }
+        Ok(out)
     }
 
     /// Move the cards to their new wind pose, keeping their buffers.
@@ -917,7 +1316,14 @@ impl SceneRenderer {
             .iter()
             .filter(|group| !group.instances.is_empty())
             .map(|group| {
-                GpuForestGroup::new(device, queue, &self.material_layout, &self.sampler, group)
+                GpuForestGroup::new(
+                    device,
+                    queue,
+                    &self.material_layout,
+                    &self.sampler,
+                    group,
+                    false,
+                )
             })
             .collect();
     }
@@ -953,6 +1359,12 @@ impl SceneRenderer {
             c: [wind.gust_speed, time, wind.speed, wind.gust_scale],
         };
         queue.write_buffer(&self.forest_wind, 0, bytemuck::bytes_of(&uniform));
+        self.wind_time.set(time);
+    }
+
+    /// The wind clock last written to the instanced shader, in seconds.
+    pub fn wind_time(&self) -> f32 {
+        self.wind_time.get()
     }
 
     /// Draw calls issued by the last draw.
@@ -992,14 +1404,24 @@ impl SceneRenderer {
         queue: &wgpu::Queue,
         image: &image::RgbaImage,
     ) {
-        let (texture, _) = upload_texture(device, queue, image);
-        let (normal, _) = flat_normal_texture(device, queue);
-        let (rough, _) = white_texture(device, queue);
-        self.cards.texture = texture;
-        self.cards.normal = normal;
-        self.cards.rough = rough;
-        self.cards
-            .rebuild(device, &self.material_layout, &self.sampler);
+        upload_card_into(
+            device,
+            queue,
+            &self.material_layout,
+            &self.sampler,
+            &mut self.cards,
+            image,
+        );
+        if let Some(group) = &mut self.single_group {
+            upload_card_into(
+                device,
+                queue,
+                &self.material_layout,
+                &self.sampler,
+                &mut group.cards,
+                image,
+            );
+        }
     }
 
     /// Load a leaf or bark texture from disk. An empty path clears the slot.
@@ -1015,23 +1437,30 @@ impl SceneRenderer {
             MaterialSlot::Bark => &mut self.bark,
             MaterialSlot::Leaves => &mut self.leaves,
         };
-        if matches!(slot, MaterialSlot::Leaves) && !path.trim().is_empty() {
-            let atlas = crate::tree::leaf_atlas::LeafAtlas::from_path(path)?;
-            let (texture, _) = upload_texture(device, queue, &atlas.image);
-            let (normal, _) = upload_linear_texture(device, queue, &atlas.normal);
-            let (rough, _) = upload_linear_texture(device, queue, &atlas.roughness);
-            material.texture = texture;
-            material.normal = normal;
-            material.rough = rough;
-        } else {
-            let (texture, _) = white_texture(device, queue);
-            let (normal, _) = flat_normal_texture(device, queue);
-            let (rough, _) = white_texture(device, queue);
-            material.texture = texture;
-            material.normal = normal;
-            material.rough = rough;
+        load_material_texture(
+            device,
+            queue,
+            &self.material_layout,
+            &self.sampler,
+            material,
+            slot,
+            path,
+        )?;
+        if let Some(group) = &mut self.single_group {
+            let material = match slot {
+                MaterialSlot::Bark => &mut group.bark,
+                MaterialSlot::Leaves => &mut group.leaves,
+            };
+            load_material_texture(
+                device,
+                queue,
+                &self.material_layout,
+                &self.sampler,
+                material,
+                slot,
+                path,
+            )?;
         }
-        material.rebuild(device, &self.material_layout, &self.sampler);
         Ok(())
     }
 
@@ -1090,6 +1519,25 @@ impl SceneRenderer {
                 &group.leaves.uniform,
                 0,
                 bytemuck::bytes_of(&leaf_uniform(&group.materials, mode)),
+            );
+            queue.write_buffer(
+                &group.cards.uniform,
+                0,
+                bytemuck::bytes_of(&cards_uniform(mode)),
+            );
+        }
+        // The single tree follows the live material settings, exactly like
+        // the non-instanced material uniforms above.
+        if let Some(group) = &self.single_group {
+            queue.write_buffer(
+                &group.bark.uniform,
+                0,
+                bytemuck::bytes_of(&bark_uniform(materials, mode)),
+            );
+            queue.write_buffer(
+                &group.leaves.uniform,
+                0,
+                bytemuck::bytes_of(&leaf_uniform(materials, mode)),
             );
             queue.write_buffer(
                 &group.cards.uniform,
@@ -1201,14 +1649,20 @@ impl SceneRenderer {
                 pass.draw(0..vertices.len() as u32, 0..1);
             }
 
-            if tree_visible && !self.forest_groups.is_empty() {
+            let single_draw = self.forest_groups.is_empty() && self.single_group.is_some();
+            if tree_visible && (!self.forest_groups.is_empty() || single_draw) {
+                let groups: Vec<&GpuForestGroup> = if single_draw {
+                    self.single_group.iter().collect()
+                } else {
+                    self.forest_groups.iter().collect()
+                };
                 let mut calls = 0u32;
                 match mode {
                     DisplayMode::Wireframe => {
                         pass.set_pipeline(&self.line_instanced_pipeline);
                         pass.set_bind_group(0, &self.camera_bind_group, &[]);
                         pass.set_bind_group(1, &self.wire.bind_group, &[]);
-                        for group in &self.forest_groups {
+                        for group in &groups {
                             for mesh in [&group.bark_mesh, &group.leaf_mesh, &group.card_mesh]
                                 .into_iter()
                                 .flatten()
@@ -1224,7 +1678,7 @@ impl SceneRenderer {
                     }
                     _ => {
                         // One instanced draw per species, LOD and material part.
-                        for group in &self.forest_groups {
+                        for group in &groups {
                             if let Some(mesh) = &group.bark_mesh {
                                 pass.set_pipeline(&self.bark_instanced_pipeline);
                                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
@@ -1393,6 +1847,19 @@ impl Viewport {
         self.renderer.upload_tree(&rs.device, &rs.queue, tree);
     }
 
+    /// Upload the single tree for the instanced GPU wind path.
+    pub fn upload_single_tree(
+        &mut self,
+        rs: &RenderState,
+        tree: &TreeMesh,
+        cards: &TreeMesh,
+        materials: &Materials,
+        seed: u64,
+    ) {
+        self.renderer
+            .upload_single_tree(&rs.device, &rs.queue, tree, cards, materials, seed);
+    }
+
     /// Replace the vertices of the current mesh, keeping its buffers and
     /// indices. Used for wind poses.
     pub fn update_vertices(&mut self, rs: &RenderState, tree: &TreeMesh) {
@@ -1423,6 +1890,11 @@ impl Viewport {
     /// Set the wind the instanced forest vertex shader uses.
     pub fn set_forest_wind(&mut self, rs: &RenderState, wind: &Wind, time: f32) {
         self.renderer.set_forest_wind(&rs.queue, wind, time);
+    }
+
+    /// The wind clock last given to the instanced shader, in seconds.
+    pub fn wind_time(&self) -> f32 {
+        self.renderer.wind_time()
     }
 
     /// Draw calls issued by the last draw.
@@ -1548,6 +2020,7 @@ impl GpuForestGroup {
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         group: &ForestGroup,
+        single: bool,
     ) -> Self {
         let mut bark = MaterialGpu::new(device, queue, layout, sampler);
         let bark_path = group.materials.bark_texture.trim();
@@ -1585,8 +2058,24 @@ impl GpuForestGroup {
             cards.rough = rough;
             cards.rebuild(device, layout, sampler);
         }
-        let instances: Vec<GpuInstance> =
-            group.instances.iter().map(GpuInstance::from_tree).collect();
+        let height = group
+            .bark
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(0.0f32, f32::max);
+        let instances: Vec<GpuInstance> = if single {
+            vec![GpuInstance::single(
+                group.instances.first().map_or(0, |i| i.seed_offset),
+                height,
+            )]
+        } else {
+            group
+                .instances
+                .iter()
+                .map(|instance| GpuInstance::from_tree(instance, height))
+                .collect()
+        };
         let instance_count = instances.len() as u32;
         let instance_buffer = create_buffer(
             device,
@@ -1610,6 +2099,56 @@ impl GpuForestGroup {
             materials: group.materials.clone(),
         }
     }
+}
+
+/// Upload a bark or leaf texture (or clear it for an empty path) and rebuild
+/// the material bind group.
+fn load_material_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    material: &mut MaterialGpu,
+    slot: MaterialSlot,
+    path: &str,
+) -> Result<(), String> {
+    if matches!(slot, MaterialSlot::Leaves) && !path.trim().is_empty() {
+        let atlas = crate::tree::leaf_atlas::LeafAtlas::from_path(path)?;
+        let (texture, _) = upload_texture(device, queue, &atlas.image);
+        let (normal, _) = upload_linear_texture(device, queue, &atlas.normal);
+        let (rough, _) = upload_linear_texture(device, queue, &atlas.roughness);
+        material.texture = texture;
+        material.normal = normal;
+        material.rough = rough;
+    } else {
+        let (texture, _) = white_texture(device, queue);
+        let (normal, _) = flat_normal_texture(device, queue);
+        let (rough, _) = white_texture(device, queue);
+        material.texture = texture;
+        material.normal = normal;
+        material.rough = rough;
+    }
+    material.rebuild(device, layout, sampler);
+    Ok(())
+}
+
+/// Upload a baked billboard image into a card material and rebuild its bind
+/// group.
+fn upload_card_into(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    material: &mut MaterialGpu,
+    image: &image::RgbaImage,
+) {
+    let (texture, _) = upload_texture(device, queue, image);
+    let (normal, _) = flat_normal_texture(device, queue);
+    let (rough, _) = white_texture(device, queue);
+    material.texture = texture;
+    material.normal = normal;
+    material.rough = rough;
+    material.rebuild(device, layout, sampler);
 }
 
 impl MaterialGpu {
@@ -1695,9 +2234,9 @@ fn gpu_vertices(data: &MeshData, leaf: bool) -> Vec<GpuVertex> {
                 data.flutter_response.get(index).copied().unwrap_or(1.0),
             ],
             wind_b: [
-                data.pivots.get(index).copied().unwrap_or([0.0; 3])[0],
-                data.pivots.get(index).copied().unwrap_or([0.0; 3])[1],
-                data.pivots.get(index).copied().unwrap_or([0.0; 3])[2],
+                data.pivots.get(index).copied().unwrap_or(*p)[0],
+                data.pivots.get(index).copied().unwrap_or(*p)[1],
+                data.pivots.get(index).copied().unwrap_or(*p)[2],
                 data.trunk.get(index).copied().unwrap_or(0.0),
             ],
             leaf: if leaf { 1.0 } else { 0.0 },
@@ -2437,6 +2976,8 @@ struct InstancedIn {
     @location(9) row2: vec4<f32>,
     @location(10) tint_seed: vec4<f32>,
     @location(11) place: vec4<f32>,
+    @location(12) shape: vec4<f32>,
+    @location(13) shape2: vec4<f32>,
 };
 
 @vertex
@@ -2451,19 +2992,48 @@ fn mesh_vs(in: MeshIn) -> MeshOut {
     return out;
 }
 
-// Instanced vertex shader for the forest. It places each tree with the
-// instance transform, tints it, and bends it in the wind on the GPU from the
-// tree's own ground position and seed, so one draw call draws every copy of a
-// species and LOD.
-@vertex
-fn mesh_instanced_vs(in: InstancedIn) -> MeshOut {
-    let local = in.position;
+// The per-tree shape variation, applied to a rest position before the
+// instance transform: height and width scale, a slow twist about Y, a lean of
+// the top and a lump that changes the branch spread.
+fn shape_position(local: vec3<f32>, in: InstancedIn) -> vec3<f32> {
+    let h_ref = max(in.shape2.w, 0.25);
+    let h = local.y / h_ref;
+    var q = local;
+    q.y *= in.shape.x;
+    let angle = in.shape.z * h;
+    let cs = cos(angle);
+    let sn = sin(angle);
+    let turned = vec2<f32>(q.x * cs - q.z * sn, q.x * sn + q.z * cs);
+    q.x = turned.x;
+    q.z = turned.y;
+    let lift = clamp(h, 0.0, 1.3);
+    let lump = 1.0 + in.shape2.y * sin(h * in.shape2.z + in.tint_seed.w * WIND_TAU) * clamp(h, 0.0, 1.0);
+    let spread = in.shape.y * lump;
+    q.x *= spread;
+    q.z *= spread;
+    let lean = lift * lift;
+    q.x += in.shape.w * h_ref * lean;
+    q.z += in.shape2.x * h_ref * lean;
+    return q;
+}
+
+struct InstancedPose {
+    world_rest: vec3<f32>,
+    normal: vec3<f32>,
+    offset: vec3<f32>,
+};
+
+// The whole instanced wind pose: rest position and normal in world space and
+// the wind offset. The forest, the single tree and the GPU wind tests all
+// follow this one function, which follows `src/wind.rs`.
+fn instanced_pose(in: InstancedIn) -> InstancedPose {
+    let local = shape_position(in.position, in);
     let world_rest = vec3<f32>(
         dot(in.row0.xyz, local) + in.row0.w,
         dot(in.row1.xyz, local) + in.row1.w,
         dot(in.row2.xyz, local) + in.row2.w,
     );
-    let local_pivot = in.wind_b.xyz;
+    let local_pivot = shape_position(in.wind_b.xyz, in);
     let pivot_world = vec3<f32>(
         dot(in.row0.xyz, local_pivot) + in.row0.w,
         dot(in.row1.xyz, local_pivot) + in.row1.w,
@@ -2521,15 +3091,63 @@ fn mesh_instanced_vs(in: InstancedIn) -> MeshOut {
             }
         }
     }
-    let world = world_rest + offset;
+    var pose: InstancedPose;
+    pose.world_rest = world_rest;
+    pose.normal = normal_world;
+    pose.offset = offset;
+    return pose;
+}
+
+// Instanced vertex shader for the forest and the single tree. It places each
+// tree with the instance transform and its shape variation, tints it, and
+// bends it in the wind on the GPU from the tree's own ground position and
+// seed, so one draw call draws every copy of a species and LOD.
+@vertex
+fn mesh_instanced_vs(in: InstancedIn) -> MeshOut {
+    let pose = instanced_pose(in);
+    let world = pose.world_rest + pose.offset;
     var out: MeshOut;
     out.clip_position = camera.view_proj * vec4<f32>(world, 1.0);
-    out.normal = normal_world;
+    out.normal = pose.normal;
     out.uv = in.uv;
-    out.height = world_rest.y;
+    out.height = pose.world_rest.y;
     out.color = in.color * in.tint_seed.rgb;
     out.world = world;
     return out;
+}
+
+// One pixel per mesh vertex: x is the vertex index inside a 4096 wide row,
+// y is the row plus 64 rows per instance. The tests read this target back to
+// hold the instanced shader's world position for every vertex to the CPU
+// reference pose, and to check the per-tree shape variation.
+struct DebugWorldOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec4<f32>,
+};
+
+@vertex
+fn mesh_instanced_debug_vs(
+    in: InstancedIn,
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
+) -> DebugWorldOut {
+    let pose = instanced_pose(in);
+    let x = vertex_index % 4096u;
+    let y = vertex_index / 4096u + instance_index * 64u;
+    var out: DebugWorldOut;
+    out.clip = vec4<f32>(
+        2.0 * (f32(x) + 0.5) / 4096.0 - 1.0,
+        1.0 - 2.0 * (f32(y) + 0.5) / 256.0,
+        0.0,
+        1.0,
+    );
+    out.world = vec4<f32>(pose.world_rest + pose.offset, 1.0);
+    return out;
+}
+
+@fragment
+fn mesh_world_fs(in: DebugWorldOut) -> @location(0) vec4<f32> {
+    return in.world;
 }
 
 // Encode linear light for an Rgba8Unorm target, which egui treats as sRGB.

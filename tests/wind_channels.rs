@@ -491,3 +491,195 @@ fn sample_file_rejects_an_unknown_version() {
     let text = r#"{"version": 99, "samples": []}"#;
     assert!(wind_samples::from_json(text).is_err());
 }
+
+/// The instanced GPU shader must place every vertex of the single tree where
+/// the CPU reference pose in `wind.rs` puts it, within a tenth of a millimetre.
+#[test]
+fn single_tree_gpu_wind_matches_cpu_pose_within_a_tenth_of_a_millimetre() {
+    let Ok(rs) = grove::gpu::headless_render_state() else {
+        return;
+    };
+    let params = grove::model::TreeParams::default();
+    let tree = grove::generator::generate(&params);
+    let wind = grove::model::Wind {
+        strength: 0.9,
+        speed: 1.2,
+        direction_degrees: 35.0,
+        gust_amount: 0.6,
+        gust_scale: 1.1,
+        trunk: 1.0,
+        flutter: 1.4,
+        gust_strength: 0.8,
+        gust_length: 9.0,
+        gust_speed: 4.5,
+    };
+    let mut renderer = grove::renderer::SceneRenderer::new(&rs.device, &rs.queue);
+    renderer.upload_single_tree(
+        &rs.device,
+        &rs.queue,
+        &tree,
+        &grove::mesh::TreeMesh::default(),
+        &Materials::default(),
+        params.seed,
+    );
+    assert_eq!(
+        grove::tree::forest::INSTANCE_BYTES,
+        std::mem::size_of::<grove::renderer::GpuInstance>(),
+        "the instanced shader stride must match the welded GpuInstance"
+    );
+
+    for time in [0.37f32, 1.93, 4.61] {
+        renderer.set_forest_wind(&rs.queue, &wind, time);
+        let gpu = renderer
+            .debug_world_positions(&rs.device, &rs.queue, 0)
+            .expect("read the GPU world positions");
+        assert_eq!(gpu.len(), 2, "bark with merged roots, then leaves");
+
+        let mut cpu = tree.clone();
+        wind::apply_place(
+            &mut cpu,
+            &wind,
+            time,
+            wind::WindPlace::from_seed(params.seed),
+        );
+        let mut expected_bark: Vec<Vec3> = cpu
+            .bark
+            .positions
+            .iter()
+            .chain(&cpu.roots.positions)
+            .map(|p| Vec3::from_array(*p))
+            .collect();
+        assert_eq!(
+            gpu[0].len(),
+            expected_bark.len(),
+            "the GPU bark mesh is bark with the roots merged in"
+        );
+        let mut worst = 0.0f32;
+        for (index, got) in gpu[0].iter().enumerate() {
+            let distance = (Vec3::from_array(*got) - expected_bark[index]).length();
+            worst = worst.max(distance);
+        }
+        assert!(
+            worst < 1e-4,
+            "bark vertex moved {worst} m from the CPU pose at {time} s (limit 0.1 mm)"
+        );
+        expected_bark.clear();
+
+        assert_eq!(
+            gpu[1].len(),
+            cpu.leaves.positions.len(),
+            "one GPU leaf vertex per CPU leaf vertex"
+        );
+        let mut worst = 0.0f32;
+        for (index, got) in gpu[1].iter().enumerate() {
+            let distance =
+                (Vec3::from_array(*got) - Vec3::from_array(cpu.leaves.positions[index])).length();
+            worst = worst.max(distance);
+        }
+        assert!(
+            worst < 1e-4,
+            "leaf vertex moved {worst} m from the CPU pose at {time} s (limit 0.1 mm)"
+        );
+    }
+
+    // The test must compare a moving pose, not a resting tree.
+    let mut posed = tree.clone();
+    wind::apply_place(
+        &mut posed,
+        &wind,
+        1.93,
+        wind::WindPlace::from_seed(params.seed),
+    );
+    let moved = posed
+        .leaves
+        .positions
+        .iter()
+        .zip(&tree.leaves.positions)
+        .map(|(a, b)| Vec3::from_array(*a).distance(Vec3::from_array(*b)))
+        .fold(0.0f32, f32::max);
+    assert!(
+        moved > 0.01,
+        "wind must actually move the leaves, moved {moved} m"
+    );
+}
+
+/// The instanced forest viewport keeps per-tree shape variation in its
+/// instance data, so two trees of one group at rest look different while the
+/// group still costs one draw call per material part.
+#[test]
+fn instanced_forest_bakes_per_tree_shape_variation_into_instances() {
+    let Ok(rs) = grove::gpu::headless_render_state() else {
+        return;
+    };
+    let params = grove::model::TreeParams {
+        branch_count: 2,
+        children_per_split: 2,
+        levels: 1,
+        leaf_density: 0.12,
+        radial_segments: 3,
+        segments_per_branch: 2,
+        ..Default::default()
+    };
+    let tree = grove::generator::generate(&params);
+    let instance = |index: u32, seed_offset: u64| grove::tree::forest::TreeInstance {
+        index,
+        position: [0.0, 0.0],
+        ground_height: 0.0,
+        rotation_degrees: 0.0,
+        scale: 1.0,
+        seed_offset,
+        species: 0,
+        tint: [1.0; 3],
+        tilt_degrees: [0.0; 2],
+    };
+    let group = grove::renderer::ForestGroup {
+        name: "variation test".to_owned(),
+        bark: tree.bark.clone(),
+        leaves: tree.leaves.clone(),
+        cards: Default::default(),
+        materials: Materials::default(),
+        card_texture: None,
+        instances: vec![instance(0, 11), instance(1, 12)],
+    };
+    let mut renderer = grove::renderer::SceneRenderer::new(&rs.device, &rs.queue);
+    renderer.upload_forest(&rs.device, &rs.queue, &[group]);
+    let still = grove::model::Wind {
+        strength: 0.0,
+        ..Default::default()
+    };
+    renderer.set_forest_wind(&rs.queue, &still, 0.0);
+
+    let first = renderer
+        .debug_world_positions(&rs.device, &rs.queue, 0)
+        .expect("read instance 0");
+    let second = renderer
+        .debug_world_positions(&rs.device, &rs.queue, 1)
+        .expect("read instance 1");
+    assert_eq!(first.len(), 2, "bark and leaves");
+    assert_eq!(first[0].len(), tree.bark.positions.len());
+    let highest = |points: &[[f32; 3]]| points.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+    let tall = highest(&first[0]);
+    let other = highest(&second[0]);
+    assert!(
+        (tall - other).abs() > 0.02,
+        "two trees of one group must differ in height, got {tall} and {other}"
+    );
+    let mut widest = 0.0f32;
+    for (a, b) in first[0].iter().zip(&second[0]) {
+        widest = widest.max(Vec3::from_array(*a).distance(Vec3::from_array(*b)));
+    }
+    assert!(
+        widest > 0.05,
+        "the shape variation must move vertices, widest {widest} m"
+    );
+    // The shared mesh itself was not deformed when it was uploaded: the
+    // variation lives in the instance data, so the draw call count stays low.
+    let mut rest_delta = 0.0f32;
+    for (a, b) in first[0].iter().zip(&tree.bark.positions) {
+        rest_delta = rest_delta.max(Vec3::from_array(*a).distance(Vec3::from_array(*b)));
+    }
+    assert!(
+        rest_delta > 0.02,
+        "instance 0 must also be shaped, not the raw shared mesh (delta {rest_delta})"
+    );
+}

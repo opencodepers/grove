@@ -153,11 +153,11 @@ not depend on the machine.
 | Measure, 500 oak trees of one species, wide camera | Before | After | Result |
 | --- | --- | --- | --- |
 | Draw calls for the forest view | 1000 (bark and leaves per tree; 1500 with roots on) | 6 (3 groups x 2 parts) | 166.7 times fewer; the 495-tree app screenshot shows 5 calls with billboards |
-| Instance data uploaded once per edit | none (world-space meshes re-uploaded per frame) | 40,000 bytes (80 bytes per tree) | 3 groups: LOD1 4 trees, LOD2 443, LOD3 53 |
+| Instance data uploaded once per edit | none (world-space meshes re-uploaded per frame) | 56,000 bytes (112 bytes per tree, including 32 bytes of per-tree shape variation) | 3 groups: LOD1 4 trees, LOD2 443, LOD3 53 |
 | Per-frame wind work on the CPU | 262 ms on this cloud machine (71 ms on the PC) | one 48-byte uniform write, below 0.001 ms (tool printed 0.0000 ms) | the bend runs on the GPU |
 | Build the instance groups after an edit | n/a | 11.35 ms median of 3 (14.8, 9.5, 11.4) | once per forest edit, not per frame |
 | Rebuild half the forest by 8 m tiles (32 of 64 tiles) | full cook 1739 ms on this cloud machine | 247 of 500 trees rebuilt in 859 ms | about half the cook for half the trees |
-| One paint stroke, radius 5 m, density 0.3 | full mesh rebuild | 4 new trees generated; 804 ms total in this run | the generator builds only the 4 new trees; the rest of the time is the scene's per-tree mesh cache refresh |
+| One paint stroke, radius 5 m, density 0.3 | full mesh rebuild | 4 new trees generated; 804 ms total in this run | the generator builds only the 4 new trees; kept trees reuse their posed copy and mesh cache |
 | LOD switch band | one threshold, no margin | 12 percent of the threshold on each side (`LOD_HYSTERESIS`) | a camera wobble at the switch distance does not change levels |
 
 On this cloud machine the full 500-tree cook took 1739 ms (runs 1776, 1732,
