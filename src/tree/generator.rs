@@ -1078,11 +1078,26 @@ pub fn node_graph(params: &TreeParams, growth: f32) -> NodeGraph {
 /// Build the mature structure and make it younger. One RNG pass serves every
 /// growth value, so the mature tree never depends on the growth code.
 fn build_structure(params: &TreeParams, growth: f32) -> TreeStructure {
-    let mut structure = Builder::new(params).build();
+    // Environment-aware growth: on a steep slope the whole plant grows
+    // shorter, stops past the slope limit, and a snow surface shortens the
+    // season. The environment is off by default, so nothing changes then.
+    let env = crate::tree::environment::GrowthEnv::new(params);
+    let scale = env.growth_scale();
+    let mut scaled_params = None;
+    if env.active && scale < 0.999 {
+        let mut scaled = params.clone();
+        scaled.trunk_height = (scaled.trunk_height * scale).max(0.3);
+        scaled.length_ratio = (scaled.length_ratio * (0.35 + 0.65 * scale)).clamp(0.08, 0.95);
+        scaled.leaf_density = (scaled.leaf_density * (0.4 + 0.6 * scale)).clamp(0.0, 1.0);
+        scaled.place = params.place;
+        scaled_params = Some(scaled);
+    }
+    let effective = scaled_params.as_ref().unwrap_or(params);
+    let mut structure = Builder::new(effective).build();
     structure.apply_growth(growth);
     structure.prune_and_knot();
     let growth_scale = 0.35 + 0.65 * growth.clamp(0.0, 1.0);
-    structure.root_tubes = crate::tree::roots::build(params)
+    structure.root_tubes = crate::tree::roots::build(effective)
         .into_iter()
         .map(|root| {
             let mut spine = root.spine;
@@ -1205,6 +1220,8 @@ struct Builder<'a> {
     leaves: Vec<LeafCard>,
     branches_left: u32,
     triangles: usize,
+    /// Terrain, light and obstacle reactions for this plant.
+    env: crate::tree::environment::GrowthEnv,
 }
 
 impl<'a> Builder<'a> {
@@ -1216,6 +1233,7 @@ impl<'a> Builder<'a> {
             leaves: Vec::new(),
             branches_left: MAX_BRANCHES,
             triangles: 0,
+            env: crate::tree::environment::GrowthEnv::new(params),
         }
     }
 
@@ -1377,6 +1395,19 @@ impl<'a> Builder<'a> {
             );
         }
 
+        // Obstacles bend the trunk segments away from their centre, with the
+        // same push-away rule as the roots. The base point stays on the ground.
+        for index in 1..spine.len() {
+            let radius = radii[index];
+            let mut point = spine[index];
+            if self.env.push_out(&mut point, radius) {
+                spine[index].x = point.x;
+                spine[index].z = point.z;
+            }
+        }
+        // The trunk blocks the sun for branches on its shaded side.
+        self.env.add_spine_occluders(&spine, &radii, 2.2);
+
         let sides = p.radial_segments;
         let sway = Sway {
             start: 0.0,
@@ -1447,6 +1478,15 @@ impl<'a> Builder<'a> {
             dir += Vec3::new(outward.x, -0.12, outward.z) * p.spread * 0.55;
             let dir = safe_normalize(dir, outward);
 
+            // Light-aware growth: a branch on the shaded side of the trunk
+            // sees less sky. Low branches in deep shade die back; the others
+            // stretch longer the more shade they get.
+            let shade = self.env.shade_at(start);
+            if crate::tree::environment::branch_dies_back(shade, along, self.env.light_strength) {
+                continue;
+            }
+            let light_stretch =
+                crate::tree::environment::shaded_length_multiplier(shade, self.env.light_strength);
             // Branches get shorter toward the top of the crown.
             let crown = (1.0 - p.level_taper(1) * along).clamp(0.15, 1.0);
             let length = height
@@ -1455,7 +1495,8 @@ impl<'a> Builder<'a> {
                 * (0.68 + 0.32 * (1.0 - along))
                 * crown
                 * self.rng.range(0.9, 1.1)
-                * p.zone_multiplier(ZoneKind::Branches, 1, ZoneCurve::Length, along);
+                * p.zone_multiplier(ZoneKind::Branches, 1, ZoneCurve::Length, along)
+                * light_stretch;
             let branch_radius = (radius * 0.55).max(0.006);
             // A branch starts where the trunk is at that height, so the joint
             // does not open when the wind bends both parts.
@@ -1545,6 +1586,9 @@ impl<'a> Builder<'a> {
         let droop = self.rng.range(0.0, 0.15 + p.branch_droop * 1.1);
         let bend = p.level_bend_curve(level);
         let twistiness = 0.4 * (1.0 + p.gnarl * 2.2);
+        // Each obstacle strike shortens the coming steps, so the branch bends
+        // around the cylinder instead of walking through it.
+        let mut step_scale = 1.0f32;
         for step in 1..=segments {
             let t = step as f32 / segments as f32;
             let side = safe_normalize(dir.cross(Vec3::Y), Vec3::X);
@@ -1566,7 +1610,10 @@ impl<'a> Builder<'a> {
                 dir - Vec3::Y * droop * 0.35 * shape,
                 safe_normalize(dir, Vec3::Y),
             );
-            position += dir * (length / segments as f32);
+            position += dir * (length / segments as f32 * step_scale);
+            if self.env.push_out(&mut position, radius * (1.0 - 0.5 * t)) {
+                step_scale *= 0.85;
+            }
             spine.push(position);
             // A branch narrows from its base to its tip. A level curve shapes
             // that profile; without one the classic narrowing is used.
@@ -1579,6 +1626,9 @@ impl<'a> Builder<'a> {
             let taper_mult = p.zone_multiplier(ZoneKind::Branches, level, ZoneCurve::Taper, t);
             radii.push((radius * narrow * taper_mult * radius_mult).max(0.002));
         }
+
+        // Bigger branches block the sun for the twigs that grow behind them.
+        self.env.add_spine_occluders(&spine, &radii, 1.6);
 
         // Each branch gets its own phase from its position, so neighbouring
         // limbs move out of step instead of as one rigid block.
@@ -1683,10 +1733,20 @@ impl<'a> Builder<'a> {
                 * 0.18;
             let dir = safe_normalize(dir, tangent);
 
+            // A child in shade stretches longer too, at half the strength of
+            // the first-level light stretch.
+            let child_shade = self.env.shade_at(attach);
+            let child_stretch = 1.0
+                + 0.5
+                    * (crate::tree::environment::shaded_length_multiplier(
+                        child_shade,
+                        self.env.light_strength,
+                    ) - 1.0);
             let child_length = length
                 * p.level_length(child_level)
                 * self.rng.range(0.85, 1.12)
-                * p.zone_multiplier(ZoneKind::Branches, child_level, ZoneCurve::Length, fraction);
+                * p.zone_multiplier(ZoneKind::Branches, child_level, ZoneCurve::Length, fraction)
+                * child_stretch;
             let child_radius = (radius_here * 0.62).max(0.004);
             // The child inherits the parent's sway at the joint, then adds its
             // own part further out.

@@ -1,0 +1,38 @@
+{
+  "environment": {
+    "height_scale_m": 14.0,
+    "light_on": true,
+    "light_strength": 0.800000011920929,
+    "obstacle_bend": true,
+    "on": true,
+    "rock_slope_deg": 34.0,
+    "slope_limit_deg": 34.0,
+    "snow_line": 0.7200000286102295,
+    "snow_shorten": 0.6000000238418579,
+    "sun_azimuth_deg": 120.0,
+    "sun_elevation_deg": 38.0,
+    "surface": "soil",
+    "terrain": "procedural",
+    "wavelength_m": 26.0
+  },
+  "files": [
+    "environment-1440x900.png",
+    "environment-1280x800.png"
+  ],
+  "notes": "Single Tree mode on the oak preset. The Generation panel shows the Environment section: On, Terrain (Procedural), Height, Wavelength, Surface (Soil), Slope limit, Snow shorten, Light, Branch obstacles, Light response, Sun azimuth and Sun height. The viewport draws the same tree the generator builds: the hill slows growth, the roots follow the terrain surface, the obstacle bends the trunk and branches away and the light response stretches the shaded branches. The two sizes are 1440x900 and 1280x800.",
+  "preset": "oak",
+  "roots": {
+    "levels": 2,
+    "obstacles": [
+      {
+        "center": [
+          0.699999988079071,
+          0.10000000149011612
+        ],
+        "height": 3.200000047683716,
+        "radius": 0.5
+      }
+    ],
+    "on": true
+  }
+}

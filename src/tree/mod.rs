@@ -2,6 +2,8 @@
 //! billboard. Nothing here knows about the window or the GPU.
 
 pub mod billboard;
+pub mod ecosystem;
+pub mod environment;
 pub mod forest;
 pub mod forest_report;
 pub mod forms;

@@ -100,6 +100,15 @@ pub fn usage() -> String {
         "         --shader-colour R,G,B, --shader-roughness 0..1, --shader-noise 0..1 (export report lists every drop)",
         "         root options: --roots on|off, --root-tap-count N, --root-tap-angle DEG, --root-tap-taper 0..1,",
         "         --root-tap-spread M, --root-tap-depth M, and the same five controls with --root-lateral-* and --root-fine-*",
+        "         environment options: --environment on|off, --env-terrain flat|procedural|image, --env-heightmap FILE,",
+        "         --env-height-scale M, --env-map-size M, --env-wavelength M, --env-surface soil|rock|sand|snow,",
+        "         --env-rock-slope DEG, --env-snow-line 0..1, --env-sand-level 0..1, --env-slope-limit DEG,",
+        "         --env-snow-shorten 0..1, --env-light on|off, --env-light-strength 0..1,",
+        "         --env-sun-azimuth DEG, --env-sun-elevation DEG, --env-obstacle-bend on|off",
+        "         ecosystem options: --eco on|off, --eco-elevation-min M, --eco-elevation-max M, --eco-slope-limit DEG,",
+        "         --eco-moisture-min 0..1, --eco-moisture-max 0..1, --eco-moisture-map FILE, --eco-mask FILE,",
+        "         --eco-exclude-circle X,Z,R (repeat), --eco-exclude-rect X,Z,W,D (repeat), --eco-spacing M (competition)",
+        "         growth bake options: --growth-bake on|off, --growth-seconds S",
     ]
     .join("\n")
 }
@@ -198,7 +207,12 @@ impl Parsed {
 
     fn reject_unknown(&self, allowed: &[&str]) -> Result<(), String> {
         for (name, _) in &self.options {
-            if !allowed.contains(&name.as_str()) && !is_root_option(name) && !is_wind_option(name) {
+            if !allowed.contains(&name.as_str())
+                && !is_root_option(name)
+                && !is_wind_option(name)
+                && !is_environment_option(name)
+                && !is_ecosystem_option(name)
+            {
                 return Err(format!("Unknown option --{name}."));
             }
         }
@@ -298,6 +312,12 @@ fn cmd_species_save(args: &[String]) -> Result<(), String> {
         params.roots = roots.clamped();
         params = params.clamped();
     }
+    if options.environment.is_set() {
+        let mut env = params.environment.clamped();
+        options.environment.apply(&mut env);
+        params.environment = env.clamped();
+        params = params.clamped();
+    }
     if !options.wind.zones.is_empty() {
         options.wind.apply_zones(&mut params)?;
         params = params.clamped();
@@ -373,6 +393,220 @@ fn is_wind_option(name: &str) -> bool {
         name,
         "gust-strength" | "gust-length" | "gust-speed" | "wind-zone"
     )
+}
+
+/// True for the environment options: `environment` and `env-*`.
+fn is_environment_option(name: &str) -> bool {
+    name == "environment"
+        || matches!(
+            name,
+            "env-terrain"
+                | "env-heightmap"
+                | "env-height-scale"
+                | "env-map-size"
+                | "env-wavelength"
+                | "env-surface"
+                | "env-rock-slope"
+                | "env-snow-line"
+                | "env-sand-level"
+                | "env-slope-limit"
+                | "env-snow-shorten"
+                | "env-light"
+                | "env-light-strength"
+                | "env-sun-azimuth"
+                | "env-sun-elevation"
+                | "env-obstacle-bend"
+        )
+}
+
+/// True for the ecosystem options: `eco` and `eco-*`.
+fn is_ecosystem_option(name: &str) -> bool {
+    name == "eco"
+        || matches!(
+            name,
+            "eco-elevation-min"
+                | "eco-elevation-max"
+                | "eco-slope-limit"
+                | "eco-moisture-min"
+                | "eco-moisture-max"
+                | "eco-moisture-map"
+                | "eco-mask"
+                | "eco-exclude-circle"
+                | "eco-exclude-rect"
+                | "eco-spacing"
+        )
+}
+
+/// Read an on/off option value.
+fn parse_on_off(value: &str, name: &str) -> Result<bool, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" | "yes" => Ok(true),
+        "off" | "false" | "0" | "no" => Ok(false),
+        _ => Err(format!("Cannot read --{name} '{value}'. Use on or off.")),
+    }
+}
+
+/// Environment overrides from the command line or MCP: terrain, surface,
+/// light and obstacle bending.
+#[derive(Clone, Debug, Default)]
+pub struct EnvironmentOverrides {
+    pub on: Option<bool>,
+    pub terrain: Option<crate::tree::environment::TerrainSource>,
+    pub heightmap: Option<String>,
+    pub height_scale: Option<f32>,
+    pub map_size: Option<f32>,
+    pub wavelength: Option<f32>,
+    pub surface: Option<crate::tree::environment::SurfaceKind>,
+    pub rock_slope: Option<f32>,
+    pub snow_line: Option<f32>,
+    pub sand_level: Option<f32>,
+    pub slope_limit: Option<f32>,
+    pub snow_shorten: Option<f32>,
+    pub light_on: Option<bool>,
+    pub light_strength: Option<f32>,
+    pub sun_azimuth: Option<f32>,
+    pub sun_elevation: Option<f32>,
+    pub obstacle_bend: Option<bool>,
+}
+
+impl EnvironmentOverrides {
+    pub fn is_set(&self) -> bool {
+        self.on.is_some()
+            || self.terrain.is_some()
+            || self.heightmap.is_some()
+            || self.height_scale.is_some()
+            || self.map_size.is_some()
+            || self.wavelength.is_some()
+            || self.surface.is_some()
+            || self.rock_slope.is_some()
+            || self.snow_line.is_some()
+            || self.sand_level.is_some()
+            || self.slope_limit.is_some()
+            || self.snow_shorten.is_some()
+            || self.light_on.is_some()
+            || self.light_strength.is_some()
+            || self.sun_azimuth.is_some()
+            || self.sun_elevation.is_some()
+            || self.obstacle_bend.is_some()
+    }
+
+    pub fn apply(&self, env: &mut crate::tree::environment::Environment) {
+        if let Some(value) = self.on {
+            env.on = value;
+        }
+        if let Some(value) = self.terrain {
+            env.terrain = value;
+        }
+        if let Some(value) = &self.heightmap {
+            env.heightmap = value.clone();
+        }
+        if let Some(value) = self.height_scale {
+            env.height_scale = value;
+        }
+        if let Some(value) = self.map_size {
+            env.map_size = value;
+        }
+        if let Some(value) = self.wavelength {
+            env.wavelength = value;
+        }
+        if let Some(value) = self.surface {
+            env.surface = value;
+        }
+        if let Some(value) = self.rock_slope {
+            env.rock_slope = value;
+        }
+        if let Some(value) = self.snow_line {
+            env.snow_line = value;
+        }
+        if let Some(value) = self.sand_level {
+            env.sand_level = value;
+        }
+        if let Some(value) = self.slope_limit {
+            env.slope_limit = value;
+        }
+        if let Some(value) = self.snow_shorten {
+            env.snow_shorten = value;
+        }
+        if let Some(value) = self.light_on {
+            env.light_on = value;
+        }
+        if let Some(value) = self.light_strength {
+            env.light_strength = value;
+        }
+        if let Some(value) = self.sun_azimuth {
+            env.sun_azimuth = value;
+        }
+        if let Some(value) = self.sun_elevation {
+            env.sun_elevation = value;
+        }
+        if let Some(value) = self.obstacle_bend {
+            env.obstacle_bend = value;
+        }
+    }
+}
+
+/// Ecosystem overrides from the command line or MCP: elevation band, slope
+/// limit, moisture band and map, distribution mask, exclusions, competition.
+#[derive(Clone, Debug, Default)]
+pub struct EcosystemOverrides {
+    pub on: Option<bool>,
+    pub elevation_min: Option<f32>,
+    pub elevation_max: Option<f32>,
+    pub slope_limit: Option<f32>,
+    pub moisture_min: Option<f32>,
+    pub moisture_max: Option<f32>,
+    pub moisture_map: Option<String>,
+    pub mask: Option<String>,
+    pub exclusions: Vec<crate::tree::ecosystem::Exclusion>,
+    pub spacing: Option<f32>,
+}
+
+impl EcosystemOverrides {
+    pub fn is_set(&self) -> bool {
+        self.on.is_some()
+            || self.elevation_min.is_some()
+            || self.elevation_max.is_some()
+            || self.slope_limit.is_some()
+            || self.moisture_min.is_some()
+            || self.moisture_max.is_some()
+            || self.moisture_map.is_some()
+            || self.mask.is_some()
+            || !self.exclusions.is_empty()
+            || self.spacing.is_some()
+    }
+
+    pub fn apply(&self, eco: &mut crate::tree::ecosystem::Ecosystem) {
+        if let Some(value) = self.on {
+            eco.on = value;
+        }
+        if let Some(value) = self.elevation_min {
+            eco.elevation_min = value;
+        }
+        if let Some(value) = self.elevation_max {
+            eco.elevation_max = value;
+        }
+        if let Some(value) = self.slope_limit {
+            eco.slope_limit = value;
+        }
+        if let Some(value) = self.moisture_min {
+            eco.moisture_min = value;
+        }
+        if let Some(value) = self.moisture_max {
+            eco.moisture_max = value;
+        }
+        if let Some(value) = &self.moisture_map {
+            eco.moisture_map = value.clone();
+        }
+        if let Some(value) = &self.mask {
+            eco.mask = value.clone();
+        }
+        if !self.exclusions.is_empty() {
+            eco.exclusions = self.exclusions.clone();
+        }
+        if let Some(value) = self.spacing {
+            eco.spacing = value;
+        }
+    }
 }
 
 /// Read a wind zone name: trunk, leaves or branch1 to branch4.
@@ -641,6 +875,11 @@ pub struct SceneOptions {
     pub roots: RootOverrides,
     /// Wind gusts and per-zone wind response overrides.
     pub wind: WindOverrides,
+    /// Environment-aware growth overrides (terrain, light, obstacles).
+    pub environment: EnvironmentOverrides,
+    /// Ecosystem distribution overrides (elevation, slope, moisture, mask,
+    /// exclusions, competition).
+    pub ecosystem: EcosystemOverrides,
 }
 
 impl SceneOptions {
@@ -927,6 +1166,106 @@ impl SceneOptions {
                 field(parts[3])?,
             ));
         }
+        if let Some(value) = parsed.option("environment") {
+            options.environment.on = Some(parse_on_off(value, "environment")?);
+        }
+        if let Some(value) = parsed.option("env-terrain") {
+            options.environment.terrain = Some(
+                crate::tree::environment::TerrainSource::parse(value).ok_or_else(|| {
+                    format!("Cannot read --env-terrain '{value}'. Use flat, procedural or image.")
+                })?,
+            );
+        }
+        options.environment.heightmap = parsed.option("env-heightmap").map(str::to_owned);
+        if let Some(value) = parsed.option("env-surface") {
+            options.environment.surface = Some(
+                crate::tree::environment::SurfaceKind::parse(value).ok_or_else(|| {
+                    format!("Cannot read --env-surface '{value}'. Use soil, rock, sand or snow.")
+                })?,
+            );
+        }
+        for (key, slot) in [
+            ("env-height-scale", &mut options.environment.height_scale),
+            ("env-map-size", &mut options.environment.map_size),
+            ("env-wavelength", &mut options.environment.wavelength),
+            ("env-rock-slope", &mut options.environment.rock_slope),
+            ("env-snow-line", &mut options.environment.snow_line),
+            ("env-sand-level", &mut options.environment.sand_level),
+            ("env-slope-limit", &mut options.environment.slope_limit),
+            ("env-snow-shorten", &mut options.environment.snow_shorten),
+            (
+                "env-light-strength",
+                &mut options.environment.light_strength,
+            ),
+            ("env-sun-azimuth", &mut options.environment.sun_azimuth),
+            ("env-sun-elevation", &mut options.environment.sun_elevation),
+        ] {
+            if let Some(value) = parsed.option(key) {
+                *slot = Some(parse_f32(value, key)?);
+            }
+        }
+        if let Some(value) = parsed.option("env-light") {
+            options.environment.light_on = Some(parse_on_off(value, "env-light")?);
+        }
+        if let Some(value) = parsed.option("env-obstacle-bend") {
+            options.environment.obstacle_bend = Some(parse_on_off(value, "env-obstacle-bend")?);
+        }
+        if let Some(value) = parsed.option("eco") {
+            options.ecosystem.on = Some(parse_on_off(value, "eco")?);
+        }
+        for (key, slot) in [
+            ("eco-elevation-min", &mut options.ecosystem.elevation_min),
+            ("eco-elevation-max", &mut options.ecosystem.elevation_max),
+            ("eco-slope-limit", &mut options.ecosystem.slope_limit),
+            ("eco-moisture-min", &mut options.ecosystem.moisture_min),
+            ("eco-moisture-max", &mut options.ecosystem.moisture_max),
+            ("eco-spacing", &mut options.ecosystem.spacing),
+        ] {
+            if let Some(value) = parsed.option(key) {
+                *slot = Some(parse_f32(value, key)?);
+            }
+        }
+        options.ecosystem.moisture_map = parsed.option("eco-moisture-map").map(str::to_owned);
+        options.ecosystem.mask = parsed.option("eco-mask").map(str::to_owned);
+        for value in parsed.options_all("eco-exclude-circle") {
+            let parts: Vec<&str> = value.split(',').map(str::trim).collect();
+            if parts.len() != 3 {
+                return Err(format!(
+                    "Cannot read --eco-exclude-circle '{value}'. Use x,z,radius."
+                ));
+            }
+            options
+                .ecosystem
+                .exclusions
+                .push(crate::tree::ecosystem::Exclusion::Circle {
+                    center: [
+                        parse_f32(parts[0], "eco-exclude-circle")?,
+                        parse_f32(parts[1], "eco-exclude-circle")?,
+                    ],
+                    radius: parse_f32(parts[2], "eco-exclude-circle")?,
+                });
+        }
+        for value in parsed.options_all("eco-exclude-rect") {
+            let parts: Vec<&str> = value.split(',').map(str::trim).collect();
+            if parts.len() != 4 {
+                return Err(format!(
+                    "Cannot read --eco-exclude-rect '{value}'. Use x,z,width,depth."
+                ));
+            }
+            options
+                .ecosystem
+                .exclusions
+                .push(crate::tree::ecosystem::Exclusion::Rect {
+                    center: [
+                        parse_f32(parts[0], "eco-exclude-rect")?,
+                        parse_f32(parts[1], "eco-exclude-rect")?,
+                    ],
+                    size: [
+                        parse_f32(parts[2], "eco-exclude-rect")?,
+                        parse_f32(parts[3], "eco-exclude-rect")?,
+                    ],
+                });
+        }
         Ok(options)
     }
 }
@@ -1201,6 +1540,23 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
             options.shader_noise,
         );
         scene.materials.shaders.set(shader_target, graph);
+    }
+    if options.environment.is_set() {
+        // The environment applies to the plant and to the forest ground.
+        let mut env = scene.params.environment.clamped();
+        options.environment.apply(&mut env);
+        scene.params.environment = env.clamped();
+        let mut forest_env = scene.forest.environment.clamped();
+        options.environment.apply(&mut forest_env);
+        scene.forest.environment = forest_env.clamped();
+    }
+    if options.ecosystem.is_set() {
+        let mut eco = scene.forest.ecosystem.clamped();
+        options.ecosystem.apply(&mut eco);
+        scene.forest.ecosystem = eco.clamped();
+        if options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
     }
     if options.roots.is_set() {
         let mut roots = scene.params.roots.clamped();

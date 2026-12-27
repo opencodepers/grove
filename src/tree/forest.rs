@@ -121,6 +121,17 @@ pub struct ForestSpecies {
     /// Per-species growth stage blend override. None uses the forest blend.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_blend: Option<f32>,
+    /// Preferred ground elevation range `[min, max]` in metres. The neutral
+    /// default, -1000 to 1000, fits any terrain.
+    #[serde(default)]
+    pub elevation_range: [f32; 2],
+    /// Preferred ground slope range `[min, max]` in degrees. Neutral is 0 to 90.
+    #[serde(default)]
+    pub slope_range: [f32; 2],
+    /// Preferred ground moisture range `[min, max]` from 0 to 1. Neutral is
+    /// the full range.
+    #[serde(default)]
+    pub moisture_range: [f32; 2],
 }
 
 impl Default for ForestSpecies {
@@ -139,6 +150,9 @@ impl Default for ForestSpecies {
             season_amount: None,
             stage: None,
             stage_blend: None,
+            elevation_range: crate::tree::ecosystem::NEUTRAL_ELEVATION,
+            slope_range: crate::tree::ecosystem::NEUTRAL_SLOPE,
+            moisture_range: crate::tree::ecosystem::NEUTRAL_MOISTURE,
         }
     }
 }
@@ -175,6 +189,9 @@ impl ForestSpecies {
 
     /// Keep every value inside the ranges the controls allow.
     pub fn clamped(&self) -> Self {
+        let finite = |value: f32, fallback: f32| {
+            if value.is_finite() { value } else { fallback }
+        };
         let scale_min = self
             .scale_min
             .clamp(*ForestParams::SCALE.start(), *ForestParams::SCALE.end());
@@ -216,6 +233,21 @@ impl ForestSpecies {
                     0.0
                 }
             }),
+            elevation_range: {
+                let low = finite(self.elevation_range[0], -1000.0).clamp(-1000.0, 1000.0);
+                let high = finite(self.elevation_range[1], 1000.0).clamp(-1000.0, 1000.0);
+                [low.min(high), low.max(high)]
+            },
+            slope_range: {
+                let low = finite(self.slope_range[0], 0.0).clamp(0.0, 90.0);
+                let high = finite(self.slope_range[1], 90.0).clamp(0.0, 90.0);
+                [low.min(high), low.max(high)]
+            },
+            moisture_range: {
+                let low = finite(self.moisture_range[0], 0.0).clamp(0.0, 1.0);
+                let high = finite(self.moisture_range[1], 1.0).clamp(0.0, 1.0);
+                [low.min(high), low.max(high)]
+            },
         }
     }
 
@@ -315,6 +347,14 @@ pub struct ForestParams {
         skip_serializing_if = "crate::tree::ground::GroundParams::is_default"
     )]
     pub ground_layer: crate::tree::ground::GroundParams,
+    /// Environment-aware growth terrain shared by every tree: heightmap or
+    /// procedural terrain, surface type and light. Off by default.
+    #[serde(default)]
+    pub environment: crate::tree::environment::Environment,
+    /// Ecosystem distribution: elevation band, slope limit, moisture map,
+    /// distribution mask, exclusions and competition. Off by default.
+    #[serde(default)]
+    pub ecosystem: crate::tree::ecosystem::Ecosystem,
 }
 
 impl Default for ForestParams {
@@ -349,6 +389,8 @@ impl Default for ForestParams {
             paint: crate::tree::paint::PaintBrush::default(),
             paint_strokes: Vec::new(),
             ground_layer: crate::tree::ground::GroundParams::default(),
+            environment: crate::tree::environment::Environment::default(),
+            ecosystem: crate::tree::ecosystem::Ecosystem::default(),
         }
     }
 }
@@ -480,6 +522,8 @@ impl ForestParams {
                 .map(crate::tree::paint::PaintStroke::clamped)
                 .collect(),
             ground_layer: self.ground_layer.clamped(),
+            environment: self.environment.clamped(),
+            ecosystem: self.ecosystem.clamped(),
         }
     }
 
@@ -693,7 +737,7 @@ fn species_assignment(forest: &ForestParams, count: u32) -> Vec<u32> {
     }
     // Shuffle with a stream separate from the per-tree scatter draws, so the
     // old single-species layout keeps its exact random values.
-    let mut rng = Rng::new(forest.seed ^ 0x51ED_5EED_0F_5EEDu64);
+    let mut rng = Rng::new(forest.seed ^ 0x0051_ED5E_ED0F_5EEDu64);
     for index in (1..list.len()).rev() {
         let swap = (rng.next() % (index as u64 + 1)) as usize;
         list.swap(index, swap);
@@ -837,6 +881,13 @@ pub(crate) fn scatter_instances(forest: &ForestParams) -> Vec<TreeInstance> {
     let mut placed: Vec<TreeInstance> = Vec::with_capacity(count as usize);
     let assignment = species_assignment(&forest, count);
     let cluster = ClusterField::new(&forest);
+    // Ecosystems: when the ecosystem or any species preference is active, a
+    // candidate place must pass the elevation band, the slope limit, the
+    // exclusions, the general moisture band and the distribution mask, and a
+    // mixed forest sorts species onto the ground by their own preferences.
+    let eco = crate::tree::ecosystem::EcosystemField::from_forest(&forest);
+    let eco_active = eco.is_active();
+    let eco_settings = eco.settings.clone();
 
     for index in 0..count {
         let species = assignment.get(index as usize).copied().unwrap_or(0);
@@ -896,6 +947,53 @@ pub(crate) fn scatter_instances(forest: &ForestParams) -> Vec<TreeInstance> {
             };
             x = x.clamp(-forest.width * 0.5, forest.width * 0.5);
             z = z.clamp(-forest.depth * 0.5, forest.depth * 0.5);
+            let mut species = species;
+            if eco_active {
+                if !eco.ground_allows(x, z) {
+                    continue;
+                }
+                if eco_settings.on {
+                    let moisture = eco.moisture(x, z);
+                    if moisture < eco_settings.moisture_min - 1e-3
+                        || moisture > eco_settings.moisture_max + 1e-3
+                    {
+                        continue;
+                    }
+                    let mask = eco.mask_value(x, z);
+                    if mask < 0.999 && rng.unit() >= mask {
+                        continue;
+                    }
+                }
+                if !forest.species.is_empty() {
+                    // Pick by share among the species that fit at this place.
+                    let mut total = 0.0f32;
+                    let mut fits: Vec<(usize, f32)> = Vec::new();
+                    for (entry_index, entry) in forest.species.iter().enumerate() {
+                        if entry.share <= 0.0 {
+                            continue;
+                        }
+                        if eco.fits(
+                            entry.elevation_range,
+                            entry.slope_range,
+                            entry.moisture_range,
+                            x,
+                            z,
+                        ) {
+                            total += entry.share;
+                            fits.push((entry_index, total));
+                        }
+                    }
+                    if fits.is_empty() {
+                        continue;
+                    }
+                    let roll = rng.unit() * total;
+                    species = fits
+                        .iter()
+                        .find(|(_, upper)| roll <= *upper)
+                        .map(|(entry_index, _)| *entry_index as u32)
+                        .unwrap_or(fits[0].0 as u32);
+                }
+            }
             let slope = field.slope_degrees(x, z);
             if slope < forest.slope_min - 1e-3 || slope > forest.slope_max + 1e-3 {
                 continue;
@@ -943,6 +1041,19 @@ pub(crate) fn scatter_instances(forest: &ForestParams) -> Vec<TreeInstance> {
                 occupied.entry((cx, cz)).or_default().push(placed.len());
             }
             placed.push(tree);
+        }
+    }
+    // Competition: trees closer than the spacing floor thin out. The earlier
+    // tree in scatter order stays; the later one is removed.
+    if eco_active && eco_settings.spacing > 0.0 {
+        let (kept, _removed) = crate::tree::ecosystem::thin_competition(
+            &placed,
+            |tree| tree.position,
+            eco_settings.spacing,
+        );
+        placed = kept;
+        for (place, tree) in placed.iter_mut().enumerate() {
+            tree.index = place as u32;
         }
     }
     placed
@@ -1178,6 +1289,13 @@ fn resolve_species(
             .unwrap_or(forest.stage_blend)
             .clamp(0.0, 1.0);
     };
+    // The forest environment is the terrain every tree reacts to when it is
+    // on; a species keeps its own environment when the forest one is off.
+    let apply_environment = |setup: &mut SpeciesSetup| {
+        if forest.environment.on {
+            setup.params.environment = forest.environment.clone();
+        }
+    };
     let apply_season = |setup: &mut SpeciesSetup, entry: Option<&ForestSpecies>| {
         let season = entry
             .and_then(|entry| entry.season)
@@ -1195,6 +1313,7 @@ fn resolve_species(
         let mut fallback = fallback;
         apply_season(&mut fallback, None);
         apply_stage(&mut fallback, None);
+        apply_environment(&mut fallback);
         return vec![fallback];
     }
     forest
@@ -1226,6 +1345,7 @@ fn resolve_species(
             };
             apply_season(&mut setup, Some(entry));
             apply_stage(&mut setup, Some(entry));
+            apply_environment(&mut setup);
             setup
         })
         .collect()
@@ -1291,7 +1411,10 @@ fn build_species_tree(
         seed_params.seed = instance.tree_seed(setup.params.seed, forest_seed);
         seed_params
     };
-    let staged = crate::tree::growth::stage_params(&base, stage, stage_blend);
+    let mut staged = crate::tree::growth::stage_params(&base, stage, stage_blend);
+    // The tree grows at its own place on the ground, for terrain-following
+    // roots, slope slowdown and the light test.
+    staged.place = instance.position;
     generator::generate_level(&staged, level, growth)
 }
 
@@ -1823,8 +1946,9 @@ impl ForestScene {
     }
 
     /// Replace the instance list after a paint stroke. Trees that are still
-    /// there keep their built mesh; only new trees are built from the
-    /// generator. Returns how many trees were built.
+    /// there keep their built mesh, their posed copy and their pose cache;
+    /// only new trees are built and posed from the generator. Returns how
+    /// many trees were built.
     #[allow(clippy::too_many_arguments)]
     pub fn update_instances(
         &mut self,
@@ -1842,14 +1966,40 @@ impl ForestScene {
             .into_iter()
             .map(|tree| ((tree.instance.index, tree.instance.seed_offset), tree))
             .collect();
+        // Move the posed copy and the pose cache of every kept tree across
+        // untouched, instead of cloning the whole forest on every stroke.
+        let mut old_posed: Vec<Option<TreeMesh>> = std::mem::take(&mut self.posed)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut old_caches: Vec<Option<PoseCache>> = std::mem::take(&mut self.caches)
+            .into_iter()
+            .map(Some)
+            .collect();
         let mut trees = Vec::with_capacity(instances.len());
+        let mut posed = Vec::with_capacity(instances.len());
+        let mut caches = Vec::with_capacity(instances.len());
+        let mut cache: Vec<[Option<TreeMesh>; LOD_COUNT as usize]> =
+            Vec::with_capacity(instances.len());
         let mut built = 0usize;
         let mut height: Option<f32> = None;
         for instance in instances {
             let key = (instance.index, instance.seed_offset);
             if let Some(mut tree) = old.remove(&key) {
+                let old_slot = tree.instance.index as usize;
                 tree.instance = instance;
                 tree.stage_spread = forest.stage_spread;
+                let pose = old_posed
+                    .get_mut(old_slot)
+                    .and_then(Option::take)
+                    .unwrap_or_else(|| tree.mesh.clone());
+                let cache_entry = old_caches
+                    .get_mut(old_slot)
+                    .and_then(Option::take)
+                    .unwrap_or_default();
+                posed.push(pose);
+                caches.push(cache_entry);
+                cache.push(std::array::from_fn(|_| None));
                 trees.push(tree);
                 continue;
             }
@@ -1888,6 +2038,15 @@ impl ForestScene {
                 stage,
                 stage_blend,
             );
+            // Only a new tree fills its cache slot; kept trees build a level
+            // again from the generator if the camera later changes their LOD.
+            let mut slot: [Option<TreeMesh>; LOD_COUNT as usize] = std::array::from_fn(|_| None);
+            if level != BILLBOARD_LEVEL {
+                slot[level.min(LOD_COUNT as usize - 1)] = Some(mesh.clone());
+            }
+            cache.push(slot);
+            posed.push(mesh.clone());
+            caches.push(PoseCache::default());
             trees.push(ForestTree {
                 instance,
                 level,
@@ -1907,20 +2066,37 @@ impl ForestScene {
         self.growth = growth;
         self.variation = variation.copied();
         self.species = species;
-        self.cache = self
-            .trees
-            .iter()
-            .map(|_| std::array::from_fn(|_| None))
-            .collect();
-        for (slot, tree) in self.cache.iter_mut().zip(&self.trees) {
-            if !tree.is_billboard() {
-                slot[tree.level.min(LOD_COUNT as usize - 1)] = Some(tree.mesh.clone());
-            }
-        }
-        self.posed = self.trees.iter().map(|tree| tree.mesh.clone()).collect();
-        self.caches = self.trees.iter().map(|_| PoseCache::default()).collect();
+        self.cache = cache;
+        self.posed = posed;
+        self.caches = caches;
         self.count_levels();
         built
+    }
+
+    /// The canopy layer of every tree, in tree order, from the height of its
+    /// built mesh times its instance scale. The Ground cover window draws
+    /// these layers and `tests/ecosystems.rs` holds them to the tree height.
+    pub fn layers(&self) -> Vec<crate::tree::ecosystem::CanopyLayer> {
+        self.trees
+            .iter()
+            .map(|tree| crate::tree::ecosystem::CanopyLayer::for_height(tree_height(tree)))
+            .collect()
+    }
+
+    /// How many trees stand in each canopy layer: Emergent, Canopy,
+    /// Understory and Ground, in that order.
+    pub fn layer_counts(&self) -> [usize; 4] {
+        let mut counts = [0usize; 4];
+        for tree in &self.trees {
+            let layer = crate::tree::ecosystem::CanopyLayer::for_height(tree_height(tree));
+            match layer {
+                crate::tree::ecosystem::CanopyLayer::Emergent => counts[0] += 1,
+                crate::tree::ecosystem::CanopyLayer::Canopy => counts[1] += 1,
+                crate::tree::ecosystem::CanopyLayer::Understory => counts[2] += 1,
+                crate::tree::ecosystem::CanopyLayer::Ground => counts[3] += 1,
+            }
+        }
+        counts
     }
 
     fn count_levels(&mut self) {
@@ -2351,13 +2527,21 @@ impl ForestScene {
         }
     }
 
+    /// The height of one built tree in metres: its mesh height times its
+    /// instance scale.
+    pub fn tree_height_at(&self, index: usize) -> f32 {
+        self.trees.get(index).map_or(0.0, tree_height)
+    }
+
     /// The height of the tallest tree, in meters.
     pub fn tallest(&self) -> f32 {
-        self.trees
-            .iter()
-            .map(|tree| tree.mesh.bounds.size().y * tree.instance.scale)
-            .fold(0.0f32, f32::max)
+        self.trees.iter().map(tree_height).fold(0.0f32, f32::max)
     }
+}
+
+/// Height of one built tree in metres: its mesh height times its scale.
+fn tree_height(tree: &ForestTree) -> f32 {
+    tree.mesh.bounds.size().y * tree.instance.scale
 }
 
 /// The camera azimuth in the billboard's local frame, from local +Z toward

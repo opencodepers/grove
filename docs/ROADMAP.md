@@ -31,6 +31,9 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 - Stronger wind: a travelling gust (slow waveset over the ground plane plus a sharp envelope, with Gust strength, Gust length and Gust speed) rolls through a forest so trees bend as it reaches them, and every trunk, branch and leaf zone has its own Sway and Flutter multiplier and Phase offset. The same maths reaches the viewport, software preview, forest view, billboard bake, `--wind-bake` clip, `src/wind_shader.rs`, the Unity and Unreal shaders and `engine/wind_samples.json`; CLI and MCP take the settings. Proof tests are in `tests/wind_gusts.rs` and `tests/wind_channels.rs`; screenshots are in `docs/shots/wind-gusts/`; docs in `docs/WIND.md`.
 - Large-forest performance: instanced drawing (one instance buffer per species and LOD, per-tree transform, tint and wind phase in the instance data, GPU wind from one uniform, one draw call per material part), incremental tile-based regeneration (a one-species edit, a variation seed change or a paint stroke rebuilds only affected 8 m tiles and trees, with trees-rebuilt and draw-call counters in the status bar) and LOD hysteresis of 12 percent with billboards at the far distance. Proof tests are in `tests/forest_perf.rs`, the measured before/after table is in `docs/PERFORMANCE.md`, screenshots are in `docs/shots/forest-perf/`.
 - Node shader system: a built-in node editor like Blender's shader editor for bark, leaf and snow materials. The **Shader** sub-tab and **Shader** window have a canvas with eleven node kinds (Colour, Texture, Noise, Gradient, Mix, Fresnel, Translucency, Normal, Roughness, Snow, Output), typed sockets, wires, node values and the export report. Graphs save with scenes, species, presets and forest files under `materials.shaders`; the viewport, software preview, billboard bake and forest preview show them live. glTF export is exact when Base Colour comes straight from a Colour node and Roughness from a constant Roughness node; every other reachable node is baked to a base colour and roughness and listed as a drop with its reason in `extras.grove.shader`, OBJ/MTL comments, the CLI and browser export logs, the Output log, the Shader sub-tab and the Shader window. CLI flags `--shader-graph`, `--shader-target`, `--shader-preset`, `--shader-colour`, `--shader-roughness` and `--shader-noise`; MCP fields with the same names. Browser build gets the canvas, live preview and export report from the same Rust code, with a wasm smoke check export. Proof tests are in `tests/shaders.rs`; screenshots and `scene.json` are in `docs/shots/shaders/`; details in `docs/SHADERS.md` and `docs/PARITY.md`.
+- Environment-aware growth: a plant reacts to its ground, the sun and obstacles. A heightmap image or procedural terrain gives elevation, slope and a surface type (soil, rock, sand, snow); steep slopes slow growth and stop it past **Slope limit**, roots follow the terrain surface and snow shortens the season. A sun direction and a sky visibility test against the plant's own tubes stretch shaded branches and thin low dark ones, scaled by **Light response**. The root obstacle list also bends the trunk and branches away with the same push-away rule. The **Environment** section of the Generation panel, scenes, species, presets, forest files, `forest.json`, CLI flags (`--environment`, `--env-*`) and MCP fields carry every setting; old scenes load neutral. Proof tests are in `tests/environment.rs`; screenshots and `scene.json` are in `docs/shots/environment/`; details in `docs/ENVIRONMENT.md` and `docs/PARITY.md`.
+- Ecosystems and natural distribution: forest scatter combines an **elevation band**, a **slope limit**, a **moisture map** (image or seeded field), **exclusion areas** (circles and rectangles) and a **distribution mask** image into one density map that the existing cluster and spacing rules place trees from. Each species entry has its own elevation, slope and moisture ranges and a mixed forest sorts species onto the ground where they fit. A competition spacing floor thins crowded trees, and every tree gets a canopy layer (emergent, canopy, understory, ground) from its height. The **ECOSYSTEM** section of the Forest panel edits every field and opens the **Ground cover** window with the density map and the layer dots; CLI (`--eco`, `--eco-*`), MCP (`eco_*`) and forest files carry them, and `forest.json` exports them. Proof tests are in `tests/ecosystems.rs`; screenshots and `scene.json` are in `docs/shots/ecosystems/`; details in `docs/ECOSYSTEMS.md` and `docs/PARITY.md`.
+- Faster paint strokes: `ForestScene::update_instances` now reuses the posed copy and cache of every kept tree (moved by its old index) and builds only the new trees a stroke adds, instead of refreshing the whole per-tree mesh cache.
 
 ## Next
 
@@ -48,22 +51,13 @@ Nothing is scheduled for the next release. Open work is under **Later** below.
 
 ### Environmental and adaptive growth
 
-- Environment-aware procedural growth, allowing vegetation to respond to surrounding geometry and environmental conditions.
-- Obstacle-aware roots and branches that redirect their growth around nearby objects.
 - Dynamic environmental updates when surrounding objects are moved, added or removed.
-- Light-aware growth, allowing branches and foliage to respond to available sunlight.
-- Terrain-aware growth influenced by elevation, slope and surface conditions.
 - Environmental influences including moisture, temperature, soil conditions and available space.
 - Incremental growth updates, regenerating affected areas without rebuilding entire plants unnecessarily.
 
 ### Ecosystems and forest generation
 
 - Multi-species ecosystem generation, combining different procedural species into complete environments.
-- Species-specific environmental preferences and distribution rules.
-- Natural population distribution based on terrain, elevation, slope, moisture and environmental conditions.
-- Vegetation competition for sunlight, space and resources.
-- Natural forest structures, including clearings, understory, canopy layers and clustered populations.
-- Advanced vegetation density, boundaries, exclusion areas and distribution masks.
 
 ### Vegetation editing and interaction
 

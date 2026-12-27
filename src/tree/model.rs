@@ -631,6 +631,15 @@ pub struct TreeParams {
     /// Procedural roots under the trunk. Off leaves the tree unchanged.
     #[serde(default)]
     pub roots: Roots,
+    /// Environment-aware growth: terrain, light and branch obstacles. Off by
+    /// default, so every older scene builds exactly as before.
+    #[serde(default)]
+    pub environment: crate::tree::environment::Environment,
+    /// Where the plant stands on the ground plane, `[x, z]` in metres, for
+    /// the forest and other callers that build a tree at a world position.
+    /// Runtime only: it is not saved and the single tree stands at the origin.
+    #[serde(skip)]
+    pub place: [f32; 2],
 }
 
 fn default_lod_switch() -> [f32; 3] {
@@ -796,6 +805,8 @@ impl Default for TreeParams {
             prune: crate::tree::zones::Prune::default(),
             knots: crate::tree::zones::Knots::default(),
             roots: Roots::default(),
+            environment: crate::tree::environment::Environment::default(),
+            place: [0.0, 0.0],
         }
     }
 }
@@ -900,6 +911,8 @@ impl TreeParams {
             level.length = level.length.clamp(0.3, 0.9);
             level.taper = level.taper.clamp(0.0, 1.0);
         }
+        p.roots = p.roots.clamped();
+        p.environment = p.environment.clamped();
         p
     }
 

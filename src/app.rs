@@ -556,6 +556,15 @@ pub struct AppState {
     pub stage_spread: f32,
     /// The Growth window with the same species at all five stages.
     pub growth_window: bool,
+    /// The Ground cover window with the ecosystem density map and the canopy
+    /// layers of the forest.
+    pub ground_cover_window: bool,
+    /// One-shot scroll offset for the Roots and Environment area of the
+    /// Generation panel, used by the screenshot tool.
+    pub generation_scroll: Option<f32>,
+    /// One-shot scroll offset for the Forest panel controls, used by the
+    /// screenshot tool.
+    pub forest_controls_scroll: Option<f32>,
     /// The five stage previews rendered with the real GPU pipeline.
     pub(crate) growth_thumbs: Vec<(GrowthStage, image::RgbaImage)>,
     /// What the previews were rendered from, so a change renders them again.
@@ -939,6 +948,9 @@ impl AppState {
             stage_blend: 0.0,
             stage_spread: 0.0,
             growth_window: false,
+            ground_cover_window: false,
+            generation_scroll: None,
+            forest_controls_scroll: None,
             growth_thumbs: Vec::new(),
             growth_thumb_key: None,
             growth_thumb_revision: 0,
@@ -1293,7 +1305,11 @@ impl AppState {
                     .filter(|(_, (a, b))| a != b)
                     .map(|(index, _)| index)
                     .collect();
-                (changed.len() == 1).then_some(changed[0])
+                if changed.len() == 1 {
+                    Some(changed[0])
+                } else {
+                    None
+                }
             })
         } else {
             None
@@ -4036,6 +4052,52 @@ impl AppState {
     /// The procedural root settings of the current tree.
     pub fn roots_settings(&self) -> crate::model::Roots {
         self.params.roots.clamped()
+    }
+
+    /// The environment-aware growth settings of the current tree.
+    pub fn environment_settings(&self) -> crate::tree::environment::Environment {
+        self.params.environment.clamped()
+    }
+
+    /// Change the environment-aware growth settings and regrow the tree. With
+    /// the environment off the tree is the classic tree.
+    pub fn set_environment(&mut self, env: crate::tree::environment::Environment) {
+        let env = env.clamped();
+        if env == self.params.environment.clamped() {
+            return;
+        }
+        self.params.environment = env;
+        self.selected_preset = None;
+        self.selected_species = None;
+        self.built_params = None;
+        self.rebuild_if_changed();
+    }
+
+    /// The ecosystem field of the current forest: terrain, moisture, mask,
+    /// exclusions and the settings. The Ground cover window builds it once per
+    /// frame.
+    pub fn ground_cover_field(&self) -> crate::tree::ecosystem::EcosystemField {
+        crate::tree::ecosystem::EcosystemField::from_forest(&self.forest)
+    }
+
+    /// The combined ecosystem density (0 to 1) at a ground point. 1 everywhere
+    /// when the ecosystem is off.
+    pub fn ground_cover_density(&self, x: f32, z: f32) -> f32 {
+        self.ground_cover_field().density_at(x, z)
+    }
+
+    /// The placed forest trees as `(x, z, canopy layer)`, for the Ground
+    /// cover window and the layer report.
+    pub fn ground_cover_trees(&self) -> Vec<([f32; 2], crate::tree::ecosystem::CanopyLayer)> {
+        let Some(scene) = &self.forest_scene else {
+            return Vec::new();
+        };
+        scene
+            .trees
+            .iter()
+            .zip(scene.layers())
+            .map(|(tree, layer)| (tree.instance.position, layer))
+            .collect()
     }
 
     /// Change the root settings and regrow the tree. An edit while roots are

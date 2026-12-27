@@ -694,6 +694,8 @@ pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
     keys.extend_from_slice(form_keys);
     keys.extend_from_slice(LEAF_KEYS);
     keys.extend_from_slice(OUTPUT_KEYS);
+    // Environment-aware growth settings belong to every plant form too.
+    keys.push("environment");
     keys
 }
 

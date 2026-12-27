@@ -601,11 +601,14 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
     let mut changed = false;
     let mut wind_changed = false;
     let theme = state.theme;
-    egui::ScrollArea::vertical()
+    let mut controls = egui::ScrollArea::vertical()
         .id_salt("forest_controls")
         .max_height(area.height().max(80.0))
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
+        .auto_shrink([false, false]);
+    if let Some(offset) = state.forest_controls_scroll.take() {
+        controls = controls.vertical_scroll_offset(offset);
+    }
+    controls.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             forest_heading(ui, &theme, "PAINT");
             paint_controls(ui, state, &mut forest);
@@ -761,6 +764,75 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                 if ui.color_edit_button_rgb(&mut entry.tint).changed() {
                                     changed = true;
                                 }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Elev")
+                                        .size(10.0)
+                                        .color(theme.palette.text_secondary),
+                                );
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut entry.elevation_range[0])
+                                            .speed(0.2)
+                                            .prefix("min "),
+                                    )
+                                    .on_hover_text("Lowest ground elevation this species fits, in metres.")
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut entry.elevation_range[1])
+                                            .speed(0.2)
+                                            .prefix("max "),
+                                    )
+                                    .on_hover_text("Highest ground elevation this species fits, in metres.")
+                                    .changed();
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Slope")
+                                        .size(10.0)
+                                        .color(theme.palette.text_secondary),
+                                );
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut entry.slope_range[0])
+                                            .speed(0.2)
+                                            .range(0.0..=90.0)
+                                            .prefix("min "),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut entry.slope_range[1])
+                                            .speed(0.2)
+                                            .range(0.0..=90.0)
+                                            .prefix("max "),
+                                    )
+                                    .changed();
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Moist")
+                                        .size(10.0)
+                                        .color(theme.palette.text_secondary),
+                                );
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut entry.moisture_range[0])
+                                            .speed(0.01)
+                                            .range(0.0..=1.0)
+                                            .prefix("min "),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut entry.moisture_range[1])
+                                            .speed(0.01)
+                                            .range(0.0..=1.0)
+                                            .prefix("max "),
+                                    )
+                                    .changed();
                             });
                         });
                     }
@@ -1071,6 +1143,330 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 &mut wind_changed,
             );
 
+            forest_heading(ui, &theme, "ECOSYSTEM");
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .checkbox(
+                        &mut forest.ecosystem.on,
+                        egui::RichText::new("Ecosystem").size(11.0),
+                    )
+                    .on_hover_text(
+                        "Place trees by an elevation band, a slope limit, moisture, exclusions and a distribution mask.",
+                    )
+                    .changed()
+                {
+                    changed = true;
+                }
+                if ui
+                    .checkbox(
+                        &mut forest.environment.on,
+                        egui::RichText::new("Terrain growth").size(11.0),
+                    )
+                    .on_hover_text(
+                        "Let every tree react to the terrain: steep slopes slow growth, roots follow the surface, snow shortens the season.",
+                    )
+                    .changed()
+                {
+                    changed = true;
+                }
+                if theme::compact_button(ui, "Ground cover", state.ground_cover_window, 92.0)
+                    .on_hover_text("Draw the ecosystem density map and the canopy layers of the forest.")
+                    .clicked()
+                {
+                    state.ground_cover_window = !state.ground_cover_window;
+                }
+            });
+            if forest.ecosystem.on {
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("Elevation")
+                            .size(10.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut forest.ecosystem.elevation_min)
+                                .speed(0.1)
+                                .prefix("min ")
+                                .suffix(" m"),
+                        )
+                        .on_hover_text("Lowest ground elevation a tree may stand on.")
+                        .changed();
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut forest.ecosystem.elevation_max)
+                                .speed(0.1)
+                                .prefix("max ")
+                                .suffix(" m"),
+                        )
+                        .on_hover_text("Highest ground elevation a tree may stand on.")
+                        .changed();
+                });
+                changed |= ground_slider(
+                    ui,
+                    &theme,
+                    "Slope limit",
+                    &mut forest.ecosystem.slope_limit,
+                    0.0..=90.0,
+                    0,
+                    "Steepest ground slope a tree may stand on, in degrees.",
+                );
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("Moisture")
+                            .size(10.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut forest.ecosystem.moisture_min)
+                                .speed(0.01)
+                                .range(0.0..=1.0)
+                                .prefix("min "),
+                        )
+                        .changed();
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut forest.ecosystem.moisture_max)
+                                .speed(0.01)
+                                .range(0.0..=1.0)
+                                .prefix("max "),
+                        )
+                        .changed();
+                });
+                changed |= ground_slider(
+                    ui,
+                    &theme,
+                    "Competition",
+                    &mut forest.ecosystem.spacing,
+                    0.0..=20.0,
+                    1,
+                    "Competition spacing floor in metres: trees closer than this thin out. 0 turns it off.",
+                );
+                for (label, value, hint) in [
+                    (
+                        "Mask",
+                        &mut forest.ecosystem.mask,
+                        "Distribution mask image path. White allows trees, black removes them.",
+                    ),
+                    (
+                        "Moisture map",
+                        &mut forest.ecosystem.moisture_map,
+                        "Moisture map image path. Empty uses the seeded moisture field.",
+                    ),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(label)
+                                .size(10.0)
+                                .color(theme.palette.text_secondary),
+                        );
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(value)
+                                    .desired_width((ui.available_width() - 8.0).max(60.0)),
+                            )
+                            .on_hover_text(hint)
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    });
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("Exclusions")
+                            .size(10.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    if theme::compact_button(ui, "+ Circle", false, 52.0)
+                        .on_hover_text("Add a circular exclusion area where no tree lands.")
+                        .clicked()
+                        && forest.ecosystem.exclusions.len() < 16
+                    {
+                        forest
+                            .ecosystem
+                            .exclusions
+                            .push(crate::tree::ecosystem::Exclusion::Circle {
+                                center: [0.0, 0.0],
+                                radius: 5.0,
+                            });
+                        changed = true;
+                    }
+                    if theme::compact_button(ui, "+ Rect", false, 46.0)
+                        .on_hover_text("Add a rectangular exclusion area where no tree lands.")
+                        .clicked()
+                        && forest.ecosystem.exclusions.len() < 16
+                    {
+                        forest
+                            .ecosystem
+                            .exclusions
+                            .push(crate::tree::ecosystem::Exclusion::Rect {
+                                center: [0.0, 0.0],
+                                size: [8.0, 8.0],
+                            });
+                        changed = true;
+                    }
+                });
+                let mut remove: Option<usize> = None;
+                for (index, area) in forest.ecosystem.exclusions.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        match area {
+                            crate::tree::ecosystem::Exclusion::Circle { center, radius } => {
+                                changed |= ui
+                                    .add(egui::DragValue::new(&mut center[0]).speed(0.1).prefix("x "))
+                                    .changed();
+                                changed |= ui
+                                    .add(egui::DragValue::new(&mut center[1]).speed(0.1).prefix("z "))
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(radius)
+                                            .speed(0.1)
+                                            .range(0.05..=500.0)
+                                            .prefix("r "),
+                                    )
+                                    .changed();
+                            }
+                            crate::tree::ecosystem::Exclusion::Rect { center, size } => {
+                                changed |= ui
+                                    .add(egui::DragValue::new(&mut center[0]).speed(0.1).prefix("x "))
+                                    .changed();
+                                changed |= ui
+                                    .add(egui::DragValue::new(&mut center[1]).speed(0.1).prefix("z "))
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut size[0])
+                                            .speed(0.1)
+                                            .range(0.05..=1000.0)
+                                            .prefix("w "),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut size[1])
+                                            .speed(0.1)
+                                            .range(0.05..=1000.0)
+                                            .prefix("d "),
+                                    )
+                                    .changed();
+                            }
+                        }
+                        if theme::compact_button(ui, "×", false, 22.0)
+                            .on_hover_text("Remove this exclusion.")
+                            .clicked()
+                        {
+                            remove = Some(index);
+                        }
+                    });
+                }
+                if let Some(index) = remove {
+                    forest.ecosystem.exclusions.remove(index);
+                    changed = true;
+                }
+            }
+            if forest.environment.on {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("Terrain")
+                            .size(10.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                    for source in crate::tree::environment::TerrainSource::ALL {
+                        if theme::compact_button(
+                            ui,
+                            source.label(),
+                            forest.environment.terrain == source,
+                            58.0,
+                        )
+                        .clicked()
+                            && forest.environment.terrain != source
+                        {
+                            forest.environment.terrain = source;
+                            changed = true;
+                        }
+                    }
+                });
+                if forest.environment.terrain == crate::tree::environment::TerrainSource::Image {
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Heightmap")
+                                .size(10.0)
+                                .color(theme.palette.text_secondary),
+                        );
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut forest.environment.heightmap)
+                                    .desired_width((ui.available_width() - 8.0).max(60.0)),
+                            )
+                            .on_hover_text("Heightmap image path. White is high.")
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    });
+                }
+                changed |= ground_slider(
+                    ui,
+                    &theme,
+                    "Height",
+                    &mut forest.environment.height_scale,
+                    0.0..=80.0,
+                    1,
+                    "Elevation range of the terrain, in metres either side of zero.",
+                );
+                changed |= ground_slider(
+                    ui,
+                    &theme,
+                    "Slope limit",
+                    &mut forest.environment.slope_limit,
+                    2.0..=90.0,
+                    0,
+                    "Slope where growth slows and stops, in degrees.",
+                );
+                changed |= ground_slider(
+                    ui,
+                    &theme,
+                    "Snow shorten",
+                    &mut forest.environment.snow_shorten,
+                    0.0..=1.0,
+                    2,
+                    "How much a snow surface shortens the season.",
+                );
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    if ui
+                        .checkbox(
+                            &mut forest.environment.light_on,
+                            egui::RichText::new("Light").size(11.0),
+                        )
+                        .on_hover_text(
+                            "Shaded branches stretch longer and low branches in deep shade die back.",
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if ui
+                        .checkbox(
+                            &mut forest.environment.obstacle_bend,
+                            egui::RichText::new("Branch obstacles").size(11.0),
+                        )
+                        .on_hover_text("Bend the trunk and branches around the root obstacle list.")
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                });
+            }
             forest_heading(ui, &theme, "EXPORT");
             ui.horizontal(|ui| {
                 ui.label(
@@ -1638,12 +2034,19 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 changed = true;
             }
         }
-        ui.add_space(2.0);
-        ui.label(
-            egui::RichText::new("Procedural roots")
-                .size(10.0)
-                .color(theme.palette.text_secondary),
-        );
+        ui.add_space(3.0);
+        // The environment switch shares the Roots row so it adds no height
+        // when it is off and the node graph keeps its room.
+        let mut env = state.environment_settings();
+        if ui
+            .checkbox(&mut env.on, egui::RichText::new("Environment").size(10.0))
+            .on_hover_text(
+                "Environment-aware growth: terrain, light and obstacles. Off keeps the classic tree.",
+            )
+            .changed()
+        {
+            state.set_environment(env);
+        }
     });
     if roots.on {
         // System controls: branching levels, reach, depth and the ground.
@@ -1868,6 +2271,216 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.add_space(3.0);
 }
 
+/// The Environment section of the Generation panel: terrain, surface, light
+/// and branch obstacles for the single tree. Off by default, so the tree is
+/// the classic tree.
+fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    use crate::tree::environment::{SurfaceKind, TerrainSource};
+    let mut env = state.environment_settings();
+    if !env.on {
+        return;
+    }
+    let mut changed = false;
+    ui.add_space(3.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(
+            egui::RichText::new("Environment")
+                .size(10.0)
+                .font(FontId::new(10.0, theme::semibold()))
+                .color(theme.palette.text_muted),
+        );
+        if ui
+            .checkbox(&mut env.on, egui::RichText::new("On").size(11.0))
+            .on_hover_text(
+                "Let terrain, light and obstacles shape growth. Off keeps the classic tree.",
+            )
+            .changed()
+        {
+            changed = true;
+        }
+    });
+    {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(9.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(
+                egui::RichText::new("Terrain")
+                    .size(10.0)
+                    .color(theme.palette.text_secondary),
+            );
+            for source in TerrainSource::ALL {
+                if theme::compact_button(ui, source.label(), env.terrain == source, 58.0)
+                    .on_hover_text(match source {
+                        TerrainSource::Flat => "Flat ground: no slope and no elevation.",
+                        TerrainSource::Procedural => {
+                            "Smooth seeded hills with elevation and slope."
+                        }
+                        TerrainSource::Image => "A heightmap image, white is high.",
+                    })
+                    .clicked()
+                    && env.terrain != source
+                {
+                    env.terrain = source;
+                    changed = true;
+                }
+            }
+        });
+        if env.terrain == TerrainSource::Image {
+            ui.horizontal(|ui| {
+                ui.add_space(9.0);
+                ui.label(
+                    egui::RichText::new("Heightmap")
+                        .size(10.0)
+                        .color(theme.palette.text_secondary),
+                );
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut env.heightmap)
+                            .desired_width((ui.available_width() - 14.0).max(60.0)),
+                    )
+                    .on_hover_text("Heightmap image path (PNG, JPEG or GIF). White is high.")
+                    .changed()
+                {
+                    changed = true;
+                }
+            });
+        }
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Height",
+            &mut env.height_scale,
+            0.0..=80.0,
+            1,
+            "Elevation range of the terrain, in metres either side of zero.",
+        );
+        if env.terrain == TerrainSource::Procedural {
+            changed |= ground_slider(
+                ui,
+                theme,
+                "Wavelength",
+                &mut env.wavelength,
+                2.0..=400.0,
+                0,
+                "Distance between hill crests, in metres.",
+            );
+        }
+        if env.terrain == TerrainSource::Image {
+            changed |= ground_slider(
+                ui,
+                theme,
+                "Map size",
+                &mut env.map_size,
+                2.0..=400.0,
+                0,
+                "World size the heightmap covers, in metres.",
+            );
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(9.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(
+                egui::RichText::new("Surface")
+                    .size(10.0)
+                    .color(theme.palette.text_secondary),
+            );
+            for surface in SurfaceKind::ALL {
+                if theme::compact_button(ui, surface.label(), env.surface == surface, 46.0)
+                    .on_hover_text(match surface {
+                        SurfaceKind::Soil => {
+                            "Soil: steep ground turns to rock, high ground to snow."
+                        }
+                        SurfaceKind::Rock => "Rock everywhere: growth still slows on slopes.",
+                        SurfaceKind::Sand => "Sand everywhere.",
+                        SurfaceKind::Snow => "Snow everywhere: the shorter season slows growth.",
+                    })
+                    .clicked()
+                    && env.surface != surface
+                {
+                    env.surface = surface;
+                    changed = true;
+                }
+            }
+        });
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Slope limit",
+            &mut env.slope_limit,
+            2.0..=90.0,
+            0,
+            "Growth slows on a slope and stops past this limit, in degrees.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Snow shorten",
+            &mut env.snow_shorten,
+            0.0..=1.0,
+            2,
+            "How much a snow surface shortens the season, 0 to 1.",
+        );
+        ui.horizontal(|ui| {
+            ui.add_space(9.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if ui
+                .checkbox(&mut env.light_on, egui::RichText::new("Light").size(11.0))
+                .on_hover_text(
+                    "Shaded branches stretch longer and low branches in deep shade die back.",
+                )
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .checkbox(
+                    &mut env.obstacle_bend,
+                    egui::RichText::new("Branch obstacles").size(11.0),
+                )
+                .on_hover_text("Bend the trunk and branches around the root obstacle list.")
+                .changed()
+            {
+                changed = true;
+            }
+        });
+        if env.light_on {
+            changed |= ground_slider(
+                ui,
+                theme,
+                "Light response",
+                &mut env.light_strength,
+                0.0..=1.0,
+                2,
+                "How strongly shade stretches branches and thins low ones, 0 to 1.",
+            );
+            changed |= ground_slider(
+                ui,
+                theme,
+                "Sun azimuth",
+                &mut env.sun_azimuth,
+                0.0..=360.0,
+                0,
+                "Sun compass direction in degrees.",
+            );
+            changed |= ground_slider(
+                ui,
+                theme,
+                "Sun height",
+                &mut env.sun_elevation,
+                0.0..=90.0,
+                0,
+                "Sun height above the horizon in degrees.",
+            );
+        }
+    }
+    if changed {
+        state.set_environment(env);
+    }
+    ui.add_space(3.0);
+}
+
 pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
     let forest_mode = state.scene_mode().is_forest();
@@ -1899,9 +2512,29 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         if state.scene_mode().is_forest() {
             ground_row(ui, &theme, state);
             ui.add_space(2.0);
-        } else {
+        } else if !state.environment_settings().on && !state.roots_settings().on {
+            // Both sections are at rest: keep the exact old layout so the
+            // node graph below keeps every pixel of room.
             roots_section(ui, &theme, state);
             ui.add_space(2.0);
+        } else {
+            // Roots and Environment together are taller than the panel on a
+            // laptop screen, so they scroll in their own area and stay
+            // reachable without dragging the splitter.
+            let max_height = (ui.available_height() - 60.0).clamp(96.0, 420.0);
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt("generation_controls")
+                .max_height(max_height)
+                .auto_shrink([false, true]);
+            if let Some(offset) = state.generation_scroll.take() {
+                area = area.vertical_scroll_offset(offset);
+            }
+            area.show(ui, |ui| {
+                roots_section(ui, &theme, state);
+                ui.add_space(2.0);
+                environment_section(ui, &theme, state);
+                ui.add_space(2.0);
+            });
         }
         // Reusable presets sit at the top of the panel, never over Materials.
         state.preset_library_section(ui);

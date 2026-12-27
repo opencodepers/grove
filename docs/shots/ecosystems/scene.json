@@ -1,0 +1,134 @@
+{
+  "ecosystem": {
+    "elevation_max": 9.0,
+    "elevation_min": -9.0,
+    "exclusions": [
+      {
+        "center": [
+          9.0,
+          6.0
+        ],
+        "radius": 8.5,
+        "shape": "circle"
+      },
+      {
+        "center": [
+          -17.0,
+          -10.0
+        ],
+        "shape": "rect",
+        "size": [
+          15.0,
+          11.0
+        ]
+      }
+    ],
+    "mask": "",
+    "moisture_map": "",
+    "moisture_max": 1.0,
+    "moisture_min": 0.0,
+    "on": true,
+    "slope_limit": 27.0,
+    "spacing": 2.0
+  },
+  "environment": {
+    "light_on": true,
+    "light_strength": 0.699999988079071,
+    "on": true,
+    "slope_limit_deg": 36.0,
+    "snow_shorten": 0.6000000238418579,
+    "sun_azimuth_deg": 120.0,
+    "sun_elevation_deg": 40.0,
+    "terrain": "flat"
+  },
+  "files": [
+    "ecosystems-1440x900.png",
+    "ecosystems-1280x800.png"
+  ],
+  "forest": {
+    "density_per_100_m2": 2.5999999046325684,
+    "depth_m": 58.0,
+    "ground": "heightfield",
+    "hill_height_m": 8.0,
+    "hill_scale_m": 46.0,
+    "placement": "density",
+    "seed": 2026,
+    "species": [
+      {
+        "elevation_range": [
+          -20.0,
+          -1.899999976158142
+        ],
+        "moisture_range": [
+          0.0,
+          1.0
+        ],
+        "name": "Ground shrub",
+        "scale": 0.4000000059604645,
+        "share": 1.0,
+        "slope_range": [
+          0.0,
+          90.0
+        ]
+      },
+      {
+        "elevation_range": [
+          -2.0999999046325684,
+          -1.2000000476837158
+        ],
+        "moisture_range": [
+          0.0,
+          1.0
+        ],
+        "name": "Understory oak",
+        "scale": 0.75,
+        "share": 1.0,
+        "slope_range": [
+          0.0,
+          90.0
+        ]
+      },
+      {
+        "elevation_range": [
+          -1.399999976158142,
+          1.0
+        ],
+        "moisture_range": [
+          0.0,
+          1.0
+        ],
+        "name": "Canopy oak",
+        "scale": 0.8999999761581421,
+        "share": 1.0,
+        "slope_range": [
+          0.0,
+          90.0
+        ]
+      },
+      {
+        "elevation_range": [
+          0.800000011920929,
+          20.0
+        ],
+        "moisture_range": [
+          0.0,
+          1.0
+        ],
+        "name": "Emergent oak",
+        "scale": 1.0,
+        "share": 1.0,
+        "slope_range": [
+          0.0,
+          90.0
+        ]
+      }
+    ],
+    "tree_count": 112,
+    "width_m": 74.0
+  },
+  "notes": "Forest mode on the heightfield ground: a mixed forest of four oak species with their own elevation bands (Ground shrub lowest, Understory oak, Canopy oak, Emergent oak highest), an exclusion circle and an exclusion rectangle with no trees, a 27 degree slope limit, seeded moisture, a 2 m competition spacing floor and terrain-aware growth. The Forest panel is scrolled to the Ecosystem section and the Ground cover window draws the density map (red 0 to green 1) with the exclusion areas empty, the placed trees coloured by canopy layer and the layer counts. The two sizes are 1440x900 and 1280x800.",
+  "window": {
+    "ground_cover_window": true,
+    "mode": "Forest"
+  }
+}

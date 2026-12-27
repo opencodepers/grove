@@ -452,6 +452,8 @@ fn optional_shader_colour(args: &Value, key: &str) -> Result<Option<[f32; 3]>, S
 fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     let mut options = agent::SceneOptions {
         wind: Default::default(),
+        environment: Default::default(),
+        ecosystem: Default::default(),
         seed: optional_u64(args, "seed")?,
         variation_seed: optional_u64(args, "variation_seed")
             .map_err(|e| format!("{e} (variation_seed)"))?
@@ -685,6 +687,198 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
             ));
         }
     }
+    // Environment-aware growth: terrain, surface, light and obstacles.
+    for key in ["environment", "env_on"] {
+        if let Some(value) = args.get(key) {
+            options.environment.on = Some(mcp_flag(value, key)?);
+        }
+    }
+    if let Some(value) =
+        optional_str(args, "env_terrain").or_else(|| optional_str(args, "envTerrain"))
+    {
+        options.environment.terrain = Some(
+            crate::tree::environment::TerrainSource::parse(&value).ok_or_else(|| {
+                format!("env_terrain must be flat, procedural or image, not {value}.")
+            })?,
+        );
+    }
+    options.environment.heightmap =
+        optional_str(args, "env_heightmap").or_else(|| optional_str(args, "envHeightmap"));
+    if let Some(value) =
+        optional_str(args, "env_surface").or_else(|| optional_str(args, "envSurface"))
+    {
+        options.environment.surface = Some(
+            crate::tree::environment::SurfaceKind::parse(&value).ok_or_else(|| {
+                format!("env_surface must be soil, rock, sand or snow, not {value}.")
+            })?,
+        );
+    }
+    for (keys, slot) in [
+        (
+            ["env_height_scale", "envHeightScale"],
+            &mut options.environment.height_scale,
+        ),
+        (
+            ["env_map_size", "envMapSize"],
+            &mut options.environment.map_size,
+        ),
+        (
+            ["env_wavelength", "envWavelength"],
+            &mut options.environment.wavelength,
+        ),
+        (
+            ["env_rock_slope", "envRockSlope"],
+            &mut options.environment.rock_slope,
+        ),
+        (
+            ["env_snow_line", "envSnowLine"],
+            &mut options.environment.snow_line,
+        ),
+        (
+            ["env_sand_level", "envSandLevel"],
+            &mut options.environment.sand_level,
+        ),
+        (
+            ["env_slope_limit", "envSlopeLimit"],
+            &mut options.environment.slope_limit,
+        ),
+        (
+            ["env_snow_shorten", "envSnowShorten"],
+            &mut options.environment.snow_shorten,
+        ),
+        (
+            ["env_light_strength", "envLightStrength"],
+            &mut options.environment.light_strength,
+        ),
+        (
+            ["env_sun_azimuth", "envSunAzimuth"],
+            &mut options.environment.sun_azimuth,
+        ),
+        (
+            ["env_sun_elevation", "envSunElevation"],
+            &mut options.environment.sun_elevation,
+        ),
+    ] {
+        if let Some(value) = optional_f32(args, keys[0])?.or(optional_f32(args, keys[1])?) {
+            *slot = Some(value);
+        }
+    }
+    if let Some(value) = args.get("env_light").or_else(|| args.get("envLight")) {
+        options.environment.light_on = Some(mcp_flag(value, "env_light")?);
+    }
+    if let Some(value) = args
+        .get("env_obstacle_bend")
+        .or_else(|| args.get("envObstacleBend"))
+    {
+        options.environment.obstacle_bend = Some(mcp_flag(value, "env_obstacle_bend")?);
+    }
+    // Ecosystem distribution: elevation band, slope limit, moisture, mask,
+    // exclusions and competition spacing.
+    for key in ["eco", "ecosystem"] {
+        if let Some(value) = args.get(key) {
+            options.ecosystem.on = Some(mcp_flag(value, key)?);
+        }
+    }
+    for (keys, slot) in [
+        (
+            ["eco_elevation_min", "ecoElevationMin"],
+            &mut options.ecosystem.elevation_min,
+        ),
+        (
+            ["eco_elevation_max", "ecoElevationMax"],
+            &mut options.ecosystem.elevation_max,
+        ),
+        (
+            ["eco_slope_limit", "ecoSlopeLimit"],
+            &mut options.ecosystem.slope_limit,
+        ),
+        (
+            ["eco_moisture_min", "ecoMoistureMin"],
+            &mut options.ecosystem.moisture_min,
+        ),
+        (
+            ["eco_moisture_max", "ecoMoistureMax"],
+            &mut options.ecosystem.moisture_max,
+        ),
+        (
+            ["eco_spacing", "ecoSpacing"],
+            &mut options.ecosystem.spacing,
+        ),
+    ] {
+        if let Some(value) = optional_f32(args, keys[0])?.or(optional_f32(args, keys[1])?) {
+            *slot = Some(value);
+        }
+    }
+    options.ecosystem.moisture_map =
+        optional_str(args, "eco_moisture_map").or_else(|| optional_str(args, "ecoMoistureMap"));
+    options.ecosystem.mask =
+        optional_str(args, "eco_mask").or_else(|| optional_str(args, "ecoMask"));
+    for key in ["eco_exclusions", "ecoExclusions", "exclusions"] {
+        if let Some(value) = args.get(key) {
+            let items = value
+                .as_array()
+                .ok_or_else(|| "eco_exclusions must be a list of areas.".to_owned())?;
+            for item in items {
+                let center = item.get("center").and_then(Value::as_array);
+                let x = center
+                    .and_then(|c| c.first())
+                    .and_then(Value::as_f64)
+                    .or_else(|| item.get("x").and_then(Value::as_f64))
+                    .ok_or_else(|| "Each exclusion needs a center [x, z].".to_owned())?;
+                let z = center
+                    .and_then(|c| c.get(1))
+                    .and_then(Value::as_f64)
+                    .or_else(|| item.get("z").and_then(Value::as_f64))
+                    .ok_or_else(|| "Each exclusion needs a center [x, z].".to_owned())?;
+                let shape = item
+                    .get("shape")
+                    .or_else(|| item.get("kind"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(if item.get("radius").is_some() {
+                        "circle"
+                    } else {
+                        "rect"
+                    });
+                if shape == "circle" {
+                    let radius = item
+                        .get("radius")
+                        .and_then(Value::as_f64)
+                        .ok_or_else(|| "A circle exclusion needs a radius.".to_owned())?;
+                    options
+                        .ecosystem
+                        .exclusions
+                        .push(crate::tree::ecosystem::Exclusion::Circle {
+                            center: [x as f32, z as f32],
+                            radius: radius as f32,
+                        });
+                } else {
+                    let size = item.get("size").and_then(Value::as_array);
+                    let width = size
+                        .and_then(|s| s.first())
+                        .and_then(Value::as_f64)
+                        .or_else(|| item.get("width").and_then(Value::as_f64))
+                        .ok_or_else(|| {
+                            "A rect exclusion needs a size [width, depth].".to_owned()
+                        })?;
+                    let depth = size
+                        .and_then(|s| s.get(1))
+                        .and_then(Value::as_f64)
+                        .or_else(|| item.get("depth").and_then(Value::as_f64))
+                        .ok_or_else(|| {
+                            "A rect exclusion needs a size [width, depth].".to_owned()
+                        })?;
+                    options
+                        .ecosystem
+                        .exclusions
+                        .push(crate::tree::ecosystem::Exclusion::Rect {
+                            center: [x as f32, z as f32],
+                            size: [width as f32, depth as f32],
+                        });
+                }
+            }
+            break;
+        }
+    }
     if options.variation_seed.is_none() {
         options.variation_seed =
             optional_u64(args, "variation-seed").map_err(|e| format!("{e} (variation-seed)"))?;
@@ -746,6 +940,21 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     options.preset_file =
         optional_str(args, "preset_file").or_else(|| optional_str(args, "presetFile"));
     Ok(options)
+}
+
+/// Read an on/off value from MCP arguments.
+fn mcp_flag(value: &Value, key: &str) -> Result<bool, String> {
+    match value {
+        Value::Bool(flag) => Ok(*flag),
+        Value::Number(number) => Ok(number.as_u64().is_some_and(|n| n != 0)),
+        Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" | "yes" => Ok(true),
+            "off" | "false" | "0" | "no" => Ok(false),
+            other => Err(format!("{key} must be true or false, not {other}.")),
+        },
+        Value::Null => Ok(false),
+        _ => Err(format!("{key} must be true or false.")),
+    }
 }
 
 fn optional_f32(args: &Value, key: &str) -> Result<Option<f32>, String> {
@@ -906,6 +1115,32 @@ fn tool_list() -> Vec<Value> {
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                     "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
                     "root_levels": { "type": "integer", "description": "Root branching levels from 0 to 3." },
+                    "environment": { "type": "boolean", "description": "Turn environment-aware growth on or off (terrain, light, obstacles)." },
+                    "env_terrain": { "type": "string", "enum": ["flat", "procedural", "image"], "description": "Terrain height source for environment-aware growth." },
+                    "env_heightmap": { "type": "string", "description": "Heightmap image path for env_terrain image." },
+                    "env_height_scale": { "type": "number", "description": "Terrain elevation range in metres either side of zero." },
+                    "env_map_size": { "type": "number", "description": "World size an image map covers, in metres." },
+                    "env_surface": { "type": "string", "enum": ["soil", "rock", "sand", "snow"], "description": "Plain ground surface type." },
+                    "env_rock_slope": { "type": "number", "description": "Slope in degrees where ground turns to rock." },
+                    "env_snow_line": { "type": "number", "description": "Height fraction where soil turns to snow." },
+                    "env_sand_level": { "type": "number", "description": "Height fraction below which soil turns to sand; 0 is off." },
+                    "env_slope_limit": { "type": "number", "description": "Slope in degrees where growth slows and stops." },
+                    "env_snow_shorten": { "type": "number", "description": "How much a snow surface shortens the season, 0 to 1." },
+                    "env_light": { "type": "boolean", "description": "Turn light-aware growth on or off." },
+                    "env_light_strength": { "type": "number", "description": "Light response strength, 0 to 1." },
+                    "env_sun_azimuth": { "type": "number", "description": "Sun compass direction in degrees." },
+                    "env_sun_elevation": { "type": "number", "description": "Sun height above the horizon in degrees." },
+                    "env_obstacle_bend": { "type": "boolean", "description": "Bend the trunk and branches around the root obstacle list." },
+                    "eco": { "type": "boolean", "description": "Turn ecosystem distribution on or off." },
+                    "eco_elevation_min": { "type": "number", "description": "Lowest ground elevation a tree may stand on, in metres." },
+                    "eco_elevation_max": { "type": "number", "description": "Highest ground elevation a tree may stand on, in metres." },
+                    "eco_slope_limit": { "type": "number", "description": "Steepest ground slope a tree may stand on, in degrees." },
+                    "eco_moisture_min": { "type": "number", "description": "Lowest ground moisture, 0 to 1." },
+                    "eco_moisture_max": { "type": "number", "description": "Highest ground moisture, 0 to 1." },
+                    "eco_moisture_map": { "type": "string", "description": "Moisture map image path." },
+                    "eco_mask": { "type": "string", "description": "Distribution mask image path; white allows trees." },
+                    "eco_exclusions": { "type": "array", "description": "Exclusion areas: objects with shape circle (center, radius) or rect (center, size)." },
+                    "eco_spacing": { "type": "number", "description": "Competition spacing floor in metres: closer trees thin out." },
                     "root_spread": { "type": "number", "description": "Root system spread around the trunk in metres." },
                     "root_depth": { "type": "number", "description": "Root system depth in metres." },
                     "root_spread_angle": { "type": "number", "description": "Root spread angle in degrees." },
@@ -1026,6 +1261,32 @@ fn tool_list() -> Vec<Value> {
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                     "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
                     "root_levels": { "type": "integer", "description": "Root branching levels from 0 to 3." },
+                    "environment": { "type": "boolean", "description": "Turn environment-aware growth on or off (terrain, light, obstacles)." },
+                    "env_terrain": { "type": "string", "enum": ["flat", "procedural", "image"], "description": "Terrain height source for environment-aware growth." },
+                    "env_heightmap": { "type": "string", "description": "Heightmap image path for env_terrain image." },
+                    "env_height_scale": { "type": "number", "description": "Terrain elevation range in metres either side of zero." },
+                    "env_map_size": { "type": "number", "description": "World size an image map covers, in metres." },
+                    "env_surface": { "type": "string", "enum": ["soil", "rock", "sand", "snow"], "description": "Plain ground surface type." },
+                    "env_rock_slope": { "type": "number", "description": "Slope in degrees where ground turns to rock." },
+                    "env_snow_line": { "type": "number", "description": "Height fraction where soil turns to snow." },
+                    "env_sand_level": { "type": "number", "description": "Height fraction below which soil turns to sand; 0 is off." },
+                    "env_slope_limit": { "type": "number", "description": "Slope in degrees where growth slows and stops." },
+                    "env_snow_shorten": { "type": "number", "description": "How much a snow surface shortens the season, 0 to 1." },
+                    "env_light": { "type": "boolean", "description": "Turn light-aware growth on or off." },
+                    "env_light_strength": { "type": "number", "description": "Light response strength, 0 to 1." },
+                    "env_sun_azimuth": { "type": "number", "description": "Sun compass direction in degrees." },
+                    "env_sun_elevation": { "type": "number", "description": "Sun height above the horizon in degrees." },
+                    "env_obstacle_bend": { "type": "boolean", "description": "Bend the trunk and branches around the root obstacle list." },
+                    "eco": { "type": "boolean", "description": "Turn ecosystem distribution on or off." },
+                    "eco_elevation_min": { "type": "number", "description": "Lowest ground elevation a tree may stand on, in metres." },
+                    "eco_elevation_max": { "type": "number", "description": "Highest ground elevation a tree may stand on, in metres." },
+                    "eco_slope_limit": { "type": "number", "description": "Steepest ground slope a tree may stand on, in degrees." },
+                    "eco_moisture_min": { "type": "number", "description": "Lowest ground moisture, 0 to 1." },
+                    "eco_moisture_max": { "type": "number", "description": "Highest ground moisture, 0 to 1." },
+                    "eco_moisture_map": { "type": "string", "description": "Moisture map image path." },
+                    "eco_mask": { "type": "string", "description": "Distribution mask image path; white allows trees." },
+                    "eco_exclusions": { "type": "array", "description": "Exclusion areas: objects with shape circle (center, radius) or rect (center, size)." },
+                    "eco_spacing": { "type": "number", "description": "Competition spacing floor in metres: closer trees thin out." },
                     "root_spread": { "type": "number", "description": "Root system spread around the trunk in metres." },
                     "root_depth": { "type": "number", "description": "Root system depth in metres." },
                     "root_spread_angle": { "type": "number", "description": "Root spread angle in degrees." },
@@ -1125,6 +1386,32 @@ fn tool_list() -> Vec<Value> {
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                     "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
                     "root_levels": { "type": "integer", "description": "Root branching levels from 0 to 3." },
+                    "environment": { "type": "boolean", "description": "Turn environment-aware growth on or off (terrain, light, obstacles)." },
+                    "env_terrain": { "type": "string", "enum": ["flat", "procedural", "image"], "description": "Terrain height source for environment-aware growth." },
+                    "env_heightmap": { "type": "string", "description": "Heightmap image path for env_terrain image." },
+                    "env_height_scale": { "type": "number", "description": "Terrain elevation range in metres either side of zero." },
+                    "env_map_size": { "type": "number", "description": "World size an image map covers, in metres." },
+                    "env_surface": { "type": "string", "enum": ["soil", "rock", "sand", "snow"], "description": "Plain ground surface type." },
+                    "env_rock_slope": { "type": "number", "description": "Slope in degrees where ground turns to rock." },
+                    "env_snow_line": { "type": "number", "description": "Height fraction where soil turns to snow." },
+                    "env_sand_level": { "type": "number", "description": "Height fraction below which soil turns to sand; 0 is off." },
+                    "env_slope_limit": { "type": "number", "description": "Slope in degrees where growth slows and stops." },
+                    "env_snow_shorten": { "type": "number", "description": "How much a snow surface shortens the season, 0 to 1." },
+                    "env_light": { "type": "boolean", "description": "Turn light-aware growth on or off." },
+                    "env_light_strength": { "type": "number", "description": "Light response strength, 0 to 1." },
+                    "env_sun_azimuth": { "type": "number", "description": "Sun compass direction in degrees." },
+                    "env_sun_elevation": { "type": "number", "description": "Sun height above the horizon in degrees." },
+                    "env_obstacle_bend": { "type": "boolean", "description": "Bend the trunk and branches around the root obstacle list." },
+                    "eco": { "type": "boolean", "description": "Turn ecosystem distribution on or off." },
+                    "eco_elevation_min": { "type": "number", "description": "Lowest ground elevation a tree may stand on, in metres." },
+                    "eco_elevation_max": { "type": "number", "description": "Highest ground elevation a tree may stand on, in metres." },
+                    "eco_slope_limit": { "type": "number", "description": "Steepest ground slope a tree may stand on, in degrees." },
+                    "eco_moisture_min": { "type": "number", "description": "Lowest ground moisture, 0 to 1." },
+                    "eco_moisture_max": { "type": "number", "description": "Highest ground moisture, 0 to 1." },
+                    "eco_moisture_map": { "type": "string", "description": "Moisture map image path." },
+                    "eco_mask": { "type": "string", "description": "Distribution mask image path; white allows trees." },
+                    "eco_exclusions": { "type": "array", "description": "Exclusion areas: objects with shape circle (center, radius) or rect (center, size)." },
+                    "eco_spacing": { "type": "number", "description": "Competition spacing floor in metres: closer trees thin out." },
                     "root_spread": { "type": "number", "description": "Root system spread around the trunk in metres." },
                     "root_depth": { "type": "number", "description": "Root system depth in metres." },
                     "root_spread_angle": { "type": "number", "description": "Root spread angle in degrees." },
@@ -1206,6 +1493,32 @@ fn tool_list() -> Vec<Value> {
                     "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                     "roots": { "type": "boolean", "description": "Grow the procedural root system under the trunk." },
                     "root_levels": { "type": "integer", "description": "Root branching levels from 0 to 3." },
+                    "environment": { "type": "boolean", "description": "Turn environment-aware growth on or off (terrain, light, obstacles)." },
+                    "env_terrain": { "type": "string", "enum": ["flat", "procedural", "image"], "description": "Terrain height source for environment-aware growth." },
+                    "env_heightmap": { "type": "string", "description": "Heightmap image path for env_terrain image." },
+                    "env_height_scale": { "type": "number", "description": "Terrain elevation range in metres either side of zero." },
+                    "env_map_size": { "type": "number", "description": "World size an image map covers, in metres." },
+                    "env_surface": { "type": "string", "enum": ["soil", "rock", "sand", "snow"], "description": "Plain ground surface type." },
+                    "env_rock_slope": { "type": "number", "description": "Slope in degrees where ground turns to rock." },
+                    "env_snow_line": { "type": "number", "description": "Height fraction where soil turns to snow." },
+                    "env_sand_level": { "type": "number", "description": "Height fraction below which soil turns to sand; 0 is off." },
+                    "env_slope_limit": { "type": "number", "description": "Slope in degrees where growth slows and stops." },
+                    "env_snow_shorten": { "type": "number", "description": "How much a snow surface shortens the season, 0 to 1." },
+                    "env_light": { "type": "boolean", "description": "Turn light-aware growth on or off." },
+                    "env_light_strength": { "type": "number", "description": "Light response strength, 0 to 1." },
+                    "env_sun_azimuth": { "type": "number", "description": "Sun compass direction in degrees." },
+                    "env_sun_elevation": { "type": "number", "description": "Sun height above the horizon in degrees." },
+                    "env_obstacle_bend": { "type": "boolean", "description": "Bend the trunk and branches around the root obstacle list." },
+                    "eco": { "type": "boolean", "description": "Turn ecosystem distribution on or off." },
+                    "eco_elevation_min": { "type": "number", "description": "Lowest ground elevation a tree may stand on, in metres." },
+                    "eco_elevation_max": { "type": "number", "description": "Highest ground elevation a tree may stand on, in metres." },
+                    "eco_slope_limit": { "type": "number", "description": "Steepest ground slope a tree may stand on, in degrees." },
+                    "eco_moisture_min": { "type": "number", "description": "Lowest ground moisture, 0 to 1." },
+                    "eco_moisture_max": { "type": "number", "description": "Highest ground moisture, 0 to 1." },
+                    "eco_moisture_map": { "type": "string", "description": "Moisture map image path." },
+                    "eco_mask": { "type": "string", "description": "Distribution mask image path; white allows trees." },
+                    "eco_exclusions": { "type": "array", "description": "Exclusion areas: objects with shape circle (center, radius) or rect (center, size)." },
+                    "eco_spacing": { "type": "number", "description": "Competition spacing floor in metres: closer trees thin out." },
                     "root_spread": { "type": "number", "description": "Root system spread around the trunk in metres." },
                     "root_depth": { "type": "number", "description": "Root system depth in metres." },
                     "root_spread_angle": { "type": "number", "description": "Root spread angle in degrees." },

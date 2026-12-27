@@ -167,6 +167,21 @@ path = "tools/render_roots.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_environment"
+path = "tools/render_environment.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "render_ecosystems"
+path = "tools/render_ecosystems.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "render_growth_bake"
+path = "tools/render_growth_bake.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "wind_samples"
 path = "tools/wind_samples.rs"
 required-features = ["desktop"]

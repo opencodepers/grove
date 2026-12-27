@@ -131,16 +131,24 @@ struct Shaping<'a> {
     ground_depth: f32,
     /// Ground obstacles to bend around.
     obstacles: &'a [RootObstacle],
+    /// The terrain under the plant: roots follow its surface when it is on.
+    env: &'a crate::tree::environment::GrowthEnv,
 }
 
 impl Shaping<'_> {
+    /// The local terrain height at a point beside the trunk, 0 on flat ground
+    /// or when the environment is off.
+    fn surface(&self, x: f32, z: f32) -> f32 {
+        self.env.surface_offset(x, z)
+    }
+
     /// The first obstacle that holds `point` with a tube of `radius`, when
     /// the point sits above the obstacle's bottom depth.
     fn collision(&self, point: Vec3, radius: f32) -> Option<RootObstacle> {
         for obstacle in self.obstacles {
             // The obstacle runs from the ground down to its height. A root
             // deeper than that passes under it.
-            if point.y <= -obstacle.height {
+            if point.y - self.surface(point.x, point.z) <= -obstacle.height {
                 continue;
             }
             let dx = point.x - obstacle.center[0];
@@ -154,10 +162,13 @@ impl Shaping<'_> {
     }
 }
 
-/// Stop a root point at the ground plane: no root goes above the ground or
-/// deeper than `ground_depth`.
-fn settle(point: Vec3, ground_depth: f32) -> Vec3 {
-    let y = point.y.clamp(-ground_depth.max(0.05), -0.02);
+/// Stop a root point at the ground surface: no root goes above the surface
+/// or deeper than `ground_depth` below it. `surface` is the local terrain
+/// height at the point.
+fn settle(point: Vec3, ground_depth: f32, surface: f32) -> Vec3 {
+    let y = point
+        .y
+        .clamp(surface - ground_depth.max(0.05), surface - 0.02);
     Vec3::new(point.x, y, point.z)
 }
 
@@ -202,12 +213,13 @@ fn make_root(
         let bob = wobble * (t * 5.0 + wander_phase).sin() * t * (1.0 - t);
         let out = radial(turn);
         let depth_here = -0.02 - depth * depth_profile(t) * depth_scale - bob;
-        let mut point = Vec3::new(
-            start.x + out.x * reach_budget * spread_profile(t),
-            start.y + depth_here,
-            start.z + out.z * reach_budget * spread_profile(t),
-        );
-        point = settle(point, shaping.ground_depth);
+        let px = start.x + out.x * reach_budget * spread_profile(t);
+        let pz = start.z + out.z * reach_budget * spread_profile(t);
+        // Roots follow the ground surface: the terrain height at the root's
+        // own place is added to the depth curve.
+        let surface = shaping.surface(px, pz);
+        let mut point = Vec3::new(px, start.y + depth_here + surface, pz);
+        point = settle(point, shaping.ground_depth, surface);
         // Obstacle avoidance: push the direction away from the obstacle,
         // slide along its side, and shorten the step.
         let mut strikes = 0;
@@ -232,7 +244,10 @@ fn make_root(
             let slide = step * 0.85;
             point.x = obstacle.center[0] + nx * limit + tx * slide;
             point.z = obstacle.center[1] + nz * limit + tz * slide;
-            point.y = point.y.clamp(-shaping.ground_depth.max(0.05), -0.02);
+            let floor = shaping.surface(point.x, point.z);
+            point.y = point
+                .y
+                .clamp(floor - shaping.ground_depth.max(0.05), floor - 0.02);
             reach_budget = (reach_budget * 0.9).max(spread * 0.08);
             strikes += 1;
             if strikes >= 10 {
@@ -284,12 +299,14 @@ fn build_full(params: &TreeParams, roots: &Roots, palm: bool) -> Vec<RootTube> {
     if !roots.is_active() {
         return Vec::new();
     }
+    let env = crate::tree::environment::GrowthEnv::new(params);
     let shaping = Shaping {
         spread_scale: (roots.spread / SPREAD_BASE).clamp(0.02, 8.0),
         depth_scale: (roots.depth / DEPTH_BASE).clamp(0.02, 8.0) * if palm { 0.35 } else { 1.0 },
         angle_scale: (roots.spread_angle / ANGLE_BASE).clamp(0.0, 6.0),
         ground_depth: roots.ground_depth,
         obstacles: &roots.obstacles,
+        env: &env,
     };
     let mut rng = RootRng::new(params.seed ^ 0x524F_4F54_5359_5354);
     let flare = params.root_flare.clamp(0.0, 6.0).max(0.2);
@@ -412,12 +429,14 @@ fn build_full(params: &TreeParams, roots: &Roots, palm: bool) -> Vec<RootTube> {
 /// A small fibrous mat for grass tufts and ferns: many thin, short roots that
 /// fan out from the base just under the ground, with no deep tap root.
 fn build_fibrous_mat(params: &TreeParams, roots: &Roots) -> Vec<RootTube> {
+    let env = crate::tree::environment::GrowthEnv::new(params);
     let shaping = Shaping {
         spread_scale: ((roots.spread / SPREAD_BASE) * 0.35).clamp(0.02, 3.0),
         depth_scale: (roots.depth / DEPTH_BASE).clamp(0.02, 4.0),
         angle_scale: (roots.spread_angle / ANGLE_BASE).clamp(0.0, 6.0),
         ground_depth: roots.ground_depth,
         obstacles: &roots.obstacles,
+        env: &env,
     };
     let mut rng = RootRng::new(params.seed ^ 0x4D41_5452_4F4F_5453);
     let base = (params.base_radius.max(0.02) * 0.4).clamp(0.008, 0.08);

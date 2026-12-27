@@ -144,6 +144,29 @@ pub struct RenderOptions {
     pub shader_pan: Option<[f32; 2]>,
     /// Procedural root settings applied before the image is drawn.
     pub roots: Option<crate::model::Roots>,
+    /// Environment-aware growth applied to the single tree before drawing.
+    pub environment: Option<crate::tree::environment::Environment>,
+    /// Environment-aware growth applied to the forest before drawing.
+    pub forest_environment: Option<crate::tree::environment::Environment>,
+    /// Ecosystem settings applied to the forest before drawing.
+    pub ecosystem: Option<crate::tree::ecosystem::Ecosystem>,
+    /// Open the Ground cover window in the image.
+    pub ground_cover_window: bool,
+    /// Camera target override, in world metres.
+    pub camera_target: Option<[f32; 3]>,
+    /// Camera yaw, in radians.
+    pub camera_yaw: Option<f32>,
+    /// Camera pitch, in radians.
+    pub camera_pitch: Option<f32>,
+    /// Camera distance, in metres.
+    pub camera_distance: Option<f32>,
+    /// Start the Roots and Environment area of the Generation panel scrolled
+    /// by this many pixels.
+    pub generation_scroll: Option<f32>,
+    /// Height of the Generation panel, in pixels.
+    pub generation_height: Option<f32>,
+    /// Start the Forest panel controls scrolled by this many pixels.
+    pub forest_controls_scroll: Option<f32>,
 }
 
 impl Default for RenderOptions {
@@ -216,6 +239,17 @@ impl Default for RenderOptions {
             shader_zoom: None,
             shader_pan: None,
             roots: None,
+            environment: None,
+            forest_environment: None,
+            ecosystem: None,
+            ground_cover_window: false,
+            camera_target: None,
+            camera_yaw: None,
+            camera_pitch: None,
+            camera_distance: None,
+            generation_scroll: None,
+            generation_height: None,
+            forest_controls_scroll: None,
         }
     }
 }
@@ -317,8 +351,34 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
             if let Some(value) = options.forest_depth {
                 forest.depth = value;
             }
+            if let Some(env) = options.forest_environment.clone() {
+                forest.environment = env;
+            }
+            if let Some(eco) = options.ecosystem.clone() {
+                forest.ecosystem = eco;
+            }
         }
         state.set_scene_mode(crate::tree::forest::SceneMode::Forest);
+    }
+    if let Some(env) = options.environment.clone() {
+        state.set_environment(env);
+    }
+    if let Some(target) = options.camera_target {
+        state.camera.target = glam::Vec3::from_array(target);
+    }
+    if let Some(yaw) = options.camera_yaw {
+        state.camera.yaw = yaw;
+    }
+    if let Some(pitch) = options.camera_pitch {
+        state.camera.pitch = pitch;
+    }
+    if let Some(distance) = options.camera_distance {
+        state.camera.distance = distance;
+    }
+    state.generation_scroll = options.generation_scroll;
+    state.forest_controls_scroll = options.forest_controls_scroll;
+    if let Some(height) = options.generation_height {
+        state.layout.generation_height = height;
     }
     if options.preset_library {
         state.set_demo_library();
@@ -510,6 +570,7 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.set_stage_spread(spread);
     }
     state.growth_window = options.growth_window;
+    state.ground_cover_window = options.ground_cover_window;
     if let Some(brush) = options.paint_brush.clone() {
         state.set_paint_brush(brush);
     }

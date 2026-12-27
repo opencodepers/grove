@@ -219,6 +219,29 @@ just because the desktop implementation exists.
 - **glTF node graphs.** glTF has no node material format, so procedural nodes never travel as nodes; they bake to a base colour and roughness and are listed as drops in `extras.grove.shader` and the export report. Texture nodes do not bind `baseColorTexture`; set the Materials texture for that.
 - **Shader graph animation.** Graphs are static material definitions; there are no time or wind sockets.
 
+## Environment-aware growth
+
+| Capability | Desktop app | CLI, headless and MCP | Exports and files | Browser build |
+| --- | --- | --- | --- | --- |
+| Terrain and surface | Generation **Environment** section: **On**, **Terrain** (Flat / Procedural / Image), **Heightmap**, **Height**, **Wavelength**, **Map size**, **Surface** (Soil / Rock / Sand / Snow), **Rock slope**, **Snow line**, **Sand level** | `--environment`, `--env-terrain`, `--env-heightmap`, `--env-height-scale`, `--env-map-size`, `--env-wavelength`, `--env-surface`, `--env-rock-slope`, `--env-snow-line`, `--env-sand-level` / `environment`, `env_terrain`, `env_heightmap`, ... | Saved in `TreeParams.environment` and `ForestParams.environment` in scenes, species, presets and forest files; `forest.json` carries `forest.environment` | Same controls and shared terrain field; image paths fall back to flat (no local file reads) |
+| Slope and snow growth | **Slope limit** slows growth (`1 - 0.8 * slope / limit`) and stops it past the limit; **Snow shorten** shortens the season on snow with fewer leaves | `--env-slope-limit`, `--env-snow-shorten` / `env_slope_limit`, `env_snow_shorten` | Same generator in previews and every export | Shared Rust generator |
+| Roots follow the surface | Root points add the terrain height at their own place and stay between the surface and **Ground depth** | Same generator; `GrowthEnv::surface_offset` is public | Same root mesh in previews and every export | Shared Rust generator |
+| Light-aware branches | **Light**, **Light response**, **Sun azimuth**, **Sun height**; five-ray sky visibility against the plant's own tubes; shaded branches stretch longer and low dark branches die back | `--env-light`, `--env-light-strength`, `--env-sun-azimuth`, `--env-sun-elevation` / `env_light`, `env_light_strength`, `env_sun_azimuth`, `env_sun_elevation` | Same generator in previews and every export | Shared Rust generator |
+| Branch obstacles | **Branch obstacles** bends the trunk and branches around the shared root obstacle list with the roots' push-away rule | `--env-obstacle-bend`, `--root-obstacle` / `env_obstacle_bend`, `root_obstacles` | Same mesh in previews and every export | Shared Rust generator |
+| Old scenes stay neutral | Off by default; environment off builds the same tree, vertex for vertex | `--environment off` / `environment: false` | Files without the block load with neutral defaults | Shared code |
+
+### What is verified
+
+- `tests/environment.rs` checks the neutral default and old scene load, a steeper slope giving a shorter tree and stopping past the limit, the surface rule and rocky slopes, snow shortening the season, roots between the surface and ground depth, shaded branches stretching and low dark branches dying back, obstacles keeping every bark vertex clear of the cylinder, CLI and MCP flags with the tool schemas, the forest environment and `forest.json`.
+- `docs/shots/environment/` holds the 1440x900 and 1280x800 app screenshots (Environment section complete, shorter tree, bent trunk, roots on the terrain) and `scene.json`. Both images were opened and checked.
+- `docs/ENVIRONMENT.md` records the controls, formulas, files, flags and proofs.
+
+### What is not verified here
+
+- **Browser image maps.** The browser build compiles the same fields and terrain rules; it cannot read local heightmap image paths, so `image` terrain falls back to flat there.
+- **Neighbour shading and collision meshes.** The light test uses the plant's own tubes, and obstacles are cylinders from the root list, not arbitrary scene geometry.
+- **Browser runtime.** The browser build compiles the same generator; it was not driven interactively by an automated browser test here.
+
 ## Procedural roots
 
 | Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
@@ -299,13 +322,36 @@ responses extend it and no copy replaces it.
 - **Browser runtime.** The browser build runs the same Rust wind code and the
   viewport; it was not driven interactively by an automated browser test.
 
+## Ecosystems and natural distribution
+
+| Capability | Desktop app | CLI, headless and MCP | Exports and files | Browser build |
+| --- | --- | --- | --- | --- |
+| Density map | Forest panel **ECOSYSTEM** section: **Ecosystem**, **Elevation** min/max, **Slope limit**, **Moisture** min/max, **Competition**, **Mask**, **Moisture map**, **Exclusions** with **+ Circle** / **+ Rect** and editable fields; **Ground cover** window draws the density grid | `--eco`, `--eco-elevation-min`, `--eco-elevation-max`, `--eco-slope-limit`, `--eco-moisture-min`, `--eco-moisture-max`, `--eco-moisture-map`, `--eco-mask`, `--eco-exclude-circle`, `--eco-exclude-rect`, `--eco-spacing` / `eco`, `eco_elevation_min`, ..., `eco_exclusions`, `eco_spacing` | Saved in `ForestParams.ecosystem`; `forest.json` carries `forest.ecosystem`; old files load neutral | Same controls and shared field; map image paths fall back (mask 0, seeded moisture) because the browser cannot read local files |
+| Species preferences | Species edit block **Elev**, **Slope**, **Moist** min/max rows | Saved in forest files and scene forest blocks (per-species fields) | `ForestSpecies.elevation_range`, `slope_range`, `moisture_range`; `forest.json` species entries carry them | Shared scatter and files |
+| Competition | **Competition** spacing floor; trees closer than the floor thin out, earlier trees stay | `--eco-spacing` / `eco_spacing` | Same instances in previews and exports; indices renumbered | Shared Rust code |
+| Canopy layers | Layer from tree height: Emergent 12 m+, Canopy 4 to 12 m, Understory 1.2 to 4 m, Ground below 1.2 m; Ground cover window colours dots and counts layers | `ForestScene::layers`, `layer_counts`, `tree_height_at` are public | Not a separate export field; derived from the exported tree heights | Shared Rust code |
+| Terrain growth in forests | **Terrain growth** switch and environment controls in the ECOSYSTEM section | `--environment` and `--env-*` on forest scenes | `ForestParams.environment` in files and `forest.json` | Shared generator |
+| Old forests stay neutral | Off by default; neutral settings and preferences keep the exact old scatter | `--eco off` / `eco: false` | Files without the blocks load neutral | Shared code |
+
+### What is verified
+
+- `tests/ecosystems.rs` checks the neutral scatter, trees never landing inside exclusion circles or rectangles, a slope limit removing trees from the slope, general and per-species elevation bands sorting species, a moisture map and species moisture ranges, a seeded moisture field, a half mask and a fully black mask, competition thinning with renumbered indices, canopy layers one per species height, forest file and `forest.json` round trips, the CLI flags and MCP schemas and `new_tree`.
+- `docs/shots/ecosystems/` holds the 1440x900 and 1280x800 app screenshots (Forest panel ECOSYSTEM section, mixed forest on the heightfield, Ground cover window with the density map and layer counts) and `scene.json`. Both images were opened and checked.
+- `docs/ECOSYSTEMS.md` records the controls, density rules, layers, files, flags and proofs.
+
+### What is not verified here
+
+- **Browser image maps.** The browser build compiles the same fields and scatter; it cannot read local mask or moisture images, so a mask path removes all trees and moisture uses the seeded field there.
+- **Hard count reduction.** A failed candidate retries elsewhere, so a partial mask or exclusion band moves trees rather than lowering the requested count unless the allowed area is too small for the 64 attempts.
+- **Browser runtime.** The browser build compiles the same scatter; it was not driven interactively by an automated browser test here.
+
 ## Large-forest performance
 
 | Feature | App path | CLI and MCP | Exports and engine | Parity |
 | --- | --- | --- | --- | --- |
 | Instanced forest view | `src/renderer.rs` draws one instance buffer per species and LOD (and billboard view) with `pass.draw_indexed(..., 0..count)`; each instance stores the transform rows, tint and wind place (origin x, z and seed phase); the instanced WGSL vertex shader applies the same wind, gust and zone maths as `src/wind.rs` from one 48-byte uniform per frame | No new flags; `grove render` previews and all exports keep using the CPU forest meshes | Exports, billboard bake, `--wind-bake` and the engine shaders are unchanged and keep the full per-tree varied meshes | **Same wind maths.** `tests/forest_perf.rs` renders the instanced path on a real GPU device and checks that the wind frame differs from the still frame and changes with time; `tests/wind_channels.rs` still covers the CPU and engine sample parity |
 | Draw-call counter | `ForestScene::perf_report` reports trees, species, groups, instanced draw calls, one-per-tree draw calls, saved factor and instance bytes; the renderer records the draw calls of the last frame and the status bar shows them | n/a (tests and `bench_forest`) | n/a | **Same group model.** `tests/forest_perf.rs` requires 500 trees to draw in at most 20 calls, an order of magnitude below one call per tree |
-| Incremental regeneration | A change to one species entry in the Forest panel calls `ForestScene::rebuild_tiles` with that species' 8 m tiles and a species filter; paint strokes keep using `update_instances` (new trees only); a variation seed change rebuilds all affected tiles | n/a | Exports build from the same `ForestScene` trees | **Same tiles.** `tests/forest_perf.rs` checks a one-species change rebuilds exactly that species' trees, that no other tree changes, and that a paint stroke builds only its new trees |
+| Incremental regeneration | A change to one species entry in the Forest panel calls `ForestScene::rebuild_tiles` with that species' 8 m tiles and a species filter; paint strokes keep using `update_instances`, which now reuses the posed copy and cache of every kept tree (moved by its old index) and builds only the new trees; a variation seed change rebuilds all affected tiles | n/a | Exports build from the same `ForestScene` trees | **Same tiles.** `tests/forest_perf.rs` checks a one-species change rebuilds exactly that species' trees, that no other tree changes, and that a paint stroke builds only its new trees; `tests/paint.rs` covers the kept trees keeping their cached meshes |
 | LOD hysteresis | `ForestCamera::level_for_stable` keeps the current level inside a 12 percent band around every LOD and billboard switch threshold; `ForestScene::relevel` uses it; the first build uses the plain threshold rule | n/a | Exports pick levels by the plain distance rule | **App view only.** `tests/forest_perf.rs` moves a camera back and forth across the LOD0/1 and billboard thresholds and checks the level holds, then changes clearly beyond the band |
 
 ### What is verified
@@ -323,6 +369,8 @@ responses extend it and no copy replaces it.
 
 ## Related docs
 
+- [`ENVIRONMENT.md`](ENVIRONMENT.md) — terrain, surface, light and obstacle growth controls, files, flags and proofs.
+- [`ECOSYSTEMS.md`](ECOSYSTEMS.md) — ecosystem density map, species preferences, competition, canopy layers, Ground cover window, flags and proofs.
 - [`ROOTS.md`](ROOTS.md) — root controls, profiles, exports, flags and proofs.
 - [`WIND.md`](WIND.md) — wind controls, travelling gusts, per-zone response, flags and proofs.
 - [`PERFORMANCE.md`](PERFORMANCE.md) — measured frame times, wind pose, forest cook and large-forest cost.

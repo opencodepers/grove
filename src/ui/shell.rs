@@ -2024,6 +2024,21 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
+    if state.ground_cover_window {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        egui::Window::new("Ground cover")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(376.0)
+            .default_pos(pos2((screen.max.x - 400.0).max(60.0), 86.0))
+            .open(&mut open)
+            .show(&ctx, |ui| ground_cover_window(ui, state));
+        if !open {
+            state.ground_cover_window = false;
+        }
+    }
+
     if state.shader_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
@@ -2321,6 +2336,137 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
 /// and Old side by side. Every picture comes from the real viewport pipeline
 /// at the current tree, materials and season, so the stage changes the real
 /// generator inputs.
+/// The Ground cover window: the ecosystem density map across the forest area
+/// as a coloured grid, the placed trees coloured by canopy layer, and the
+/// layer counts. It reads the same [`crate::tree::ecosystem::EcosystemField`]
+/// the scatter uses.
+fn ground_cover_window(ui: &mut egui::Ui, state: &mut AppState) {
+    use crate::tree::ecosystem::CanopyLayer;
+    let theme = state.theme;
+    let forest = state.forest_params().clamped();
+    let field = state.ground_cover_field();
+    let trees = state.ground_cover_trees();
+    let width = forest.width.max(0.1);
+    let depth = forest.depth.max(0.1);
+    let side = 340.0f32;
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(side, side * (depth / width).clamp(0.35, 1.0)),
+        Sense::hover(),
+    );
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 3.0, egui::Color32::from_rgb(22, 26, 24));
+    // Density map: 48 columns across the area.
+    let columns = 48usize;
+    let rows = ((columns as f32 * depth / width).round() as usize).clamp(8, 96);
+    let cell_w = rect.width() / columns as f32;
+    let cell_h = rect.height() / rows as f32;
+    let low = egui::Color32::from_rgb(74, 30, 24);
+    let high = egui::Color32::from_rgb(62, 150, 76);
+    for row in 0..rows {
+        for column in 0..columns {
+            let x = -width * 0.5 + (column as f32 + 0.5) / columns as f32 * width;
+            let z = -depth * 0.5 + (row as f32 + 0.5) / rows as f32 * depth;
+            let density = field.density_at(x, z).clamp(0.0, 1.0);
+            let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * density) as u8;
+            let colour = egui::Color32::from_rgb(
+                mix(low.r(), high.r()),
+                mix(low.g(), high.g()),
+                mix(low.b(), high.b()),
+            );
+            let min = pos2(
+                rect.left() + column as f32 * cell_w,
+                rect.top() + row as f32 * cell_h,
+            );
+            painter.rect_filled(
+                egui::Rect::from_min_size(min, vec2(cell_w + 0.5, cell_h + 0.5)),
+                0.0,
+                colour,
+            );
+        }
+    }
+    // Trees, coloured by canopy layer.
+    let mut counts = [0usize; 4];
+    for (position, layer) in &trees {
+        let u = (position[0] / width + 0.5).clamp(0.0, 1.0);
+        let v = (position[1] / depth + 0.5).clamp(0.0, 1.0);
+        let point = pos2(
+            rect.left() + u * rect.width(),
+            rect.top() + v * rect.height(),
+        );
+        let rgb = layer.colour();
+        let colour = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        painter.circle_filled(
+            point,
+            if *layer == CanopyLayer::Emergent {
+                3.2
+            } else {
+                2.2
+            },
+            colour,
+        );
+        let slot = match layer {
+            CanopyLayer::Emergent => 0,
+            CanopyLayer::Canopy => 1,
+            CanopyLayer::Understory => 2,
+            CanopyLayer::Ground => 3,
+        };
+        counts[slot] += 1;
+    }
+    painter.rect_stroke(
+        rect,
+        3.0,
+        Stroke::new(1.0, theme.palette.border_strong),
+        egui::StrokeKind::Inside,
+    );
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(format!(
+            "Density map: red 0 to green 1   \u{b7}   {} m x {} m   \u{b7}   {} trees",
+            width.round(),
+            depth.round(),
+            trees.len()
+        ))
+        .size(11.0)
+        .color(theme.palette.text_secondary),
+    );
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (index, layer) in CanopyLayer::ALL.iter().enumerate() {
+            let rgb = layer.colour();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let (swatch, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());
+                ui.painter().circle_filled(
+                    swatch.center(),
+                    4.0,
+                    egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{} {}", layer.label(), counts[index]))
+                        .size(11.0)
+                        .color(theme.palette.text_primary),
+                );
+            });
+        }
+    });
+    ui.add_space(4.0);
+    let (low_h, high_h) = crate::tree::ecosystem::layer_height_bounds(CanopyLayer::Ground);
+    let _ = (low_h, high_h);
+    ui.label(
+        egui::RichText::new("Layers by tree height: Ground below 1.2 m, Understory 1.2 to 4 m, Canopy 4 to 12 m, Emergent 12 m and up.")
+            .size(10.0)
+            .color(theme.palette.text_secondary),
+    );
+    if !forest.ecosystem.on {
+        ui.label(
+            egui::RichText::new("Ecosystem is off: the density is 1 everywhere and only layers show. Turn Ecosystem on in the Forest panel for the density map.")
+                .size(10.0)
+                .color(theme.palette.text_secondary),
+        );
+    }
+}
+
 fn growth_window(ui: &mut egui::Ui, state: &mut AppState) {
     let theme = state.theme;
     if state.growth_thumb_texture_revision != state.growth_thumb_revision {
