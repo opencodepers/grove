@@ -109,6 +109,14 @@ pub struct RenderOptions {
     pub season_amount: Option<f32>,
     /// Open the Season window with the four real-renderer previews.
     pub season_window: bool,
+    /// Growth stage shown in the image, by name.
+    pub stage: Option<crate::tree::growth::GrowthStage>,
+    /// Growth stage blend amount, 0 to 1.
+    pub stage_blend: Option<f32>,
+    /// Forest stage spread, 0 to 1.
+    pub stage_spread: Option<f32>,
+    /// Open the Growth window with the five real-renderer previews.
+    pub growth_window: bool,
 }
 
 impl Default for RenderOptions {
@@ -163,6 +171,10 @@ impl Default for RenderOptions {
             season: None,
             season_amount: None,
             season_window: false,
+            stage: None,
+            stage_blend: None,
+            stage_spread: None,
+            growth_window: false,
         }
     }
 }
@@ -176,6 +188,8 @@ pub struct RenderedUi {
     pub atlas: Option<crate::export::atlas::AtlasView>,
     /// The four season previews drawn for the Season window, when it was open.
     pub season_previews: Vec<(crate::tree::season::Season, RgbaImage)>,
+    /// The five stage previews drawn for the Growth window, when it was open.
+    pub growth_previews: Vec<(crate::tree::growth::GrowthStage, RgbaImage)>,
 }
 
 /// Draw the interface offscreen at the asked size.
@@ -406,6 +420,16 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.set_season_amount(amount);
     }
     state.season_window = options.season_window;
+    if let Some(stage) = options.stage {
+        state.set_stage(stage);
+    }
+    if let Some(blend) = options.stage_blend {
+        state.set_stage_blend(blend);
+    }
+    if let Some(spread) = options.stage_spread {
+        state.set_stage_spread(spread);
+    }
+    state.growth_window = options.growth_window;
 
     let raw_input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -513,10 +537,12 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     )?;
     let atlas = state.atlas_view.clone();
     let season_previews = state.season_thumbs.clone();
+    let growth_previews = state.growth_thumbs.clone();
     Ok(RenderedUi {
         image,
         adapter,
         atlas,
         season_previews,
+        growth_previews,
     })
 }

@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 142 controls work, 0 is disabled.
+Totals: 146 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -45,6 +45,10 @@ Totals: 142 controls work, 0 is disabled.
 | Generation | Season | works | Segmented control: Spring, Summer, Autumn or Winter. Applies the season's leaf colour, leaf density, bark tint and snow. |
 | Generation | Season amount | works | Blends from the previous season (0) to the selected season (1). |
 | Generation | Season window | works | Opens the Season window with the same tree in all four seasons, drawn by the real renderer. |
+| Generation | Growth | works | Segmented control: Seedling, Sapling, Young, Mature or Old. Changes the real generator inputs for trunk, branches, leaves and root flare through `stage_params`. |
+| Generation | Growth blend | works | Blends from the selected stage (0) to the next older stage (1). |
+| Generation | Growth window | works | Opens the Growth window with the same species at all five stages, drawn by the real renderer. |
+| Generation | Stage spread | works | Forest mode only: gives each tree a different stage from the forest seed (0 keeps one age, 1 spreads Seedling to Old). |
 | Generation | + Add | works | Menu: branch level, fronds and leaf mesh. |
 | Generation | Actions | works | Menu: delete, cut, tidy graph, undo and redo. |
 | Generation | Randomize | works | Reseeds the tree. |

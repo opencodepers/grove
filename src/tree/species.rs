@@ -308,6 +308,12 @@ pub struct SpeciesFile {
     /// Blend amount between the previous season (0) and `season` (1).
     #[serde(default = "crate::tree::season::default_amount")]
     pub season_amount: f32,
+    /// The growth stage this species was saved with. Older files load as Mature.
+    #[serde(default)]
+    pub stage: crate::tree::growth::GrowthStage,
+    /// Blend from `stage` (0) to the next older stage (1).
+    #[serde(default = "crate::tree::growth::default_blend")]
+    pub stage_blend: f32,
 }
 
 impl Default for SpeciesFile {
@@ -322,6 +328,8 @@ impl Default for SpeciesFile {
             materials: Materials::default(),
             season: crate::tree::season::Season::Summer,
             season_amount: crate::tree::season::default_amount(),
+            stage: crate::tree::growth::GrowthStage::Mature,
+            stage_blend: 0.0,
         }
     }
 }
@@ -386,7 +394,35 @@ impl SpeciesFile {
             materials: materials.clone(),
             season: crate::tree::season::Season::Summer,
             season_amount: crate::tree::season::default_amount(),
+            stage: crate::tree::growth::GrowthStage::Mature,
+            stage_blend: 0.0,
         }
+    }
+
+    /// Set the species growth stage and blend amount, clamped to range.
+    pub fn with_stage(mut self, stage: crate::tree::growth::GrowthStage, amount: f32) -> Self {
+        self.stage = stage;
+        self.stage_blend = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self
+    }
+
+    /// The growth look at the species' stage and blend amount.
+    pub fn stage_look(&self) -> crate::tree::growth::GrowthLook {
+        self.stage.look_at(self.stage_blend)
+    }
+
+    /// The species generator settings with the growth stage applied.
+    pub fn stage_params(&self) -> TreeParams {
+        crate::tree::growth::stage_params(&self.params(), self.stage, self.stage_blend)
+    }
+
+    /// The species generator settings with the season and growth stage applied.
+    pub fn effective_params(&self) -> TreeParams {
+        crate::tree::growth::stage_params(&self.seasonal_params(), self.stage, self.stage_blend)
     }
 
     /// Set the species season and blend amount, clamped to range.
@@ -523,6 +559,12 @@ impl SpeciesFile {
             } else {
                 1.0
             },
+            stage: species.stage,
+            stage_blend: if species.stage_blend.is_finite() {
+                species.stage_blend.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
         })
     }
 }
@@ -583,6 +625,7 @@ const TREE_KEYS: &[&str] = &[
     "trunk_height",
     "base_radius",
     "taper",
+    "root_flare",
     "curve",
     "lean_degrees",
     "stems",

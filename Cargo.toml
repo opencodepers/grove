@@ -122,6 +122,11 @@ path = "tools/render_seasons.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_stages"
+path = "tools/render_stages.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "wind_samples"
 path = "tools/wind_samples.rs"
 required-features = ["desktop"]

@@ -21,7 +21,7 @@ The license is MIT, so you can use it and its output in a commercial game.
 Grove builds a tree, shows it in a real GPU viewport, poses wind on it, makes up to four levels of detail and an optional billboard, and exports meshes that you can import into Unity or Unreal.
 The shaders in [`engine/`](engine/) run the same wind maths as the app, on the GPU.
 
-Version 0.7.0. It adds grass, ferns, bushes and palms, saved species files, seeded plant variation, mixed forests with density, spacing, clusters and clearings, per-species forest materials and billboards, and reusable presets. After 0.7.0 it also bakes a forest's bark and leaf textures into one atlas per type and adds seasons. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.7.0. It adds grass, ferns, bushes and palms, saved species files, seeded plant variation, mixed forests with density, spacing, clusters and clearings, per-species forest materials and billboards, and reusable presets. After 0.7.0 it also bakes a forest's bark and leaf textures into one atlas per type and adds seasons and growth stages. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
 ## What is in 0.3.0
@@ -50,6 +50,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Reusable presets.** Save a plant, a forest or a whole project under a name and load it again with its materials, leaf settings, seeds and camera. One versioned JSON format holds all three kinds and embeds every species it needs, so it works on another machine; old species files and old plant presets still load. The compact Preset library sits at the top of the Generation panel, with built-in examples first and saved presets below; save, load, rename, delete and Reset all work there without covering Materials. Browser builds show the built-in and in-tab saved presets, and Save downloads the preset file. Screenshots are in `docs/shots/presets/`.
 - **Texture atlas baker.** Forest mode bakes every bark texture into one bark atlas and every leaf texture into one leaf atlas. Tiles pack with padding that repeats the edge pixels, so mipmaps do not bleed between tiles. Every tree's UVs move into its tile, and the baked forest writes one `bark` material and one `leaves` material with the two atlas images, `atlas.json` and `forest.json`. Press **Bake atlas** in the Output panel to bake the current forest with progress lines and a Forest atlas window, run `grove atlas forest.json --out folder`, or add `--atlas on` to a forest `export`. The plain export is unchanged when you do not bake. See screenshots in `docs/shots/atlas/`.
 - **Seasons.** Give a tree, a species or a forest a season. Spring, Summer, Autumn and Winter each set leaf colour tints, leaf density, bark tint and a snow amount; Winter drops most leaves and adds snow to upward-facing leaf cards and branches. A per-season colour override lets an oak and a maple differ in autumn. The **Season** row at the top of the Generation panel has Spring, Summer, Autumn and Winter, an **Amount** slider from 0 (the previous season) to 1 (the selected season) and a **Season window** that shows the same tree in all four seasons side by side with the real renderer. The viewport, glTF/GLB, OBJ/MTL, billboards and browser build show the same season, and season fields save in species, presets, scenes and `forest.json`. CLI: `grove render --season autumn --season-amount 0.7`; docs in [`docs/SEASONS.md`](docs/SEASONS.md). See screenshots in `docs/shots/seasons/`.
+- **Growth stages.** Seedling, Sapling, Young, Mature and Old change the real generator inputs: trunk height and girth, branch levels, angles, taper, branch count and length, leaf size and density, crown spread and the root flare. Old grows a thicker trunk with a stronger root flare, fewer larger branches and sparse foliage; Mature is the unchanged reference. The **Growth** row in the Generation panel has the five stages, a **Blend** slider to the next older stage and a **Stage spread** slider in Forest mode that gives each tree a different age from the forest seed; the **Growth window** shows the same species at all five stages side by side with the real renderer. Stages save in species, presets, scenes, forest files and `forest.json`. CLI: `grove render --stage young --stage-blend 0.4`; docs in [`docs/GROWTH.md`](docs/GROWTH.md). See screenshots in `docs/shots/growth/`.
 - **Exports.** OBJ with MTL, glTF or GLB, a LOD set with a `lod.json` manifest, a billboard, wind samples, a collision proxy and a baked forest atlas.
 - **Engine support.** A Unity URP shader and an Unreal 5 material that bend the tree with the wind data inside the mesh.
 
@@ -105,7 +106,7 @@ cargo run --release --bin measure 1600 900
 cargo run --release --bin bench_wind
 ```
 
-`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `wind_samples` and `make_examples` work the same way.
+`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `wind_samples` and `make_examples` work the same way.
 `render_ui` and `render_presets` draw the app without a window.
 
 ## Interface tour
@@ -304,6 +305,22 @@ grove export tree.json --format glb --season winter --out oak_winter.glb
 
 Season looks, the blend, overrides, file fields and parity between desktop, CLI, exports and the browser are in [`docs/SEASONS.md`](docs/SEASONS.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/seasons/`](docs/shots/seasons/).
 
+## Growth stages
+
+![The same oak at Seedling, Sapling, Young, Mature and Old, drawn by the real renderer](docs/shots/growth/growth-comparison.png)
+
+Open the **Growth** row in the Generation panel and pick Seedling, Sapling, Young, Mature or Old. The **Blend** slider mixes the chosen stage (0) with the next older stage (1). **Growth window** shows the same species at all five stages side by side, drawn by the real wgpu viewport pipeline from the current tree, materials and season with one shared frame. In Forest mode **Stage spread** gives each tree a different stage from the forest seed; the same seed rebuilds the same forest.
+
+A stage changes the generator itself: trunk height and base radius, taper and root flare, branch levels, split angles, branch count and length, crown spread, and leaf card size and count. Old gets a thicker trunk with a stronger root flare, fewer but larger branches and sparse foliage. Mature is the unchanged output, so existing plants do not move. Stages travel through the viewport, software render, billboards, LODs, atlases, glTF/GLB, OBJ and forest exports, and per-tree and per-species stages save in species, scenes, presets, forest files and `forest.json`.
+
+```sh
+grove render tree.json --stage young --stage-blend 0.4 --out oak_young.png
+grove export tree.json --format glb --stage old --out oak_old.glb
+grove new --preset oak --stage mature --forest --stage-spread 0.8 --out mixed_ages.json
+```
+
+Stage looks, the blend, forest spread, file fields and parity between desktop, CLI, exports and the browser are in [`docs/GROWTH.md`](docs/GROWTH.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/growth/`](docs/shots/growth/).
+
 ## Export to Unity and Unreal
 
 Type an export folder in the Output panel and run a row, or press **Export…** in the Properties panel to run all rows.
@@ -402,7 +419,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **The camera and the display mode are not saved** in the scene file.
 - **Preset files embed species data, not texture images.** A preset carries its species definitions, colours, material settings and texture paths, but image files must travel with it or be loaded again on another machine.
 - **No shadow map.** The ground shadow is a blob, and the viewport has no MSAA.
-- **The Season window's four previews are desktop only.** The browser build shows the selected season in the viewport and browser exports carry it, but the Season window there explains that the four previews render on the desktop build.
+- **The Season and Growth window previews are desktop only.** The browser build shows the selected season and growth stage in the viewport and browser exports carry them, but the windows there explain that the previews render on the desktop build.
 - **The measurements come from one card.** The frame times are from an Intel Iris Xe. Another GPU will give other numbers.
 
 ## Contributing
@@ -412,7 +429,7 @@ Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first.
 - The tests are `cargo test --all-targets`, and formatting is `cargo fmt --check`.
 - [`docs/CONTROLS.md`](docs/CONTROLS.md) lists every control and the state it is in.
 - [`docs/WIND.md`](docs/WIND.md) explains the wind weights and the formulas.
-- [`docs/SEASONS.md`](docs/SEASONS.md) explains the season looks, blends, overrides and files; [`docs/PARITY.md`](docs/PARITY.md) records what each surface supports.
+- [`docs/SEASONS.md`](docs/SEASONS.md) explains the season looks, blends, overrides and files; [`docs/GROWTH.md`](docs/GROWTH.md) explains the growth stages, blend, forest spread and files; [`docs/PARITY.md`](docs/PARITY.md) records what each surface supports.
 - [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) has the numbers and how to reproduce them.
 - A control either works or is absent. Do not add a greyed-out button without a reason.
 

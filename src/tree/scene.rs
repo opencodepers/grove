@@ -35,6 +35,16 @@ pub struct SceneFile {
     /// Blend amount between the previous season (0) and `season` (1).
     #[serde(default = "default_amount")]
     pub season_amount: f32,
+    /// The growth stage. Older scenes load as Mature, the unchanged output.
+    #[serde(default)]
+    pub stage: crate::tree::growth::GrowthStage,
+    /// Blend from `stage` (0) to the next older stage (1).
+    #[serde(default = "crate::tree::growth::default_blend")]
+    pub stage_blend: f32,
+    /// Forest stage spread, 0 for forest trees of one age and 1 for the full
+    /// age range from the forest seed.
+    #[serde(default)]
+    pub stage_spread: f32,
     /// The ambient occlusion switch. Older scenes load with it off.
     #[serde(default)]
     pub ao: bool,
@@ -89,6 +99,9 @@ impl SceneFile {
             graph: None,
             season: Season::default(),
             season_amount: default_amount(),
+            stage: crate::tree::growth::GrowthStage::Mature,
+            stage_blend: 0.0,
+            stage_spread: 0.0,
             ao: false,
             studio: crate::tree::studio::Studio::default(),
             mode: SceneMode::SingleTree,
@@ -125,6 +138,22 @@ impl SceneFile {
         seasonal
     }
 
+    /// The growth look at the scene's stage and blend amount.
+    pub fn stage_look(&self) -> crate::tree::growth::GrowthLook {
+        self.stage.look_at(self.stage_blend)
+    }
+
+    /// The generator settings with the growth stage applied, before season.
+    pub fn stage_params(&self) -> TreeParams {
+        crate::tree::growth::stage_params(&self.individual_params(), self.stage, self.stage_blend)
+    }
+
+    /// The generator settings for the individual this scene shows, with both
+    /// the season's leaf density and the selected growth stage applied.
+    pub fn effective_params(&self) -> TreeParams {
+        crate::tree::growth::stage_params(&self.seasonal_params(), self.stage, self.stage_blend)
+    }
+
     /// The materials with the season's leaf colour, bark colour and snow.
     pub fn seasonal_materials(&self) -> Materials {
         seasonal_materials(&self.materials, self.season, self.season_amount)
@@ -138,6 +167,19 @@ impl SceneFile {
         scene.params.leaf_density =
             seasonal_leaf_density(self.params.leaf_density, self.season, self.season_amount);
         scene.materials = self.seasonal_materials();
+        scene
+    }
+
+    /// A copy of the scene with the season and the growth stage built into
+    /// the single tree's parameters. Exporters write this copy, so the glTF,
+    /// OBJ, LODs, billboards and atlases all show the same plant as the app.
+    /// The stage fields are reset to Mature so nothing applies the stage twice.
+    pub fn stage_applied(&self) -> SceneFile {
+        let mut scene = self.season_applied();
+        let staged = crate::tree::growth::stage_params(&scene.params, self.stage, self.stage_blend);
+        scene.params = staged;
+        scene.stage = crate::tree::growth::GrowthStage::Mature;
+        scene.stage_blend = 0.0;
         scene
     }
 
@@ -189,6 +231,17 @@ impl SceneFile {
                 scene.season_amount.clamp(0.0, 1.0)
             } else {
                 1.0
+            },
+            stage: scene.stage,
+            stage_blend: if scene.stage_blend.is_finite() {
+                scene.stage_blend.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            stage_spread: if scene.stage_spread.is_finite() {
+                scene.stage_spread.clamp(0.0, 1.0)
+            } else {
+                0.0
             },
             ao: scene.ao,
             studio: scene.studio,

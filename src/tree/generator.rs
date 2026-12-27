@@ -1233,7 +1233,7 @@ impl<'a> Builder<'a> {
                 });
             // A small flare at the ground helps the tree sit in the soil.
             let flare = if t < 0.12 {
-                1.0 + (0.12 - t) / 0.12 * 0.65
+                1.0 + (0.12 - t) / 0.12 * 0.65 * p.root_flare
             } else {
                 1.0
             };

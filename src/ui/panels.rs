@@ -1,7 +1,7 @@
 //! The five panels: Generation, Properties, Timeline, Materials and Output.
 
 use super::widgets::*;
-use crate::app::{AppState, LogLevel, Panel, SceneObject, Season};
+use crate::app::{AppState, GrowthStage, LogLevel, Panel, SceneObject, Season};
 use crate::generator::GraphKind;
 use crate::theme::{self, Theme};
 use crate::tree::forest::{ForestParams, ForestSpecies, ScatterMode, SceneMode};
@@ -973,8 +973,8 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 .color(theme.palette.text_muted),
         );
         ui.add_space(2.0);
-        let room = (ui.available_width() - 6.0).max(120.0);
-        let button_width = ((room - 6.0) / 4.0).max(38.0);
+        let room = (ui.available_width() - 2.0).max(120.0);
+        let button_width = ((room - 6.0) / 4.0).max(34.0);
         for season in Season::ALL {
             let selected = state.season() == season;
             let look = season.look();
@@ -990,7 +990,7 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 look.bark_tint[2],
                 look.snow * 100.0
             );
-            if theme::preset_button(ui, season.label(), selected, button_width)
+            if theme::compact_button(ui, season.label(), selected, button_width)
                 .on_hover_text(hint)
                 .clicked()
                 && !selected
@@ -999,11 +999,15 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             }
         }
     });
-    ui.add_space(3.0);
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
         ui.add_space(9.0);
-        ui.spacing_mut().item_spacing.x = 5.0;
-        ui.spacing_mut().slider_width = 128.0;
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let label_width = text_width(ui, "Amount", 10.0);
+        let value_width = text_width(ui, "0.00", 10.0);
+        let window_width = text_width(ui, "Season window", 10.5) + 12.0;
+        let fixed = label_width + value_width + window_width + 12.0;
+        ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(44.0, 150.0);
         let mut amount = state.season_amount();
         ui.label(
             egui::RichText::new("Amount")
@@ -1029,12 +1033,7 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 .size(10.0)
                 .color(theme.palette.text_secondary),
         );
-    });
-    ui.add_space(3.0);
-    ui.horizontal(|ui| {
-        ui.add_space(9.0);
-        let width = (ui.available_width() - 9.0).max(80.0);
-        if theme::preset_button(ui, "Season window", state.season_window, width)
+        if theme::compact_button(ui, "Season window", state.season_window, window_width)
             .on_hover_text(
                 "Show the same tree in all four seasons side by side, drawn by the real renderer.",
             )
@@ -1043,6 +1042,129 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             state.season_window = !state.season_window;
         }
     });
+    ui.add_space(3.0);
+}
+
+/// The Growth row of the Generation panel: the five stages as a segmented
+/// control, the blend slider to the next older stage, the Growth window
+/// button and, in Forest mode, the stage spread slider.
+fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    ui.add_space(3.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let room = (ui.available_width() - 2.0).max(160.0);
+        let labels: Vec<&str> = GrowthStage::ALL.iter().map(|stage| stage.label()).collect();
+        let text_total: f32 = labels
+            .iter()
+            .map(|label| text_width(ui, label, 10.5))
+            .sum();
+        let padding = ((room - text_total - 8.0) / labels.len() as f32).clamp(6.0, 22.0);
+        for stage in GrowthStage::ALL {
+            let selected = state.stage() == stage;
+            let look = stage.look();
+            let hint = format!(
+                "{}: trunk height {:.0}%, girth {:.0}%, branches {:.0}% and length {:.0}%, leaf size {:.0}% and density {:.0}%, crown spread {:.0}%, levels {}, split angle {:.0}%, taper {:.0}%, root flare {:.0}%.",
+                stage.label(),
+                look.trunk_height_scale * 100.0,
+                look.trunk_girth_scale * 100.0,
+                look.branch_count_scale * 100.0,
+                look.branch_length_scale * 100.0,
+                look.leaf_size_scale * 100.0,
+                look.leaf_density_factor * 100.0,
+                look.crown_spread_scale * 100.0,
+                look.level_offset,
+                look.angle_scale * 100.0,
+                look.taper_scale * 100.0,
+                look.root_flare_scale * 100.0,
+            );
+            let width = (text_width(ui, stage.label(), 10.5) + padding).max(28.0);
+            if theme::compact_button(ui, stage.label(), selected, width)
+                .on_hover_text(hint)
+                .clicked()
+                && !selected
+            {
+                state.set_stage(stage);
+            }
+        }
+    });
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let label_width = text_width(ui, "Blend", 10.0);
+        let value_width = text_width(ui, "0.00", 10.0);
+        let window_width = text_width(ui, "Growth window", 10.5) + 12.0;
+        let fixed = label_width + value_width + window_width + 12.0;
+        ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(40.0, 150.0);
+        let mut blend = state.stage_blend();
+        ui.label(
+            egui::RichText::new("Blend")
+                .size(10.0)
+                .color(theme.palette.text_secondary),
+        );
+        let response = ui
+            .add(
+                egui::Slider::new(&mut blend, 0.0..=1.0)
+                    .show_value(false)
+                    .trailing_fill(true),
+            )
+            .on_hover_text(format!(
+                "Blend from {} (0) to {} (1).",
+                state.stage().label(),
+                state.stage().next().label()
+            ));
+        if response.changed() {
+            state.set_stage_blend(blend);
+        }
+        ui.label(
+            egui::RichText::new(format!("{:.2}", state.stage_blend()))
+                .size(10.0)
+                .color(theme.palette.text_secondary),
+        );
+        if theme::compact_button(ui, "Growth window", state.growth_window, window_width)
+            .on_hover_text(
+                "Show the same species at Seedling, Sapling, Young, Mature and Old side by side, drawn by the real renderer.",
+            )
+            .clicked()
+        {
+            state.growth_window = !state.growth_window;
+        }
+    });
+    if state.scene_mode().is_forest() {
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.add_space(9.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let label_width = text_width(ui, "Stage spread", 10.0);
+            let value_width = text_width(ui, "0.00", 10.0);
+            let fixed = label_width + value_width + 8.0;
+            ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(60.0, 190.0);
+            let mut spread = state.stage_spread();
+            ui.label(
+                egui::RichText::new("Stage spread")
+                    .size(10.0)
+                    .color(theme.palette.text_secondary),
+            );
+            let response = ui
+                .add(
+                    egui::Slider::new(&mut spread, 0.0..=1.0)
+                        .show_value(false)
+                        .trailing_fill(true),
+                )
+                .on_hover_text(
+                    "Give each forest tree a different stage from the forest seed. 0 keeps one age; 1 spreads Seedling to Old. The same seed gives the same forest.",
+                );
+            if response.changed() {
+                state.set_stage_spread(spread);
+            }
+            ui.label(
+                egui::RichText::new(format!("{:.2}", state.stage_spread()))
+                    .size(10.0)
+                    .color(theme.palette.text_secondary),
+            );
+        });
+    }
     ui.add_space(3.0);
 }
 
@@ -1068,9 +1190,11 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             state.toggle_node_settings();
         }
 
-        // The Season row works in both modes and every plant form, so the
-        // season is always one click away.
+        // The Season and Growth rows work in both modes and every plant
+        // form, so they are always one click away.
         season_row(ui, &theme, state);
+        ui.add_space(2.0);
+        growth_row(ui, &theme, state);
         ui.add_space(2.0);
         // Reusable presets sit at the top of the panel, never over Materials.
         state.preset_library_section(ui);

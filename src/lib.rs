@@ -45,4 +45,5 @@ pub use tree::{
 
 // The season types are also available at the crate root and under `app`,
 // where the first Season enum lived.
+pub use tree::growth::{GrowthLook, GrowthStage};
 pub use tree::season::{Season, SeasonColour, SeasonLook, SeasonPalette};

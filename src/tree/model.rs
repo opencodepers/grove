@@ -272,6 +272,10 @@ pub struct TreeParams {
     pub base_radius: f32,
     /// Radius at the top of the trunk, as a fraction of `base_radius`.
     pub taper: f32,
+    /// Root flare multiplier at the base of the trunk. 1 keeps the classic
+    /// flare; older trees carry more, seedlings less. Growth stages set it.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub root_flare: f32,
     /// Sideways bend of the trunk. -1 bends one way, 1 the other.
     pub curve: f32,
     /// Tilt of the whole trunk away from vertical, in degrees.
@@ -551,6 +555,7 @@ impl Default for TreeParams {
             trunk_height: 8.0,
             base_radius: 0.35,
             taper: 0.18,
+            root_flare: 1.0,
             curve: 0.15,
             lean_degrees: 2.0,
             stems: 1,
@@ -593,6 +598,11 @@ impl TreeParams {
         p.trunk_height = p.trunk_height.clamp(1.0, 40.0);
         p.base_radius = p.base_radius.clamp(0.02, 2.0);
         p.taper = p.taper.clamp(0.02, 1.0);
+        p.root_flare = if p.root_flare.is_finite() {
+            p.root_flare.clamp(0.0, 6.0)
+        } else {
+            1.0
+        };
         p.curve = p.curve.clamp(-1.0, 1.0);
         p.lean_degrees = p.lean_degrees.clamp(-45.0, 45.0);
         p.stems = p.stems.clamp(1, 5);
@@ -912,6 +922,10 @@ fn default_back_color() -> [f32; 3] {
 
 fn one() -> f32 {
     1.0
+}
+
+fn is_one(value: &f32) -> bool {
+    (*value - 1.0).abs() < 1e-6
 }
 
 impl Default for Materials {

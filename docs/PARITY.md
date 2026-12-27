@@ -6,8 +6,8 @@ just because the desktop implementation exists.
 
 ## Surfaces
 
-- **Desktop app** — the Grove window with the wgpu viewport, panels and Season
-  window.
+- **Desktop app** — the Grove window with the wgpu viewport, panels, Season
+  window and Growth window.
 - **CLI and headless renders** — `grove new`, `grove export`, `grove atlas`,
   `grove render`, and the `grove --mcp` tools.
 - **Exports** — OBJ/MTL, glTF/GLB, LOD sets, billboards, forest models,
@@ -58,8 +58,55 @@ just because the desktop implementation exists.
   no season switch. Snow is carried by the exported `snow` material and extra
   triangles (or OBJ `Snow` material), not by an engine-side seasonal blend.
 
+## Growth stages
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Pick Seedling, Sapling, Young, Mature or Old | Generation **Growth** row | `--stage`, MCP `stage` | n/a (stored in files) | Same app controls; shared stage data |
+| Blend 0 to 1 between a stage and the next older stage | **Blend** slider | `--stage-blend`, MCP `stage_blend` / `stageBlend` | n/a | Same slider; shared blend math |
+| Real generator changes: levels, angles, taper, branch count and length, leaf size and count, root flare | Generator reads staged parameters | Generator and software preview read them | glTF/GLB, OBJ, LODs, billboards, atlases and collision use staged geometry | Same generator |
+| Forest stage spread from a deterministic seed | **Stage spread** slider in Forest mode | `--stage-spread`, MCP `stage_spread` / `stageSpread` | Per-tree resolved stage in forest models and `forest.json` | Shared forest builders |
+| Per-species stage overrides | Forest species entries and species files | Species, scene, forest and preset files | Resolved per tree | Shared data |
+| Growth window with the same species at five stages | Real wgpu pipeline previews, cached by tree, materials, season and growth | n/a (`--growth-window` renders the window into UI shots) | n/a | **Differences:** the window shows a message that the five previews render on the desktop build and the viewport shows the selected stage |
+| Files round-trip stage fields | Open and save keep stage, blend and forest spread | `new`, `export`, `atlas` and `render` read the flags and write files | `forest.json` carries stage top-level and per tree | Shared file parsing and saving |
+| Season window follows the selected stage | Four season previews use staged parameters | n/a | n/a | Desktop only, like the Season window |
+
+### What is verified
+
+- `tests/growth.rs` checks the stage looks and blend endpoints, Mature
+  equality with the old generator output, real generator changes, root flare,
+  round-trips in species, scene, presets, forest files and `forest.json`,
+  deterministic stage spread, per-species overrides, CLI and MCP flags,
+  headless renders for all five stages, `gpu::render_stages`, the Growth
+  window previews and the app save/reopen state.
+- `docs/shots/growth/` holds the 1440x900 and 1280x800 app screenshots with
+  the Growth window open, a forest view with the Stage spread slider, the
+  five-stage comparison strip drawn by the real GPU renderer, and `scene.json`.
+  All images were opened and checked.
+- CI runs the full test suite, the desktop release build, and the wasm32
+  browser build. The Pages workflow rebuilds and deploys the browser site from
+  the same commit.
+
+### What is not verified here
+
+- **Browser runtime.** The browser build is compiled by CI, not exercised by an
+  automated browser test in this repository, and it was not run in this
+  environment. Its stage viewport, Growth row and exports rely on the shared
+  Rust code listed above. The five-preview Growth window is the known
+  intentional difference and is explained in the window itself.
+- **Pixel-for-pixel equality.** The GPU viewport, the software preview and the
+  billboard rasteriser use the same staged parameters, but their lighting and
+  sampling differ, so images are not identical pixels.
+- **Forest billboards with spread.** A per-species billboard is baked from
+  that species' base stage; distant trees that drop to the billboard keep
+  their own resolved stage and materials in `forest.json` and in the model's
+  node data, but share the species billboard image.
+- **Engine shaders.** The Unity and Unreal wind shaders are unchanged and have
+  no stage switch. Stage changes are baked into the exported geometry.
+
 ## Related docs
 
 - [`SEASONS.md`](SEASONS.md) — season looks, overrides, files, CLI and proofs.
+- [`GROWTH.md`](GROWTH.md) — growth stage looks, blend, stage spread, files, CLI and proofs.
 - [`AI.md`](AI.md) — command line and MCP reference.
 - [`ROADMAP.md`](ROADMAP.md) — what is done and what is next.

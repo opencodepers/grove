@@ -1,0 +1,91 @@
+{
+  "files": [
+    "growth-1440x900.png",
+    "growth-1280x800.png",
+    "growth-forest-1440x900.png",
+    "growth-comparison.png"
+  ],
+  "leaf_texture": "assets/textures/leaf.png",
+  "looks": {
+    "mature": {
+      "angle_scale": 1.0,
+      "branch_count_scale": 1.0,
+      "branch_length_scale": 1.0,
+      "crown_spread_scale": 1.0,
+      "crown_taper_scale": 1.0,
+      "label": "Mature",
+      "leaf_density_factor": 1.0,
+      "leaf_size_scale": 1.0,
+      "level_offset": 0,
+      "root_flare_scale": 1.0,
+      "taper_scale": 1.0,
+      "trunk_girth_scale": 1.0,
+      "trunk_height_scale": 1.0
+    },
+    "old": {
+      "angle_scale": 1.0800000429153442,
+      "branch_count_scale": 0.5799999833106995,
+      "branch_length_scale": 1.3200000524520874,
+      "crown_spread_scale": 1.1399999856948853,
+      "crown_taper_scale": 1.1200000047683716,
+      "label": "Old",
+      "leaf_density_factor": 0.41999998688697815,
+      "leaf_size_scale": 1.2999999523162842,
+      "level_offset": -1,
+      "root_flare_scale": 2.0,
+      "taper_scale": 0.8600000143051147,
+      "trunk_girth_scale": 1.4500000476837158,
+      "trunk_height_scale": 1.1799999475479126
+    },
+    "sapling": {
+      "angle_scale": 0.8399999737739563,
+      "branch_count_scale": 0.3499999940395355,
+      "branch_length_scale": 0.5600000023841858,
+      "crown_spread_scale": 0.699999988079071,
+      "crown_taper_scale": 0.800000011920929,
+      "label": "Sapling",
+      "leaf_density_factor": 0.7799999713897705,
+      "leaf_size_scale": 1.2200000286102295,
+      "level_offset": -2,
+      "root_flare_scale": 0.5,
+      "taper_scale": 1.100000023841858,
+      "trunk_girth_scale": 0.4399999976158142,
+      "trunk_height_scale": 0.3400000035762787
+    },
+    "seedling": {
+      "angle_scale": 0.7200000286102295,
+      "branch_count_scale": 0.15000000596046448,
+      "branch_length_scale": 0.5,
+      "crown_spread_scale": 0.5199999809265137,
+      "crown_taper_scale": 0.6000000238418579,
+      "label": "Seedling",
+      "leaf_density_factor": 0.550000011920929,
+      "leaf_size_scale": 1.350000023841858,
+      "level_offset": -3,
+      "root_flare_scale": 0.20000000298023224,
+      "taper_scale": 1.2000000476837158,
+      "trunk_girth_scale": 0.23999999463558197,
+      "trunk_height_scale": 0.14000000059604645
+    },
+    "young": {
+      "angle_scale": 0.9399999976158142,
+      "branch_count_scale": 0.6800000071525574,
+      "branch_length_scale": 0.8399999737739563,
+      "crown_spread_scale": 0.8799999952316284,
+      "crown_taper_scale": 0.9200000166893005,
+      "label": "Young",
+      "leaf_density_factor": 0.9399999976158142,
+      "leaf_size_scale": 1.100000023841858,
+      "level_offset": -1,
+      "root_flare_scale": 0.800000011920929,
+      "taper_scale": 1.0399999618530273,
+      "trunk_girth_scale": 0.7200000286102295,
+      "trunk_height_scale": 0.6399999856948853
+    }
+  },
+  "notes": "The Growth window screenshots show a Young oak blended 40% toward Mature with the five real-renderer stage previews open. The forest screenshot shows the Stage spread slider at 0.85 with mixed-age trees. The comparison strip shows the same oak at all five full stages from the real GPU renderer, sharing one frame so the height, girth, branch, leaf and flare changes show.",
+  "preset": "oak",
+  "stage": "young",
+  "stage_blend": 0.4000000059604645,
+  "stage_spread": 0.8500000238418579
+}

@@ -100,6 +100,49 @@ pub fn render_seasons(
     Ok(frames)
 }
 
+/// Render the same plant at all five growth stages with the real viewport
+/// pipeline. All five share one camera frame built from the oldest tree, so
+/// the seedling stands small beside the old tree, like the Growth window.
+pub fn render_stages(
+    params: &crate::model::TreeParams,
+    materials: &Materials,
+    growth: f32,
+    size: [u32; 2],
+) -> Result<Vec<(crate::tree::growth::GrowthStage, RgbaImage)>, String> {
+    use crate::tree::growth::{GrowthStage, stage_params};
+    let mut built = Vec::new();
+    for stage in GrowthStage::ALL {
+        let staged = stage_params(params, stage, 0.0);
+        let mesh = crate::tree::generator::generate_level(&staged, 0, growth);
+        built.push((stage, mesh));
+    }
+    let mut bounds: Option<crate::mesh::Bounds> = None;
+    for (_, mesh) in &built {
+        if mesh.bounds.is_valid() {
+            match &mut bounds {
+                Some(bounds) => {
+                    bounds.add(mesh.bounds.min);
+                    bounds.add(mesh.bounds.max);
+                }
+                None => bounds = Some(mesh.bounds),
+            }
+        }
+    }
+    let bounds = bounds.ok_or("The tree has no bounds, so it cannot be rendered.")?;
+    let view = crate::preview::view_projection(
+        bounds,
+        size[0] as usize,
+        size[1] as usize,
+        crate::preview::DEFAULT_AZIMUTH,
+    );
+    let mut frames = Vec::with_capacity(GrowthStage::ALL.len());
+    for (stage, mesh) in built {
+        let frame = render(&mesh, materials, view, size, Backdrop::Scene)?;
+        frames.push((stage, frame.image));
+    }
+    Ok(frames)
+}
+
 /// Create the wgpu state that egui needs, with no window and no surface.
 ///
 /// The same adapter path as the tree renderer is used, so a machine with a

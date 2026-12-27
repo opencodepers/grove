@@ -853,3 +853,23 @@ pub fn preset_button(ui: &mut egui::Ui, text: &str, selected: bool, width: f32) 
     }
     ui.add_sized([width, theme.controls.secondary_height], button)
 }
+
+/// A shorter preset button for the compact Season and Growth rows. It has the
+/// same selected state as `preset_button` but a smaller label and height.
+pub fn compact_button(ui: &mut egui::Ui, text: &str, selected: bool, width: f32) -> egui::Response {
+    let theme = current(ui);
+    let mut button = egui::Button::new(
+        egui::RichText::new(text)
+            .size(10.5)
+            .color(theme.palette.text_primary),
+    );
+    if selected {
+        button = button
+            .fill(theme.palette.accent_faint)
+            .stroke(egui::Stroke::new(
+                theme.controls.border,
+                theme.palette.accent_default,
+            ));
+    }
+    ui.add_sized([width, 21.0], button)
+}

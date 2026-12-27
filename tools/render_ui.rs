@@ -57,6 +57,7 @@ fn print_help() {
          \x20         [--preset-library] [--library-preset NAME]\n\
          \x20         [--atlas-preview] [--export-folder DIR]\n\
          \x20         [--season NAME] [--season-amount F] [--season-window]\n\
+         \x20         [--stage NAME] [--stage-blend F] [--stage-spread F] [--growth-window]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, grass, fern, dead.\n\
          Pages: Materials, Material Sets, Meshes, Leaf, Masks, Displacements, Rules.\n\
@@ -120,6 +121,45 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             }
             "--season-window" => {
                 options.season_window = true;
+            }
+            "--stage" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or("--stage needs seedling, sapling, young, mature or old")?;
+                options.stage = Some(
+                    grove::tree::growth::GrowthStage::parse(value)
+                        .ok_or_else(|| format!("Unknown stage {value}"))?,
+                );
+            }
+            "--stage-blend" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or("--stage-blend needs a number from 0 to 1")?;
+                let amount: f32 = value
+                    .parse()
+                    .map_err(|_| format!("Cannot read --stage-blend {value}"))?;
+                if !(0.0..=1.0).contains(&amount) {
+                    return Err(format!("--stage-blend {value} is outside 0 to 1"));
+                }
+                options.stage_blend = Some(amount);
+            }
+            "--stage-spread" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or("--stage-spread needs a number from 0 to 1")?;
+                let amount: f32 = value
+                    .parse()
+                    .map_err(|_| format!("Cannot read --stage-spread {value}"))?;
+                if !(0.0..=1.0).contains(&amount) {
+                    return Err(format!("--stage-spread {value} is outside 0 to 1"));
+                }
+                options.stage_spread = Some(amount);
+            }
+            "--growth-window" => {
+                options.growth_window = true;
             }
             "--export-folder" => {
                 index += 1;

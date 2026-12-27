@@ -122,7 +122,7 @@ impl Default for Layout {
         Self {
             left_width: 300.0,
             right_width: 420.0,
-            generation_height: 400.0,
+            generation_height: 450.0,
             materials_height: 590.0,
             timeline_height: 210.0,
             visible: [true; 5],
@@ -301,6 +301,9 @@ pub enum Tool {
 
 /// The season. It sets the leaf tint and how many leaves stay.
 pub use crate::tree::season::Season;
+
+/// The growth stage. It changes the whole plant from Seedling to Old.
+pub use crate::tree::growth::GrowthStage;
 
 /// The object the Properties panel edits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -532,6 +535,24 @@ pub struct AppState {
     pub(crate) season_thumb_texture_revision: u64,
     pub(crate) season_thumb_textures: Vec<Option<egui::TextureHandle>>,
     pub(crate) season_window_error: Option<String>,
+    /// The growth stage of the single tree and the forest base stage.
+    pub stage: GrowthStage,
+    /// Blend from the chosen stage (0) to the next older stage (1).
+    pub stage_blend: f32,
+    /// Forest stage spread, 0 for trees of one age and 1 for the full range.
+    pub stage_spread: f32,
+    /// The Growth window with the same species at all five stages.
+    pub growth_window: bool,
+    /// The five stage previews rendered with the real GPU pipeline.
+    pub(crate) growth_thumbs: Vec<(GrowthStage, image::RgbaImage)>,
+    /// What the previews were rendered from, so a change renders them again.
+    pub(crate) growth_thumb_key: Option<String>,
+    /// Bumped every time the previews are rendered again.
+    pub(crate) growth_thumb_revision: u64,
+    /// The revision the egui textures currently show.
+    pub(crate) growth_thumb_texture_revision: u64,
+    pub(crate) growth_thumb_textures: Vec<Option<egui::TextureHandle>>,
+    pub(crate) growth_window_error: Option<String>,
     pub(crate) scene_object: SceneObject,
     pub(crate) show: ShowAids,
     pub(crate) freehand: Vec<[f32; 2]>,
@@ -865,6 +886,16 @@ impl AppState {
             season_thumb_texture_revision: 0,
             season_thumb_textures: Vec::new(),
             season_window_error: None,
+            stage: GrowthStage::Mature,
+            stage_blend: 0.0,
+            stage_spread: 0.0,
+            growth_window: false,
+            growth_thumbs: Vec::new(),
+            growth_thumb_key: None,
+            growth_thumb_revision: 0,
+            growth_thumb_texture_revision: 0,
+            growth_thumb_textures: Vec::new(),
+            growth_window_error: None,
             scene_object: SceneObject::Tree,
             show: ShowAids::default(),
             freehand: Vec::new(),
@@ -931,7 +962,9 @@ impl AppState {
                         self.variation_index + index,
                     )
                 };
-                generator::generate_level(&params, 0, self.growth)
+                let staged =
+                    crate::tree::growth::stage_params(&params, self.stage, self.stage_blend);
+                generator::generate_level(&staged, 0, self.growth)
             })
             .collect();
         let width = meshes
@@ -959,6 +992,9 @@ impl AppState {
                 materials: self.materials.clone(),
                 season: self.season,
                 season_amount: self.season_amount,
+                stage: self.stage,
+                stage_blend: self.stage_blend,
+                stage_spread: 0.0,
             })
             .collect();
         let mut out = TreeMesh::default();
@@ -972,9 +1008,11 @@ impl AppState {
             return;
         }
         let key_variation = self.variation_key();
-        let effective =
+        let individual =
             self.variation
                 .apply_individual(&self.params, self.seed_mode, self.variation_index);
+        let effective =
+            crate::tree::growth::stage_params(&individual, self.stage, self.stage_blend);
         let tree_stale = self.built_params.as_ref() != Some(&effective)
             || self.built_variation != Some(key_variation)
             || self.built_lod_count != Some(self.lod_count)
@@ -1119,7 +1157,12 @@ impl AppState {
     /// changed, and re-level it when a zoom changed a tree's level.
     fn rebuild_forest(&mut self) {
         let billboard_settings = self.billboard_settings();
-        let effective = self.effective_params();
+        self.forest.stage = self.stage;
+        self.forest.stage_blend = self.stage_blend;
+        self.forest.stage_spread = self.stage_spread;
+        let individual = self.effective_params();
+        let effective =
+            crate::tree::growth::stage_params(&individual, self.stage, self.stage_blend);
         let key_variation = self.variation_key();
         let stale = self.built_params.as_ref() != Some(&effective)
             || self.built_variation != Some(key_variation)
@@ -1170,6 +1213,9 @@ impl AppState {
         // applied in `resolve_species`, so the builders take the base plant.
         self.forest.season = self.season;
         self.forest.season_amount = self.season_amount;
+        self.forest.stage = self.stage;
+        self.forest.stage_blend = self.stage_blend;
+        self.forest.stage_spread = self.stage_spread;
         let base_params = self.season_base_params();
         let base_materials = self.season_base_materials();
         // The single tree is the source of the forest, so keep it current.
@@ -1384,6 +1430,12 @@ impl AppState {
 
     fn apply_preset(&mut self, preset: &Preset) {
         preset.apply(&mut self.params, &mut self.materials);
+        self.stage = GrowthStage::Mature;
+        self.stage_blend = 0.0;
+        self.stage_spread = 0.0;
+        self.forest.stage = self.stage;
+        self.forest.stage_blend = self.stage_blend;
+        self.forest.stage_spread = self.stage_spread;
         self.season_density = self.params.leaf_density;
         self.season_base_leaf = self.materials.leaf_color;
         self.season_base_bark = self.materials.bark_color;
@@ -1431,6 +1483,7 @@ impl AppState {
             self.variation,
         )
         .with_season(self.season, self.season_amount)
+        .with_stage(self.stage, self.stage_blend)
     }
 
     /// Save the current plant, forest or whole project under a name. On the
@@ -1451,6 +1504,9 @@ impl AppState {
                 let mut forest = self.forest.clone();
                 forest.season = self.season;
                 forest.season_amount = self.season_amount;
+                forest.stage = self.stage;
+                forest.stage_blend = self.stage_blend;
+                forest.stage_spread = self.stage_spread;
                 SetupPreset::from_forest(name, &forest, &current)
             }
             PresetKind::Project => {
@@ -2188,11 +2244,17 @@ Variation seed {} · base seed {} · shape seed {}",
         scene.graph = Some(self.graph_doc.clone());
         scene.season = self.season;
         scene.season_amount = self.season_amount;
+        scene.stage = self.stage;
+        scene.stage_blend = self.stage_blend;
+        scene.stage_spread = self.stage_spread;
         scene.ao = self.show.ao;
         scene.mode = self.scene_mode;
         let mut forest = self.forest.clone();
         forest.season = self.season;
         forest.season_amount = self.season_amount;
+        forest.stage = self.stage;
+        forest.stage_blend = self.stage_blend;
+        forest.stage_spread = self.stage_spread;
         scene.forest = forest;
         scene.variation = self.variation.clamped();
         scene.seed_mode = self.seed_mode;
@@ -2227,12 +2289,27 @@ Variation seed {} · base seed {} · shape seed {}",
         } else {
             (scene.season, scene.season_amount)
         };
+        let (scene_stage, scene_blend, scene_spread) = if scene.mode.is_forest() {
+            (
+                scene.forest.stage,
+                scene.forest.stage_blend,
+                scene.forest.stage_spread,
+            )
+        } else {
+            (scene.stage, scene.stage_blend, scene.stage_spread)
+        };
         self.forest = scene.forest;
         self.season_density = self.params.leaf_density;
         self.season = scene_season;
         self.season_amount = scene_amount;
         self.forest.season = self.season;
         self.forest.season_amount = self.season_amount;
+        self.stage = scene_stage;
+        self.stage_blend = scene_blend;
+        self.stage_spread = scene_spread;
+        self.forest.stage = self.stage;
+        self.forest.stage_blend = self.stage_blend;
+        self.forest.stage_spread = self.stage_spread;
         self.materials = scene.materials;
         self.season_base_leaf = self.materials.leaf_color;
         self.season_base_bark = self.materials.bark_color;
@@ -2748,7 +2825,8 @@ Variation seed {} · base seed {} · shape seed {}",
             self.seed_mode,
             self.variation,
         )
-        .with_season(self.season, self.season_amount);
+        .with_season(self.season, self.season_amount)
+        .with_stage(self.stage, self.stage_blend);
         match species::save_species_file(path, &file) {
             Ok(()) => {
                 self.refresh_user_species();
@@ -2782,6 +2860,12 @@ Variation seed {} · base seed {} · shape seed {}",
         self.season_amount = file.season_amount;
         self.forest.season = file.season;
         self.forest.season_amount = file.season_amount;
+        self.stage = file.stage;
+        self.stage_blend = file.stage_blend;
+        self.stage_spread = 0.0;
+        self.forest.stage = file.stage;
+        self.forest.stage_blend = file.stage_blend;
+        self.forest.stage_spread = 0.0;
         self.variation = file.variation.clamped();
         self.seed_mode = file.seed.mode;
         self.variation_index = 0;
@@ -2923,6 +3007,7 @@ impl AppState {
         self.advance_timeline(ui);
         self.sync_season_base();
         self.refresh_season_window();
+        self.refresh_growth_window();
         self.rebuild_if_changed();
         self.animate(ui);
         self.sync_log();
@@ -2970,12 +3055,18 @@ impl AppState {
         self.materials = Materials::default();
         self.season = Season::Summer;
         self.season_amount = 1.0;
+        self.stage = GrowthStage::Mature;
+        self.stage_blend = 0.0;
+        self.stage_spread = 0.0;
         self.season_density = self.params.leaf_density;
         self.season_base_leaf = self.materials.leaf_color;
         self.season_base_bark = self.materials.bark_color;
         self.apply_season_layer();
         self.forest.season = self.season;
         self.forest.season_amount = self.season_amount;
+        self.forest.stage = self.stage;
+        self.forest.stage_blend = self.stage_blend;
+        self.forest.stage_spread = self.stage_spread;
         self.wind = Wind::default();
         self.growth = 1.0;
         self.lod_count = LOD_COUNT;
@@ -3508,7 +3599,11 @@ impl AppState {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let params = self.season_base_params();
+            let params = crate::tree::growth::stage_params(
+                &self.season_base_params(),
+                self.stage,
+                self.stage_blend,
+            );
             let materials = self.season_base_materials();
             let key = format!(
                 "{}|{}|{}",
@@ -3536,6 +3631,125 @@ impl AppState {
                 }
             }
         }
+    }
+
+    /// Render the five growth stage previews again when the tree, the
+    /// materials or the animation growth changed. Each image comes from the
+    /// real viewport pipeline, not a flat swatch.
+    pub fn refresh_growth_window(&mut self) {
+        if !self.growth_window {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.growth_window_error =
+                Some("The five stage previews render on the desktop build; the viewport shows the selected stage.".to_owned());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let params = self.params.clone();
+            let materials = self.materials.clone();
+            let key = format!(
+                "{}|{}|{}",
+                serde_json::to_string(&params).unwrap_or_default(),
+                serde_json::to_string(&materials).unwrap_or_default(),
+                self.growth
+            );
+            if self.growth_thumb_key.as_deref() == Some(key.as_str())
+                && self.growth_thumbs.len() == GrowthStage::ALL.len()
+            {
+                return;
+            }
+            let size = [176u32, 212u32];
+            match crate::gpu::render_stages(&params, &materials, self.growth, size) {
+                Ok(frames) => {
+                    self.growth_thumbs = frames;
+                    self.growth_thumb_key = Some(key);
+                    self.growth_thumb_revision = self.growth_thumb_revision.wrapping_add(1);
+                    self.growth_window_error = None;
+                }
+                Err(error) => {
+                    self.growth_thumbs.clear();
+                    self.growth_thumb_key = Some(key);
+                    self.growth_window_error = Some(error);
+                }
+            }
+        }
+    }
+
+    /// Set the growth stage. The generator changes levels, angles, taper,
+    /// branch count, leaf size and count and root flare through the stage.
+    pub fn set_stage(&mut self, stage: GrowthStage) {
+        if self.stage == stage {
+            return;
+        }
+        self.snapshot();
+        self.stage = stage;
+        self.forest.stage = stage;
+        self.built_params = None;
+        self.built_forest = None;
+        self.rebuild_if_changed();
+        self.log(LogLevel::Info, format!("Growth stage: {}.", stage.label()));
+    }
+
+    /// Blend from the chosen stage (0) to the next older stage (1).
+    pub fn set_stage_blend(&mut self, amount: f32) {
+        let amount = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if (self.stage_blend - amount).abs() < 1e-6 {
+            return;
+        }
+        self.stage_blend = amount;
+        self.forest.stage_blend = amount;
+        self.built_params = None;
+        self.built_forest = None;
+        self.rebuild_if_changed();
+    }
+
+    /// Forest stage spread from 0 to 1. 0 keeps one age; 1 spreads trees from
+    /// Seedling to Old from the forest seed.
+    pub fn set_stage_spread(&mut self, amount: f32) {
+        let amount = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if (self.stage_spread - amount).abs() < 1e-6 {
+            return;
+        }
+        self.stage_spread = amount;
+        self.forest.stage_spread = amount;
+        self.built_forest = None;
+        self.rebuild_if_changed();
+    }
+
+    /// The selected growth stage.
+    pub fn stage(&self) -> GrowthStage {
+        self.stage
+    }
+
+    /// The stage blend amount, 0 to 1.
+    pub fn stage_blend(&self) -> f32 {
+        self.stage_blend
+    }
+
+    /// The forest stage spread amount, 0 to 1.
+    pub fn stage_spread(&self) -> f32 {
+        self.stage_spread
+    }
+
+    /// The five Growth window previews, when they have been rendered.
+    pub fn growth_previews(&self) -> &[(GrowthStage, image::RgbaImage)] {
+        &self.growth_thumbs
+    }
+
+    /// The Growth window message, such as the desktop-only note in the
+    /// browser build.
+    pub fn growth_window_error(&self) -> Option<&str> {
+        self.growth_window_error.as_deref()
     }
 
     /// Fit the whole tree in the viewport.
@@ -3880,11 +4094,17 @@ impl AppState {
         let (export_materials, export_params) = if forest_mode {
             (self.season_base_materials(), self.season_base_params())
         } else {
-            (self.materials.clone(), self.params.clone())
+            (
+                self.materials.clone(),
+                crate::tree::growth::stage_params(&self.params, self.stage, self.stage_blend),
+            )
         };
         let mut forest = self.forest.clone();
         forest.season = self.season;
         forest.season_amount = self.season_amount;
+        forest.stage = self.stage;
+        forest.stage_blend = self.stage_blend;
+        forest.stage_spread = self.stage_spread;
         let input = crate::export::job::ExportInput {
             folder: PathBuf::from(self.export_folder.trim()),
             name,
@@ -4063,6 +4283,9 @@ impl AppState {
         let mut forest = self.forest.clone();
         forest.season = self.season;
         forest.season_amount = self.season_amount;
+        forest.stage = self.stage;
+        forest.stage_blend = self.stage_blend;
+        forest.stage_spread = self.stage_spread;
         crate::export::atlas::AtlasInput {
             folder: PathBuf::from(self.export_folder.trim()),
             stem: "forest".to_owned(),

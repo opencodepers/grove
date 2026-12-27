@@ -524,18 +524,28 @@ pub fn forest_json_text(trees: &[ForestTree]) -> Result<String, String> {
                 "seed_offset": instance.seed_offset,
                 "season": tree.season.id(),
                 "season_amount": tree.season_amount,
+                "stage": tree.stage.id(),
+                "stage_blend": tree.stage_blend,
             })
         })
         .collect();
     let first = trees.first();
     let season = first.map(|tree| tree.season).unwrap_or_default();
     let season_amount = first.map(|tree| tree.season_amount).unwrap_or(1.0);
+    let stage = first
+        .map(|tree| tree.stage)
+        .unwrap_or(crate::tree::growth::GrowthStage::Mature);
+    let stage_blend = first.map(|tree| tree.stage_blend).unwrap_or(0.0);
+    let stage_spread = first.map(|tree| tree.stage_spread).unwrap_or(0.0);
     let document = json!({
         "version": 1,
         "units": "meters, Y up",
         "tree_count": trees.len(),
         "season": season.id(),
         "season_amount": season_amount,
+        "stage": stage.id(),
+        "stage_blend": stage_blend,
+        "stage_spread": stage_spread,
         "trees": entries,
     });
     let mut text = serde_json::to_string_pretty(&document)

@@ -453,6 +453,9 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         preset_file: None,
         season: None,
         season_amount: None,
+        stage: None,
+        stage_blend: None,
+        stage_spread: None,
     };
     if let Some(value) = optional_str(args, "season") {
         options.season = Some(crate::tree::season::Season::parse(&value).ok_or_else(|| {
@@ -461,6 +464,16 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     }
     options.season_amount =
         optional_f32(args, "season_amount")?.or(optional_f32(args, "seasonAmount")?);
+    if let Some(value) = optional_str(args, "stage") {
+        options.stage = Some(
+            crate::tree::growth::GrowthStage::parse(&value).ok_or_else(|| {
+                format!("Unknown stage '{value}'. Use seedling, sapling, young, mature or old.")
+            })?,
+        );
+    }
+    options.stage_blend = optional_f32(args, "stage_blend")?.or(optional_f32(args, "stageBlend")?);
+    options.stage_spread =
+        optional_f32(args, "stage_spread")?.or(optional_f32(args, "stageSpread")?);
     if options.variation_seed.is_none() {
         options.variation_seed =
             optional_u64(args, "variation-seed").map_err(|e| format!("{e} (variation-seed)"))?;
@@ -732,6 +745,9 @@ fn tool_list() -> Vec<Value> {
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
+                    "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
+                    "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
+                    "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
                     "out": string_arg("Optional scene file path to write, such as tree.json."),
                 },
             },
@@ -782,6 +798,9 @@ fn tool_list() -> Vec<Value> {
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
+                    "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
+                    "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
+                    "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
                     "preset_file": string_arg("Optional reusable preset file to export. Use preset_file alone."),
                 },
                 "required": ["format", "out"],
@@ -814,6 +833,9 @@ fn tool_list() -> Vec<Value> {
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
+                    "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
+                    "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
+                    "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
                 },
                 "required": ["out"],
             },

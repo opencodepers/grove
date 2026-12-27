@@ -202,7 +202,8 @@ impl SetupPreset {
             scene.seed_mode,
             scene.variation,
         )
-        .with_season(scene.season, scene.season_amount);
+        .with_season(scene.season, scene.season_amount)
+        .with_stage(scene.stage, scene.stage_blend);
         if !scene.forest.species.is_empty() {
             scene.forest.species = scene
                 .forest
@@ -313,6 +314,8 @@ impl SetupPreset {
                 );
                 scene.season = file.season;
                 scene.season_amount = file.season_amount;
+                scene.stage = file.stage;
+                scene.stage_blend = file.stage_blend;
                 scene.variation = file.variation;
                 scene.seed_mode = file.seed.mode;
                 Ok(scene)
@@ -338,6 +341,9 @@ impl SetupPreset {
                 let forest = forest.clamped();
                 scene.season = forest.season;
                 scene.season_amount = forest.season_amount;
+                scene.stage = forest.stage;
+                scene.stage_blend = forest.stage_blend;
+                scene.stage_spread = forest.stage_spread;
                 scene.forest = forest;
                 Ok(scene)
             }
@@ -403,6 +409,16 @@ impl SetupPreset {
                 scene.season_amount.clamp(0.0, 1.0)
             } else {
                 1.0
+            };
+            scene.stage_blend = if scene.stage_blend.is_finite() {
+                scene.stage_blend.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            scene.stage_spread = if scene.stage_spread.is_finite() {
+                scene.stage_spread.clamp(0.0, 1.0)
+            } else {
+                0.0
             };
             scene.forest = scene.forest.clamped();
             scene.variation = scene.variation.clamped();
@@ -537,7 +553,8 @@ pub fn preset_from_scene(
         scene.seed_mode,
         scene.variation,
     )
-    .with_season(scene.season, scene.season_amount);
+    .with_season(scene.season, scene.season_amount)
+    .with_stage(scene.stage, scene.stage_blend);
     match kind {
         PresetKind::Plant => {
             let mut file = current;

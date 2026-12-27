@@ -107,6 +107,12 @@ pub struct ForestSpecies {
     /// Per-species blend amount. None uses the forest amount.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub season_amount: Option<f32>,
+    /// Per-species growth stage override. None uses the forest stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<crate::tree::growth::GrowthStage>,
+    /// Per-species growth stage blend override. None uses the forest blend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_blend: Option<f32>,
 }
 
 impl Default for ForestSpecies {
@@ -123,6 +129,8 @@ impl Default for ForestSpecies {
             definition: None,
             season: None,
             season_amount: None,
+            stage: None,
+            stage_blend: None,
         }
     }
 }
@@ -190,6 +198,14 @@ impl ForestSpecies {
                     amount.clamp(0.0, 1.0)
                 } else {
                     1.0
+                }
+            }),
+            stage: self.stage,
+            stage_blend: self.stage_blend.map(|amount| {
+                if amount.is_finite() {
+                    amount.clamp(0.0, 1.0)
+                } else {
+                    0.0
                 }
             }),
         }
@@ -267,6 +283,17 @@ pub struct ForestParams {
     /// Blend amount between the previous season (0) and `season` (1).
     #[serde(default = "crate::tree::season::default_amount")]
     pub season_amount: f32,
+    /// The forest growth stage. Every tree uses it unless its species entry
+    /// overrides the stage.
+    #[serde(default)]
+    pub stage: crate::tree::growth::GrowthStage,
+    /// Blend from `stage` (0) to the next older stage (1).
+    #[serde(default = "crate::tree::growth::default_blend")]
+    pub stage_blend: f32,
+    /// Stage spread from 0 to 1. Trees get different ages from the forest
+    /// seed; 0 keeps every tree at the base stage and blend.
+    #[serde(default)]
+    pub stage_spread: f32,
 }
 
 impl Default for ForestParams {
@@ -295,6 +322,9 @@ impl Default for ForestParams {
             tilt_degrees: 0.0,
             season: crate::tree::season::Season::Summer,
             season_amount: crate::tree::season::default_amount(),
+            stage: crate::tree::growth::GrowthStage::Mature,
+            stage_blend: 0.0,
+            stage_spread: 0.0,
         }
     }
 }
@@ -403,6 +433,17 @@ impl ForestParams {
                 self.season_amount.clamp(0.0, 1.0)
             } else {
                 1.0
+            },
+            stage: self.stage,
+            stage_blend: if self.stage_blend.is_finite() {
+                self.stage_blend.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            stage_spread: if self.stage_spread.is_finite() {
+                self.stage_spread.clamp(0.0, 1.0)
+            } else {
+                0.0
             },
         }
     }
@@ -945,6 +986,12 @@ pub struct ForestTree {
     pub season: crate::tree::season::Season,
     /// The blend amount of the tree's season.
     pub season_amount: f32,
+    /// The growth stage this tree was built at, after stage spread.
+    pub stage: crate::tree::growth::GrowthStage,
+    /// The blend from `stage` to the next stage for this tree.
+    pub stage_blend: f32,
+    /// The forest stage spread this tree was built with, for forest.json.
+    pub stage_spread: f32,
 }
 
 impl ForestTree {
@@ -971,6 +1018,10 @@ struct SpeciesSetup {
     season: crate::tree::season::Season,
     /// The blended amount of the season.
     season_amount: f32,
+    /// The growth stage this species resolved to, before stage spread.
+    stage: crate::tree::growth::GrowthStage,
+    /// The blend amount of the species stage.
+    stage_blend: f32,
 }
 
 impl SpeciesSetup {
@@ -993,6 +1044,8 @@ impl SpeciesSetup {
             materials: file.materials.clone(),
             season: crate::tree::season::Season::Summer,
             season_amount: crate::tree::season::default_amount(),
+            stage: crate::tree::growth::GrowthStage::Mature,
+            stage_blend: 0.0,
         }
     }
 }
@@ -1020,6 +1073,15 @@ fn resolve_species(
         materials: materials.clone(),
         season: crate::tree::season::Season::Summer,
         season_amount: crate::tree::season::default_amount(),
+        stage: crate::tree::growth::GrowthStage::Mature,
+        stage_blend: 0.0,
+    };
+    let apply_stage = |setup: &mut SpeciesSetup, entry: Option<&ForestSpecies>| {
+        setup.stage = entry.and_then(|entry| entry.stage).unwrap_or(forest.stage);
+        setup.stage_blend = entry
+            .and_then(|entry| entry.stage_blend)
+            .unwrap_or(forest.stage_blend)
+            .clamp(0.0, 1.0);
     };
     let apply_season = |setup: &mut SpeciesSetup, entry: Option<&ForestSpecies>| {
         let season = entry
@@ -1037,6 +1099,7 @@ fn resolve_species(
     if forest.species.is_empty() {
         let mut fallback = fallback;
         apply_season(&mut fallback, None);
+        apply_stage(&mut fallback, None);
         return vec![fallback];
     }
     forest
@@ -1067,6 +1130,7 @@ fn resolve_species(
                 }
             };
             apply_season(&mut setup, Some(entry));
+            apply_stage(&mut setup, Some(entry));
             setup
         })
         .collect()
@@ -1086,7 +1150,9 @@ pub fn species_billboard_sources(
     setups
         .iter()
         .map(|setup| {
-            let mesh = generator::generate_level(&setup.params, 0, growth);
+            let staged =
+                crate::tree::growth::stage_params(&setup.params, setup.stage, setup.stage_blend);
+            let mesh = generator::generate_level(&staged, 0, growth);
             (setup.name.clone(), mesh, setup.materials.clone())
         })
         .collect()
@@ -1106,7 +1172,8 @@ pub fn species_materials(
         .collect()
 }
 
-/// Build one tree of one species from its species setup.
+/// Build one tree of one species from its species setup at one growth stage.
+#[allow(clippy::too_many_arguments)]
 fn build_species_tree(
     setup: &SpeciesSetup,
     forest_seed: u64,
@@ -1114,20 +1181,23 @@ fn build_species_tree(
     level: usize,
     growth: f32,
     global: Option<&ForestVariation>,
+    stage: crate::tree::growth::GrowthStage,
+    stage_blend: f32,
 ) -> TreeMesh {
-    if let Some((variation, seed_mode)) = setup.variation {
+    let base = if let Some((variation, seed_mode)) = setup.variation {
         let settings = ForestVariation {
             variation,
             seed_mode,
             individual_offset: global.map(|value| value.individual_offset).unwrap_or(0),
         };
-        let seed_params = settings.params_for(&setup.params, forest_seed, instance);
-        generator::generate_level(&seed_params, level, growth)
+        settings.params_for(&setup.params, forest_seed, instance)
     } else {
         let mut seed_params = setup.params.clone();
         seed_params.seed = instance.tree_seed(setup.params.seed, forest_seed);
-        generator::generate_level(&seed_params, level, growth)
-    }
+        seed_params
+    };
+    let staged = crate::tree::growth::stage_params(&base, stage, stage_blend);
+    generator::generate_level(&staged, level, growth)
 }
 
 /// Choose the level and mesh of one tree from the camera and its species
@@ -1143,6 +1213,8 @@ fn choose_tree(
     billboard: Option<&Billboard>,
     eye: Vec3,
     global: Option<&ForestVariation>,
+    stage: crate::tree::growth::GrowthStage,
+    stage_blend: f32,
 ) -> (usize, TreeMesh) {
     if raw_level >= BILLBOARD_LEVEL && setup.billboards {
         if let Some(billboard) = billboard {
@@ -1152,7 +1224,16 @@ fn choose_tree(
         let mesh_level = (setup.lod as usize).min(LOD_COUNT as usize - 1);
         return (
             BILLBOARD_LEVEL,
-            build_species_tree(setup, forest_seed, instance, mesh_level, growth, global),
+            build_species_tree(
+                setup,
+                forest_seed,
+                instance,
+                mesh_level,
+                growth,
+                global,
+                stage,
+                stage_blend,
+            ),
         );
     }
     let level = raw_level
@@ -1160,7 +1241,16 @@ fn choose_tree(
         .min(LOD_COUNT as usize - 1);
     (
         level,
-        build_species_tree(setup, forest_seed, instance, level, growth, global),
+        build_species_tree(
+            setup,
+            forest_seed,
+            instance,
+            level,
+            growth,
+            global,
+            stage,
+            stage_blend,
+        ),
     )
 }
 
@@ -1286,7 +1376,9 @@ impl ForestScene {
         let started = Instant::now();
         let forest = forest.clamped();
         let instances = instances(&forest);
-        let height = generator::generate_level(params, 0, growth)
+        let staged_base =
+            crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
+        let height = generator::generate_level(&staged_base, 0, growth)
             .bounds
             .size()
             .y
@@ -1301,6 +1393,13 @@ impl ForestScene {
             let index = (instance.species as usize).min(species.len() - 1);
             let setup = &species[index];
             let billboard = billboard_for(billboards, index);
+            let (stage, stage_blend) = crate::tree::growth::spread_stage(
+                setup.stage,
+                setup.stage_blend,
+                forest.stage_spread,
+                forest.seed,
+                instance.index,
+            );
             let (level, mesh) = choose_tree(
                 setup,
                 forest.seed,
@@ -1310,6 +1409,8 @@ impl ForestScene {
                 billboard,
                 camera.eye,
                 variation,
+                stage,
+                stage_blend,
             );
             trees.push(ForestTree {
                 instance,
@@ -1319,6 +1420,9 @@ impl ForestScene {
                 materials: setup.materials.clone(),
                 season: setup.season,
                 season_amount: setup.season_amount,
+                stage,
+                stage_blend,
+                stage_spread: forest.stage_spread,
             });
         }
         Self::from_trees(
@@ -1393,6 +1497,13 @@ impl ForestScene {
                     .get(instance.species as usize)
                     .unwrap_or(&species[0]);
                 let tree_level = level.min(setup.lod as usize);
+                let (stage, stage_blend) = crate::tree::growth::spread_stage(
+                    setup.stage,
+                    setup.stage_blend,
+                    forest.stage_spread,
+                    forest.seed,
+                    instance.index,
+                );
                 ForestTree {
                     instance,
                     level: tree_level,
@@ -1403,11 +1514,16 @@ impl ForestScene {
                         tree_level,
                         growth,
                         Some(variation),
+                        stage,
+                        stage_blend,
                     ),
                     species_name: setup.name.clone(),
                     materials: setup.materials.clone(),
                     season: setup.season,
                     season_amount: setup.season_amount,
+                    stage,
+                    stage_blend,
+                    stage_spread: forest.stage_spread,
                 }
             })
             .collect();
@@ -1447,6 +1563,13 @@ impl ForestScene {
                     .get(instance.species as usize)
                     .unwrap_or(&species[0]);
                 let tree_level = level.min(setup.lod as usize);
+                let (stage, stage_blend) = crate::tree::growth::spread_stage(
+                    setup.stage,
+                    setup.stage_blend,
+                    forest.stage_spread,
+                    forest.seed,
+                    instance.index,
+                );
                 ForestTree {
                     instance,
                     level: tree_level,
@@ -1457,11 +1580,16 @@ impl ForestScene {
                         tree_level,
                         growth,
                         None,
+                        stage,
+                        stage_blend,
                     ),
                     species_name: setup.name.clone(),
                     materials: setup.materials.clone(),
                     season: setup.season,
                     season_amount: setup.season_amount,
+                    stage,
+                    stage_blend,
+                    stage_spread: forest.stage_spread,
                 }
             })
             .collect();
@@ -1559,6 +1687,8 @@ impl ForestScene {
                         mesh_level,
                         self.growth,
                         self.variation.as_ref(),
+                        self.trees[index].stage,
+                        self.trees[index].stage_blend,
                     )
                 }
             } else {
@@ -1573,6 +1703,8 @@ impl ForestScene {
                             level,
                             self.growth,
                             self.variation.as_ref(),
+                            self.trees[index].stage,
+                            self.trees[index].stage_blend,
                         );
                         slot[level] = Some(mesh.clone());
                         mesh

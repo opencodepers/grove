@@ -1,0 +1,429 @@
+//! Growth stages: a tree's age, from Seedling to Old.
+//!
+//! Each stage carries scales that change the real generator inputs: trunk
+//! height and girth, branch count and length, branch levels, split angles,
+//! taper, leaf card size and count, crown spread and the root flare. A blend
+//! amount from 0 to 1 mixes the chosen stage with the next one. Mature is the
+//! unchanged reference look, so a tree with no stage set builds exactly as it
+//! did before growth stages existed.
+//!
+//! A forest can also set a stage spread. A deterministic hash of the forest
+//! seed and the tree index moves each tree along the age range, so the same
+//! seed always gives the same forest.
+
+use crate::model::TreeParams;
+use crate::tree::zones::ZoneKind;
+use serde::{Deserialize, Serialize};
+
+/// The five ages a plant can be. Mature is the default and matches the
+/// generator output before stages existed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GrowthStage {
+    #[serde(alias = "seedling")]
+    Seedling,
+    #[serde(alias = "sapling")]
+    Sapling,
+    #[serde(alias = "young")]
+    Young,
+    #[default]
+    #[serde(alias = "mature")]
+    Mature,
+    #[serde(alias = "old")]
+    Old,
+}
+
+/// The default blend between a stage and the next one.
+pub fn default_blend() -> f32 {
+    0.0
+}
+
+/// The scales one growth stage applies to the generator settings.
+///
+/// The first seven fields are the stage's public look: trunk height and
+/// girth, branch count and length, leaf size, crown spread and leaf density.
+/// The remaining fields tune the generator directly: branch levels, split
+/// angle, trunk taper, crown taper and the root flare.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GrowthLook {
+    /// Trunk height multiplier.
+    pub trunk_height_scale: f32,
+    /// Trunk base radius multiplier.
+    pub trunk_girth_scale: f32,
+    /// Primary branch count and per-level child count multiplier.
+    pub branch_count_scale: f32,
+    /// Branch length multiplier, applied to `length_ratio` and level lengths.
+    pub branch_length_scale: f32,
+    /// Leaf card and leaf mesh size multiplier.
+    pub leaf_size_scale: f32,
+    /// Sideways crown spread multiplier.
+    pub crown_spread_scale: f32,
+    /// Leaf density multiplier, which changes the leaf count on branches.
+    pub leaf_density_factor: f32,
+    /// Branch levels added to the base tree count.
+    pub level_offset: i32,
+    /// Split angle multiplier, in degrees around the base angle.
+    pub angle_scale: f32,
+    /// Trunk taper multiplier.
+    pub taper_scale: f32,
+    /// Crown taper multiplier, applied per branch level.
+    pub crown_taper_scale: f32,
+    /// Root flare multiplier at the base of the trunk.
+    pub root_flare_scale: f32,
+}
+
+impl GrowthLook {
+    /// True when the look leaves every generator setting unchanged.
+    pub fn is_neutral(&self) -> bool {
+        self.trunk_height_scale == 1.0
+            && self.trunk_girth_scale == 1.0
+            && self.branch_count_scale == 1.0
+            && self.branch_length_scale == 1.0
+            && self.leaf_size_scale == 1.0
+            && self.crown_spread_scale == 1.0
+            && self.leaf_density_factor == 1.0
+            && self.level_offset == 0
+            && self.angle_scale == 1.0
+            && self.taper_scale == 1.0
+            && self.crown_taper_scale == 1.0
+            && self.root_flare_scale == 1.0
+    }
+
+    /// Blend from this look at 0 to `other` at 1. The endpoints are exact.
+    pub fn lerp(self, other: GrowthLook, amount: f32) -> GrowthLook {
+        if amount <= 0.0 {
+            return self;
+        }
+        if amount >= 1.0 {
+            return other;
+        }
+        let t = amount;
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        GrowthLook {
+            trunk_height_scale: mix(self.trunk_height_scale, other.trunk_height_scale),
+            trunk_girth_scale: mix(self.trunk_girth_scale, other.trunk_girth_scale),
+            branch_count_scale: mix(self.branch_count_scale, other.branch_count_scale),
+            branch_length_scale: mix(self.branch_length_scale, other.branch_length_scale),
+            leaf_size_scale: mix(self.leaf_size_scale, other.leaf_size_scale),
+            crown_spread_scale: mix(self.crown_spread_scale, other.crown_spread_scale),
+            leaf_density_factor: mix(self.leaf_density_factor, other.leaf_density_factor),
+            level_offset: (self.level_offset as f32
+                + (other.level_offset - self.level_offset) as f32 * t)
+                .round() as i32,
+            angle_scale: mix(self.angle_scale, other.angle_scale),
+            taper_scale: mix(self.taper_scale, other.taper_scale),
+            crown_taper_scale: mix(self.crown_taper_scale, other.crown_taper_scale),
+            root_flare_scale: mix(self.root_flare_scale, other.root_flare_scale),
+        }
+    }
+}
+
+impl GrowthStage {
+    /// Every stage from youngest to oldest.
+    pub const ALL: [GrowthStage; 5] = [
+        GrowthStage::Seedling,
+        GrowthStage::Sapling,
+        GrowthStage::Young,
+        GrowthStage::Mature,
+        GrowthStage::Old,
+    ];
+
+    /// The stage name shown in the UI and docs.
+    pub fn label(self) -> &'static str {
+        match self {
+            GrowthStage::Seedling => "Seedling",
+            GrowthStage::Sapling => "Sapling",
+            GrowthStage::Young => "Young",
+            GrowthStage::Mature => "Mature",
+            GrowthStage::Old => "Old",
+        }
+    }
+
+    /// The lowercase name used in JSON, CLI and MCP.
+    pub fn id(self) -> &'static str {
+        match self {
+            GrowthStage::Seedling => "seedling",
+            GrowthStage::Sapling => "sapling",
+            GrowthStage::Young => "young",
+            GrowthStage::Mature => "mature",
+            GrowthStage::Old => "old",
+        }
+    }
+
+    /// Position in the age list, 0 for Seedling and 4 for Old.
+    pub fn index(self) -> usize {
+        match self {
+            GrowthStage::Seedling => 0,
+            GrowthStage::Sapling => 1,
+            GrowthStage::Young => 2,
+            GrowthStage::Mature => 3,
+            GrowthStage::Old => 4,
+        }
+    }
+
+    /// The stage at a position in the age list.
+    pub fn from_index(index: usize) -> GrowthStage {
+        match index {
+            0 => GrowthStage::Seedling,
+            1 => GrowthStage::Sapling,
+            2 => GrowthStage::Young,
+            3 => GrowthStage::Mature,
+            _ => GrowthStage::Old,
+        }
+    }
+
+    /// Read a stage name, accepting any letter case.
+    pub fn parse(text: &str) -> Option<GrowthStage> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "seedling" => Some(GrowthStage::Seedling),
+            "sapling" => Some(GrowthStage::Sapling),
+            "young" => Some(GrowthStage::Young),
+            "mature" => Some(GrowthStage::Mature),
+            "old" => Some(GrowthStage::Old),
+            _ => None,
+        }
+    }
+
+    /// The next older stage. Old stays Old.
+    pub fn next(self) -> GrowthStage {
+        match self {
+            GrowthStage::Seedling => GrowthStage::Sapling,
+            GrowthStage::Sapling => GrowthStage::Young,
+            GrowthStage::Young => GrowthStage::Mature,
+            GrowthStage::Mature => GrowthStage::Old,
+            GrowthStage::Old => GrowthStage::Old,
+        }
+    }
+
+    /// The next younger stage. Seedling stays Seedling.
+    pub fn previous(self) -> GrowthStage {
+        match self {
+            GrowthStage::Seedling => GrowthStage::Seedling,
+            GrowthStage::Sapling => GrowthStage::Seedling,
+            GrowthStage::Young => GrowthStage::Sapling,
+            GrowthStage::Mature => GrowthStage::Young,
+            GrowthStage::Old => GrowthStage::Mature,
+        }
+    }
+
+    /// The stage's full generator look.
+    pub fn look(self) -> GrowthLook {
+        match self {
+            GrowthStage::Seedling => GrowthLook {
+                trunk_height_scale: 0.14,
+                trunk_girth_scale: 0.24,
+                branch_count_scale: 0.15,
+                branch_length_scale: 0.50,
+                leaf_size_scale: 1.35,
+                crown_spread_scale: 0.52,
+                leaf_density_factor: 0.55,
+                level_offset: -3,
+                angle_scale: 0.72,
+                taper_scale: 1.20,
+                crown_taper_scale: 0.60,
+                root_flare_scale: 0.20,
+            },
+            GrowthStage::Sapling => GrowthLook {
+                trunk_height_scale: 0.34,
+                trunk_girth_scale: 0.44,
+                branch_count_scale: 0.35,
+                branch_length_scale: 0.56,
+                leaf_size_scale: 1.22,
+                crown_spread_scale: 0.70,
+                leaf_density_factor: 0.78,
+                level_offset: -2,
+                angle_scale: 0.84,
+                taper_scale: 1.10,
+                crown_taper_scale: 0.80,
+                root_flare_scale: 0.50,
+            },
+            GrowthStage::Young => GrowthLook {
+                trunk_height_scale: 0.64,
+                trunk_girth_scale: 0.72,
+                branch_count_scale: 0.68,
+                branch_length_scale: 0.84,
+                leaf_size_scale: 1.10,
+                crown_spread_scale: 0.88,
+                leaf_density_factor: 0.94,
+                level_offset: -1,
+                angle_scale: 0.94,
+                taper_scale: 1.04,
+                crown_taper_scale: 0.92,
+                root_flare_scale: 0.80,
+            },
+            GrowthStage::Mature => GrowthLook {
+                trunk_height_scale: 1.0,
+                trunk_girth_scale: 1.0,
+                branch_count_scale: 1.0,
+                branch_length_scale: 1.0,
+                leaf_size_scale: 1.0,
+                crown_spread_scale: 1.0,
+                leaf_density_factor: 1.0,
+                level_offset: 0,
+                angle_scale: 1.0,
+                taper_scale: 1.0,
+                crown_taper_scale: 1.0,
+                root_flare_scale: 1.0,
+            },
+            GrowthStage::Old => GrowthLook {
+                trunk_height_scale: 1.18,
+                trunk_girth_scale: 1.45,
+                branch_count_scale: 0.58,
+                branch_length_scale: 1.32,
+                leaf_size_scale: 1.30,
+                crown_spread_scale: 1.14,
+                leaf_density_factor: 0.42,
+                level_offset: -1,
+                angle_scale: 1.08,
+                taper_scale: 0.86,
+                crown_taper_scale: 1.12,
+                root_flare_scale: 2.00,
+            },
+        }
+    }
+
+    /// The look at a blend amount from 0 (this stage) to 1 (the next stage).
+    /// Old is the last stage, so its blend stays Old at every amount.
+    pub fn look_at(self, amount: f32) -> GrowthLook {
+        let amount = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if self == GrowthStage::Old || amount <= 0.0 {
+            return self.look();
+        }
+        if amount >= 1.0 {
+            return self.next().look();
+        }
+        self.look().lerp(self.next().look(), amount)
+    }
+}
+
+impl Default for GrowthLook {
+    fn default() -> Self {
+        GrowthStage::Mature.look()
+    }
+}
+
+/// Scale a whole count such as branch count or children per split. Zero stays
+/// zero, and any positive count stays at least one branch.
+fn scale_count(count: u32, scale: f32) -> u32 {
+    if count == 0 {
+        return 0;
+    }
+    ((count as f32 * scale).round() as i32).max(1) as u32
+}
+
+/// Apply a stage and its blend to a full copy of the generator settings. The
+/// input settings are not changed. Mature with no blend returns an identical
+/// copy, so existing plants do not move.
+pub fn stage_params(params: &TreeParams, stage: GrowthStage, amount: f32) -> TreeParams {
+    let look = if amount.is_finite() {
+        stage.look_at(amount.clamp(0.0, 1.0))
+    } else {
+        stage.look()
+    };
+    if look.is_neutral() {
+        return params.clone();
+    }
+    let mut p = params.clone();
+    p.trunk_height = (p.trunk_height * look.trunk_height_scale).clamp(0.25, 60.0);
+    p.base_radius = (p.base_radius * look.trunk_girth_scale).clamp(0.006, 4.0);
+    p.taper = (p.taper * look.taper_scale).clamp(0.02, 1.0);
+    p.branch_count = scale_count(p.branch_count, look.branch_count_scale).min(24);
+    p.children_per_split = scale_count(p.children_per_split, look.branch_count_scale).min(3);
+    p.split_angle = (p.split_angle * look.angle_scale).clamp(5.0, 85.0);
+    p.spread = (p.spread * look.crown_spread_scale).clamp(0.0, 1.0);
+    p.length_ratio = (p.length_ratio * look.branch_length_scale).clamp(0.08, 0.95);
+    p.crown_taper = (p.crown_taper * look.crown_taper_scale).clamp(0.0, 1.0);
+    let original_levels = p.levels.clamp(0, 4);
+    let minimum_levels = if original_levels > 0 { 1 } else { 0 };
+    p.levels = ((original_levels as i32 + look.level_offset).max(minimum_levels as i32)).clamp(0, 4)
+        as u32;
+    for level in p.level_overrides.iter_mut().flatten() {
+        level.count = scale_count(level.count, look.branch_count_scale).min(3);
+        level.angle = (level.angle * look.angle_scale).clamp(5.0, 85.0);
+        level.length = (level.length * look.branch_length_scale).clamp(0.08, 0.95);
+        level.taper = (level.taper * look.crown_taper_scale).clamp(0.0, 1.0);
+    }
+    // Keep per-level override slots in a shape the generator reads. Filling a
+    // missing level is not needed: the shared values already carry the stage.
+    if p.level_overrides.len() > p.levels as usize {
+        p.level_overrides.truncate(p.levels.min(4) as usize);
+    }
+    p.leaf_size = (p.leaf_size * look.leaf_size_scale).clamp(0.03, 3.0);
+    p.leaf_density = (p.leaf_density * look.leaf_density_factor).clamp(0.0, 1.0);
+    p.root_flare = (p.root_flare * look.root_flare_scale).clamp(0.0, 6.0);
+    // Mirror the stage into zone properties so any later zone sync sees the
+    // same values the generator just built with.
+    for zone in p.zones.iter_mut() {
+        match zone.kind {
+            ZoneKind::Trunk => {
+                zone.properties.height =
+                    (zone.properties.height * look.trunk_height_scale).clamp(0.25, 60.0);
+                zone.properties.radius =
+                    (zone.properties.radius * look.trunk_girth_scale).clamp(0.006, 4.0);
+                zone.properties.taper = (zone.properties.taper * look.taper_scale).clamp(0.02, 1.0);
+            }
+            ZoneKind::Branches => {
+                zone.properties.count =
+                    scale_count(zone.properties.count, look.branch_count_scale).min(3);
+                zone.properties.angle = (zone.properties.angle * look.angle_scale).clamp(5.0, 85.0);
+                zone.properties.length =
+                    (zone.properties.length * look.branch_length_scale).clamp(0.08, 0.95);
+                zone.properties.branch_taper =
+                    (zone.properties.branch_taper * look.crown_taper_scale).clamp(0.0, 1.0);
+            }
+            ZoneKind::Leaves => {
+                zone.properties.density =
+                    (zone.properties.density * look.leaf_density_factor).clamp(0.0, 1.0);
+                zone.properties.leaf_size =
+                    (zone.properties.leaf_size * look.leaf_size_scale).clamp(0.03, 3.0);
+            }
+        }
+    }
+    // Curves shape branches rather than counts, so they stay as written.
+    p
+}
+
+/// A deterministic value in 0..1 from a forest seed and a tree index.
+fn hash_unit(seed: u64, index: u32) -> f32 {
+    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15u64.wrapping_mul(index as u64 + 1));
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    ((z >> 40) as f32) / ((1u32 << 24) as f32)
+}
+
+/// The stage and blend for one forest tree after the forest stage spread is
+/// applied. A spread of 0 keeps the base stage and blend exactly. With spread
+/// 1 the tree can land anywhere from Seedling to Old, whatever the base stage.
+/// The same seed, index, base stage, blend and spread always give the same
+/// result, so the same forest seed rebuilds the same forest every time.
+pub fn spread_stage(
+    base: GrowthStage,
+    blend: f32,
+    spread: f32,
+    seed: u64,
+    index: u32,
+) -> (GrowthStage, f32) {
+    let blend = if blend.is_finite() {
+        blend.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if !spread.is_finite() || spread <= 0.0 {
+        return (base, blend);
+    }
+    let spread = spread.clamp(0.0, 1.0);
+    let base_position = base.index() as f32 + blend;
+    let unit = hash_unit(seed, index);
+    let offset = spread * (unit * 2.0 - 1.0) * 4.0;
+    let position = (base_position + offset).clamp(0.0, 4.0);
+    if position >= 4.0 {
+        return (GrowthStage::Old, 0.0);
+    }
+    let stage = GrowthStage::from_index(position.floor() as usize);
+    let amount = position - stage.index() as f32;
+    (stage, amount.clamp(0.0, 1.0))
+}

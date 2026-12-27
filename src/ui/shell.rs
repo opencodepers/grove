@@ -10,7 +10,7 @@
 
 use super::panels::*;
 use super::widgets::*;
-use crate::app::{AppState, Panel, SceneObject, Season, Tool};
+use crate::app::{AppState, GrowthStage, Panel, SceneObject, Season, Tool};
 use crate::generator::MeshStats;
 use crate::renderer::{DisplayMode, MaterialSlot};
 use crate::theme::{self, Theme};
@@ -79,9 +79,9 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
             let share = if state.scene_mode().is_forest() {
                 0.72
             } else {
-                // The Season row sits above the graph, so the tree mode keeps
-                // a little more of the left column for the Generation panel.
-                0.55
+                // The Season and Growth rows sit above the graph, so the
+                // tree mode keeps enough of the left column for the panel.
+                0.62
             };
             let height = state
                 .layout
@@ -1857,6 +1857,21 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
+    if state.growth_window {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        egui::Window::new("Growth")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(940.0)
+            .default_pos(pos2((screen.max.x - 964.0).max(320.0), 86.0))
+            .open(&mut open)
+            .show(&ctx, |ui| growth_window(ui, state));
+        if !open {
+            state.growth_window = false;
+        }
+    }
+
     if state.variation_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
@@ -2132,6 +2147,114 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
             state.scene_window = false;
         }
     }
+}
+
+/// The Growth window: the same species at Seedling, Sapling, Young, Mature
+/// and Old side by side. Every picture comes from the real viewport pipeline
+/// at the current tree, materials and season, so the stage changes the real
+/// generator inputs.
+fn growth_window(ui: &mut egui::Ui, state: &mut AppState) {
+    let theme = state.theme;
+    if state.growth_thumb_texture_revision != state.growth_thumb_revision {
+        let mut textures = Vec::new();
+        for (index, (_, image)) in state.growth_thumbs.iter().enumerate() {
+            let color = egui::ColorImage::from_rgba_unmultiplied(
+                [image.width() as usize, image.height() as usize],
+                image.as_raw(),
+            );
+            textures.push(Some(ui.ctx().load_texture(
+                format!("grove_growth_preview_{index}"),
+                color,
+                egui::TextureOptions::LINEAR,
+            )));
+        }
+        state.growth_thumb_textures = textures;
+        state.growth_thumb_texture_revision = state.growth_thumb_revision;
+    }
+    if let Some(error) = &state.growth_window_error {
+        ui.label(
+            egui::RichText::new(error)
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        );
+        if state.growth_thumbs.is_empty() {
+            return;
+        }
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        for (index, stage) in GrowthStage::ALL.iter().enumerate() {
+            let stage = *stage;
+            ui.vertical(|ui| {
+                ui.set_width(176.0);
+                let (rect, response) = ui.allocate_exact_size(vec2(176.0, 212.0), Sense::click());
+                if let Some(Some(texture)) = state.growth_thumb_textures.get(index) {
+                    ui.painter().image(
+                        texture.id(),
+                        rect,
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                } else {
+                    ui.painter().rect_filled(
+                        rect,
+                        egui::CornerRadius::same(4),
+                        theme.palette.bg_raised,
+                    );
+                }
+                let selected = state.stage == stage;
+                if selected {
+                    ui.painter().rect_stroke(
+                        rect,
+                        egui::CornerRadius::same(4),
+                        Stroke::new(2.0, theme.palette.accent_default),
+                        StrokeKind::Inside,
+                    );
+                }
+                let look = stage.look();
+                let response = response.on_hover_text(format!(
+                    "{}: trunk height {:.0}%, girth {:.0}%, branches {:.0}% and length {:.0}%, leaf size {:.0}% and density {:.0}%, crown spread {:.0}%, root flare {:.0}%. Click to select this stage.",
+                    stage.label(),
+                    look.trunk_height_scale * 100.0,
+                    look.trunk_girth_scale * 100.0,
+                    look.branch_count_scale * 100.0,
+                    look.branch_length_scale * 100.0,
+                    look.leaf_size_scale * 100.0,
+                    look.leaf_density_factor * 100.0,
+                    look.crown_spread_scale * 100.0,
+                    look.root_flare_scale * 100.0,
+                ));
+                if response.clicked() && !selected {
+                    state.set_stage(stage);
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.label(
+                        egui::RichText::new(stage.label())
+                            .size(13.0)
+                            .strong()
+                            .color(if selected {
+                                theme.palette.accent_default
+                            } else {
+                                theme.palette.text_primary
+                            }),
+                    );
+                });
+                ui.label(
+                    egui::RichText::new(format!(
+                        "H {:.0}% · G {:.0}% · Br {:.0}% · Lf {:.0}%",
+                        look.trunk_height_scale * 100.0,
+                        look.trunk_girth_scale * 100.0,
+                        look.branch_count_scale * 100.0,
+                        look.leaf_density_factor * 100.0,
+                    ))
+                    .size(9.5)
+                    .color(theme.palette.text_secondary),
+                );
+            });
+        }
+    });
 }
 
 /// The Forest atlas window: the bark and leaf atlas images, their sizes and

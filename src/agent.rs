@@ -369,6 +369,12 @@ pub struct SceneOptions {
     pub season: Option<crate::tree::season::Season>,
     /// Season blend amount, 0 to 1.
     pub season_amount: Option<f32>,
+    /// Growth stage override: seedling, sapling, young, mature or old.
+    pub stage: Option<crate::tree::growth::GrowthStage>,
+    /// Growth stage blend, 0 for the chosen stage to 1 for the next one.
+    pub stage_blend: Option<f32>,
+    /// Forest stage spread, 0 to 1.
+    pub stage_spread: Option<f32>,
 }
 
 impl SceneOptions {
@@ -454,6 +460,31 @@ impl SceneOptions {
                 ));
             }
             options.season_amount = Some(amount);
+        }
+        if let Some(value) = parsed.option("stage") {
+            options.stage = Some(crate::tree::growth::GrowthStage::parse(value).ok_or_else(|| {
+                format!(
+                    "Cannot read --stage '{value}'. Use seedling, sapling, young, mature or old."
+                )
+            })?);
+        }
+        if let Some(value) = parsed.option("stage-blend") {
+            let amount = parse_f32(value, "stage-blend")?;
+            if !(0.0..=1.0).contains(&amount) {
+                return Err(format!(
+                    "Cannot read --stage-blend '{value}'. Use a number from 0 to 1."
+                ));
+            }
+            options.stage_blend = Some(amount);
+        }
+        if let Some(value) = parsed.option("stage-spread") {
+            let amount = parse_f32(value, "stage-spread")?;
+            if !(0.0..=1.0).contains(&amount) {
+                return Err(format!(
+                    "Cannot read --stage-spread '{value}'. Use a number from 0 to 1."
+                ));
+            }
+            options.stage_spread = Some(amount);
         }
         Ok(options)
     }
@@ -583,19 +614,55 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         scene.season_amount = amount.clamp(0.0, 1.0);
         scene.forest.season_amount = amount.clamp(0.0, 1.0);
     }
+    if let Some(stage) = options.stage {
+        scene.stage = stage;
+        scene.forest.stage = stage;
+    }
+    if let Some(blend) = options.stage_blend {
+        scene.stage_blend = blend.clamp(0.0, 1.0);
+        scene.forest.stage_blend = blend.clamp(0.0, 1.0);
+    }
+    if let Some(spread) = options.stage_spread {
+        scene.stage_spread = spread.clamp(0.0, 1.0);
+        scene.forest.stage_spread = spread.clamp(0.0, 1.0);
+        if options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
+    }
     scene.params = scene.params.clamped();
     scene.variation = scene.variation.clamped();
     scene.forest = scene.forest.clamped();
-    if scene.mode.is_forest() && options.season.is_none() {
-        // A forest file can carry its own season; keep the scene's top-level
-        // season in step with it.
-        scene.season = scene.forest.season;
-        scene.season_amount = scene.forest.season_amount;
+    if scene.mode.is_forest() {
+        // A forest file can carry its own season and growth stage; keep the
+        // scene's top-level values in step with it.
+        if options.season.is_none() {
+            scene.season = scene.forest.season;
+            scene.season_amount = scene.forest.season_amount;
+        }
+        if options.stage.is_none() {
+            scene.stage = scene.forest.stage;
+        }
+        if options.stage_blend.is_none() {
+            scene.stage_blend = scene.forest.stage_blend;
+        }
+        if options.stage_spread.is_none() {
+            scene.stage_spread = scene.forest.stage_spread;
+        }
     }
     scene.season_amount = if scene.season_amount.is_finite() {
         scene.season_amount.clamp(0.0, 1.0)
     } else {
         1.0
+    };
+    scene.stage_blend = if scene.stage_blend.is_finite() {
+        scene.stage_blend.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    scene.stage_spread = if scene.stage_spread.is_finite() {
+        scene.stage_spread.clamp(0.0, 1.0)
+    } else {
+        0.0
     };
     Ok(())
 }
@@ -628,6 +695,10 @@ pub fn scene_from_species_with(path: &Path, options: &SceneOptions) -> Result<Sc
     scene.season_amount = species.season_amount;
     scene.forest.season = species.season;
     scene.forest.season_amount = species.season_amount;
+    scene.stage = species.stage;
+    scene.stage_blend = species.stage_blend;
+    scene.forest.stage = species.stage;
+    scene.forest.stage_blend = species.stage_blend;
     scene.variation = species.variation;
     scene.seed_mode = species.seed.mode;
     apply_scene_options(&mut scene, options)?;
@@ -706,6 +777,9 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "preset-file",
         "season",
         "season-amount",
+        "stage",
+        "stage-blend",
+        "stage-spread",
     ])?;
     if !parsed.positionals.is_empty() {
         return Err(
@@ -811,6 +885,9 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "preset-file",
         "season",
         "season-amount",
+        "stage",
+        "stage-blend",
+        "stage-spread",
     ])?;
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
@@ -948,6 +1025,9 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "preset-file",
         "season",
         "season-amount",
+        "stage",
+        "stage-blend",
+        "stage-spread",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let format = parsed.option("format").unwrap_or("glb");
@@ -1018,6 +1098,9 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "preset-file",
         "season",
         "season-amount",
+        "stage",
+        "stage-blend",
+        "stage-spread",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let size = parsed.option("size").unwrap_or("1280x800");
@@ -1435,7 +1518,7 @@ pub fn params_text(scene: &SceneFile) -> Result<String, String> {
 
 /// One template for the tree mesh at the scene's growth.
 pub fn tree_for(scene: &SceneFile) -> crate::mesh::TreeMesh {
-    generator::generate_grown(&scene.seasonal_params(), scene.growth)
+    generator::generate_grown(&scene.effective_params(), scene.growth)
 }
 
 /// Export a scene with the same writers the window uses. Returns one plain
@@ -1589,10 +1672,11 @@ pub fn export_scene_with_atlas(
                 .to_owned(),
         );
     }
-    // From here on every export of a single tree sees the season applied, so
-    // the model, the LODs and the billboard all match the app viewport.
-    let seasonal_scene = scene.season_applied();
-    let scene = &seasonal_scene;
+    // From here on every export of a single tree sees the season and growth
+    // stage applied, so the model, the LODs and the billboard all match the
+    // app viewport.
+    let staged_scene = scene.stage_applied();
+    let scene = &staged_scene;
     match format.as_str() {
         "glb" | "gltf" => {
             if let Some(parent) = parent {
@@ -1654,7 +1738,7 @@ pub fn export_scene_with_atlas(
                 (out.to_path_buf(), stem)
             };
             let lods = generator::generate_lods_grown(
-                &scene.seasonal_params(),
+                &scene.effective_params(),
                 scene.lod_count,
                 scene.growth,
             );
