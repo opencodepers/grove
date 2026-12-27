@@ -59,14 +59,16 @@ pub enum MaterialTab {
     Cutouts,
     Meshes,
     UvAreas,
+    Shader,
 }
 
 impl MaterialTab {
-    pub const ALL: [MaterialTab; 4] = [
+    pub const ALL: [MaterialTab; 5] = [
         MaterialTab::Settings,
         MaterialTab::Cutouts,
         MaterialTab::Meshes,
         MaterialTab::UvAreas,
+        MaterialTab::Shader,
     ];
 
     pub fn label(self) -> &'static str {
@@ -75,6 +77,7 @@ impl MaterialTab {
             MaterialTab::Cutouts => "Cutouts",
             MaterialTab::Meshes => "Meshes",
             MaterialTab::UvAreas => "UV Areas",
+            MaterialTab::Shader => "Shader",
         }
     }
 

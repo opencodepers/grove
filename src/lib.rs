@@ -41,7 +41,7 @@ pub mod wind_shader;
 // still resolve for the tools and the tests.
 pub use tree::{
     billboard, forest, forest_report, generator, graph, leaf, leaf_atlas, lod, mesh, model,
-    presets, reuse, scene, season, species, terrain,
+    presets, reuse, scene, season, shader, species, terrain,
 };
 
 // The season types are also available at the crate root and under `app`,

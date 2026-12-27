@@ -27,6 +27,7 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 - Unity and Unreal importer: `grove import-lods lod.json --engine unity|unreal --out FILE` reads the real `lod.json` written by an LOD export and writes a Unity C# or Unreal Python editor script. The script builds the LOD group or LOD chain from the manifest thresholds, file names and billboard flag, embeds the billboard angle lookup, and needs no hand-typed values. Proof tests are in `tests/import_lods.rs`; details in `docs/ENGINE-IMPORT.md`, `docs/UNITY-IMPORT.md` and `docs/UNREAL-IMPORT.md`.
 - Wind bake into glTF: `grove export ... --format glb|gltf --wind-bake on --wind-seconds N --wind-fps N` (or **Wind bake (glTF)** in the Output panel) bakes the Grove wind into a looping `wind` animation with skin on a small bone chain, one bone per trunk and branch tube and rotation keys only. The plain export stays static when bake is off. Proof tests are in `tests/wind_bake.rs`; screenshots are in `docs/shots/wind-bake/`; details in `README.md` and `docs/AI.md`.
 - More billboard views: billboards bake as a 1-, 4- or 8-view atlas (four or eight angles around the tree, with `billboard-views` 1, 4 or 8 and atlas sizes 512, 1024 or 2048), and the exported `lod.json` carries the atlas grid, cell UVs and view angles for the Unity and Unreal importers. Proof tests are in `tests/billboard_views.rs`; atlas screenshots are in `docs/shots/billboards/`.
+- Node shader system: a built-in node editor like Blender's shader editor for bark, leaf and snow materials. The **Shader** sub-tab and **Shader** window have a canvas with eleven node kinds (Colour, Texture, Noise, Gradient, Mix, Fresnel, Translucency, Normal, Roughness, Snow, Output), typed sockets, wires, node values and the export report. Graphs save with scenes, species, presets and forest files under `materials.shaders`; the viewport, software preview, billboard bake and forest preview show them live. glTF export is exact when Base Colour comes straight from a Colour node and Roughness from a constant Roughness node; every other reachable node is baked to a base colour and roughness and listed as a drop with its reason in `extras.grove.shader`, OBJ/MTL comments, the CLI and browser export logs, the Output log, the Shader sub-tab and the Shader window. CLI flags `--shader-graph`, `--shader-target`, `--shader-preset`, `--shader-colour`, `--shader-roughness` and `--shader-noise`; MCP fields with the same names. Browser build gets the canvas, live preview and export report from the same Rust code, with a wasm smoke check export. Proof tests are in `tests/shaders.rs`; screenshots and `scene.json` are in `docs/shots/shaders/`; details in `docs/SHADERS.md` and `docs/PARITY.md`.
 
 ## Next
 
@@ -70,9 +71,6 @@ Nothing is scheduled for the next release. Open work is under **Later** below.
 - Interactive growth controls and adjustable environmental conditions.
 
 ### Materials and appearance
-
-- A built-in node shader system, like Blender's shader editor: build bark, leaf and snow materials from connected nodes (colour, texture, noise, gradient, mix, fresnel, translucency, normal and so on) on a canvas in the app, with a live preview in the viewport.
-- Shader graphs save with the species, preset and scene files, and export in a form engines and glTF can use where possible, with a clear note when a node cannot be exported.
 
 ### Animation and performance
 

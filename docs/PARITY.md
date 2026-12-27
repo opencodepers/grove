@@ -196,8 +196,32 @@ just because the desktop implementation exists.
 - **Per-tree forest variation.** Variation is one seeded shift per plant material: trees that share a species material get the same shift. Individual trees in a mixed forest keep their own species materials.
 - **OBJ standards.** OBJ and MTL have no standard fields for translucency or wetness, so those values travel as comments and tinted colours.
 
+## Node shader system
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Node canvas for bark, leaf and snow | **Shader** sub-tab in Materials and the **Shader** window: palette, draggable nodes, typed sockets, wires, node values, delete, pan and zoom | Graph JSON files via `--shader-graph`; `--shader-preset`, `--shader-target`, `--shader-colour`, `--shader-roughness`, `--shader-noise`; MCP `shader_graph`, `shader_target`, `shader_preset`, `shader_colour`, `shader_roughness`, `shader_noise` | Graphs save in scenes, species, presets and forest files under `materials.shaders` | Same Rust canvas, palette and Shader window |
+| Live preview | WGSL viewport shader reads the compiled `ShaderLook` (base and secondary colour, noise layer, gradient, roughness sheen, snow cover and colour); billboards bake with the graph | `grove render` shades every triangle from the graph; forest render uses each tree's graphs | Preview PNG, billboard texture | Same viewport shader and shared Rust code |
+| Exact export | A direct Colour to Output Base Colour and a constant Roughness to Output Roughness travel unchanged | Report printed after every export summary | glTF `baseColorFactor` and `roughnessFactor`; `extras.grove.shader.exportable` true; empty `dropped`; OBJ `Kd`, `Ns`, `# grove_shader` comments | Same shared exporters |
+| Baked export and drops | Sub-tab and Shader window list the export report lines | Report lines in CLI output, app Output log and browser export log | Baked `baseColorFactor` and `roughnessFactor`; `extras.grove.shader` with `baked`, `dropped` (node, label, reason), `report` and full `graph`; OBJ baked `Kd`/`Ns` plus one `# grove_shader <target> dropped ...` line per drop; forest GLB and snow material carry the same block | Shared Rust exporters and report lines |
+| Snow graph | Snow target graph sets the snow cover amount and colour | `--shader-preset snow`, `--shader-target snow`; MCP fields | `snow` material colour, roughness and extras; snowy primitives follow the graph amount | Same shared code |
+
+### What is verified
+
+- `tests/shaders.rs` checks graph JSON round trips and scene saving, old scenes without graphs, evaluation of every node kind, link type checks and cycle refusal, a real GPU renderer check that changing a Colour node and adding Noise each change shaded pixels, glTF and OBJ exports with (exact) and without (baked, with every drop listed) exportable nodes, snow graph export, the software preview and billboard change, and CLI and MCP options with tool schemas.
+- The wasm32 check compiles the browser build with the shared shader code and the `grove_shader_smoke_test` export. The smoke check runs the preset round trips, evaluation, preview pixel change and export reports in the wasm build.
+- `docs/shots/shaders/` holds the 1440x900 and 1280x800 app screenshots and `scene.json`. Both images were opened and checked.
+- CI runs the full test suite, the desktop release build, the wasm32 browser build and the Pages deploy from the same commit.
+
+### What is not verified here
+
+- **GPU browser preview.** The browser build compiles the same viewport shader and Shader window, and the wasm smoke check proves the shared graph evaluation, preview pixels and export report. The WebGL2 viewport itself is not screenshotted by an automated browser test in this repository.
+- **glTF node graphs.** glTF has no node material format, so procedural nodes never travel as nodes; they bake to a base colour and roughness and are listed as drops in `extras.grove.shader` and the export report. Texture nodes do not bind `baseColorTexture`; set the Materials texture for that.
+- **Shader graph animation.** Graphs are static material definitions; there are no time or wind sockets.
+
 ## Related docs
 
+- [`SHADERS.md`](SHADERS.md) — node list, sockets, saving, export limits and proofs.
 - [`SEASONS.md`](SEASONS.md) — season looks, overrides, files, CLI and proofs.
 - [`GROWTH.md`](GROWTH.md) — growth stage looks, blend, stage spread, files, CLI and proofs.
 - [`PAINT.md`](PAINT.md) — paint brush, soft edge, tiles, saved strokes, CLI and proofs.

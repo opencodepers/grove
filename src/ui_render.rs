@@ -131,6 +131,17 @@ pub struct RenderOptions {
     pub paint_stroke: Vec<[f32; 2]>,
     /// Override whether the forest preset library is open.
     pub library_open: Option<bool>,
+    /// Load a built-in shader preset for this target before drawing.
+    pub shader_preset: Option<String>,
+    /// Tweak the preset graph values so the review image shows a live shader.
+    pub shader_demo: bool,
+    /// Open the node Shader window on this target: bark, leaf or snow.
+    pub shader_window: Option<String>,
+    /// Selected node id in the Shader window.
+    pub shader_selected: Option<u32>,
+    /// Canvas zoom and pan for the Shader window image.
+    pub shader_zoom: Option<f32>,
+    pub shader_pan: Option<[f32; 2]>,
 }
 
 impl Default for RenderOptions {
@@ -196,6 +207,12 @@ impl Default for RenderOptions {
             paint_cursor: None,
             paint_stroke: Vec::new(),
             library_open: None,
+            shader_preset: None,
+            shader_demo: false,
+            shader_window: None,
+            shader_selected: None,
+            shader_zoom: None,
+            shader_pan: None,
         }
     }
 }
@@ -333,6 +350,41 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if let Some(materials) = &options.materials {
         state.adopt_materials(materials.clone());
+    }
+    if let Some(target_name) = &options.shader_preset {
+        let target = crate::tree::shader::ShaderTarget::parse(target_name).ok_or_else(|| {
+            format!("No shader target named {target_name}. Use bark, leaf or snow.")
+        })?;
+        let mut graph = crate::tree::shader::ShaderGraph::preset(target);
+        if options.shader_demo {
+            match target {
+                crate::tree::shader::ShaderTarget::Bark => {
+                    graph.set_values(Some([0.42, 0.31, 0.22]), Some(0.62), Some(0.55))
+                }
+                crate::tree::shader::ShaderTarget::Leaf => {
+                    graph.set_values(Some([0.36, 0.60, 0.22]), Some(0.52), Some(0.45))
+                }
+                crate::tree::shader::ShaderTarget::Snow => {
+                    graph.set_values(Some([0.90, 0.93, 0.98]), Some(0.42), Some(0.0))
+                }
+            }
+        }
+        state.materials.shaders.set(target, graph);
+        state.shader_target = target;
+    }
+    if let Some(target_name) = &options.shader_window {
+        let target = crate::tree::shader::ShaderTarget::parse(target_name).ok_or_else(|| {
+            format!("No shader target named {target_name}. Use bark, leaf or snow.")
+        })?;
+        state.shader_target = target;
+        state.shader_window = true;
+    }
+    state.shader_selected = options.shader_selected;
+    if let Some(zoom) = options.shader_zoom {
+        state.shader_zoom = zoom;
+    }
+    if let Some(pan) = options.shader_pan {
+        state.shader_pan = egui::vec2(pan[0], pan[1]);
     }
     if let Some(page) = &options.page {
         match crate::tree::studio::StudioPage::from_label(page) {

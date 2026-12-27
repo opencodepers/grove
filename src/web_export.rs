@@ -339,7 +339,16 @@ pub fn run_export(input: &ExportInput, kinds: Vec<ExportKind>) -> Vec<(bool, Str
         let _ = &input.folder;
         lines.push((false, format!("{}: preparing…", kind.label())));
         match run_kind(kind, input) {
-            Ok(note) => lines.push((false, note)),
+            Ok(note) => {
+                lines.push((false, note));
+                // The browser export log gets the same shader export report as
+                // the desktop build, so no drop is silent there either.
+                if kind != ExportKind::WindSamples {
+                    for line in input.materials.shader_report_lines() {
+                        lines.push((false, format!("Shader: {line}")));
+                    }
+                }
+            }
             Err(error) => lines.push((true, format!("{}: failed, {error}", kind.label()))),
         }
     }

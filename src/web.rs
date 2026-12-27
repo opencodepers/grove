@@ -184,3 +184,103 @@ pub fn download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     let _ = web_sys::Url::revoke_object_url(&url);
     Ok(())
 }
+
+/// The browser-side node shader check. It runs the shared Rust shader code in
+/// the wasm build: preset round trip, evaluation, the live preview pixels and
+/// the export report. Returns a JSON line with `ok` true or an `error`.
+pub fn shader_smoke_check() -> String {
+    use crate::tree::shader::{ShadeContext, ShaderGraph, ShaderTarget};
+    let run = || -> Result<String, String> {
+        let ctx = ShadeContext::default();
+        let mut preset_nodes = 0usize;
+        for target in ShaderTarget::ALL {
+            let graph = ShaderGraph::preset(target);
+            graph.validate()?;
+            let text = graph.to_json()?;
+            let back = ShaderGraph::from_json(&text)?;
+            if graph != back {
+                return Err(format!("{target:?} graph did not round trip"));
+            }
+            let result = graph.evaluate(&ctx);
+            if result.base_color.iter().any(|c| !c.is_finite()) {
+                return Err(format!("{target:?} graph gave a non-finite colour"));
+            }
+            preset_nodes += graph.nodes.len();
+        }
+        let leaf = ShaderGraph::preset(ShaderTarget::Leaf).evaluate(&ctx);
+        if leaf.translucency <= 0.1 {
+            return Err("leaf preset has no translucency".to_owned());
+        }
+        let snow = ShaderGraph::preset(ShaderTarget::Snow).evaluate(&ctx);
+        if snow.snow <= 0.1 {
+            return Err("snow preset has no cover".to_owned());
+        }
+        // The software preview path is shared by the browser billboard bake
+        // and the fallback preview. Change a node and the pixels must change.
+        let mut dark = crate::model::Materials::default();
+        dark.shaders.set(
+            ShaderTarget::Bark,
+            ShaderGraph::from_values(
+                ShaderTarget::Bark,
+                Some([0.05, 0.05, 0.05]),
+                Some(0.9),
+                None,
+            ),
+        );
+        let mut bright = crate::model::Materials::default();
+        bright.shaders.set(
+            ShaderTarget::Bark,
+            ShaderGraph::from_values(
+                ShaderTarget::Bark,
+                Some([0.95, 0.25, 0.12]),
+                Some(0.25),
+                None,
+            ),
+        );
+        let entry = crate::presets::find_builtin("oak")
+            .ok_or_else(|| "the oak preset is missing".to_owned())?;
+        let tree = crate::generator::generate(&entry.params);
+        let a = crate::preview::render_tree_materials(&tree, &dark, 64, 64, tree.bounds);
+        let b = crate::preview::render_tree_materials(&tree, &bright, 64, 64, tree.bounds);
+        let preview_pixels_changed = a
+            .pixels()
+            .zip(b.pixels())
+            .filter(|(left, right)| left.0 != right.0)
+            .count();
+        if preview_pixels_changed < 20 {
+            return Err(format!(
+                "the shader preview changed only {preview_pixels_changed} pixels"
+            ));
+        }
+        let exact =
+            ShaderGraph::from_values(ShaderTarget::Bark, Some([0.3, 0.5, 0.2]), Some(0.35), None)
+                .export_report([0.5; 3], 0.0);
+        if !exact.exportable || !exact.dropped.is_empty() {
+            return Err("an exact graph must export without drops".to_owned());
+        }
+        let baked = ShaderGraph::preset(ShaderTarget::Bark).export_report([0.4, 0.3, 0.2], 0.0);
+        if baked.exportable || baked.dropped.is_empty() {
+            return Err("a baked graph must list its drops".to_owned());
+        }
+        Ok(serde_json::json!({
+            "ok": true,
+            "preset_nodes": preset_nodes,
+            "preview_pixels_changed": preview_pixels_changed,
+            "baked_drops": baked.dropped.len(),
+            "bark_sample": dark.bark_shader_look().map(|look| look.base_color),
+        })
+        .to_string())
+    };
+    match run() {
+        Ok(text) => text,
+        Err(error) => serde_json::json!({ "ok": false, "error": error }).to_string(),
+    }
+}
+
+/// Browser export of the node shader check. The browser test calls
+/// `grove_shader_smoke_test()` on the wasm module and reads the JSON back.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_shader_smoke_test")]
+pub fn shader_smoke_test() -> String {
+    shader_smoke_check()
+}

@@ -577,6 +577,21 @@ pub struct AppState {
     pub(crate) close_confirm: bool,
     /// The last status line that went into the log.
     pub(crate) logged_status: String,
+    /// The node shader editor window.
+    pub shader_window: bool,
+    /// The material the Shader tab and editor work on.
+    pub shader_target: crate::tree::shader::ShaderTarget,
+    /// The selected node of the shader canvas.
+    pub shader_selected: Option<u32>,
+    /// The selected wire of the shader canvas.
+    pub shader_selected_link: Option<usize>,
+    /// Canvas pan in pixels and zoom factor.
+    pub shader_pan: egui::Vec2,
+    pub shader_zoom: f32,
+    /// The output socket a wire is dragged from, as (node id, socket).
+    pub(crate) shader_wire_from: Option<(u32, usize)>,
+    /// The last shader status line.
+    pub shader_status: String,
     /// The forest split into paint tiles, kept so a stroke updates only the
     /// tiles under the brush.
     pub(crate) forest_tiles: Option<std::collections::BTreeMap<(i32, i32), Vec<TreeInstance>>>,
@@ -643,6 +658,7 @@ pub(crate) struct BillboardKey {
     bark_color: [f32; 3],
     leaf_color: [f32; 3],
     leaf_texture: String,
+    shaders: String,
     growth: f32,
     views: u32,
     atlas_size: u32,
@@ -655,6 +671,7 @@ impl BillboardKey {
             bark_color: [0.0; 3],
             leaf_color: [0.0; 3],
             leaf_texture: String::new(),
+            shaders: String::new(),
             growth: 0.0,
             views: 0,
             atlas_size: 0,
@@ -935,6 +952,14 @@ impl AppState {
             collision: false,
             close_confirm: false,
             logged_status,
+            shader_window: false,
+            shader_target: crate::tree::shader::ShaderTarget::Bark,
+            shader_selected: None,
+            shader_selected_link: None,
+            shader_pan: egui::Vec2::ZERO,
+            shader_zoom: 1.0,
+            shader_wire_from: None,
+            shader_status: String::new(),
             forest_tiles: None,
             paint_undo: Vec::new(),
             paint_redo: Vec::new(),
@@ -1113,6 +1138,8 @@ impl AppState {
             bark_color: self.materials.bark_color,
             leaf_color: self.materials.leaf_color,
             leaf_texture: self.materials.leaf_texture.clone(),
+            // Any change to a node shader graph bakes the billboard again.
+            shaders: serde_json::to_string(&self.materials.shaders).unwrap_or_default(),
             growth: self.growth,
             views: settings.views,
             atlas_size: settings.atlas_size,
@@ -2442,6 +2469,9 @@ Variation seed {} · base seed {} · shape seed {}",
         self.forest.stage_blend = self.stage_blend;
         self.forest.stage_spread = self.stage_spread;
         self.materials = scene.materials;
+        self.shader_selected = None;
+        self.shader_selected_link = None;
+        self.shader_status.clear();
         self.season_base_leaf = self.materials.leaf_color;
         self.season_base_bark = self.materials.bark_color;
         self.materials.snow = 0.0;

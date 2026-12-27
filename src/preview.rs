@@ -81,15 +81,23 @@ pub fn render_tree_materials(
     framing: Bounds,
 ) -> RgbImage {
     let mut triangles = Vec::with_capacity(tree.triangle_count());
-    let snow = materials.snow;
-    let snow_color = crate::tree::season::snow_color();
+    let snow = materials.effective_snow();
+    let snow_color = materials.snow_colour();
     let bark = materials.tinted_bark();
     let leaves = materials.tinted_leaves();
     let bump = materials.bark_bump.clamp(0.0, 1.0);
     let wet = materials.bark_wetness.clamp(0.0, 1.0);
     let translucency = materials.leaf_translucency.clamp(0.0, 1.0);
     let subsurface = materials.subsurface.clamp(0.0, 1.0);
+    let bounds_min_y = tree.bounds.min.y;
+    let bounds_span_y = (tree.bounds.max.y - tree.bounds.min.y).max(1e-4);
+    let mut cache = std::collections::HashMap::new();
     for (mesh, base, leaf) in [(&tree.bark, bark, false), (&tree.leaves, leaves, true)] {
+        let graph = if leaf {
+            materials.shaders.leaf.as_ref()
+        } else {
+            materials.shaders.bark.as_ref()
+        };
         for (triangle_index, triangle) in mesh.indices.chunks_exact(3).enumerate() {
             let point = |slot: u32| {
                 mesh.positions
@@ -98,14 +106,38 @@ pub fn render_tree_materials(
                     .unwrap_or(Vec3::ZERO)
             };
             let tint = triangle_tint(mesh, triangle);
-            let mut color = [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2]];
+            let mut base_colour = base;
+            let mut graph_translucency = translucency;
+            if let Some(graph) = graph {
+                let shaded = crate::tree::shader::evaluate_triangle(
+                    graph,
+                    base,
+                    &mesh.positions,
+                    &mesh.normals,
+                    &mesh.uvs,
+                    triangle,
+                    bounds_min_y,
+                    bounds_span_y,
+                    snow,
+                    &mut cache,
+                );
+                base_colour = shaded.base_color;
+                if leaf {
+                    graph_translucency = shaded.translucency.clamp(0.0, 1.0);
+                }
+            }
+            let mut color = [
+                base_colour[0] * tint[0],
+                base_colour[1] * tint[1],
+                base_colour[2] * tint[2],
+            ];
             if leaf {
                 // Translucency and subsurface lighten the shaded leaf card.
-                let gain = 1.0 + translucency * 0.38 + subsurface * 0.12;
+                let gain = 1.0 + graph_translucency * 0.38 + subsurface * 0.12;
                 let warmth = [
-                    1.0 + translucency * 0.16,
-                    1.0 + translucency * 0.20,
-                    1.0 - translucency * 0.08,
+                    1.0 + graph_translucency * 0.16,
+                    1.0 + graph_translucency * 0.20,
+                    1.0 - graph_translucency * 0.08,
                 ];
                 for channel in 0..3 {
                     color[channel] = (color[channel] * gain * warmth[channel]).clamp(0.0, 1.0);

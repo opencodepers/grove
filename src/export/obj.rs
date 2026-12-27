@@ -138,7 +138,42 @@ fn write_mesh(
 }
 
 pub fn mtl_text(materials: &Materials, bark_map: Option<&str>, leaf_map: Option<&str>) -> String {
-    mtl_text_with_snow(materials, bark_map, leaf_map, materials.snow)
+    mtl_text_with_snow(materials, bark_map, leaf_map, materials.effective_snow())
+}
+
+/// Write the shader export report of one target into the MTL as comments, so
+/// a dropped node is never silent.
+fn write_shader_comments(
+    out: &mut String,
+    materials: &Materials,
+    target: crate::tree::shader::ShaderTarget,
+) {
+    let Some(report) = materials.shader_report(target) else {
+        return;
+    };
+    let name = target.id();
+    let _ = writeln!(
+        out,
+        "# grove_shader {name} exportable {}",
+        report.exportable
+    );
+    let _ = writeln!(
+        out,
+        "# grove_shader {name} roughness {:.5}",
+        report.roughness
+    );
+    let _ = writeln!(
+        out,
+        "# grove_shader {name} translucency {:.5}",
+        report.translucency
+    );
+    for drop in &report.dropped {
+        let _ = writeln!(
+            out,
+            "# grove_shader {name} dropped {} ({}): {}",
+            drop.node, drop.label, drop.reason
+        );
+    }
 }
 
 /// The MTL text with an explicit snow amount. The forest OBJ writer takes the
@@ -152,9 +187,23 @@ pub fn mtl_text_with_snow(
 ) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "# Grove material library");
+    let snow = if materials.shaders.snow.is_some() {
+        materials.effective_snow()
+    } else {
+        snow
+    };
+    let bark_report = materials.shader_report(crate::tree::shader::ShaderTarget::Bark);
+    let leaf_report = materials.shader_report(crate::tree::shader::ShaderTarget::Leaf);
+    let snow_report = materials.shader_report(crate::tree::shader::ShaderTarget::Snow);
 
     let _ = writeln!(out, "newmtl Bark");
-    write_color(&mut out, materials.tinted_bark());
+    write_color(
+        &mut out,
+        bark_report
+            .as_ref()
+            .map(|report| report.base_color)
+            .unwrap_or_else(|| materials.tinted_bark()),
+    );
     if materials.has_advanced_response() {
         let _ = writeln!(
             out,
@@ -173,9 +222,14 @@ pub fn mtl_text_with_snow(
         );
         let _ = writeln!(out, "# grove_material_seed {}", materials.material_seed);
     }
+    write_shader_comments(&mut out, materials, crate::tree::shader::ShaderTarget::Bark);
     let _ = writeln!(out, "Ka 0.0 0.0 0.0");
     let _ = writeln!(out, "Ks 0.05 0.05 0.05");
-    let _ = writeln!(out, "Ns 16.0");
+    let bark_ns = bark_report
+        .as_ref()
+        .map(|report| ((1.0 - report.roughness.clamp(0.0, 1.0)) * 1000.0).max(1.0))
+        .unwrap_or(16.0);
+    let _ = writeln!(out, "Ns {bark_ns:.1}");
     let _ = writeln!(out, "d 1.0");
     let _ = writeln!(out, "illum 2");
     if let Some(map) = bark_map {
@@ -187,13 +241,19 @@ pub fn mtl_text_with_snow(
     }
 
     let _ = writeln!(out, "newmtl Leaves");
-    write_color(&mut out, materials.tinted_leaves());
-    if materials.has_advanced_response() {
-        let _ = writeln!(
-            out,
-            "# grove_leaf_translucency {:.5}",
-            materials.leaf_translucency.clamp(0.0, 1.0)
-        );
+    write_color(
+        &mut out,
+        leaf_report
+            .as_ref()
+            .map(|report| report.base_color)
+            .unwrap_or_else(|| materials.tinted_leaves()),
+    );
+    if materials.has_advanced_response() || leaf_report.is_some() {
+        let translucency = leaf_report
+            .as_ref()
+            .map(|report| report.translucency)
+            .unwrap_or_else(|| materials.leaf_translucency.clamp(0.0, 1.0));
+        let _ = writeln!(out, "# grove_leaf_translucency {translucency:.5}");
         let _ = writeln!(
             out,
             "# grove_subsurface {:.5}",
@@ -206,9 +266,14 @@ pub fn mtl_text_with_snow(
         );
         let _ = writeln!(out, "# grove_material_seed {}", materials.material_seed);
     }
+    write_shader_comments(&mut out, materials, crate::tree::shader::ShaderTarget::Leaf);
     let _ = writeln!(out, "Ka 0.0 0.0 0.0");
     let _ = writeln!(out, "Ks 0.05 0.05 0.05");
-    let _ = writeln!(out, "Ns 16.0");
+    let leaf_ns = leaf_report
+        .as_ref()
+        .map(|report| ((1.0 - report.roughness.clamp(0.0, 1.0)) * 1000.0).max(1.0))
+        .unwrap_or(16.0);
+    let _ = writeln!(out, "Ns {leaf_ns:.1}");
     let _ = writeln!(out, "d 1.0");
     let _ = writeln!(out, "illum 2");
     if let Some(map) = leaf_map {
@@ -222,12 +287,20 @@ pub fn mtl_text_with_snow(
     }
 
     if snow.is_finite() && snow > 0.0 {
-        let colour = crate::export::snow::snow_srgb();
+        let colour = snow_report
+            .as_ref()
+            .map(|report| report.base_color)
+            .unwrap_or_else(crate::export::snow::snow_srgb);
         let _ = writeln!(out, "newmtl Snow");
         write_color(&mut out, colour);
+        write_shader_comments(&mut out, materials, crate::tree::shader::ShaderTarget::Snow);
         let _ = writeln!(out, "Ka 0.0 0.0 0.0");
         let _ = writeln!(out, "Ks 0.05 0.05 0.05");
-        let _ = writeln!(out, "Ns 16.0");
+        let snow_ns = snow_report
+            .as_ref()
+            .map(|report| ((1.0 - report.roughness.clamp(0.0, 1.0)) * 1000.0).max(1.0))
+            .unwrap_or(16.0);
+        let _ = writeln!(out, "Ns {snow_ns:.1}");
         let _ = writeln!(out, "d 1.0");
         let _ = writeln!(out, "illum 2");
     }

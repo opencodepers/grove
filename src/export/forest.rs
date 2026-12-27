@@ -125,7 +125,7 @@ pub fn build_forest_gltf_with_ground(
     let (entries, slots) = forest_materials(trees, materials);
     let snow_material = trees
         .iter()
-        .any(|tree| tree.materials.snow > 0.0)
+        .any(|tree| tree.materials.effective_snow() > 0.0)
         .then_some(entries.len() * 2);
     for (index, tree) in trees.iter().enumerate() {
         let name = tree_name_for(index, &tree.species_name);
@@ -136,7 +136,7 @@ pub fn build_forest_gltf_with_ground(
             &mut accessors,
             &tree.mesh,
             base,
-            tree.materials.snow,
+            tree.materials.effective_snow(),
             snow_material,
         );
         if primitives.is_empty() {
@@ -205,7 +205,7 @@ pub fn build_forest_gltf_shared_with_ground(
     let (entries, slots) = forest_materials(trees, materials);
     let snow_material = trees
         .iter()
-        .any(|tree| tree.materials.snow > 0.0)
+        .any(|tree| tree.materials.effective_snow() > 0.0)
         .then_some(entries.len() * 2);
     for (index, tree) in trees.iter().enumerate() {
         let mesh_index = if let Some(index) = mesh_for_species.get(&tree.species_name) {
@@ -418,39 +418,55 @@ fn finish_forest(
             (format!("{slug}_bark"), format!("{slug}_leaves"))
         };
         let wet = materials.bark_wetness.clamp(0.0, 1.0);
-        let bark_roughness = if wet > 0.0 { 0.9 - wet * 0.55 } else { 0.9 };
+        let mut bark_roughness = if wet > 0.0 { 0.9 - wet * 0.55 } else { 0.9 };
+        let mut bark_factor = materials.linear_bark_varied();
+        if let Some(report) = materials.shader_report(crate::tree::shader::ShaderTarget::Bark) {
+            bark_factor = report.linear_base();
+            bark_roughness = report.roughness;
+        }
         let mut bark_material = json!({
             "name": bark_name,
             "pbrMetallicRoughness": {
-                "baseColorFactor": color_factor(materials.linear_bark_varied()),
+                "baseColorFactor": color_factor(bark_factor),
                 "metallicFactor": 0.0,
                 "roughnessFactor": bark_roughness,
             },
             "doubleSided": false,
         });
+        let mut leaf_roughness = 0.75f32;
+        let mut leaf_factor = materials.linear_leaves_varied();
+        if let Some(report) = materials.shader_report(crate::tree::shader::ShaderTarget::Leaf) {
+            leaf_factor = report.linear_base();
+            leaf_roughness = report.roughness;
+        }
         let mut leaf_material = json!({
             "name": leaf_name,
             "pbrMetallicRoughness": {
-                "baseColorFactor": color_factor(materials.linear_leaves_varied()),
+                "baseColorFactor": color_factor(leaf_factor),
                 "metallicFactor": 0.0,
-                "roughnessFactor": 0.75,
+                "roughnessFactor": leaf_roughness,
             },
             "doubleSided": true,
             "alphaMode": "MASK",
             "alphaCutoff": 0.5,
         });
-        if materials.has_advanced_response() {
-            let response = json!({
-                "grove": crate::export::materials_response_json(materials),
-            });
-            bark_material["extras"] = response.clone();
-            leaf_material["extras"] = response;
+        if let Some(extras) =
+            crate::export::grove_extras(materials, crate::tree::shader::ShaderTarget::Bark)
+        {
+            bark_material["extras"] = extras;
+        }
+        if let Some(extras) =
+            crate::export::grove_extras(materials, crate::tree::shader::ShaderTarget::Leaf)
+        {
+            leaf_material["extras"] = extras;
         }
         material_json.push(bark_material);
         material_json.push(leaf_material);
     }
     if snow {
-        material_json.push(crate::export::snow::snow_material_json());
+        let fallback = Materials::default();
+        let scene_materials = materials.first().map(|(_, m)| m).unwrap_or(&fallback);
+        material_json.push(crate::export::snow::snow_material_json_for(scene_materials));
     }
     for kind in ground {
         material_json.push(json!({

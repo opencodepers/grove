@@ -15,7 +15,7 @@ use crate::generator::MeshStats;
 use crate::renderer::{DisplayMode, MaterialSlot};
 use crate::theme::{self, Theme};
 use eframe::egui;
-use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 // ---- entry point -----------------------------------------------------------
 
@@ -1981,6 +1981,22 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
+    if state.shader_window {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        egui::Window::new("Shader")
+            .collapsible(false)
+            .resizable(true)
+            .default_width(600.0)
+            .default_height(620.0)
+            .default_pos(pos2((screen.max.x - 620.0).max(60.0), 70.0))
+            .open(&mut open)
+            .show(&ctx, |ui| shader_window(ui, state));
+        if !open {
+            state.shader_window = false;
+        }
+    }
+
     if state.variation_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
@@ -2372,6 +2388,715 @@ fn growth_window(ui: &mut egui::Ui, state: &mut AppState) {
 /// picture comes from the real viewport pipeline at the base tree and base
 /// materials, so leaf colour, leaf density, bark tint and snow are the same
 /// values the viewport and the exports use.
+/// Height of one node box at zoom 1: header plus the taller socket column.
+fn shader_node_height(node: &crate::tree::shader::ShaderNode) -> f32 {
+    let rows = node
+        .kind
+        .inputs()
+        .len()
+        .max(node.kind.outputs().len())
+        .max(1);
+    32.0 + rows as f32 * 18.0 + 6.0
+}
+
+fn shader_socket_colour(theme: &Theme, kind: crate::tree::shader::SocketKind) -> Color32 {
+    use crate::tree::shader::SocketKind;
+    match kind {
+        SocketKind::Colour => theme.palette.accent_default,
+        SocketKind::Float => theme.palette.status_info_text,
+        SocketKind::Normal => theme.palette.status_warning_text,
+    }
+}
+
+/// One point on the wire curve from `a` to `b`, with horizontal handles.
+fn shader_wire_points(a: Pos2, b: Pos2) -> Vec<Pos2> {
+    let bend = ((b.x - a.x).abs() * 0.5).max(36.0);
+    let c1 = pos2(a.x + bend, a.y);
+    let c2 = pos2(b.x - bend, b.y);
+    let mut points = Vec::with_capacity(17);
+    for step in 0..=16 {
+        let t = step as f32 / 16.0;
+        let u = 1.0 - t;
+        points.push(pos2(
+            u * u * u * a.x + 3.0 * u * u * t * c1.x + 3.0 * u * t * t * c2.x + t * t * t * b.x,
+            u * u * u * a.y + 3.0 * u * u * t * c1.y + 3.0 * u * t * t * c2.y + t * t * t * b.y,
+        ));
+    }
+    points
+}
+
+fn shader_distance_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let ab = b - a;
+    let length_sq = ab.length_sq();
+    if length_sq < 1e-6 {
+        return (p - a).length();
+    }
+    let t = ((p - a).dot(ab) / length_sq).clamp(0.0, 1.0);
+    (p - (a + ab * t)).length()
+}
+
+/// One row in the node inspector: a label and a 0..1 drag value.
+fn shader_param_row(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    label: &str,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(label)
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        );
+        ui.add(
+            egui::DragValue::new(value)
+                .range(min..=max)
+                .speed(0.01)
+                .fixed_decimals(2),
+        )
+        .changed()
+    })
+    .inner
+}
+
+/// The parameter editor of the selected node. Returns true when a value changed.
+fn shader_node_inspector(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    kind: &mut crate::tree::shader::ShaderNodeKind,
+) -> bool {
+    use crate::tree::shader::{GradientKind, MixMode, NoiseKind, ShaderNodeKind};
+    let mut changed = false;
+    match kind {
+        ShaderNodeKind::Colour { color, alpha } => {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Colour")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                changed |= ui.color_edit_button_rgb(color).changed();
+            });
+            changed |= shader_param_row(ui, theme, "Alpha", alpha, 0.0, 1.0);
+        }
+        ShaderNodeKind::Texture { path, tiling, tint } => {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Image")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                changed |= ui
+                    .add(egui::TextEdit::singleline(path).desired_width(170.0))
+                    .on_hover_text("Image path, such as assets/textures/leaf.png.")
+                    .changed();
+            });
+            changed |= shader_param_row(ui, theme, "Tiling", tiling, 0.05, 64.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Tint")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                changed |= ui.color_edit_button_rgb(tint).changed();
+            });
+        }
+        ShaderNodeKind::Noise {
+            kind,
+            scale,
+            detail,
+            seed,
+        } => {
+            egui::ComboBox::from_id_salt("shader_noise_kind")
+                .selected_text(kind.label())
+                .show_ui(ui, |ui| {
+                    for option in NoiseKind::ALL {
+                        changed |= ui.selectable_value(kind, option, option.label()).changed();
+                    }
+                });
+            changed |= shader_param_row(ui, theme, "Scale", scale, 0.05, 64.0);
+            changed |= shader_param_row(ui, theme, "Detail", detail, 1.0, 8.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Seed")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                changed |= ui
+                    .add(egui::DragValue::new(seed).range(0..=999_999).speed(1.0))
+                    .changed();
+            });
+        }
+        ShaderNodeKind::Gradient {
+            kind,
+            start,
+            end,
+            position,
+            amount,
+        } => {
+            egui::ComboBox::from_id_salt("shader_gradient_kind")
+                .selected_text(kind.label())
+                .show_ui(ui, |ui| {
+                    for option in GradientKind::ALL {
+                        changed |= ui.selectable_value(kind, option, option.label()).changed();
+                    }
+                });
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Start")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                changed |= ui.color_edit_button_rgb(start).changed();
+                ui.label(
+                    egui::RichText::new("End")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                changed |= ui.color_edit_button_rgb(end).changed();
+            });
+            changed |= shader_param_row(ui, theme, "Position", position, 0.0, 1.0);
+            changed |= shader_param_row(ui, theme, "Amount", amount, 0.0, 1.0);
+        }
+        ShaderNodeKind::Mix { mode, factor } => {
+            egui::ComboBox::from_id_salt("shader_mix_mode")
+                .selected_text(mode.label())
+                .show_ui(ui, |ui| {
+                    for option in MixMode::ALL {
+                        changed |= ui.selectable_value(mode, option, option.label()).changed();
+                    }
+                });
+            changed |= shader_param_row(ui, theme, "Factor", factor, 0.0, 1.0);
+        }
+        ShaderNodeKind::Fresnel {
+            power,
+            bias,
+            strength,
+        } => {
+            changed |= shader_param_row(ui, theme, "Power", power, 0.1, 8.0);
+            changed |= shader_param_row(ui, theme, "Bias", bias, 0.0, 1.0);
+            changed |= shader_param_row(ui, theme, "Strength", strength, 0.0, 1.0);
+        }
+        ShaderNodeKind::Translucency { strength, warmth } => {
+            changed |= shader_param_row(ui, theme, "Strength", strength, 0.0, 1.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Warmth")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                changed |= ui.color_edit_button_rgb(warmth).changed();
+            });
+        }
+        ShaderNodeKind::Normal {
+            map,
+            strength,
+            bump,
+            scale,
+        } => {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Map")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                changed |= ui
+                    .add(egui::TextEdit::singleline(map).desired_width(170.0))
+                    .changed();
+            });
+            changed |= shader_param_row(ui, theme, "Strength", strength, 0.0, 1.0);
+            changed |= shader_param_row(ui, theme, "Bump", bump, 0.0, 1.0);
+            changed |= shader_param_row(ui, theme, "Scale", scale, 0.05, 32.0);
+        }
+        ShaderNodeKind::Roughness {
+            value,
+            variation,
+            scale,
+        } => {
+            changed |= shader_param_row(ui, theme, "Value", value, 0.02, 1.0);
+            changed |= shader_param_row(ui, theme, "Variation", variation, 0.0, 1.0);
+            changed |= shader_param_row(ui, theme, "Scale", scale, 0.05, 32.0);
+        }
+        ShaderNodeKind::Snow {
+            color,
+            amount,
+            threshold,
+        } => {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Colour")
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+                changed |= ui.color_edit_button_rgb(color).changed();
+            });
+            changed |= shader_param_row(ui, theme, "Amount", amount, 0.0, 1.0);
+            changed |= shader_param_row(ui, theme, "Threshold", threshold, 0.0, 1.0);
+        }
+        ShaderNodeKind::Output => {
+            ui.label(
+                egui::RichText::new("The four inputs are the material channels: base colour, normal, roughness and translucency. Wire a node into an input to drive it.")
+                    .size(11.0)
+                    .color(theme.palette.text_secondary),
+            );
+        }
+    }
+    changed
+}
+
+/// The node shader editor: a palette on the left, the node canvas with real
+/// sockets and wires, the selected node's values and the glTF export report.
+/// Every edit is written straight into the scene materials, so the viewport
+/// preview updates on the same frame.
+fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
+    use crate::tree::shader::{ShaderGraph, ShaderNodeKind, ShaderTarget};
+    let theme = state.theme;
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("Target")
+                .size(11.0)
+                .color(theme.palette.text_secondary),
+        );
+        for option in ShaderTarget::ALL {
+            ui.selectable_value(&mut state.shader_target, option, option.label());
+        }
+    });
+    let target = state.shader_target;
+    let has_graph = state.materials.shaders.get(target).is_some();
+    ui.horizontal(|ui| {
+        if ui.button("New graph").clicked() {
+            state
+                .materials
+                .shaders
+                .set(target, ShaderGraph::from_values(target, None, None, None));
+            state.shader_selected = None;
+            state.shader_selected_link = None;
+            state.shader_wire_from = None;
+            state.shader_status = format!("Created a {} graph.", target.label());
+        }
+        if ui.button("Use preset").clicked() {
+            state
+                .materials
+                .shaders
+                .set(target, ShaderGraph::preset(target));
+            state.shader_selected = None;
+            state.shader_selected_link = None;
+            state.shader_wire_from = None;
+            state.shader_status = format!("Loaded the {} preset graph.", target.label());
+        }
+        if has_graph && ui.button("Remove graph").clicked() {
+            state.materials.shaders.clear(target);
+            state.shader_selected = None;
+            state.shader_selected_link = None;
+            state.shader_wire_from = None;
+            state.shader_status = format!(
+                "Removed the {} graph. The plain material settings are used.",
+                target.label()
+            );
+        }
+        ui.separator();
+        ui.label(
+            egui::RichText::new("Drag a socket to the other node to wire. Drag a node to move it. Delete removes the selected node or wire.")
+                .size(10.5)
+                .color(theme.palette.text_secondary),
+        );
+    });
+    let Some(mut graph) = state.materials.shaders.get(target).cloned() else {
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "No {} shader graph yet. Make a new graph or load the built-in preset; the viewport then shows it live.",
+                target.label()
+            ))
+            .size(12.0)
+            .color(theme.palette.text_secondary),
+        );
+        if ui.button(format!("New {} graph", target.label())).clicked() {
+            state
+                .materials
+                .shaders
+                .set(target, ShaderGraph::from_values(target, None, None, None));
+            state.shader_selected = None;
+            state.shader_selected_link = None;
+            state.shader_status = format!("Created a {} graph.", target.label());
+        }
+        return;
+    };
+    let mut changed = false;
+    let mut status: Option<String> = None;
+    const NODE_W: f32 = 188.0;
+
+    ui.horizontal_top(|ui| {
+        // Node palette.
+        ui.vertical(|ui| {
+            ui.set_width(108.0);
+            ui.label(egui::RichText::new("Nodes").strong().size(12.0));
+            for kind in ShaderNodeKind::ALL.iter() {
+                if matches!(kind, ShaderNodeKind::Output) {
+                    continue;
+                }
+                let label = kind.label();
+                if ui
+                    .add_sized([98.0, 23.0], egui::Button::new(label))
+                    .on_hover_text(kind.summary())
+                    .clicked()
+                {
+                    let count = graph.nodes.len() as f32;
+                    let pos = [30.0 + (count % 3.0) * 46.0, 40.0 + (count % 6.0) * 34.0];
+                    let id = graph.add_node(kind.clone(), pos);
+                    state.shader_selected = Some(id);
+                    state.shader_selected_link = None;
+                    status = Some(format!("Added a {label} node."));
+                    changed = true;
+                }
+            }
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} nodes, {} wires",
+                    graph.nodes.len(),
+                    graph.links.len()
+                ))
+                .size(10.5)
+                .color(theme.palette.text_secondary),
+            );
+        });
+        ui.separator();
+        // Canvas and inspector.
+        ui.vertical(|ui| {
+            let canvas_width = ui.available_width().max(360.0);
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(canvas_width, 372.0), Sense::click_and_drag());
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.rect_filled(rect, 6.0, theme.palette.bg_sunken);
+            let zoom = state.shader_zoom.clamp(0.45, 1.8);
+            let origin = rect.min + state.shader_pan;
+            // A dotted grid, so the canvas reads as a work area.
+            let grid_colour = theme::with_alpha(theme.palette.text_muted, 46);
+            let mut gx = rect.left() - origin.x.rem_euclid(24.0 * zoom);
+            while gx < rect.right() {
+                let mut gy = rect.top() - origin.y.rem_euclid(24.0 * zoom);
+                while gy < rect.bottom() {
+                    painter.circle_filled(pos2(gx, gy), 1.0, grid_colour);
+                    gy += 24.0 * zoom;
+                }
+                gx += 24.0 * zoom;
+            }
+            let socket_pos =
+                |node: &crate::tree::shader::ShaderNode, output: bool, index: usize| -> Pos2 {
+                    let left = origin.x + node.pos[0] * zoom;
+                    let top = origin.y + node.pos[1] * zoom;
+                    let x = if output { left + NODE_W * zoom } else { left };
+                    pos2(x, top + (40.0 + index as f32 * 18.0) * zoom)
+                };
+            // Pan and zoom on empty canvas space.
+            if response.dragged() && state.shader_wire_from.is_none() {
+                state.shader_pan += response.drag_delta();
+            }
+            if response.hovered() {
+                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+                if scroll.abs() > 0.1 {
+                    state.shader_zoom = (zoom * (1.0 + scroll * 0.001)).clamp(0.45, 1.8);
+                }
+            }
+            let pointer = ui.ctx().pointer_interact_pos();
+            // Click on a wire selects it; click on empty space clears.
+            if response.clicked() {
+                let mut hit = None;
+                if let Some(pointer) = response.interact_pointer_pos() {
+                    let mut best = 7.0f32;
+                    for (index, link) in graph.links.iter().enumerate() {
+                        let (Some(from), Some(to)) = (graph.node(link.from), graph.node(link.to))
+                        else {
+                            continue;
+                        };
+                        let points = shader_wire_points(
+                            socket_pos(from, true, link.from_socket),
+                            socket_pos(to, false, link.to_socket),
+                        );
+                        for pair in points.windows(2) {
+                            let distance = shader_distance_to_segment(pointer, pair[0], pair[1]);
+                            if distance < best {
+                                best = distance;
+                                hit = Some(index);
+                            }
+                        }
+                    }
+                }
+                state.shader_selected_link = hit;
+                if hit.is_none() {
+                    state.shader_selected = None;
+                }
+            }
+            // Wires first, under the nodes.
+            for (index, link) in graph.links.iter().enumerate() {
+                let (Some(from), Some(to)) = (graph.node(link.from), graph.node(link.to)) else {
+                    continue;
+                };
+                let points = shader_wire_points(
+                    socket_pos(from, true, link.from_socket),
+                    socket_pos(to, false, link.to_socket),
+                );
+                let selected = state.shader_selected_link == Some(index);
+                let stroke = Stroke::new(
+                    if selected { 3.2 } else { 1.8 },
+                    if selected {
+                        theme.palette.accent_text
+                    } else {
+                        theme.palette.accent_default
+                    },
+                );
+                for pair in points.windows(2) {
+                    painter.line_segment([pair[0], pair[1]], stroke);
+                }
+            }
+            // The nodes, each with its sockets.
+            let ids: Vec<u32> = graph.nodes.iter().map(|node| node.id).collect();
+            for id in ids {
+                let Some(node_snapshot) = graph.node(id).cloned() else {
+                    continue;
+                };
+                let left = origin.x + node_snapshot.pos[0] * zoom;
+                let top = origin.y + node_snapshot.pos[1] * zoom;
+                let node_rect = Rect::from_min_size(
+                    pos2(left, top),
+                    vec2(NODE_W * zoom, shader_node_height(&node_snapshot) * zoom),
+                );
+                let node_resp = ui.interact(
+                    node_rect,
+                    egui::Id::unique(("shader_node", target, id)),
+                    Sense::click_and_drag(),
+                );
+                let selected = state.shader_selected == Some(id);
+                painter.rect_filled(node_rect, 7.0, theme.palette.bg_raised);
+                let header_rect =
+                    Rect::from_min_size(node_rect.min, vec2(node_rect.width(), 26.0 * zoom));
+                painter.rect_filled(
+                    header_rect,
+                    7.0,
+                    if selected {
+                        theme.palette.accent_faint
+                    } else {
+                        theme.palette.bg_hover
+                    },
+                );
+                painter.rect_stroke(
+                    node_rect,
+                    7.0,
+                    Stroke::new(
+                        if selected { 2.0 } else { 1.0 },
+                        if selected {
+                            theme.palette.accent_default
+                        } else {
+                            theme.palette.border_strong
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+                painter.text(
+                    pos2(node_rect.left() + 8.0 * zoom, header_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    node_snapshot.kind.label(),
+                    FontId::proportional((11.5 * zoom).max(8.0)),
+                    theme.palette.text_primary,
+                );
+                for (index, socket) in node_snapshot.kind.inputs().iter().enumerate() {
+                    let p = socket_pos(&node_snapshot, false, index);
+                    let colour = shader_socket_colour(&theme, socket.kind);
+                    let socket_rect = Rect::from_center_size(p, vec2(16.0, 16.0));
+                    let socket_resp = ui.interact(
+                        socket_rect,
+                        egui::Id::unique(("shader_socket", target, id, false, index)),
+                        Sense::click_and_drag(),
+                    );
+                    painter.circle_filled(p, 5.0, colour);
+                    painter.circle_stroke(p, 5.0, Stroke::new(1.0, theme.palette.bg_sunken));
+                    painter.text(
+                        pos2(p.x + 9.0 * zoom, p.y),
+                        Align2::LEFT_CENTER,
+                        socket.name,
+                        FontId::proportional((10.0 * zoom).max(8.0)),
+                        theme.palette.text_secondary,
+                    );
+                    if socket_resp.drag_stopped()
+                        && let Some((from_id, from_socket)) = state.shader_wire_from.take()
+                    {
+                        match graph.link(from_id, from_socket, id, index) {
+                            Ok(()) => {
+                                status = Some(format!(
+                                    "Connected {} to {} ({}).",
+                                    node_snapshot.kind.label(),
+                                    socket.name,
+                                    socket.kind.label()
+                                ));
+                                changed = true;
+                            }
+                            Err(error) => status = Some(error),
+                        }
+                    }
+                }
+                for (index, socket) in node_snapshot.kind.outputs().iter().enumerate() {
+                    let p = socket_pos(&node_snapshot, true, index);
+                    let colour = shader_socket_colour(&theme, socket.kind);
+                    let socket_rect = Rect::from_center_size(p, vec2(16.0, 16.0));
+                    let socket_resp = ui.interact(
+                        socket_rect,
+                        egui::Id::unique(("shader_socket", target, id, true, index)),
+                        Sense::click_and_drag(),
+                    );
+                    painter.circle_filled(p, 5.0, colour);
+                    painter.circle_stroke(p, 5.0, Stroke::new(1.0, theme.palette.bg_sunken));
+                    painter.text(
+                        pos2(p.x - 9.0 * zoom, p.y),
+                        Align2::RIGHT_CENTER,
+                        socket.name,
+                        FontId::proportional((10.0 * zoom).max(8.0)),
+                        theme.palette.text_secondary,
+                    );
+                    if socket_resp.drag_started() {
+                        state.shader_wire_from = Some((id, index));
+                        status = Some(format!(
+                            "Drag to an input socket to connect {} ({}).",
+                            socket.name,
+                            socket.kind.label()
+                        ));
+                    }
+                }
+                if node_resp.clicked() {
+                    state.shader_selected = Some(id);
+                    state.shader_selected_link = None;
+                }
+                if node_resp.dragged() {
+                    let delta = node_resp.drag_delta() / zoom;
+                    if let Some(node) = graph.node_mut(id) {
+                        node.pos[0] += delta.x;
+                        node.pos[1] += delta.y;
+                    }
+                    state.shader_selected = Some(id);
+                    state.shader_selected_link = None;
+                    changed = true;
+                }
+            }
+            // The wire being dragged follows the pointer.
+            if let Some((from_id, from_socket)) = state.shader_wire_from
+                && let (Some(from), Some(pointer)) = (graph.node(from_id), pointer)
+            {
+                let a = socket_pos(from, true, from_socket);
+                let points = shader_wire_points(a, pointer);
+                let stroke = Stroke::new(2.0, theme.palette.accent_text);
+                for pair in points.windows(2) {
+                    painter.line_segment([pair[0], pair[1]], stroke);
+                }
+            }
+            if !ui.input(|i| i.pointer.primary_down()) {
+                state.shader_wire_from = None;
+            }
+            // Delete removes the selected wire or node. The Output stays.
+            if canvas_has_pointer(ui, rect)
+                && !ui.ctx().egui_wants_keyboard_input()
+                && ui.input(|i| {
+                    i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)
+                })
+            {
+                if let Some(index) = state.shader_selected_link.take() {
+                    if graph.unlink(index) {
+                        status = Some("Removed the selected wire.".to_owned());
+                        changed = true;
+                    }
+                } else if let Some(id) = state.shader_selected.take() {
+                    let is_output = matches!(
+                        graph.node(id).map(|node| &node.kind),
+                        Some(ShaderNodeKind::Output)
+                    );
+                    if is_output {
+                        status =
+                            Some("The Output node stays; remove its wires instead.".to_owned());
+                    } else if graph.remove_node(id) {
+                        status = Some("Removed the selected node and its wires.".to_owned());
+                        changed = true;
+                    }
+                }
+            }
+            // Selected node values and the export report side by side.
+            ui.add_space(6.0);
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(236.0);
+                    ui.label(egui::RichText::new("Node values").strong().size(12.0));
+                    match state.shader_selected {
+                        Some(id) if graph.node(id).is_some() => {
+                            let label = graph.node(id).map(|node| node.kind.label()).unwrap_or("");
+                            ui.label(
+                                egui::RichText::new(label)
+                                    .size(11.5)
+                                    .color(theme.palette.accent_text),
+                            );
+                            if let Some(node) = graph.node_mut(id) {
+                                changed |= shader_node_inspector(ui, &theme, &mut node.kind);
+                            }
+                        }
+                        _ => {
+                            ui.label(
+                                egui::RichText::new(
+                                    "Click a node on the canvas to edit its values here.",
+                                )
+                                .size(11.0)
+                                .color(theme.palette.text_secondary),
+                            );
+                        }
+                    }
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new("glTF export report")
+                            .strong()
+                            .size(12.0),
+                    );
+                    let fallback = match target {
+                        ShaderTarget::Bark => state.materials.tinted_bark(),
+                        ShaderTarget::Leaf => state.materials.tinted_leaves(),
+                        ShaderTarget::Snow => crate::tree::season::snow_color(),
+                    };
+                    let report = graph.export_report(fallback, state.materials.effective_snow());
+                    for line in report.lines() {
+                        ui.label(egui::RichText::new(line).size(10.5).color(
+                            if report.exportable {
+                                theme.palette.text_secondary
+                            } else {
+                                theme.palette.status_warning_text
+                            },
+                        ));
+                    }
+                });
+            });
+        });
+    });
+    if changed {
+        graph.clamped();
+        state.materials.shaders.set(target, graph);
+    }
+    if let Some(status) = status {
+        state.shader_status = status;
+    } else if !state.shader_status.is_empty() {
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new(state.shader_status.clone())
+                .size(10.5)
+                .color(theme.palette.text_secondary),
+        );
+    }
+}
+
+/// True when the pointer is inside the canvas rect.
+fn canvas_has_pointer(ui: &egui::Ui, rect: Rect) -> bool {
+    ui.ctx()
+        .pointer_hover_pos()
+        .is_some_and(|pointer| rect.contains(pointer))
+}
+
 fn season_window(ui: &mut egui::Ui, state: &mut AppState) {
     let theme = state.theme;
     if state.season_thumb_texture_revision != state.season_thumb_revision {

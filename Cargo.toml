@@ -147,6 +147,11 @@ path = "tools/render_ds_wiring.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_shaders"
+path = "tools/render_shaders.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "wind_samples"
 path = "tools/wind_samples.rs"
 required-features = ["desktop"]

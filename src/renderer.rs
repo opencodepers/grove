@@ -107,6 +107,16 @@ struct MaterialUniform {
     /// x is the leaf normal map strength, y the roughness map strength, z the
     /// snow or frost amount on upward-facing surfaces.
     maps: [f32; 4],
+    /// The node shader look: x is 1 when a graph is active, y the noise
+    /// strength, z the noise scale, w the gradient strength.
+    shader_a: [f32; 4],
+    /// x is the graph roughness, y its translucency, z its normal strength,
+    /// w the gradient mode.
+    shader_b: [f32; 4],
+    /// rgb is the graph's secondary colour, w is unused.
+    shader_tint: [f32; 4],
+    /// rgb is the snow colour, w the snow cover multiplier.
+    snow_tint: [f32; 4],
 }
 
 #[repr(C)]
@@ -803,176 +813,39 @@ impl SceneRenderer {
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
 
-        let bark = materials.linear_bark_varied();
-        let leaves = materials.linear_leaves_varied();
         queue.write_buffer(
             &self.bark.uniform,
             0,
-            bytemuck::bytes_of(&MaterialUniform {
-                color: [bark[0], bark[1], bark[2], 1.0],
-                // w is the gloss: the bark shader lifts the lit side by it.
-                params: [
-                    materials.bark_tiling.max(0.01),
-                    -1.0,
-                    mode.code(),
-                    materials.gloss.clamp(0.0, 1.0),
-                ],
-                // y is the Height slot: the bark lifts a little with height.
-                extra: [0.0, materials.height.clamp(0.0, 1.0), 1.0, 0.0],
-                // The bark has one material on both faces.
-                back: [bark[0], bark[1], bark[2], 0.0],
-                uv_rect: [0.0, 0.0, 0.0, 0.0],
-                // x is bark bump, y is bark wetness.
-                maps: [
-                    materials.bark_bump.clamp(0.0, 1.0),
-                    materials.bark_wetness.clamp(0.0, 1.0),
-                    materials.snow.clamp(0.0, 1.0),
-                    0.0,
-                ],
-            }),
+            bytemuck::bytes_of(&bark_uniform(materials, mode)),
         );
         queue.write_buffer(
             &self.leaves.uniform,
             0,
-            bytemuck::bytes_of(&MaterialUniform {
-                color: [leaves[0], leaves[1], leaves[2], 1.0],
-                params: [
-                    materials.leaf_tiling.max(0.01),
-                    materials.atlas_cell.map_or(-1.0, |cell| cell as f32),
-                    mode.code(),
-                    // w is the cutout threshold the leaf shader uses.
-                    materials.cutout.clamp(0.05, 1.0),
-                ],
-                // x is the Subsurface slot, y the Height slot, z Two-sided.
-                extra: [
-                    materials.subsurface.clamp(0.0, 1.0),
-                    materials.height.clamp(0.0, 1.0),
-                    if materials.two_sided { 1.0 } else { 0.0 },
-                    0.0,
-                ],
-                back: {
-                    let back = if materials.back_own {
-                        materials.back_color.map(crate::model::srgb_to_linear)
-                    } else {
-                        leaves
-                    };
-                    [
-                        back[0],
-                        back[1],
-                        back[2],
-                        if materials.back_own { 1.0 } else { 0.0 },
-                    ]
-                },
-                uv_rect: match materials.uv_rect {
-                    Some(rect) if rect[2] > rect[0] && rect[3] > rect[1] => {
-                        [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]]
-                    }
-                    _ => [0.0, 0.0, 0.0, 0.0],
-                },
-                maps: [
-                    materials.leaf_normal.clamp(0.0, 2.0),
-                    materials.leaf_roughness.clamp(0.0, 1.0),
-                    materials.snow.clamp(0.0, 1.0),
-                    materials.leaf_translucency.clamp(0.0, 1.0),
-                ],
-            }),
+            bytemuck::bytes_of(&leaf_uniform(materials, mode)),
         );
         // A card draws the baked image as it is: white colour, no atlas cell,
         // no tiling and a cutout at half alpha, so the leaf edge stays clean.
         queue.write_buffer(
             &self.cards.uniform,
             0,
-            bytemuck::bytes_of(&MaterialUniform {
-                color: [1.0, 1.0, 1.0, 1.0],
-                params: [1.0, -2.0, mode.code(), 0.5],
-                // w is 1: the image already holds its light.
-                extra: [0.0, 0.0, 1.0, 1.0],
-                back: [1.0, 1.0, 1.0, 0.0],
-                uv_rect: [0.0, 0.0, 0.0, 0.0],
-                maps: [0.0, 0.0, 0.0, 0.0],
-            }),
+            bytemuck::bytes_of(&cards_uniform(mode)),
         );
 
         for group in &self.forest_groups {
-            let bark = group.materials.linear_bark_varied();
-            let leaves = group.materials.linear_leaves_varied();
             queue.write_buffer(
                 &group.bark.uniform,
                 0,
-                bytemuck::bytes_of(&MaterialUniform {
-                    color: [bark[0], bark[1], bark[2], 1.0],
-                    params: [
-                        group.materials.bark_tiling.max(0.01),
-                        -1.0,
-                        mode.code(),
-                        group.materials.gloss.clamp(0.0, 1.0),
-                    ],
-                    extra: [0.0, group.materials.height.clamp(0.0, 1.0), 1.0, 0.0],
-                    back: [bark[0], bark[1], bark[2], 0.0],
-                    uv_rect: [0.0, 0.0, 0.0, 0.0],
-                    maps: [
-                        group.materials.bark_bump.clamp(0.0, 1.0),
-                        group.materials.bark_wetness.clamp(0.0, 1.0),
-                        group.materials.snow.clamp(0.0, 1.0),
-                        0.0,
-                    ],
-                }),
+                bytemuck::bytes_of(&bark_uniform(&group.materials, mode)),
             );
             queue.write_buffer(
                 &group.leaves.uniform,
                 0,
-                bytemuck::bytes_of(&MaterialUniform {
-                    color: [leaves[0], leaves[1], leaves[2], 1.0],
-                    params: [
-                        group.materials.leaf_tiling.max(0.01),
-                        group.materials.atlas_cell.map_or(-1.0, |cell| cell as f32),
-                        mode.code(),
-                        group.materials.cutout.clamp(0.05, 1.0),
-                    ],
-                    extra: [
-                        group.materials.subsurface.clamp(0.0, 1.0),
-                        group.materials.height.clamp(0.0, 1.0),
-                        if group.materials.two_sided { 1.0 } else { 0.0 },
-                        0.0,
-                    ],
-                    back: {
-                        let back = if group.materials.back_own {
-                            group.materials.back_color.map(crate::model::srgb_to_linear)
-                        } else {
-                            leaves
-                        };
-                        [
-                            back[0],
-                            back[1],
-                            back[2],
-                            if group.materials.back_own { 1.0 } else { 0.0 },
-                        ]
-                    },
-                    uv_rect: match group.materials.uv_rect {
-                        Some(rect) if rect[2] > rect[0] && rect[3] > rect[1] => {
-                            [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]]
-                        }
-                        _ => [0.0, 0.0, 0.0, 0.0],
-                    },
-                    maps: [
-                        group.materials.leaf_normal.clamp(0.0, 2.0),
-                        group.materials.leaf_roughness.clamp(0.0, 1.0),
-                        group.materials.snow.clamp(0.0, 1.0),
-                        group.materials.leaf_translucency.clamp(0.0, 1.0),
-                    ],
-                }),
+                bytemuck::bytes_of(&leaf_uniform(&group.materials, mode)),
             );
             queue.write_buffer(
                 &group.cards.uniform,
                 0,
-                bytemuck::bytes_of(&MaterialUniform {
-                    color: [1.0, 1.0, 1.0, 1.0],
-                    params: [1.0, -2.0, mode.code(), 0.5],
-                    extra: [0.0, 0.0, 1.0, 1.0],
-                    back: [1.0, 1.0, 1.0, 0.0],
-                    uv_rect: [0.0, 0.0, 0.0, 0.0],
-                    maps: [0.0, 0.0, 0.0, 0.0],
-                }),
+                bytemuck::bytes_of(&cards_uniform(mode)),
             );
         }
 
@@ -1576,6 +1449,160 @@ impl GpuMesh {
     }
 }
 
+/// The node shader fields of one material uniform: the compiled base colour,
+/// the secondary colour and the procedural preview terms.
+fn shader_fields(
+    look: Option<crate::tree::shader::ShaderLook>,
+    base: [f32; 3],
+) -> ([f32; 4], [f32; 4], [f32; 4]) {
+    match look {
+        Some(look) => {
+            let secondary = look.secondary_color.map(crate::model::srgb_to_linear);
+            (
+                [
+                    1.0,
+                    look.noise_strength,
+                    look.noise_scale.max(0.05),
+                    look.gradient_strength,
+                ],
+                [
+                    look.roughness.clamp(0.0, 1.0),
+                    look.translucency.clamp(0.0, 1.0),
+                    look.normal_strength.clamp(0.0, 1.0),
+                    look.gradient_mode,
+                ],
+                [secondary[0], secondary[1], secondary[2], 1.0],
+            )
+        }
+        None => ([0.0; 4], [0.0; 4], [base[0], base[1], base[2], 0.0]),
+    }
+}
+
+/// The snow colour and cover amount for the uniform.
+fn snow_fields(materials: &Materials) -> ([f32; 4], f32) {
+    let snow = materials.effective_snow().clamp(0.0, 1.0);
+    let colour = if materials.shaders.snow.is_some() {
+        materials.snow_colour()
+    } else {
+        // The viewport shader's own snow colour, kept exact when no snow graph
+        // is set so existing renders do not change.
+        [0.787, 0.848, 0.955]
+    };
+    ([colour[0], colour[1], colour[2], 1.0], snow)
+}
+
+fn bark_uniform(materials: &Materials, mode: DisplayMode) -> MaterialUniform {
+    let look = materials.bark_shader_look();
+    let bark = match &look {
+        Some(look) => look.base_color.map(crate::model::srgb_to_linear),
+        None => materials.linear_bark_varied(),
+    };
+    let (snow_tint, snow) = snow_fields(materials);
+    let (shader_a, shader_b, shader_tint) = shader_fields(look, bark);
+    MaterialUniform {
+        color: [bark[0], bark[1], bark[2], 1.0],
+        // w is the gloss: the bark shader lifts the lit side by it.
+        params: [
+            materials.bark_tiling.max(0.01),
+            -1.0,
+            mode.code(),
+            materials.gloss.clamp(0.0, 1.0),
+        ],
+        // y is the Height slot: the bark lifts a little with height.
+        extra: [0.0, materials.height.clamp(0.0, 1.0), 1.0, 0.0],
+        // The bark has one material on both faces.
+        back: [bark[0], bark[1], bark[2], 0.0],
+        uv_rect: [0.0, 0.0, 0.0, 0.0],
+        // x is bark bump, y is bark wetness.
+        maps: [
+            materials.bark_bump.clamp(0.0, 1.0),
+            materials.bark_wetness.clamp(0.0, 1.0),
+            snow,
+            0.0,
+        ],
+        shader_a,
+        shader_b,
+        shader_tint,
+        snow_tint,
+    }
+}
+
+fn leaf_uniform(materials: &Materials, mode: DisplayMode) -> MaterialUniform {
+    let look = materials.leaf_shader_look();
+    let leaves = match &look {
+        Some(look) => look.base_color.map(crate::model::srgb_to_linear),
+        None => materials.linear_leaves_varied(),
+    };
+    let translucency = match &look {
+        Some(look) => look.translucency.clamp(0.0, 1.0),
+        None => materials.leaf_translucency.clamp(0.0, 1.0),
+    };
+    let (snow_tint, snow) = snow_fields(materials);
+    let (shader_a, shader_b, shader_tint) = shader_fields(look, leaves);
+    MaterialUniform {
+        color: [leaves[0], leaves[1], leaves[2], 1.0],
+        params: [
+            materials.leaf_tiling.max(0.01),
+            materials.atlas_cell.map_or(-1.0, |cell| cell as f32),
+            mode.code(),
+            // w is the cutout threshold the leaf shader uses.
+            materials.cutout.clamp(0.05, 1.0),
+        ],
+        // x is the Subsurface slot, y the Height slot, z Two-sided.
+        extra: [
+            materials.subsurface.clamp(0.0, 1.0),
+            materials.height.clamp(0.0, 1.0),
+            if materials.two_sided { 1.0 } else { 0.0 },
+            0.0,
+        ],
+        back: {
+            let back = if materials.back_own {
+                materials.back_color.map(crate::model::srgb_to_linear)
+            } else {
+                leaves
+            };
+            [
+                back[0],
+                back[1],
+                back[2],
+                if materials.back_own { 1.0 } else { 0.0 },
+            ]
+        },
+        uv_rect: match materials.uv_rect {
+            Some(rect) if rect[2] > rect[0] && rect[3] > rect[1] => {
+                [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]]
+            }
+            _ => [0.0, 0.0, 0.0, 0.0],
+        },
+        maps: [
+            materials.leaf_normal.clamp(0.0, 2.0),
+            materials.leaf_roughness.clamp(0.0, 1.0),
+            snow,
+            translucency,
+        ],
+        shader_a,
+        shader_b,
+        shader_tint,
+        snow_tint,
+    }
+}
+
+fn cards_uniform(mode: DisplayMode) -> MaterialUniform {
+    MaterialUniform {
+        color: [1.0, 1.0, 1.0, 1.0],
+        params: [1.0, -2.0, mode.code(), 0.5],
+        // w is 1: the image already holds its light.
+        extra: [0.0, 0.0, 1.0, 1.0],
+        back: [1.0, 1.0, 1.0, 0.0],
+        uv_rect: [0.0, 0.0, 0.0, 0.0],
+        maps: [0.0, 0.0, 0.0, 0.0],
+        shader_a: [0.0; 4],
+        shader_b: [0.0; 4],
+        shader_tint: [1.0, 1.0, 1.0, 0.0],
+        snow_tint: [0.787, 0.848, 0.955, 1.0],
+    }
+}
+
 fn layout(
     device: &wgpu::Device,
     label: &str,
@@ -1966,6 +1993,14 @@ struct Material {
     // x: leaf normal map strength, y: leaf roughness map strength,
     // z: snow or frost amount.
     maps: vec4<f32>,
+    // x: node shader active, y: noise strength, z: noise scale, w: gradient strength.
+    shader_a: vec4<f32>,
+    // x: graph roughness, y: graph translucency, z: normal strength, w: gradient mode.
+    shader_b: vec4<f32>,
+    // rgb: graph secondary colour.
+    shader_tint: vec4<f32>,
+    // rgb: snow colour, w: snow cover multiplier.
+    snow_tint: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -2033,8 +2068,46 @@ fn snow_layer(base: vec3<f32>, normal: vec3<f32>, face_up: bool, snow: f32) -> v
     let t = clamp((up - 0.20) / (0.85 - 0.20), 0.0, 1.0);
     let curve = t * t * (3.0 - 2.0 * t);
     let cover = clamp(curve * clamp(snow, 0.0, 1.0) * 0.88, 0.0, 1.0);
-    let snow_color = vec3<f32>(0.787, 0.848, 0.955);
-    return mix(base, snow_color, cover);
+    let snow_color = material.snow_tint.rgb;
+    let amount = clamp(cover * material.snow_tint.w, 0.0, 1.0);
+    return mix(base, snow_color, amount);
+}
+
+// A small value noise and the node shader preview. A graph compiles to a
+// baked base colour, a secondary colour and the noise and gradient strengths;
+// this layer shows them live in the viewport.
+fn graph_hash(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+
+fn graph_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = graph_hash(i);
+    let b = graph_hash(i + vec2<f32>(1.0, 0.0));
+    let c = graph_hash(i + vec2<f32>(0.0, 1.0));
+    let d = graph_hash(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn graph_layer(base: vec3<f32>, uv: vec2<f32>, height: f32, normal: vec3<f32>) -> vec3<f32> {
+    if (material.shader_a.x < 0.5) {
+        return base;
+    }
+    let scale = max(material.shader_a.z, 0.05);
+    let n = graph_noise(uv * scale + vec2<f32>(3.1, 7.7));
+    let mode = material.shader_b.w;
+    var grad = clamp(height, 0.0, 1.0);
+    if (mode > 0.5 && mode < 1.5) {
+        grad = clamp(length(uv - vec2<f32>(0.5)) * 2.0, 0.0, 1.0);
+    } else if (mode > 1.5 && mode < 2.5) {
+        grad = clamp((uv.x + uv.y) * 0.5, 0.0, 1.0);
+    } else if (mode > 2.5) {
+        grad = clamp(normal.y * 0.5 + 0.5, 0.0, 1.0);
+    }
+    let t = clamp(n * material.shader_a.y + grad * material.shader_a.w, 0.0, 1.0) * 0.8;
+    return mix(base, material.shader_tint.rgb, t);
 }
 
 // Tile the texture, and cut the 4x4 atlas cell when one is chosen.
@@ -2061,12 +2134,13 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         return vec4<f32>(normalize(in.normal) * 0.5 + vec3<f32>(0.5), 1.0);
     }
     let texel = textureSample(material_texture, material_sampler, surface_uv(in.uv));
-    let base = snow_layer(
+    let raw = graph_layer(
         material.color.rgb * texel.rgb * in.color,
+        in.uv,
+        clamp(in.height * 0.25, 0.0, 1.0),
         in.normal,
-        front,
-        material.maps.z,
     );
+    let base = snow_layer(raw, in.normal, front, material.maps.z);
     if (mode > 0.5 && mode < 1.5) {
         return vec4<f32>(encode(base), 1.0);
     }
@@ -2083,6 +2157,10 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     // The Height slot lifts the upper bark a little, so it reaches the image.
     let lift = clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.12;
     lit = lit * (1.0 + lift);
+    // A node shader graph shapes the sheen from its roughness value.
+    if (material.shader_a.x > 0.5) {
+        lit = lit * (1.0 + (1.0 - material.shader_b.x) * 0.25);
+    }
     return vec4<f32>(encode(lit), 1.0);
 }
 
@@ -2166,9 +2244,16 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (texel.a < cut) {
         discard;
     }
+    // A leaf node shader graph modulates the leaf colour live.
+    let raw = graph_layer(
+        base,
+        in.uv,
+        clamp(in.height * 0.20, 0.0, 1.0),
+        in.normal,
+    );
     // The Two-sided tick: off, the back of a card is shaded as a back face.
     let face = front || material.extra.z > 0.5;
-    base = snow_layer(base, in.normal, face, material.maps.z);
+    base = snow_layer(raw, in.normal, face, material.maps.z);
     if (mode > 0.5 && mode < 1.5) {
         return vec4<f32>(encode(base), 1.0);
     }
@@ -2192,7 +2277,8 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let facing = max(dot(normalize(lit_normal), normalize(camera.light_dir.xyz)), 0.0);
     lit = lit + base * material.extra.x * material.maps.w * facing * 0.25;
     // Smooth leaf pixels pick up a little more light; rough pixels stay matte.
-    let gloss = (1.0 - rough) * material.maps.y;
+    let graph_rough = select(material.maps.y, material.maps.y * (1.0 - material.shader_b.x) * 1.6, material.shader_a.x > 0.5);
+    let gloss = (1.0 - rough) * graph_rough;
     lit = lit * (1.0 + gloss * 0.3);
     // The Height slot lifts the upper leaves a little.
     lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);

@@ -359,7 +359,16 @@ fn render_view(
     let wet = materials.bark_wetness.clamp(0.0, 1.0);
     let translucency = materials.leaf_translucency.clamp(0.0, 1.0);
     let subsurface = materials.subsurface.clamp(0.0, 1.0);
+    let snow_amount = materials.effective_snow();
+    let snow_colour = materials.snow_colour();
+    let height_span = (bounds.max.y - bounds.min.y).max(1e-4);
+    let mut cache = std::collections::HashMap::new();
     for (data, color, leaf) in [(&tree.bark, bark, false), (&tree.leaves, leaves, true)] {
+        let graph = if leaf {
+            materials.shaders.leaf.as_ref()
+        } else {
+            materials.shaders.bark.as_ref()
+        };
         for triangle in data.indices.chunks_exact(3) {
             let mut points = [Vec2::ZERO; 3];
             let mut uvs = [Vec2::ZERO; 3];
@@ -384,6 +393,26 @@ fn render_view(
             }
             if !visible {
                 continue;
+            }
+            let mut color = color;
+            let mut translucency = translucency;
+            if let Some(graph) = graph {
+                let shaded = crate::tree::shader::evaluate_triangle(
+                    graph,
+                    color,
+                    &data.positions,
+                    &data.normals,
+                    &data.uvs,
+                    triangle,
+                    bounds.min.y,
+                    height_span,
+                    snow_amount,
+                    &mut cache,
+                );
+                color = shaded.base_color;
+                if leaf {
+                    translucency = shaded.translucency.clamp(0.0, 1.0);
+                }
             }
 
             let normal = (turned[1] - turned[0])
@@ -457,11 +486,10 @@ fn render_view(
                             ];
                         }
                     }
-                    let cover = crate::tree::season::snow_cover(normal.y, materials.snow);
+                    let cover = crate::tree::season::snow_cover(normal.y, snow_amount);
                     if cover > 0.0 {
-                        let snow = crate::tree::season::snow_color();
                         for channel in 0..3 {
-                            rgb[channel] += (snow[channel] - rgb[channel]) * cover;
+                            rgb[channel] += (snow_colour[channel] - rgb[channel]) * cover;
                         }
                     }
                     depth[slot] = z;

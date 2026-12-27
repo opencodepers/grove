@@ -84,6 +84,22 @@ Notes:
   `leafTranslucency`, `subsurface`, `barkBump`, `barkWetness`,
   `materialVariation` and `materialSeed`; OBJ writes `# grove_` comment lines
   and tinted `Kd` colours. Bark wetness lowers the glTF bark roughness.
+- Materials hold node shader graphs in `shaders` (`bark`, `leaf`, `snow`),
+  each with `target`, `nodes` and `links`. Nodes are flattened objects with an
+  `id`, `pos` and `type` plus their values; links have `from`, `from_socket`,
+  `to` and `to_socket`. An empty set is not written. CLI flags `--shader-preset
+  bark|leaf|snow`, `--shader-graph FILE`, `--shader-target bark|leaf|snow`,
+  `--shader-colour R,G,B` (or `--shader-color`, or `#rrggbb`),
+  `--shader-roughness 0..1` and `--shader-noise 0..1` work on `new`, `export`,
+  `render` and `atlas`; MCP `new_tree`, `export`, `render_preview` and
+  `preset_save` take `shader_graph`, `shader_target`, `shader_preset`,
+  `shader_colour`, `shader_roughness` and `shader_noise` (camelCase and
+  `shader_color` accepted). Every export prints the shader export report: one
+  summary line per graph and one `drop <label> (<node>): <reason>` line per
+  node that glTF cannot carry. glTF materials carry the report in
+  `extras.grove.shader` with the full graph, baked `baseColorFactor` and
+  `roughnessFactor`; OBJ writes `# grove_shader` report comments. Details are in
+  `docs/SHADERS.md`.
 - A species file is JSON with `version`, `name`, `form`, `seed` (`mode` and
   `value`), `variation`, `generator` (the `TreeParams` settings, including
   leaf geometry) and `materials`. Unknown fields are ignored and missing fields
@@ -138,11 +154,11 @@ Change the `command` path if your checkout is in another folder.
 | `list_species` | optional `dir` | Built-in presets and saved species files. |
 | `save_species` | `out`, optional `name`, optional `seed`, optional `seed_mode`, optional `variation_seed` | Saves the plant in memory as a species file. |
 | `load_species` | `path`, optional `variation_seed`, optional `individual`, optional `seed_mode` | Loads a species file into memory as the current plant. |
-| `new_tree` | `preset`, `species` or `preset_file`, optional `seed`, `out`, `variation_seed`, `individual`, `seed_mode`, `season`, `season_amount`, `stage`, `stage_blend`, `stage_spread`, `forest`, `forest_seed`, `forest_count`, `forest_species`, `forest_file`, `forest_density`, `forest_spacing`, `forest_cluster`, `forest_cluster_size`, `forest_tilt`, `leaf_translucency`, `subsurface`, `bark_bump`, `bark_wetness`, `material_variation`, `material_seed` | Plain text. Keeps the tree in memory; `out` also saves the scene. |
+| `new_tree` | `preset`, `species` or `preset_file`, optional `seed`, `out`, `variation_seed`, `individual`, `seed_mode`, `season`, `season_amount`, `stage`, `stage_blend`, `stage_spread`, `forest`, `forest_seed`, `forest_count`, `forest_species`, `forest_file`, `forest_density`, `forest_spacing`, `forest_cluster`, `forest_cluster_size`, `forest_tilt`, `leaf_translucency`, `subsurface`, `bark_bump`, `bark_wetness`, `material_variation`, `material_seed`, `shader_graph`, `shader_target`, `shader_preset`, `shader_colour`, `shader_color`, `shader_roughness`, `shader_noise` | Plain text. Keeps the tree in memory; `out` also saves the scene. |
 | `set_param` | `key`, `value`, optional `path` | Plain text. Edits the tree in memory, or the scene at `path` and saves it. |
 | `get_params` | optional `path` | The tree parameters as JSON text. |
-| `export` | `format`, `out`, optional `path`, optional `species`, `preset_file`, `variation_seed`, `individual`, `seed_mode`, `season`, `season_amount`, `stage`, `stage_blend`, `stage_spread`, `forest`, `forest_seed`, `forest_count`, `forest_species`, `forest_file`, `forest_density`, `forest_spacing`, `forest_cluster`, `forest_cluster_size`, `forest_tilt`, `leaf_translucency`, `subsurface`, `bark_bump`, `bark_wetness`, `material_variation`, `material_seed` | Plain text with the output path and counts. Forest export writes `forest.json` next to the model. |
-| `render_preview` | `out`, optional `size`, optional `mode`, optional `path`, optional `species`, `preset_file`, `variation_seed`, `individual`, `seed_mode`, `season`, `season_amount`, `stage`, `stage_blend`, `stage_spread`, `forest`, `forest_seed`, `forest_count`, `forest_species`, `forest_file`, `forest_density`, `forest_spacing`, `forest_cluster`, `forest_cluster_size`, `forest_tilt`, `leaf_translucency`, `subsurface`, `bark_bump`, `bark_wetness`, `material_variation`, `material_seed` | Plain text with the output path. A forest scene or mixed forest draws headless. |
+| `export` | `format`, `out`, optional `path`, optional `species`, `preset_file`, `variation_seed`, `individual`, `seed_mode`, `season`, `season_amount`, `stage`, `stage_blend`, `stage_spread`, `forest`, `forest_seed`, `forest_count`, `forest_species`, `forest_file`, `forest_density`, `forest_spacing`, `forest_cluster`, `forest_cluster_size`, `forest_tilt`, `leaf_translucency`, `subsurface`, `bark_bump`, `bark_wetness`, `material_variation`, `material_seed`, `shader_graph`, `shader_target`, `shader_preset`, `shader_colour`, `shader_color`, `shader_roughness`, `shader_noise` | Plain text with the output path, counts and the shader export report (every dropped node with its reason). Forest export writes `forest.json` next to the model. |
+| `render_preview` | `out`, optional `size`, optional `mode`, optional `path`, optional `species`, `preset_file`, `variation_seed`, `individual`, `seed_mode`, `season`, `season_amount`, `stage`, `stage_blend`, `stage_spread`, `forest`, `forest_seed`, `forest_count`, `forest_species`, `forest_file`, `forest_density`, `forest_spacing`, `forest_cluster`, `forest_cluster_size`, `forest_tilt`, `leaf_translucency`, `subsurface`, `bark_bump`, `bark_wetness`, `material_variation`, `material_seed`, `shader_graph`, `shader_target`, `shader_preset`, `shader_colour`, `shader_color`, `shader_roughness`, `shader_noise` | Plain text with the output path. A forest scene or mixed forest draws headless. |
 | `load_scene` | `path` | Plain text summary. Loads the scene into memory. |
 | `save_scene` | `out` (or the loaded path) | Plain text with the saved path. |
 

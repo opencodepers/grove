@@ -143,7 +143,19 @@ pub fn start(input: ExportInput, kinds: Vec<ExportKind>) -> ExportJob {
     ExportJob { rx, running }
 }
 
+/// Run one export row, then add the node shader export report. Every node
+/// the graph cannot carry to glTF is listed in the Output log, never silent.
 fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
+    let note = run_kind(kind, input)?;
+    let lines = input.materials.shader_report_lines();
+    if lines.is_empty() {
+        Ok(note)
+    } else {
+        Ok(format!("{note}\n{}", lines.join("\n")))
+    }
+}
+
+fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
     // In Forest mode the app hands over the base materials, because the
     // species builder applies the season to each species. Single-tree rows
     // read the season materials here so a billboard or OBJ from Forest mode

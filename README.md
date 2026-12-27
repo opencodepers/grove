@@ -2,6 +2,8 @@
 
 ![An oak tree at LOD0 from the game export](docs/shots/export/lod0.png)
 
+![The Grove window with the Shader window open on the bark node graph and the viewport drawing the live shader preview](docs/shots/shaders/shaders-1440x900.png)
+
 ![The Grove window with the Surface material controls and a tree that uses translucent leaves, bark bump, bark wetness and seeded plant variation](docs/shots/materials/materials-1440x900.png)
 
 ![The Grove window wired onto the opencodepers-ui design system crate with the GROVE accent and Dense density](docs/shots/ds-wiring/ds-wiring-1440x900.png)
@@ -371,6 +373,23 @@ grove render oak.json --out oak.png
 ```
 
 Surface controls, export fields, CLI and MCP flags and parity between desktop, CLI, exports and the browser are in [`docs/MATERIALS.md`](docs/MATERIALS.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/materials/`](docs/shots/materials/).
+
+## Node shader system
+
+![The Shader window with the bark node graph and the live viewport preview at 1280x800](docs/shots/shaders/shaders-1280x800.png)
+
+Open **Materials**, the **Shader** sub-tab and pick **Bark**, **Leaf** or **Snow**. The **Shader** window is a node canvas: add nodes from the palette (**Colour**, **Texture**, **Noise**, **Gradient**, **Mix**, **Fresnel**, **Translucency**, **Normal**, **Roughness**, **Snow**), drag nodes to move them, and drag a wire from an output socket to a matching input socket on another node. The selected node's values are under the canvas, and Delete removes the selected wire or node. Every edit updates the viewport live, and the billboards bake again from the new graph.
+
+Graphs save with the scene, species, preset and forest files. glTF export is exact when **Base Colour** comes straight from a **Colour** node and **Roughness** from a constant **Roughness** node. Every other reachable node is baked to a sensible base colour and roughness and listed as a drop with its reason: in `extras.grove.shader` on the glTF material, in `# grove_shader` lines in the OBJ material library, and in the export report shown in the Shader sub-tab, the Shader window, the CLI output, the Output log and the browser export log. Nothing is dropped silently.
+
+```sh
+grove new --preset oak --shader-preset bark --shader-colour 0.7,0.3,0.2 \
+  --shader-roughness 0.4 --shader-noise 0.5 --out oak.json
+grove export oak.json --format glb --out oak.glb --shader-target leaf --shader-preset leaf
+grove render oak.json --out oak.png --shader-preset snow
+```
+
+The browser build has the same canvas, live preview and export report from the same Rust code. Node list, sockets, saving, export limits and proof tests are in [`docs/SHADERS.md`](docs/SHADERS.md); parity is in [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/shaders/`](docs/shots/shaders/).
 
 ## Export to Unity and Unreal
 

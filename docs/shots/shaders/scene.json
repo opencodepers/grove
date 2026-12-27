@@ -1,0 +1,286 @@
+{
+  "files": [
+    "shaders-1440x900.png",
+    "shaders-1280x800.png"
+  ],
+  "leaf_texture": "assets/textures/leaf.png",
+  "notes": "Single Tree mode with the Shader window open on the bark graph and the Materials panel on the Shader sub-tab. Bark and leaf graphs drive the tree: the nodes, sockets and wires are the app's real canvas, and the viewport draws the same graphs live from the shared Rust look. The Shader sub-tab and the window list the glTF export report, so every dropped node is visible.",
+  "preset": "oak",
+  "reports": {
+    "bark": "Shader graph (bark): baked for glTF, base #654c35, roughness 0.67, translucency 0.00 (6 dropped: Colour, Gradient, Mix, Noise, Normal, Roughness variation)\n  drop Roughness variation (roughness): procedural roughness variation is baked to a constant roughnessFactor\n  drop Colour (colour): colour feeding colour or roughness is baked into baseColorFactor\n  drop Gradient (gradient): gradient has no glTF equivalent; baked into baseColorFactor\n  drop Noise (noise): procedural noise has no glTF equivalent; baked into baseColorFactor\n  drop Mix (mix): node mix has no glTF equivalent; baked into baseColorFactor and roughnessFactor\n  drop Normal (normal): normal and bump node is not exported as normalTexture; bump is baked into previews and extras",
+    "leaf": "Shader graph (leaf): baked for glTF, base #598f34, roughness 0.53, translucency 0.55 (6 dropped: Colour, Gradient, Mix, Noise, Roughness variation, Translucency)\n  drop Roughness variation (roughness): procedural roughness variation is baked to a constant roughnessFactor\n  drop Colour (colour): colour feeding colour or roughness is baked into baseColorFactor\n  drop Gradient (gradient): gradient has no glTF equivalent; baked into baseColorFactor\n  drop Noise (noise): procedural noise has no glTF equivalent; baked into baseColorFactor\n  drop Mix (mix): node mix has no glTF equivalent; baked into baseColorFactor and roughnessFactor\n  drop Translucency (translucency): glTF has no translucency property; value stored in extras.grove.shader.translucency and OBJ comments, and baked into the exported translucency",
+    "snow": ""
+  },
+  "shader_target": "bark",
+  "shaders": {
+    "bark": {
+      "links": [
+        {
+          "from": 1,
+          "from_socket": 0,
+          "to": 4,
+          "to_socket": 0
+        },
+        {
+          "from": 2,
+          "from_socket": 0,
+          "to": 4,
+          "to_socket": 1
+        },
+        {
+          "from": 3,
+          "from_socket": 0,
+          "to": 4,
+          "to_socket": 2
+        },
+        {
+          "from": 4,
+          "from_socket": 0,
+          "to": 7,
+          "to_socket": 0
+        },
+        {
+          "from": 5,
+          "from_socket": 0,
+          "to": 7,
+          "to_socket": 2
+        },
+        {
+          "from": 6,
+          "from_socket": 0,
+          "to": 7,
+          "to_socket": 1
+        }
+      ],
+      "next_id": 8,
+      "nodes": [
+        {
+          "alpha": 1.0,
+          "color": [
+            0.41999998688697815,
+            0.3100000023841858,
+            0.2199999988079071
+          ],
+          "id": 1,
+          "node": "colour",
+          "pos": [
+            20.0,
+            16.0
+          ]
+        },
+        {
+          "amount": 0.8500000238418579,
+          "end": [
+            0.5600000023841858,
+            0.4300000071525574,
+            0.30000001192092896
+          ],
+          "id": 2,
+          "kind": "vertical",
+          "node": "gradient",
+          "pos": [
+            20.0,
+            122.0
+          ],
+          "position": 0.5,
+          "start": [
+            0.20000000298023224,
+            0.15000000596046448,
+            0.10000000149011612
+          ]
+        },
+        {
+          "detail": 4.0,
+          "id": 3,
+          "kind": "perlin",
+          "node": "noise",
+          "pos": [
+            20.0,
+            240.0
+          ],
+          "scale": 7.0,
+          "seed": 17
+        },
+        {
+          "factor": 0.550000011920929,
+          "id": 4,
+          "mode": "mix",
+          "node": "mix",
+          "pos": [
+            220.0,
+            64.0
+          ]
+        },
+        {
+          "id": 5,
+          "node": "roughness",
+          "pos": [
+            220.0,
+            196.0
+          ],
+          "scale": 5.0,
+          "value": 0.6200000047683716,
+          "variation": 0.1599999964237213
+        },
+        {
+          "bump": 0.44999998807907104,
+          "id": 6,
+          "map": "",
+          "node": "normal",
+          "pos": [
+            220.0,
+            286.0
+          ],
+          "scale": 8.0,
+          "strength": 0.6000000238418579
+        },
+        {
+          "id": 7,
+          "node": "output",
+          "pos": [
+            440.0,
+            72.0
+          ]
+        }
+      ],
+      "target": "bark",
+      "version": 1
+    },
+    "leaf": {
+      "links": [
+        {
+          "from": 1,
+          "from_socket": 0,
+          "to": 4,
+          "to_socket": 0
+        },
+        {
+          "from": 2,
+          "from_socket": 0,
+          "to": 4,
+          "to_socket": 1
+        },
+        {
+          "from": 3,
+          "from_socket": 0,
+          "to": 4,
+          "to_socket": 2
+        },
+        {
+          "from": 4,
+          "from_socket": 0,
+          "to": 7,
+          "to_socket": 0
+        },
+        {
+          "from": 5,
+          "from_socket": 0,
+          "to": 7,
+          "to_socket": 3
+        },
+        {
+          "from": 6,
+          "from_socket": 0,
+          "to": 7,
+          "to_socket": 2
+        }
+      ],
+      "next_id": 8,
+      "nodes": [
+        {
+          "alpha": 1.0,
+          "color": [
+            0.36000001430511475,
+            0.6000000238418579,
+            0.2199999988079071
+          ],
+          "id": 1,
+          "node": "colour",
+          "pos": [
+            20.0,
+            16.0
+          ]
+        },
+        {
+          "amount": 0.800000011920929,
+          "end": [
+            0.5799999833106995,
+            0.7400000095367432,
+            0.25999999046325684
+          ],
+          "id": 2,
+          "kind": "radial",
+          "node": "gradient",
+          "pos": [
+            20.0,
+            122.0
+          ],
+          "position": 0.5,
+          "start": [
+            0.2199999988079071,
+            0.41999998688697815,
+            0.15000000596046448
+          ]
+        },
+        {
+          "detail": 3.0,
+          "id": 3,
+          "kind": "ridged",
+          "node": "noise",
+          "pos": [
+            20.0,
+            240.0
+          ],
+          "scale": 5.5,
+          "seed": 9
+        },
+        {
+          "factor": 0.44999998807907104,
+          "id": 4,
+          "mode": "mix",
+          "node": "mix",
+          "pos": [
+            220.0,
+            64.0
+          ]
+        },
+        {
+          "id": 5,
+          "node": "translucency",
+          "pos": [
+            220.0,
+            182.0
+          ],
+          "strength": 0.550000011920929,
+          "warmth": [
+            1.1799999475479126,
+            1.2200000286102295,
+            0.8999999761581421
+          ]
+        },
+        {
+          "id": 6,
+          "node": "roughness",
+          "pos": [
+            220.0,
+            286.0
+          ],
+          "scale": 4.0,
+          "value": 0.5199999809265137,
+          "variation": 0.18000000715255737
+        },
+        {
+          "id": 7,
+          "node": "output",
+          "pos": [
+            440.0,
+            72.0
+          ]
+        }
+      ],
+      "target": "leaf",
+      "version": 1
+    },
+    "snow": null
+  }
+}

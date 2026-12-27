@@ -269,6 +269,7 @@ fn materials_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, change
         MaterialTab::Cutouts => cutouts_tab(ui, theme, state, changed),
         MaterialTab::Meshes => material_meshes_tab(ui, theme, state),
         MaterialTab::UvAreas => uv_areas_tab(ui, theme, state),
+        MaterialTab::Shader => shader_tab(ui, theme, state, changed),
     }
 }
 
@@ -414,6 +415,139 @@ fn texture_picker(ui: &mut egui::Ui, theme: &Theme, label: &str, target: &mut St
         }
     });
     changed
+}
+
+// ---- Shader sub-tab --------------------------------------------------------
+
+/// The Shader sub-tab: pick the bark, leaf or snow graph, open the node
+/// editor, load a preset, and read the glTF export report of the graph.
+fn shader_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed: &mut bool) {
+    use crate::tree::shader::{ShaderGraph, ShaderTarget};
+    egui::ScrollArea::vertical()
+        .id_salt("studio_shader_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 5.0;
+            ui.add_space(4.0);
+            group(ui, theme, "Target");
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                for target in ShaderTarget::ALL {
+                    ui.selectable_value(&mut state.shader_target, target, target.label())
+                        .on_hover_text("The material the node shader graph shapes.");
+                }
+            });
+            let target = state.shader_target;
+            let has = state.materials.shaders.get(target).is_some();
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                if ui
+                    .button("New graph")
+                    .on_hover_text("Create a colour and roughness graph for this material.")
+                    .clicked()
+                {
+                    let graph = ShaderGraph::from_values(target, None, None, None);
+                    state.materials.shaders.set(target, graph);
+                    state.shader_selected = None;
+                    state.shader_selected_link = None;
+                    state.shader_window = true;
+                    state.shader_status = format!("Created a {} graph.", target.label());
+                    *changed = true;
+                }
+                if ui
+                    .button("Open editor")
+                    .on_hover_text("Open the node canvas window.")
+                    .clicked()
+                {
+                    state.shader_window = true;
+                }
+                if ui
+                    .button("Use preset")
+                    .on_hover_text("Load the built-in graph for this material.")
+                    .clicked()
+                {
+                    let graph = ShaderGraph::preset(target);
+                    state.materials.shaders.set(target, graph);
+                    state.shader_selected = None;
+                    state.shader_selected_link = None;
+                    state.shader_status = format!("Loaded the {} preset graph.", target.label());
+                    *changed = true;
+                }
+                if has && ui.button("Remove").clicked() {
+                    state.materials.shaders.clear(target);
+                    state.shader_selected = None;
+                    state.shader_selected_link = None;
+                    state.shader_status = format!(
+                        "Removed the {} graph. The plain material settings are used.",
+                        target.label()
+                    );
+                    *changed = true;
+                }
+            });
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(10.0);
+                let text = if has {
+                    format!(
+                        "{} graph: connected nodes drive the viewport, previews, billboards and exports.",
+                        target.label()
+                    )
+                } else {
+                    format!(
+                        "No {} graph. The plain material settings are used.",
+                        target.label()
+                    )
+                };
+                ui.label(
+                    egui::RichText::new(text)
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                );
+            });
+            if let Some(graph) = state.materials.shaders.get(target) {
+                let reachable = graph.reachable_nodes().len();
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} nodes ({} connected), {} wires.",
+                            graph.nodes.len(),
+                            reachable,
+                            graph.links.len()
+                        ))
+                        .size(11.0)
+                        .color(theme.palette.text_secondary),
+                    );
+                });
+            }
+            if let Some(report) = state.materials.shader_report(target) {
+                group(ui, theme, "glTF export report");
+                for line in report.lines() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(
+                            egui::RichText::new(line).size(10.5).color(if report.exportable {
+                                theme.palette.text_secondary
+                            } else {
+                                theme.palette.status_warning_text
+                            }),
+                        );
+                    });
+                }
+            }
+            if !state.shader_status.is_empty() {
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new(state.shader_status.clone())
+                            .size(11.0)
+                            .color(theme.palette.text_secondary),
+                    );
+                });
+            }
+        });
 }
 
 // ---- Settings sub-tab ------------------------------------------------------

@@ -49,3 +49,25 @@ pub fn snow_material_json() -> serde_json::Value {
         "doubleSided": false,
     })
 }
+
+/// The glTF material of snow with the snow shader graph baked in, when there
+/// is one. Without a snow graph this is the plain snow material.
+pub fn snow_material_json_for(materials: &crate::model::Materials) -> serde_json::Value {
+    let mut snow = snow_material_json();
+    if let Some(report) = materials.shader_report(crate::tree::shader::ShaderTarget::Snow) {
+        let color = report.linear_base();
+        snow["pbrMetallicRoughness"]["baseColorFactor"] = serde_json::json!([
+            color[0].clamp(0.0, 1.0),
+            color[1].clamp(0.0, 1.0),
+            color[2].clamp(0.0, 1.0),
+            1.0
+        ]);
+        snow["pbrMetallicRoughness"]["roughnessFactor"] = serde_json::json!(report.roughness);
+        if let Some(graph) = materials.shaders.snow.as_ref() {
+            snow["extras"] = serde_json::json!({
+                "grove": { "shader": report.to_json(graph) },
+            });
+        }
+    }
+    snow
+}

@@ -912,6 +912,13 @@ pub struct Materials {
         skip_serializing_if = "is_default_material_seed"
     )]
     pub material_seed: u64,
+    /// Node shader graphs for the bark, leaf and snow materials. Empty keeps
+    /// the plain material settings and writes nothing to older files.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::shader::ShaderSet::is_empty"
+    )]
+    pub shaders: crate::tree::shader::ShaderSet,
 }
 
 fn default_material_seed() -> u64 {
@@ -982,6 +989,7 @@ impl Default for Materials {
             bark_wetness: 0.0,
             material_variation: 0.0,
             material_seed: default_material_seed(),
+            shaders: crate::tree::shader::ShaderSet::default(),
         }
     }
 }
@@ -1061,6 +1069,107 @@ impl Materials {
             || self.material_variation.abs() > 1e-6
             || self.material_seed != default_material_seed()
             || (self.subsurface - default_subsurface()).abs() > 1e-6
+    }
+
+    /// True when any material has a node shader graph.
+    pub fn has_shaders(&self) -> bool {
+        !self.shaders.is_empty()
+    }
+
+    /// The compiled viewport look of the bark graph, when there is one.
+    pub fn bark_shader_look(&self) -> Option<crate::tree::shader::ShaderLook> {
+        self.shaders.bark.as_ref().map(|graph| {
+            graph.look(&crate::tree::shader::ShadeContext {
+                fallback: self.tinted_bark(),
+                snow: self.effective_snow(),
+                ..Default::default()
+            })
+        })
+    }
+
+    /// The compiled viewport look of the leaf graph, when there is one.
+    pub fn leaf_shader_look(&self) -> Option<crate::tree::shader::ShaderLook> {
+        self.shaders.leaf.as_ref().map(|graph| {
+            graph.look(&crate::tree::shader::ShadeContext {
+                fallback: self.tinted_leaves(),
+                snow: self.effective_snow(),
+                ..Default::default()
+            })
+        })
+    }
+
+    /// The compiled viewport look of the snow graph, when there is one.
+    pub fn snow_shader_look(&self) -> Option<crate::tree::shader::ShaderLook> {
+        self.shaders.snow.as_ref().map(|graph| {
+            graph.look(&crate::tree::shader::ShadeContext {
+                fallback: crate::tree::season::snow_color(),
+                snow: 1.0,
+                normal: [0.0, 1.0, 0.0],
+                ..Default::default()
+            })
+        })
+    }
+
+    /// The snow colour: the snow graph's colour when there is one, else the
+    /// season snow colour.
+    pub fn snow_colour(&self) -> [f32; 3] {
+        match self.snow_shader_look() {
+            Some(look) => look.snow_color,
+            None => crate::tree::season::snow_color(),
+        }
+    }
+
+    /// The snow amount the renderers and exporters use. A snow graph with a
+    /// positive amount sets the cover; without one the season amount is kept.
+    pub fn effective_snow(&self) -> f32 {
+        match self.snow_shader_look() {
+            Some(look) if look.snow_amount > 1e-6 => look.snow_amount.clamp(0.0, 1.0),
+            _ => self.snow,
+        }
+    }
+
+    /// The export report of every shader graph, target by target.
+    pub fn shader_export_reports(
+        &self,
+    ) -> Vec<(
+        crate::tree::shader::ShaderTarget,
+        crate::tree::shader::ShaderExportReport,
+    )> {
+        let mut out = Vec::new();
+        for target in crate::tree::shader::ShaderTarget::ALL {
+            let Some(graph) = self.shaders.get(target) else {
+                continue;
+            };
+            let fallback = match target {
+                crate::tree::shader::ShaderTarget::Bark => self.tinted_bark(),
+                crate::tree::shader::ShaderTarget::Leaf => self.tinted_leaves(),
+                crate::tree::shader::ShaderTarget::Snow => crate::tree::season::snow_color(),
+            };
+            out.push((target, graph.export_report(fallback, self.effective_snow())));
+        }
+        out
+    }
+
+    /// Every line of every shader export report, so a drop is never silent.
+    pub fn shader_report_lines(&self) -> Vec<String> {
+        self.shader_export_reports()
+            .into_iter()
+            .flat_map(|(_, report)| report.lines())
+            .collect()
+    }
+
+    /// The export report of one target graph, if it exists.
+    pub fn shader_report(
+        &self,
+        target: crate::tree::shader::ShaderTarget,
+    ) -> Option<crate::tree::shader::ShaderExportReport> {
+        let graph = self.shaders.get(target)?;
+        let fallback = match target {
+            crate::tree::shader::ShaderTarget::Bark => self.tinted_bark(),
+            crate::tree::shader::ShaderTarget::Leaf => self.tinted_leaves(),
+            crate::tree::shader::ShaderTarget::Snow => crate::tree::season::snow_color(),
+        };
+        Some(graph.export_report(fallback, self.effective_snow()))
     }
 }
 

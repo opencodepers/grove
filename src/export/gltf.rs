@@ -171,10 +171,11 @@ fn build_gltf_impl(
             attributes["JOINTS_0"] = json!(joint_accessor);
             attributes["WEIGHTS_0"] = json!(weight_accessor);
         }
-        let snow_indices: Vec<u32> = if materials.snow > 0.0 {
+        let effective_snow = materials.effective_snow();
+        let snow_indices: Vec<u32> = if effective_snow > 0.0 {
             data.indices
                 .chunks_exact(3)
-                .filter(|tri| crate::export::snow::triangle_snowy(data, tri, materials.snow))
+                .filter(|tri| crate::export::snow::triangle_snowy(data, tri, effective_snow))
                 .flatten()
                 .copied()
                 .collect()
@@ -238,9 +239,14 @@ fn build_gltf_impl(
     }
 
     let wet = materials.bark_wetness.clamp(0.0, 1.0);
-    let bark_roughness = if wet > 0.0 { 0.9 - wet * 0.55 } else { 0.9 };
+    let mut bark_roughness = if wet > 0.0 { 0.9 - wet * 0.55 } else { 0.9 };
+    let mut bark_factor = materials.linear_bark_varied();
+    if let Some(report) = materials.shader_report(crate::tree::shader::ShaderTarget::Bark) {
+        bark_factor = report.linear_base();
+        bark_roughness = report.roughness;
+    }
     let mut bark_pbr = json!({
-        "baseColorFactor": color_factor(materials.linear_bark_varied()),
+        "baseColorFactor": color_factor(bark_factor),
         "metallicFactor": 0.0,
         "roughnessFactor": bark_roughness,
     });
@@ -250,10 +256,16 @@ fn build_gltf_impl(
             "extensions": { "KHR_texture_transform": { "scale": [materials.bark_tiling, materials.bark_tiling] } },
         });
     }
+    let mut leaf_roughness = 0.75f32;
+    let mut leaf_factor = materials.linear_leaves_varied();
+    if let Some(report) = materials.shader_report(crate::tree::shader::ShaderTarget::Leaf) {
+        leaf_factor = report.linear_base();
+        leaf_roughness = report.roughness;
+    }
     let mut leaf_pbr = json!({
-        "baseColorFactor": color_factor(materials.linear_leaves_varied()),
+        "baseColorFactor": color_factor(leaf_factor),
         "metallicFactor": 0.0,
-        "roughnessFactor": 0.75,
+        "roughnessFactor": leaf_roughness,
     });
     if let Some(index) = material_texture[1] {
         leaf_pbr["baseColorTexture"] = json!({
@@ -399,13 +411,6 @@ fn build_gltf_impl(
     nodes.extend(child_nodes);
     nodes.extend(joint_nodes);
 
-    let response = if materials.has_advanced_response() {
-        Some(json!({
-            "grove": crate::export::materials_response_json(materials),
-        }))
-    } else {
-        None
-    };
     let mut bark_material = json!({
         "name": "bark",
         "pbrMetallicRoughness": bark_pbr,
@@ -418,13 +423,19 @@ fn build_gltf_impl(
         "alphaMode": "MASK",
         "alphaCutoff": 0.5,
     });
-    if let Some(response) = &response {
-        bark_material["extras"] = response.clone();
-        leaf_material["extras"] = response.clone();
+    if let Some(extras) =
+        crate::export::grove_extras(materials, crate::tree::shader::ShaderTarget::Bark)
+    {
+        bark_material["extras"] = extras;
+    }
+    if let Some(extras) =
+        crate::export::grove_extras(materials, crate::tree::shader::ShaderTarget::Leaf)
+    {
+        leaf_material["extras"] = extras;
     }
     let mut material_json = vec![bark_material, leaf_material];
     if snow_used {
-        material_json.push(crate::export::snow::snow_material_json());
+        material_json.push(crate::export::snow::snow_material_json_for(materials));
     }
     let mut root = json!({
         "asset": {

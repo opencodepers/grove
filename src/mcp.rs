@@ -428,6 +428,27 @@ impl Server {
     }
 }
 
+/// Read a shader colour from R,G,B text, #rrggbb or a three-number array.
+fn optional_shader_colour(args: &Value, key: &str) -> Result<Option<[f32; 3]>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => agent::parse_shader_colour(text)
+            .map(Some)
+            .map_err(|e| format!("{e} ({key})")),
+        Some(Value::Array(items)) if items.len() == 3 => {
+            let mut out = [0.0f32; 3];
+            for (index, item) in items.iter().enumerate() {
+                out[index] = item
+                    .as_f64()
+                    .ok_or_else(|| format!("{key} channels must be numbers."))?
+                    as f32;
+            }
+            Ok(Some(out.map(|c| c.clamp(0.0, 1.0))))
+        }
+        Some(_) => Err(format!("{key} must be R,G,B text, #rrggbb or [r,g,b].")),
+    }
+}
+
 fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     let mut options = agent::SceneOptions {
         seed: optional_u64(args, "seed")?,
@@ -469,6 +490,12 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         bark_wetness: None,
         material_variation: None,
         material_seed: None,
+        shader_graph: None,
+        shader_target: None,
+        shader_preset: None,
+        shader_colour: None,
+        shader_roughness: None,
+        shader_noise: None,
     };
     if let Some(value) = optional_str(args, "season") {
         options.season = Some(crate::tree::season::Season::parse(&value).ok_or_else(|| {
@@ -527,6 +554,45 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         options.material_seed =
             optional_u64(args, "materialSeed").map_err(|e| format!("{e} (materialSeed)"))?;
     }
+    // Node shader graph options: a preset, a graph file, a target material and
+    // value tweaks, the same names as the CLI flags in snake_case or camelCase.
+    options.shader_graph = optional_str(args, "shader_graph")
+        .or_else(|| optional_str(args, "shaderGraph"))
+        .or_else(|| optional_str(args, "shader-graph"));
+    if let Some(value) = optional_str(args, "shader_target")
+        .or_else(|| optional_str(args, "shaderTarget"))
+        .or_else(|| optional_str(args, "shader-target"))
+    {
+        options.shader_target = Some(
+            crate::tree::shader::ShaderTarget::parse(&value).ok_or_else(|| {
+                format!("Unknown shader_target '{value}'. Use bark, leaf or snow.")
+            })?,
+        );
+    }
+    if let Some(value) = optional_str(args, "shader_preset")
+        .or_else(|| optional_str(args, "shaderPreset"))
+        .or_else(|| optional_str(args, "shader-preset"))
+    {
+        options.shader_preset = Some(
+            crate::tree::shader::ShaderTarget::parse(&value).ok_or_else(|| {
+                format!("Unknown shader_preset '{value}'. Use bark, leaf or snow.")
+            })?,
+        );
+    }
+    for key in [
+        "shader_colour",
+        "shader_color",
+        "shaderColour",
+        "shaderColor",
+    ] {
+        if let Some(colour) = optional_shader_colour(args, key)? {
+            options.shader_colour = Some(colour);
+        }
+    }
+    options.shader_roughness =
+        optional_f32(args, "shader_roughness")?.or(optional_f32(args, "shaderRoughness")?);
+    options.shader_noise =
+        optional_f32(args, "shader_noise")?.or(optional_f32(args, "shaderNoise")?);
     if options.variation_seed.is_none() {
         options.variation_seed =
             optional_u64(args, "variation-seed").map_err(|e| format!("{e} (variation-seed)"))?;
@@ -740,6 +806,12 @@ fn tool_list() -> Vec<Value> {
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
                     "material_variation": { "type": "number", "description": "Per-plant material variation from 0 to 1." },
                     "material_seed": { "type": "integer", "description": "Seed of the material variation." },
+                    "shader_graph": string_arg("Path to a shader graph JSON file to load for the target material."),
+                    "shader_target": string_arg("Target material for the shader flags: bark, leaf or snow. Default bark."),
+                    "shader_preset": string_arg("Load a built-in shader preset: bark, leaf or snow."),
+                    "shader_colour": string_arg("Base colour of the shader graph: R,G,B from 0 to 1, or #rrggbb."),
+                    "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
+                    "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                 },
                 "required": ["out"],
             },
@@ -827,6 +899,12 @@ fn tool_list() -> Vec<Value> {
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
                     "material_variation": { "type": "number", "description": "Per-plant material colour variation from 0 to 1." },
                     "material_seed": { "type": "integer", "description": "Seed of the per-plant material variation." },
+                    "shader_graph": string_arg("Path to a shader graph JSON file to load for the target material."),
+                    "shader_target": string_arg("Target material for the shader flags: bark, leaf or snow. Default bark."),
+                    "shader_preset": string_arg("Load a built-in shader preset: bark, leaf or snow."),
+                    "shader_colour": string_arg("Base colour of the shader graph: R,G,B from 0 to 1, or #rrggbb."),
+                    "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
+                    "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                     "out": string_arg("Optional scene file path to write, such as tree.json."),
                 },
             },
@@ -893,6 +971,12 @@ fn tool_list() -> Vec<Value> {
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
                     "material_variation": { "type": "number", "description": "Per-plant material colour variation from 0 to 1." },
                     "material_seed": { "type": "integer", "description": "Seed of the per-plant material variation." },
+                    "shader_graph": string_arg("Path to a shader graph JSON file to load for the target material."),
+                    "shader_target": string_arg("Target material for the shader flags: bark, leaf or snow. Default bark."),
+                    "shader_preset": string_arg("Load a built-in shader preset: bark, leaf or snow."),
+                    "shader_colour": string_arg("Base colour of the shader graph: R,G,B from 0 to 1, or #rrggbb."),
+                    "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
+                    "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                     "preset_file": string_arg("Optional reusable preset file to export. Use preset_file alone."),
                 },
                 "required": ["format", "out"],
@@ -941,6 +1025,12 @@ fn tool_list() -> Vec<Value> {
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
                     "material_variation": { "type": "number", "description": "Per-plant material colour variation from 0 to 1." },
                     "material_seed": { "type": "integer", "description": "Seed of the per-plant material variation." },
+                    "shader_graph": string_arg("Path to a shader graph JSON file to load for the target material."),
+                    "shader_target": string_arg("Target material for the shader flags: bark, leaf or snow. Default bark."),
+                    "shader_preset": string_arg("Load a built-in shader preset: bark, leaf or snow."),
+                    "shader_colour": string_arg("Base colour of the shader graph: R,G,B from 0 to 1, or #rrggbb."),
+                    "shader_roughness": { "type": "number", "description": "Output roughness of the shader graph from 0 to 1." },
+                    "shader_noise": { "type": "number", "description": "Noise blend amount of the shader graph from 0 to 1." },
                 },
                 "required": ["out"],
             },

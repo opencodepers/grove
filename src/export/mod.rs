@@ -38,3 +38,31 @@ pub(crate) fn materials_response_json(materials: &crate::model::Materials) -> se
         "materialSeed": materials.material_seed,
     })
 }
+
+/// The `extras` object for one glTF material: the advanced surface fields
+/// when they are set, and the shader graph export report when a graph exists.
+/// A plain material with no advanced fields and no graph has no extras.
+pub(crate) fn grove_extras(
+    materials: &crate::model::Materials,
+    target: crate::tree::shader::ShaderTarget,
+) -> Option<serde_json::Value> {
+    let advanced = materials.has_advanced_response();
+    let shader = materials
+        .shaders
+        .get(target)
+        .zip(materials.shader_report(target))
+        .map(|(graph, report)| report.to_json(graph));
+    if !advanced && shader.is_none() {
+        return None;
+    }
+    let mut grove = serde_json::Map::new();
+    if advanced && let Some(map) = materials_response_json(materials).as_object() {
+        for (key, value) in map {
+            grove.insert(key.clone(), value.clone());
+        }
+    }
+    if let Some(shader) = shader {
+        grove.insert("shader".to_owned(), shader);
+    }
+    Some(serde_json::json!({ "grove": serde_json::Value::Object(grove) }))
+}

@@ -95,6 +95,8 @@ pub fn usage() -> String {
         "         forest options: --forest [on|off], --forest-seed N, --forest-count N",
         "         mixed forest: --forest-species FILE[:SHARE] (repeat), --forest-file FILE,",
         "         --forest-density N, --forest-spacing M, --forest-cluster 0..1, --forest-cluster-size M, --forest-tilt DEG",
+        "         shader options: --shader-preset bark|leaf|snow, --shader-graph FILE, --shader-target bark|leaf|snow,",
+        "         --shader-colour R,G,B, --shader-roughness 0..1, --shader-noise 0..1 (export report lists every drop)",
     ]
     .join("\n")
 }
@@ -401,6 +403,18 @@ pub struct SceneOptions {
     pub material_variation: Option<f32>,
     /// Seed of the per-plant material variation.
     pub material_seed: Option<u64>,
+    /// A shader graph JSON file loaded for the target material.
+    pub shader_graph: Option<String>,
+    /// The material the shader flags change: bark, leaf or snow.
+    pub shader_target: Option<crate::tree::shader::ShaderTarget>,
+    /// Load a built-in shader preset: bark, leaf or snow.
+    pub shader_preset: Option<crate::tree::shader::ShaderTarget>,
+    /// Base colour of the shader graph, sRGB from 0 to 1.
+    pub shader_colour: Option<[f32; 3]>,
+    /// Output roughness of the shader graph, 0 to 1.
+    pub shader_roughness: Option<f32>,
+    /// Noise blend amount of the shader graph, 0 to 1.
+    pub shader_noise: Option<f32>,
 }
 
 impl SceneOptions {
@@ -560,8 +574,71 @@ impl SceneOptions {
         if let Some(value) = parsed.option("material-seed") {
             options.material_seed = Some(parse_u64(value, "material-seed")?);
         }
+        options.shader_graph = parsed.option("shader-graph").map(str::to_owned);
+        if let Some(value) = parsed.option("shader-target") {
+            options.shader_target = Some(
+                crate::tree::shader::ShaderTarget::parse(value).ok_or_else(|| {
+                    format!("Cannot read --shader-target '{value}'. Use bark, leaf or snow.")
+                })?,
+            );
+        }
+        if let Some(value) = parsed.option("shader-preset") {
+            options.shader_preset = Some(
+                crate::tree::shader::ShaderTarget::parse(value).ok_or_else(|| {
+                    format!("Cannot read --shader-preset '{value}'. Use bark, leaf or snow.")
+                })?,
+            );
+        }
+        if let Some(value) = parsed
+            .option("shader-colour")
+            .or_else(|| parsed.option("shader-color"))
+        {
+            options.shader_colour = Some(parse_shader_colour(value)?);
+        }
+        if let Some(value) = parsed.option("shader-roughness") {
+            options.shader_roughness = Some(clean01(parse_f32(value, "shader-roughness")?));
+        }
+        if let Some(value) = parsed.option("shader-noise") {
+            options.shader_noise = Some(clean01(parse_f32(value, "shader-noise")?));
+        }
         Ok(options)
     }
+}
+
+/// Clamp a value into 0..1 and treat NaN as 0.
+fn clean01(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Read a shader colour as R,G,B from 0 to 1, or as #rrggbb.
+pub(crate) fn parse_shader_colour(value: &str) -> Result<[f32; 3], String> {
+    let text = value.trim();
+    if let Some(hex) = text.strip_prefix('#') {
+        if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            let channel = |range: std::ops::Range<usize>| {
+                u8::from_str_radix(&hex[range], 16).unwrap_or(0) as f32 / 255.0
+            };
+            return Ok([channel(0..2), channel(2..4), channel(4..6)]);
+        }
+        return Err(format!(
+            "Cannot read --shader-colour '{value}'. Use R,G,B from 0 to 1, or #rrggbb."
+        ));
+    }
+    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+    if parts.len() == 3 {
+        return Ok([
+            clean01(parse_f32(parts[0], "shader-colour")?),
+            clean01(parse_f32(parts[1], "shader-colour")?),
+            clean01(parse_f32(parts[2], "shader-colour")?),
+        ]);
+    }
+    Err(format!(
+        "Cannot read --shader-colour '{value}'. Use R,G,B from 0 to 1, or #rrggbb."
+    ))
 }
 
 /// Read a floating point option, with a clear error.
@@ -755,6 +832,50 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
     if let Some(value) = options.material_seed {
         scene.materials.material_seed = value;
     }
+    // Node shader graphs: a preset, a graph file, then value tweaks on the
+    // target graph. The target defaults to bark for a file or a tweak and to
+    // the preset's own material for a preset.
+    let shader_target = options
+        .shader_target
+        .unwrap_or(crate::tree::shader::ShaderTarget::Bark);
+    if let Some(preset) = options.shader_preset {
+        let target = options.shader_target.unwrap_or(preset);
+        scene
+            .materials
+            .shaders
+            .set(target, crate::tree::shader::ShaderGraph::preset(target));
+    }
+    if let Some(path) = &options.shader_graph {
+        let graph = crate::tree::shader::ShaderGraph::load(Path::new(path))?;
+        if graph.target != shader_target {
+            return Err(format!(
+                "Shader graph {path} is for {}, but --shader-target is {}. Set --shader-target {} or leave it off for bark.",
+                graph.target.id(),
+                shader_target.id(),
+                graph.target.id()
+            ));
+        }
+        scene.materials.shaders.set(shader_target, graph);
+    }
+    if options.shader_colour.is_some()
+        || options.shader_roughness.is_some()
+        || options.shader_noise.is_some()
+    {
+        let mut graph = scene
+            .materials
+            .shaders
+            .get(shader_target)
+            .cloned()
+            .unwrap_or_else(|| {
+                crate::tree::shader::ShaderGraph::from_values(shader_target, None, None, None)
+            });
+        graph.set_values(
+            options.shader_colour,
+            options.shader_roughness,
+            options.shader_noise,
+        );
+        scene.materials.shaders.set(shader_target, graph);
+    }
     scene.params = scene.params.clamped();
     scene.variation = scene.variation.clamped();
     scene.forest = scene.forest.clamped();
@@ -920,6 +1041,13 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "bark-wetness",
         "material-variation",
         "material-seed",
+        "shader-graph",
+        "shader-target",
+        "shader-preset",
+        "shader-colour",
+        "shader-color",
+        "shader-roughness",
+        "shader-noise",
     ])?;
     if !parsed.positionals.is_empty() {
         return Err(
@@ -1042,6 +1170,13 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "bark-wetness",
         "material-variation",
         "material-seed",
+        "shader-graph",
+        "shader-target",
+        "shader-preset",
+        "shader-colour",
+        "shader-color",
+        "shader-roughness",
+        "shader-noise",
     ])?;
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
@@ -1196,6 +1331,13 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "bark-wetness",
         "material-variation",
         "material-seed",
+        "shader-graph",
+        "shader-target",
+        "shader-preset",
+        "shader-colour",
+        "shader-color",
+        "shader-roughness",
+        "shader-noise",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let format = parsed.option("format").unwrap_or("glb");
@@ -1284,6 +1426,13 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "bark-wetness",
         "material-variation",
         "material-seed",
+        "shader-graph",
+        "shader-target",
+        "shader-preset",
+        "shader-colour",
+        "shader-color",
+        "shader-roughness",
+        "shader-noise",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let size = parsed.option("size").unwrap_or("1280x800");
@@ -1706,6 +1855,16 @@ pub fn tree_for(scene: &SceneFile) -> crate::mesh::TreeMesh {
 
 /// Export a scene with the same writers the window uses. Returns one plain
 /// result line.
+/// The node shader export report as lines to add after an export summary.
+fn shader_report_note(materials: &crate::model::Materials) -> String {
+    let lines = materials.shader_report_lines();
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", lines.join("\n"))
+    }
+}
+
 pub fn export_scene(scene: &SceneFile, format: &str, out: &Path) -> Result<String, String> {
     export_scene_with(
         scene,
@@ -1806,11 +1965,12 @@ pub fn export_scene_with_atlas(
         };
         let files = export::atlas::write_baked_forest(&folder, stem, &baked, kind)?;
         return Ok(format!(
-            "{} Wrote {} ({:.1} MB) in {}.",
+            "{} Wrote {} ({:.1} MB) in {}.{}",
             baked.summary(),
             files.names.join(", "),
             files.bytes as f64 / (1024.0 * 1024.0),
-            folder.display()
+            folder.display(),
+            shader_report_note(&scene.materials)
         ));
     }
     if scene.mode.is_forest() && matches!(format.as_str(), "glb" | "gltf" | "obj") {
@@ -1827,6 +1987,7 @@ pub fn export_scene_with_atlas(
             0,
         );
         let json_bytes = export::export_forest_json_beside_with(out, &scene.forest, &trees.trees)?;
+        let shader = shader_report_note(&scene.materials);
         let summary = if format == "obj" {
             export::export_forest_obj(out, &trees.trees, &scene.materials)?;
             format!(
@@ -1860,7 +2021,7 @@ pub fn export_scene_with_atlas(
                 json_bytes
             )
         };
-        return Ok(summary);
+        return Ok(format!("{summary}{shader}"));
     }
     if scene.mode.is_forest() {
         return Err(
@@ -1883,10 +2044,11 @@ pub fn export_scene_with_atlas(
             export::export_gltf_with(out, &tree, &scene.materials, &scene.wind, bake)?;
             let bytes = file_size(out);
             Ok(format!(
-                "Exported {} as glTF ({} triangles, {} bytes).",
+                "Exported {} as glTF ({} triangles, {} bytes).{}",
                 out.display(),
                 tree.triangle_count(),
-                bytes
+                bytes,
+                shader_report_note(&scene.materials)
             ))
         }
         "obj" => {
@@ -1898,10 +2060,11 @@ pub fn export_scene_with_atlas(
             export::export_obj(out, &tree, &scene.materials)?;
             let bytes = file_size(out);
             Ok(format!(
-                "Exported {} as OBJ ({} triangles, {} bytes).",
+                "Exported {} as OBJ ({} triangles, {} bytes).{}",
                 out.display(),
                 tree.triangle_count(),
-                bytes
+                bytes,
+                shader_report_note(&scene.materials)
             ))
         }
         "lod" => {
@@ -1957,7 +2120,7 @@ pub fn export_scene_with_atlas(
             )?;
             let manifest_path = directory.join("lod.json");
             Ok(format!(
-                "Exported LOD set ({}) to {} with {}; manifest {}.",
+                "Exported LOD set ({}) to {} with {}; manifest {}.{}",
                 manifest.lods.len(),
                 directory.display(),
                 manifest
@@ -1966,7 +2129,8 @@ pub fn export_scene_with_atlas(
                     .map(|entry| entry.file.as_str())
                     .collect::<Vec<_>>()
                     .join(", "),
-                manifest_path.display()
+                manifest_path.display(),
+                shader_report_note(&scene.materials)
             ))
         }
         "billboard" => {
@@ -2150,6 +2314,8 @@ fn forest_soup(scene: &ForestScene, _document: &SceneFile) -> Vec<preview::SoupT
             });
         }
     }
+    let mut cache = std::collections::HashMap::new();
+    let height_span = (ground.max.y - ground.min.y).max(1e-4);
     for (index, tree) in scene.trees.iter().enumerate() {
         let Some(mesh) = scene.posed_tree(index) else {
             continue;
@@ -2165,7 +2331,14 @@ fn forest_soup(scene: &ForestScene, _document: &SceneFile) -> Vec<preview::SoupT
         let wet = tree.materials.bark_wetness.clamp(0.0, 1.0);
         let translucency = tree.materials.leaf_translucency.clamp(0.0, 1.0);
         let subsurface = tree.materials.subsurface.clamp(0.0, 1.0);
+        let snow_amount = tree.materials.effective_snow();
+        let snow_colour = tree.materials.snow_colour();
         for (data, base, leaf) in [(&world.bark, bark, false), (&world.leaves, leaves, true)] {
+            let graph = if leaf {
+                tree.materials.shaders.leaf.as_ref()
+            } else {
+                tree.materials.shaders.bark.as_ref()
+            };
             for (triangle_index, triangle) in data.indices.chunks_exact(3).enumerate() {
                 let mut points = [glam::Vec3::ZERO; 3];
                 let mut tint = [0.0f32; 3];
@@ -2185,6 +2358,26 @@ fn forest_soup(scene: &ForestScene, _document: &SceneFile) -> Vec<preview::SoupT
                 }
                 if !visible {
                     continue;
+                }
+                let mut base = base;
+                let mut translucency = translucency;
+                if let Some(graph) = graph {
+                    let shaded = crate::tree::shader::evaluate_triangle(
+                        graph,
+                        base,
+                        &data.positions,
+                        &data.normals,
+                        &data.uvs,
+                        triangle,
+                        ground.min.y,
+                        height_span,
+                        snow_amount,
+                        &mut cache,
+                    );
+                    base = shaded.base_color;
+                    if leaf {
+                        translucency = shaded.translucency.clamp(0.0, 1.0);
+                    }
                 }
                 let mut color = [base[0] * tint[0], base[1] * tint[1], base[2] * tint[2]];
                 if leaf {
@@ -2208,11 +2401,11 @@ fn forest_soup(scene: &ForestScene, _document: &SceneFile) -> Vec<preview::SoupT
                             .clamp(0.0, 1.0);
                     }
                 }
-                let cover = crate::tree::season::snow_cover(normal_y, tree.materials.snow);
+                let cover = crate::tree::season::snow_cover(normal_y, snow_amount);
                 if cover > 0.0 {
-                    let snow = crate::tree::season::snow_color();
                     for channel in 0..3 {
-                        color[channel] = color[channel] + (snow[channel] - color[channel]) * cover;
+                        color[channel] =
+                            color[channel] + (snow_colour[channel] - color[channel]) * cover;
                     }
                 }
                 out.push(preview::SoupTriangle {

@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 169 controls work, 0 is disabled.
+Totals: 179 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -172,6 +172,16 @@ Totals: 169 controls work, 0 is disabled.
 | Materials | Tiling | works | Sets the texture tiling for that row. |
 | Materials | Map slot | works | Lists the images in `assets/`. |
 | Materials | Material row | works | Picks, adds, deletes and saves a material. |
+| Materials | Shader sub-tab | works | Opens the bark, leaf and snow shader graphs and their export report. |
+| Materials | Shader target | works | Picks the Bark, Leaf or Snow graph the shader controls act on. |
+| Materials | New graph | works | Makes a colour and roughness graph for the picked target. |
+| Materials | Open editor | works | Opens the Shader window with the node canvas. |
+| Materials | Use preset | works | Loads the built-in graph for the picked target. |
+| Materials | Remove graph | works | Removes the target graph and returns to the plain material settings. |
+| Shader | Node palette | works | Adds a node of that kind to the canvas. |
+| Shader | Node tile | works | Selects a node; dragging moves it. |
+| Shader | Socket | works | Drags a wire from an output socket to a matching input socket. |
+| Shader | Node values | works | Edits the values of the selected node; the viewport preview updates live. |
 | Output | Folder | works | Types the export folder. |
 | Output | OBJ, glTF, LOD set, Billboard, Wind samples, Collision | works | Runs that row on a worker thread. |
 | Output | Export all | works | Runs every row in order. |
