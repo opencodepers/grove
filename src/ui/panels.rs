@@ -1622,8 +1622,13 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.spacing_mut().item_spacing.x = 4.0;
         let label_width = text_width(ui, "Amount", 10.0);
         let value_width = text_width(ui, "0.00", 10.0);
-        let window_width = text_width(ui, "Season window", 10.5) + 12.0;
-        let fixed = label_width + value_width + window_width + 12.0;
+        let window_width = super::typography::measure(
+            ui.ctx(),
+            "Season window",
+            super::typography::TypeRole::BodyStrong,
+        ) + 2.0 * crate::ui::kit::theme(ui).components.button.pad_x
+            + 4.0;
+        let fixed = label_width + value_width + window_width + 20.0;
         ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(44.0, 150.0);
         let mut amount = state.season_amount();
         ui.label(
@@ -1707,8 +1712,13 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.spacing_mut().item_spacing.x = 4.0;
         let label_width = text_width(ui, "Blend", 10.0);
         let value_width = text_width(ui, "0.00", 10.0);
-        let window_width = text_width(ui, "Growth window", 10.5) + 12.0;
-        let fixed = label_width + value_width + window_width + 12.0;
+        let window_width = super::typography::measure(
+            ui.ctx(),
+            "Growth window",
+            super::typography::TypeRole::BodyStrong,
+        ) + 2.0 * crate::ui::kit::theme(ui).components.button.pad_x
+            + 4.0;
+        let fixed = label_width + value_width + window_width + 20.0;
         ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(40.0, 150.0);
         let mut blend = state.stage_blend();
         ui.label(

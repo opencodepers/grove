@@ -790,7 +790,13 @@ fn run_tool(state: &mut AppState, action: ToolAction) {
 }
 
 fn item_width(ui: &egui::Ui, item: &ToolItem) -> f32 {
-    text_width(ui, item.label, 11.0) + 26.0
+    // The toggle paints its label in BodyStrong (12 px SemiBold); measure the
+    // same role so the label never truncates, plus padding, icon and gap.
+    super::typography::measure(
+        ui.ctx(),
+        item.label,
+        super::typography::TypeRole::BodyStrong,
+    ) + 40.0
 }
 
 fn cell_width(ui: &egui::Ui, cell: &ToolCell) -> f32 {

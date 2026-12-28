@@ -384,9 +384,9 @@ pub struct AppState {
     /// The toast stack drawn over the shell.
     pub(crate) toasts: crate::ui::kit::ToastHost,
     /// Whether the panel drawer is open.
-    pub(crate) panel_drawer_open: bool,
+    pub panel_drawer_open: bool,
     /// Whether the workbench view is open.
-    pub(crate) workbench_open: bool,
+    pub workbench_open: bool,
     /// The UI clock in seconds, for timed overlays.
     pub(crate) now: f64,
     /// Where the exports go. The Output panel shows and edits this.

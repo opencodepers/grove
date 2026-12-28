@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 202 controls work, 0 is disabled.
+Totals: 207 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -19,6 +19,11 @@ Totals: 202 controls work, 0 is disabled.
 | Top bar | Light theme | works | Switches the whole window to the light theme. |
 | Top bar | Dark theme | works | Switches the whole window to the dark theme. |
 | Window | Close scene | works | Closes the scene tab, after a confirm. |
+| Window | Panels drawer | works | Opens the right-hand drawer with panel visibility switches, density and the workbench entry. |
+| Window | Dense density | works | Sets the Dense density scale for every control. |
+| Window | Comfortable density | works | Sets the Comfortable density scale for every control. |
+| Window | Workbench | works | Opens the workbench specimen view. |
+| Window | Back to Grove | works | Leaves the workbench and returns to the editor. |
 | Toolbar | Generator | works | Select tool: click, drag and link on the node canvas. |
 | Toolbar | Node | works | Adds a node where you click the canvas. |
 | Toolbar | Freehand | works | Draws a freehand branch stroke in the viewport. |

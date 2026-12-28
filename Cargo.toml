@@ -157,6 +157,11 @@ path = "tools/render_ds_wiring.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_visual_system"
+path = "tools/render_visual_system.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "render_shaders"
 path = "tools/render_shaders.rs"
 required-features = ["desktop"]

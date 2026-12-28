@@ -7,7 +7,7 @@ use crate::theme::{self, ThemeMode};
 use crate::ui::kit::{self, ButtonKind, GradientStop, Segment, Tab, TableState, Tone};
 use crate::ui::tokens::{self, Density};
 use eframe::egui;
-use egui::{Align2, Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::{Rect, RichText, Sense, Ui, pos2, vec2};
 
 fn key(name: &str) -> egui::Id {
     egui::Id::unique(("grove_workbench", name))
@@ -95,7 +95,7 @@ pub fn draw(state: &mut AppState, ui: &mut Ui) {
         .unwrap_or(false);
 
     // Header.
-    let header = Rect::from_min_size(full.min, vec2(full.width(), 52.0));
+    let header = Rect::from_min_size(full.min, vec2(full.width(), 46.0));
     ui.painter()
         .rect_filled(header, 0.0, t.semantic.surface.panel);
     ui.painter().rect_filled(
@@ -147,9 +147,16 @@ pub fn draw(state: &mut AppState, ui: &mut Ui) {
         .id_salt("grove_workbench_scroll")
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
-            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.spacing_mut().item_spacing.y = 6.0;
             let mut index = 0usize;
-            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            // The active app theme comes first, so a dark app opens on the
+            // dark specimens and a light app on the light ones.
+            let modes = if state.theme.mode.is_dark() {
+                [ThemeMode::Dark, ThemeMode::Light]
+            } else {
+                [ThemeMode::Light, ThemeMode::Dark]
+            };
+            for mode in modes {
                 for density in Density::ALL {
                     let variant = tokens::Theme::with(mode.to_tokens(), density, false);
                     let label = format!(
@@ -259,7 +266,7 @@ fn card(ui: &mut Ui, title: &str, token_names: &str, add: impl FnOnce(&mut Ui)) 
         .fill(t.semantic.surface.raised)
         .stroke(egui::Stroke::new(1.0, t.semantic.border.subtle))
         .corner_radius(6)
-        .inner_margin(egui::Margin::same(8));
+        .inner_margin(egui::Margin::same(6));
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -415,6 +422,13 @@ fn gallery(
                         .label("Disabled number"),
                 );
             });
+            ui.label(
+                RichText::new(
+                    "Text: default · error · disabled placeholder. Number: percent · integer steps · decimals · disabled.",
+                )
+                .font(theme::micro())
+                .color(t.semantic.ink.muted),
+            );
         },
     );
 
@@ -495,19 +509,25 @@ fn gallery(
                 kit::color_field(ui, &mut demo.color, "Leaf tint", true, 56.0);
                 let mut disabled_color = [0.5, 0.5, 0.5];
                 kit::color_field(ui, &mut disabled_color, "Disabled colour", false, 56.0);
+                ui.scope(|ui| {
+                    ui.set_width(260.0);
+                    kit::gradient_field(
+                        ui,
+                        &mut demo.stops,
+                        &mut demo.stop_selected,
+                        "Gradient",
+                        240.0,
+                        true,
+                    );
+                });
             });
-            ui.add_space(2.0);
-            ui.scope(|ui| {
-                ui.set_width(260.0);
-                kit::gradient_field(
-                    ui,
-                    &mut demo.stops,
-                    &mut demo.stop_selected,
-                    "Gradient",
-                    240.0,
-                    true,
-                );
-            });
+            ui.label(
+                RichText::new(
+                    "Slider row: label · track · value box. Colour: enabled · disabled. Gradient: two stops, the selected stop ringed.",
+                )
+                .font(theme::micro())
+                .color(t.semantic.ink.muted),
+            );
         },
     );
 
@@ -541,48 +561,65 @@ fn gallery(
                     if asc { order } else { order.reverse() }
                 });
             }
-            ui.scope(|ui| {
-                ui.set_width(300.0);
-                kit::table(
-                    ui,
-                    "workbench_table",
-                    &columns,
-                    &demo.rows,
-                    &mut demo.table,
-                    true,
-                    110.0,
-                );
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                ui.vertical(|ui| {
+                    ui.scope(|ui| {
+                        ui.set_width(300.0);
+                        kit::table(
+                            ui,
+                            "workbench_table",
+                            &columns,
+                            &demo.rows,
+                            &mut demo.table,
+                            true,
+                            110.0,
+                        );
+                    });
+                    ui.label(
+                        RichText::new(
+                            "Table: sortable header, resizable columns, striped rows, selected row, tabular numerals.",
+                        )
+                        .font(theme::micro())
+                        .color(t.semantic.ink.muted),
+                    );
+                });
+                ui.vertical(|ui| {
+                    ui.add_space(2.0);
+                    let (area, _) = ui.allocate_exact_size(vec2(300.0, 76.0), Sense::hover());
+                    let left = Rect::from_min_size(area.min, vec2(demo.split.min(280.0), area.height()));
+                    let right = Rect::from_min_max(
+                        pos2(area.left() + demo.split.min(280.0), area.top()),
+                        area.max,
+                    );
+                    let handle = Rect::from_center_size(
+                        pos2(area.left() + demo.split.min(280.0), area.center().y),
+                        vec2(8.0, area.height()),
+                    );
+                    ui.painter()
+                        .rect_filled(left.shrink(1.0), 4.0, t.semantic.surface.sunken);
+                    ui.painter()
+                        .rect_filled(right.shrink(1.0), 4.0, t.semantic.surface.sunken);
+                    let _ = kit::split_pane(
+                        ui,
+                        handle,
+                        true,
+                        "Workbench split",
+                        &mut demo.split,
+                        60.0,
+                        260.0,
+                        180.0,
+                        false,
+                    );
+                    ui.label(
+                        RichText::new(
+                            "Split pane: drag, double-click to reset, or Tab to the handle and use the arrows.",
+                        )
+                        .font(theme::micro())
+                        .color(t.semantic.ink.muted),
+                    );
+                });
             });
-            ui.add_space(4.0);
-            let (area, _) = ui.allocate_exact_size(vec2(320.0, 56.0), Sense::hover());
-            let left = Rect::from_min_size(area.min, vec2(demo.split, area.height()));
-            let right = Rect::from_min_max(pos2(area.left() + demo.split, area.top()), area.max);
-            let handle = Rect::from_center_size(
-                pos2(area.left() + demo.split, area.center().y),
-                vec2(8.0, area.height()),
-            );
-            ui.painter()
-                .rect_filled(left.shrink(1.0), 4.0, t.semantic.surface.sunken);
-            ui.painter()
-                .rect_filled(right.shrink(1.0), 4.0, t.semantic.surface.sunken);
-            kit::split_pane(
-                ui,
-                handle,
-                true,
-                "Workbench split",
-                &mut demo.split,
-                60.0,
-                260.0,
-                180.0,
-                false,
-            );
-            ui.label(
-                RichText::new(
-                    "Drag, double-click to reset, or Tab to the handle and use the arrows.",
-                )
-                .font(theme::micro())
-                .color(t.semantic.ink.muted),
-            );
         },
     );
 
@@ -633,5 +670,4 @@ fn gallery(
             });
         },
     );
-    let _ = (Align2::LEFT_CENTER, theme::body());
 }

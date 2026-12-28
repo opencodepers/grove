@@ -1142,6 +1142,15 @@ pub fn slider_row(
     // The row's label node names the control for assistive tech; the slider
     // itself stays unnamed so the label is not announced twice. The three
     // parts always sit on one line, whatever the caller's layout is.
+    // The value box must fit the widest formatted value (with its suffix),
+    // not only the width the caller asked for, or the digits are truncated.
+    let inp = &t.components.input;
+    let sample = format!("{:.prec$}{suffix}", hi, prec = decimals);
+    let need = typography::measure(ui.ctx(), &sample, TypeRole::Data)
+        + 2.0 * inp.pad_x
+        + inp.stepper_w
+        + 4.0;
+    let value_width = value_width.max(need);
     let mut picked: Option<Response> = None;
     let mut changed = false;
     let text_color = t.semantic.ink.primary;
@@ -1179,6 +1188,19 @@ pub fn slider_row(
 
 // ---- checkbox, radio, switch -----------------------------------------------
 
+/// Natural width for a control with a label: the full width, except in a
+/// single-line layout that has less room left, where it shrinks to fit.
+/// Wrapping layouts always get the full width so egui can move the control
+/// to the next row instead of truncating its label.
+fn labelled_width(ui: &Ui, want: f32, min: f32) -> f32 {
+    let avail = ui.available_width();
+    if !ui.layout().main_wrap() && avail.is_finite() && avail < want {
+        avail.max(min)
+    } else {
+        want
+    }
+}
+
 /// A checkbox with a token-drawn box and a label. Click, Enter or Space
 /// toggles it; the box shows hover, focus and disabled states.
 pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
@@ -1203,13 +1225,8 @@ pub fn checkbox_with(
     } else {
         typography::measure(ui.ctx(), label, TypeRole::Body) + c.gap
     };
-    let avail = ui.available_width();
     let want = c.box_size + text_w;
-    let w = if avail.is_finite() && avail < want {
-        avail.max(c.box_size)
-    } else {
-        want
-    };
+    let w = labelled_width(ui, want, c.box_size);
     let (rect, _) = ui.allocate_exact_size(vec2(w, d.control_h), Sense::hover());
     let id = ui.next_auto_id();
     ui.skip_ahead_auto_ids(1);
@@ -1347,12 +1364,7 @@ fn radio_at(
     let enabled = enabled && ui.is_enabled();
     let text_w = typography::measure(ui.ctx(), label, TypeRole::Body) + c.gap;
     let want = c.size + text_w;
-    let avail = ui.available_width();
-    let w = if avail.is_finite() && avail < want {
-        avail.max(c.size)
-    } else {
-        want
-    };
+    let w = labelled_width(ui, want, c.size);
     let (rect, _) = ui.allocate_exact_size(vec2(w, d.control_h), Sense::hover());
     let id = id_override.unwrap_or_else(|| {
         let id = ui.next_auto_id();
@@ -1450,7 +1462,18 @@ pub fn radio_group(ui: &mut Ui, selected: &mut usize, options: &[&str], horizont
     } else {
         egui::Layout::top_down(egui::Align::Min)
     };
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), 0.0), layout, |ui| {
+    let group_w = if horizontal {
+        let c = &t.components.radio;
+        let gap = t.semantic.density.dense.gap + 4.0;
+        let items: f32 = options
+            .iter()
+            .map(|label| c.size + typography::measure(ui.ctx(), label, TypeRole::Body) + c.gap)
+            .sum();
+        items + gap * options.len().saturating_sub(1) as f32 + 1.0
+    } else {
+        ui.available_width()
+    };
+    ui.allocate_ui_with_layout(vec2(group_w, 0.0), layout, |ui| {
         if horizontal {
             ui.spacing_mut().item_spacing.x = t.semantic.density.dense.gap + 4.0;
         }
@@ -1501,12 +1524,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         typography::measure(ui.ctx(), label, TypeRole::Body) + c.gap
     };
     let want = c.track_w + text_w;
-    let avail = ui.available_width();
-    let w = if avail.is_finite() && avail < want {
-        avail.max(c.track_w)
-    } else {
-        want
-    };
+    let w = labelled_width(ui, want, c.track_w);
     let (rect, _) = ui.allocate_exact_size(vec2(w, d.control_h), Sense::hover());
     let id = ui.next_auto_id();
     ui.skip_ahead_auto_ids(1);

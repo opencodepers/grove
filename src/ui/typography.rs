@@ -427,11 +427,14 @@ pub fn paint_in(
     truncate: bool,
 ) -> Arc<Galley> {
     let width = rect.width().max(0.0);
+    // A tenth of a pixel of slack: a box sized to the measured text width
+    // must never lose its last glyph or its ellipsis to float rounding.
     let shown = if truncate && width > 0.0 {
-        truncate_to_width(ctx, text, role, width)
+        truncate_to_width(ctx, text, role, width + 0.1)
     } else {
         text.to_owned()
     };
+    let cut = shown != text;
     let style = role.style();
     let mut layout = egui::text::LayoutJob::single_section(
         shown,
@@ -442,11 +445,11 @@ pub fn paint_in(
             ..Default::default()
         },
     );
-    layout.wrap.max_width = if truncate { width } else { f32::INFINITY };
+    layout.wrap.max_width = if cut { width + 0.1 } else { f32::INFINITY };
     layout.wrap.max_rows = 1;
-    layout.wrap.break_anywhere = true;
+    layout.wrap.break_anywhere = cut;
     let galley = painter.layout_job(layout);
-    let pos = align.anchor_size(rect.center(), galley.size()).min;
+    let pos = align.align_size_within_rect(galley.size(), rect).min;
     // Snap the baseline box to whole pixels so text stems stay crisp.
     let ppp = ctx.pixels_per_point();
     let pos = egui::pos2((pos.x * ppp).round() / ppp, (pos.y * ppp).round() / ppp);

@@ -131,6 +131,8 @@ pub struct RenderOptions {
     pub paint_stroke: Vec<[f32; 2]>,
     /// Override whether the forest preset library is open.
     pub library_open: Option<bool>,
+    /// Show the workbench specimen view instead of the editor.
+    pub workbench: bool,
     /// Load a built-in shader preset for this target before drawing.
     pub shader_preset: Option<String>,
     /// Tweak the preset graph values so the review image shows a live shader.
@@ -244,6 +246,7 @@ impl Default for RenderOptions {
             paint_cursor: None,
             paint_stroke: Vec::new(),
             library_open: None,
+            workbench: false,
             shader_preset: None,
             shader_demo: false,
             shader_window: None,
@@ -314,6 +317,7 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     // The images show the graph editor at work: a branch tile selected and its
     // settings open.
     state.mode = options.mode;
+    state.workbench_open = options.workbench;
     if let Some(path) = &options.species {
         state.open_species_from(std::path::Path::new(path))?;
     }

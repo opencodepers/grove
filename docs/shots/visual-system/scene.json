@@ -1,0 +1,32 @@
+{
+  "files": [
+    "window-light-1440x900.png",
+    "workbench-light-1440x900.png",
+    "window-dark-1440x900.png",
+    "workbench-dark-1440x900.png",
+    "window-light-1280x800.png",
+    "workbench-light-1280x800.png",
+    "window-dark-1280x800.png",
+    "workbench-dark-1280x800.png"
+  ],
+  "fonts": "Source Sans 3 / Inter (tabular digits) / Source Code Pro",
+  "notes": "The real Grove editor and the Window > Workbench specimen view rendered offscreen with wgpu. The workbench shows every primitive in every state for light and dark at dense and comfortable density, with token names printed beside each group.",
+  "preset": "oak",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "tiers": {
+    "components": "src/ui/tokens.rs (Components): one block per primitive",
+    "core": "src/ui/tokens.rs (Core): neutral and accent/success/warning/danger/info ramps, radii, borders, spacing, z, motion, elevation",
+    "semantic": "src/ui/tokens.rs (Semantic): surface, ink, border, focus, status, density"
+  },
+  "views": [
+    "window",
+    "workbench"
+  ]
+}
