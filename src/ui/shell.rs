@@ -21,6 +21,10 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 
 /// Draw the whole shell into `ui`.
 pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
+    if state.settings_open {
+        super::settings_screen::draw(state, ui);
+        return;
+    }
     if state.workbench_open {
         super::workbench::draw(state, ui);
         return;
@@ -316,19 +320,21 @@ fn panel_drawer(state: &mut AppState, ui: &mut egui::Ui) {
                 crate::ui::tokens::Density::Comfortable => 1usize,
             };
             if crate::ui::kit::radio_group(ui, &mut density, &["Dense", "Comfortable"], false) {
-                state.density = if density == 0 {
+                let next = if density == 0 {
                     crate::ui::tokens::Density::Dense
                 } else {
                     crate::ui::tokens::Density::Comfortable
                 };
+                state.set_density(next);
+                state.commit_settings(ui.ctx());
             }
             crate::ui::kit::overlay_divider(ui);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if crate::ui::kit::button(ui, "Workbench", crate::ui::kit::ButtonKind::Primary)
+                if crate::ui::kit::button(ui, "Settings", crate::ui::kit::ButtonKind::Primary)
                     .clicked()
                 {
-                    state.workbench_open = true;
+                    state.settings_open = true;
                     state.panel_drawer_open = false;
                 }
                 if crate::ui::kit::button(ui, "Done", crate::ui::kit::ButtonKind::Secondary)
@@ -505,8 +511,15 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             state.panel_drawer_open = !state.panel_drawer_open;
             ui.close();
         }
-        if crate::ui::kit::menu_item(ui, "Workbench", "", true).clicked() {
+        if crate::ui::kit::menu_item(ui, "Settings", "", true).clicked() {
+            state.settings_open = true;
+            state.workbench_open = false;
+            ui.close();
+        }
+        if crate::ui::kit::menu_item(ui, "Workbench", "Gallery of every primitive", true).clicked()
+        {
             state.workbench_open = true;
+            state.settings_open = false;
             ui.close();
         }
     });
@@ -531,11 +544,12 @@ fn theme_switch(ui: &mut egui::Ui, state: &mut AppState, rect: Rect, _theme: &Th
         |ui| {
             if crate::ui::kit::segmented(ui, &mut selected, &segments, Some(rect.width())).changed()
             {
-                state.theme_mode = if selected == 0 {
+                let mode = if selected == 0 {
                     crate::theme::ThemeMode::Light
                 } else {
                     crate::theme::ThemeMode::Dark
                 };
+                state.set_theme_mode(ui.ctx(), mode);
             }
         },
     );

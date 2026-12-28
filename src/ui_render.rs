@@ -147,6 +147,11 @@ pub struct RenderOptions {
     pub library_open: Option<bool>,
     /// Show the workbench specimen view instead of the editor.
     pub workbench: bool,
+    /// Show the Settings screen instead of the editor.
+    pub settings_screen: bool,
+    /// Apply this settings document before the first frame. Tests and the
+    /// settings proof shots use it; the normal window loads its own store.
+    pub settings_doc: Option<crate::settings::Settings>,
     /// Override the density the image is laid out at.
     pub density: Option<crate::ui::tokens::Density>,
     /// Load a built-in shader preset for this target before drawing.
@@ -272,6 +277,8 @@ impl Default for RenderOptions {
             paint_stroke: Vec::new(),
             library_open: None,
             workbench: false,
+            settings_screen: false,
+            settings_doc: None,
             density: None,
             shader_preset: None,
             shader_demo: false,
@@ -346,7 +353,12 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     // The images show the graph editor at work: a branch tile selected and its
     // settings open.
     state.mode = options.mode;
+    if let Some(settings) = &options.settings_doc {
+        state.settings = settings.clone();
+        state.commit_settings(&ctx);
+    }
     state.workbench_open = options.workbench;
+    state.settings_open = options.settings_screen;
     if let Some(density) = options.density {
         state.density = density;
         // Force the first frame to rebuild the theme at this density.

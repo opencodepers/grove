@@ -184,7 +184,27 @@ the Workbench. At 1440x900 (and 1280x800) the gallery fits in both densities
 without scrolling. Screenshots at 1440x900 and 1280x800 in light and dark,
 dense and comfortable, for the desktop app and the browser build, are in
 `docs/shots/workbench-spacing/`; the audit of the earlier screens is in
-[`AUDIT.md`](AUDIT.md).
+[`AUDIT.md`](AUDIT.md). The **Settings** button in the header (and
+**Window → Settings**) opens the live Settings screen, which uses the same
+gallery below its controls; see [`SETTINGS-UI.md`](SETTINGS-UI.md).
+
+## User settings and token overrides
+
+`src/settings.rs` holds the user settings as one version-1 JSON document;
+[`SETTINGS-UI.md`](SETTINGS-UI.md) lists the keys, defaults, ranges and stores.
+`Settings::overrides()` turns it into `tokens::Overrides`, and
+`Theme::with_overrides(mode, density, reduced_motion, &overrides)` is the one
+place those values reach the tokens. Radius and border weight reshape the Tier
+1 core scales; each overridden status colour becomes a 13-step ramp anchored at
+step 600 (darkened until white text reaches 4.5:1) and `guard_status` keeps the
+fill, hover, active and text colours at AA on the panel and the soft wash;
+spacing values reshape the active density scale before Tier 3 derives; and the
+variant fields on `Components` (`button_style`, `toggle_style`, `tag_style`,
+`panel_header_style`, `panel_header`) restyle the button variants and are read
+by the real widgets (`kit::button_*`, `kit::checkbox_with`, `kit::badge_impl`,
+`widgets::header`). `AppState::commit_settings` rebuilds the theme, installs it
+and saves the settings; the Settings screen, the top bar theme switch, the
+drawer density switch and the Workbench header all commit through it.
 
 ## Changing a token or adding a primitive
 

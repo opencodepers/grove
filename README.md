@@ -29,6 +29,8 @@
 
 ![The Workbench specimen view in dark theme with the GROVE accent, token swatches, buttons, inputs and sliders in every state](docs/shots/visual-system/workbench-dark-1440x900.png)
 
+![The Settings screen in the Workbench with the accent colour, button style, toggle style, tag style and panel header changed live and saved to the settings file](docs/shots/settings/desktop-settings-dark-changed-1440x900.png)
+
 ![The Grove editor window in light theme with the token-drawn panels, toolbar and viewport](docs/shots/visual-system/window-light-1440x900.png)
 
 Grove is a free, open source procedural tree and plant generator for game foliage.
@@ -60,7 +62,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 
 ## What is in 0.8.0
 
-- **Visual system: three token tiers, type scale and primitives.** `src/ui/tokens.rs` owns every colour, radius, border, spacing step, shadow and motion curve in three tiers: Tier 1 core scales (13-step neutral and status ramps), Tier 2 semantic roles (surface, ink, border, focus, status, density) and Tier 3 component tokens (one block per primitive). `src/ui/typography.rs` is a ten-role scale on Source Sans 3, Inter with tabular digits and Source Code Pro. `src/ui/kit/` builds every primitive from Tier 3 only: text and numeric inputs, select, combobox, checkbox, radio, switch, slider with value box, colour and gradient fields, segmented controls, tab bars, tables and property grids, split panes, drawers, flying panels, badges, pills, tooltips, toasts, dialogs, confirm dialogs, menus, empty and loading states, each with default, hover, active, focus, disabled, error, empty and loading states over the Dense and Comfortable scales. Tab reaches every control with a visible focus ring, arrows move inside lists and sliders, Enter or Space activates, Escape closes overlays, and modals trap focus and return it to the opener. The real panels, studio tab bars, menus, shader window and export panel use the kit. **Window → Workbench** shows every primitive in every state in light and dark at both densities with token names printed beside each group. See [`docs/THEME.md`](docs/THEME.md), the audit in [`docs/AUDIT.md`](docs/AUDIT.md) and the screenshots in [`docs/shots/visual-system/`](docs/shots/visual-system/).
+- **Visual system: three token tiers, type scale and primitives.** `src/ui/tokens.rs` owns every colour, radius, border, spacing step, shadow and motion curve in three tiers: Tier 1 core scales (13-step neutral and status ramps), Tier 2 semantic roles (surface, ink, border, focus, status, density) and Tier 3 component tokens (one block per primitive). `src/ui/typography.rs` is a ten-role scale on Source Sans 3, Inter with tabular digits and Source Code Pro. `src/ui/kit/` builds every primitive from Tier 3 only: text and numeric inputs, select, combobox, checkbox, radio, switch, slider with value box, colour and gradient fields, segmented controls, tab bars, tables and property grids, split panes, drawers, flying panels, badges, pills, tooltips, toasts, dialogs, confirm dialogs, menus, empty and loading states, each with default, hover, active, focus, disabled, error, empty and loading states over the Dense and Comfortable scales. Tab reaches every control with a visible focus ring, arrows move inside lists and sliders, Enter or Space activates, Escape closes overlays, and modals trap focus and return it to the opener. The real panels, studio tab bars, menus, shader window and export panel use the kit. **Window → Workbench** shows every primitive in every state in light and dark at both densities with token names printed beside each group, and **Window → Settings** opens the live Settings screen in the Workbench where colours, density, spacing, shape and component variants change the real interface and are saved. See [`docs/THEME.md`](docs/THEME.md), [`docs/SETTINGS-UI.md`](docs/SETTINGS-UI.md), the audit in [`docs/AUDIT.md`](docs/AUDIT.md) and the screenshots in [`docs/shots/visual-system/`](docs/shots/visual-system/).
 - **Shared design system (`opencodepers-ui`).** The `opencodepers-ui` crate, pinned at git tag `v0.2.0` (commit `f01f0e1`), stays the source of the GROVE accent identity and the installed kit theme; Grove's token system feeds it and draws the primitives itself. The SpeedTree Modeler layout, two toolbar rows, panel positions, custom icons and hand-drawn panel chrome stay Grove's own. See [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) and the screenshots in [`docs/shots/ds-wiring/`](docs/shots/ds-wiring/).
 - **Light and dark themes.** The whole interface switches between light and dark.
 - **Theme switch in the top bar.** Change the theme from the top bar.
@@ -126,7 +128,13 @@ its states and keyboard rules, and the panels use it. Full details are in
 
 The specimen view (**Window → Workbench**) shows every primitive in every
 state, light and dark, dense and comfortable, with token names beside each
-group. The visual audit with the defects found and fixed is in
+group. **Window → Settings** opens the Workbench as the real Settings screen:
+theme, density, accent and status colours, radius, border weight, spacing and
+the button, toggle, tag and panel header styles change the live interface at
+once and are saved to the platform config file on desktop and to
+`localStorage` in the browser; each row and the header have Reset, and the
+Workbench button in the header opens the specimen gallery. Details are in
+[`docs/SETTINGS-UI.md`](docs/SETTINGS-UI.md). The visual audit with the defects found and fixed is in
 [`docs/AUDIT.md`](docs/AUDIT.md).
 
 ![The Workbench specimen view in light theme at 1280x800](docs/shots/visual-system/workbench-light-1280x800.png)

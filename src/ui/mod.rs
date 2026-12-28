@@ -16,6 +16,7 @@ pub mod panels;
 /// Height of the node settings area under the graph. Six rows of 20 px, the
 /// title and the scrollbar.
 pub const SETTINGS_HEIGHT: f32 = 150.0;
+pub mod settings_screen;
 pub mod shell;
 pub mod studio;
 pub mod tokens;

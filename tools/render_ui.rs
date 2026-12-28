@@ -59,6 +59,8 @@ fn print_help() {
          \x20         [--season NAME] [--season-amount F] [--season-window]\n\
          \x20         [--stage NAME] [--stage-blend F] [--stage-spread F] [--age-spread LOW HIGH]\n\
          \x20         [--growth-window] [--props-open]\n\
+         \x20         [--density dense|comfortable] [--workbench] [--settings-screen]\n\
+         \x20         [--settings-demo] [--use-settings] [--reset-settings]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, grass, fern, dead.\n\
          Pages: Materials, Material Sets, Meshes, Leaf, Masks, Displacements, Rules.\n\
@@ -71,6 +73,9 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
     let mut output = "ui.png".to_owned();
     let mut positional = Vec::new();
     let mut index = 0;
+    let mut settings_demo = false;
+    let mut use_settings = false;
+    let mut reset_settings = false;
     while index < args.len() {
         match args[index].as_str() {
             "--forest" => {
@@ -293,6 +298,10 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
                 )?);
             }
             "--workbench" => options.workbench = true,
+            "--settings-screen" => options.settings_screen = true,
+            "--settings-demo" => settings_demo = true,
+            "--use-settings" => use_settings = true,
+            "--reset-settings" => reset_settings = true,
             "--size" => {
                 index += 1;
                 let value = args
@@ -410,6 +419,27 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
     }
     if let Some(second) = positional.get(1) {
         output = second.clone();
+    }
+    // The settings flags run after the positional theme, so `--settings-demo`
+    // stores the theme the command line asked for.
+    if settings_demo {
+        let mut settings = grove::settings::Settings::demo();
+        settings.set_mode(options.theme);
+        settings.set_density(options.density.unwrap_or(grove::ui::tokens::Density::Dense));
+        grove::settings::save(&settings)
+            .map_err(|error| format!("Cannot write the settings: {error}"))?;
+        options.settings_doc = Some(settings);
+    }
+    if use_settings || reset_settings {
+        let mut settings = grove::settings::load();
+        if reset_settings {
+            settings.reset_all();
+            grove::settings::save(&settings)
+                .map_err(|error| format!("Cannot write the settings: {error}"))?;
+        }
+        options.theme = settings.mode();
+        options.density = Some(settings.density());
+        options.settings_doc = Some(settings);
     }
     Ok((options, output))
 }

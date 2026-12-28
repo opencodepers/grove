@@ -100,7 +100,10 @@ impl Mode {
 
 /// How tight the control scale is. Dense is Grove's workbench default;
 /// comfortable is the larger reading scale.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum Density {
     #[default]
     Dense,
@@ -114,6 +117,104 @@ impl Density {
         match self {
             Density::Dense => "Dense",
             Density::Comfortable => "Comfortable",
+        }
+    }
+}
+
+/// Button variant style. Solid is the default Grove look.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ButtonStyle {
+    #[default]
+    Solid,
+    Outline,
+    Soft,
+}
+
+impl ButtonStyle {
+    pub const ALL: [ButtonStyle; 3] = [ButtonStyle::Solid, ButtonStyle::Outline, ButtonStyle::Soft];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ButtonStyle::Solid => "Solid",
+            ButtonStyle::Outline => "Outline",
+            ButtonStyle::Soft => "Soft",
+        }
+    }
+}
+
+/// What a checkbox draws: a tick box (default) or a switch.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ToggleStyle {
+    #[default]
+    Checkbox,
+    Switch,
+}
+
+impl ToggleStyle {
+    pub const ALL: [ToggleStyle; 2] = [ToggleStyle::Checkbox, ToggleStyle::Switch];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ToggleStyle::Checkbox => "Checkbox",
+            ToggleStyle::Switch => "Switch",
+        }
+    }
+}
+
+/// Tag and badge shape: soft tint, outline, or solid fill.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum TagStyle {
+    #[default]
+    Soft,
+    Outline,
+    Solid,
+}
+
+impl TagStyle {
+    pub const ALL: [TagStyle; 3] = [TagStyle::Soft, TagStyle::Outline, TagStyle::Solid];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TagStyle::Soft => "Soft",
+            TagStyle::Outline => "Outline",
+            TagStyle::Solid => "Solid",
+        }
+    }
+}
+
+/// Panel header look: flat bar, raised fill, or accent wash.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelHeaderStyle {
+    #[default]
+    Flat,
+    Filled,
+    Accent,
+}
+
+impl PanelHeaderStyle {
+    pub const ALL: [PanelHeaderStyle; 3] = [
+        PanelHeaderStyle::Flat,
+        PanelHeaderStyle::Filled,
+        PanelHeaderStyle::Accent,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PanelHeaderStyle::Flat => "Flat",
+            PanelHeaderStyle::Filled => "Filled",
+            PanelHeaderStyle::Accent => "Accent",
         }
     }
 }
@@ -1692,6 +1793,15 @@ pub struct ToolbarTokens {
     pub row: f32,
 }
 
+/// Panel header bar tokens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelHeaderTokens {
+    pub bg: Color32,
+    pub fg: Color32,
+    pub icon: Color32,
+    pub border: Color32,
+}
+
 /// **Tier 3.** Component-scoped tokens, derived from [`Semantic`] only.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Components {
@@ -1722,6 +1832,13 @@ pub struct Components {
     pub scrollbar: ScrollbarTokens,
     pub viewport: ViewportTokens,
     pub toolbar: ToolbarTokens,
+    /// User-selected variant styles. The defaults keep the base Grove look.
+    pub button_style: ButtonStyle,
+    pub toggle_style: ToggleStyle,
+    pub tag_style: TagStyle,
+    pub panel_header_style: PanelHeaderStyle,
+    /// The panel header bar colours, derived from the active semantic tokens.
+    pub panel_header: PanelHeaderTokens,
 }
 
 impl Components {
@@ -2192,6 +2309,27 @@ impl Components {
             row: d.row_h,
         };
 
+        let panel_header = match PanelHeaderStyle::default() {
+            PanelHeaderStyle::Flat => PanelHeaderTokens {
+                bg: s.raised,
+                fg: i.primary,
+                icon: i.secondary,
+                border: b.subtle,
+            },
+            PanelHeaderStyle::Filled => PanelHeaderTokens {
+                bg: s.hover,
+                fg: i.primary,
+                icon: i.primary,
+                border: b.default,
+            },
+            PanelHeaderStyle::Accent => PanelHeaderTokens {
+                bg: st.accent.soft,
+                fg: st.accent.text,
+                icon: st.accent.text,
+                border: st.accent.fill,
+            },
+        };
+
         Self {
             button,
             icon_button,
@@ -2220,7 +2358,167 @@ impl Components {
             scrollbar,
             viewport,
             toolbar,
+            button_style: ButtonStyle::default(),
+            toggle_style: ToggleStyle::default(),
+            tag_style: TagStyle::default(),
+            panel_header_style: PanelHeaderStyle::default(),
+            panel_header,
         }
+    }
+}
+
+// ---- user overrides --------------------------------------------------------
+
+/// User settings applied on top of a base theme. Every field is optional:
+/// `None` keeps the token default.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overrides {
+    pub accent: Option<Color32>,
+    pub success: Option<Color32>,
+    pub warning: Option<Color32>,
+    pub danger: Option<Color32>,
+    pub info: Option<Color32>,
+    pub toolbar_gap: Option<f32>,
+    pub toolbar_pad: Option<f32>,
+    pub row_height: Option<f32>,
+    pub control_height: Option<f32>,
+    pub radius: Option<f32>,
+    pub border_weight: Option<f32>,
+    pub button_style: Option<ButtonStyle>,
+    pub toggle_style: Option<ToggleStyle>,
+    pub tag_style: Option<TagStyle>,
+    pub panel_header_style: Option<PanelHeaderStyle>,
+}
+
+impl Overrides {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Build a 13-step ramp from one chosen colour. Step 600 is the fill and
+/// carries white text at WCAG AA; lighter and darker steps fan out from it.
+fn ramp_from_base(base: Color32) -> Ramp {
+    // Keep the chosen colour when white text already passes; otherwise darken
+    // the colour (not the text) until it does.
+    let fill = ensure_contrast(base, Color32::WHITE, 4.5);
+    let mut steps = [fill; 13];
+    // Step 600 is `R600` (index 7): seven lighter steps, then five darker.
+    let lighter = [0.95, 0.88, 0.74, 0.56, 0.36, 0.17, 0.06];
+    for (index, t) in lighter.iter().enumerate() {
+        steps[index] = mix(fill, Color32::WHITE, *t);
+    }
+    // Index 7 (R600) stays the fill itself.
+    let darker = [0.12, 0.24, 0.36, 0.48, 0.60];
+    for (index, t) in darker.iter().enumerate() {
+        steps[8 + index] = mix(fill, Color32::from_rgb(0x0F, 0x0F, 0x0F), *t);
+    }
+    Ramp { steps }
+}
+
+/// Move `fg` toward black or white until it reaches `ratio` against `bg`.
+fn ensure_contrast(fg: Color32, bg: Color32, ratio: f32) -> Color32 {
+    if contrast(fg, bg) >= ratio {
+        return fg;
+    }
+    let dark = Color32::from_rgb(0x0F, 0x0F, 0x0F);
+    let light = Color32::WHITE;
+    let target = if contrast(dark, bg) >= contrast(light, bg) {
+        dark
+    } else {
+        light
+    };
+    if contrast(target, bg) < ratio {
+        return target;
+    }
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..18 {
+        let mid = (lo + hi) * 0.5;
+        if contrast(mix(fg, target, mid), bg) >= ratio {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    mix(fg, target, hi)
+}
+
+/// Keep a status family readable after a colour override: white text on the
+/// fills and readable text on the panel and on the soft badge wash.
+fn guard_status(role: &mut StatusRole, panel: Color32, dark: bool) {
+    role.fill = ensure_contrast(role.fill, role.on, 4.5);
+    role.hover = ensure_contrast(role.hover, role.on, 4.5);
+    role.active = ensure_contrast(role.active, role.on, 4.5);
+    role.soft = mix(panel, role.fill, if dark { 0.28 } else { 0.14 });
+    role.text = ensure_contrast(role.text, panel, 4.5);
+    role.text = ensure_contrast(role.text, role.soft, 4.5);
+}
+
+/// Restyle the Primary and Danger buttons for the Outline and Soft looks.
+fn apply_button_style(button: &mut ButtonTokens, style: ButtonStyle, semantic: &Semantic) {
+    let accent = &semantic.status.accent;
+    let danger = &semantic.status.danger;
+    match style {
+        ButtonStyle::Solid => {}
+        ButtonStyle::Outline => {
+            button.primary = ButtonVariant {
+                bg: Color32::TRANSPARENT,
+                hover: accent.soft,
+                active: accent.soft,
+                fg: accent.text,
+                border: accent.border,
+                border_hover: accent.fill,
+            };
+            button.danger = ButtonVariant {
+                bg: Color32::TRANSPARENT,
+                hover: danger.soft,
+                active: danger.soft,
+                fg: danger.text,
+                border: danger.border,
+                border_hover: danger.fill,
+            };
+        }
+        ButtonStyle::Soft => {
+            button.primary = ButtonVariant {
+                bg: accent.soft,
+                hover: mix(accent.soft, accent.fill, 0.20),
+                active: mix(accent.soft, accent.fill, 0.32),
+                fg: accent.text,
+                border: accent.border,
+                border_hover: accent.fill,
+            };
+            button.danger = ButtonVariant {
+                bg: danger.soft,
+                hover: mix(danger.soft, danger.fill, 0.20),
+                active: mix(danger.soft, danger.fill, 0.32),
+                fg: danger.text,
+                border: danger.border,
+                border_hover: danger.fill,
+            };
+        }
+    }
+}
+
+fn panel_header_tokens(style: PanelHeaderStyle, semantic: &Semantic) -> PanelHeaderTokens {
+    match style {
+        PanelHeaderStyle::Flat => PanelHeaderTokens {
+            bg: semantic.surface.raised,
+            fg: semantic.ink.primary,
+            icon: semantic.ink.secondary,
+            border: semantic.border.subtle,
+        },
+        PanelHeaderStyle::Filled => PanelHeaderTokens {
+            bg: semantic.surface.hover,
+            fg: semantic.ink.primary,
+            icon: semantic.ink.primary,
+            border: semantic.border.default,
+        },
+        PanelHeaderStyle::Accent => PanelHeaderTokens {
+            bg: semantic.status.accent.soft,
+            fg: semantic.status.accent.text,
+            icon: semantic.status.accent.text,
+            border: semantic.status.accent.fill,
+        },
     }
 }
 
@@ -2255,6 +2553,105 @@ impl Theme {
         let core = Core::for_mode(mode);
         let semantic = Semantic::derive(&core);
         let components = Components::derive(&core, &semantic, density);
+        Self {
+            mode,
+            density,
+            reduced_motion,
+            core,
+            semantic,
+            components,
+        }
+    }
+
+    /// Build a theme and apply the user settings on top of it. Colours are
+    /// checked for WCAG AA, radius and border weight reshape the core scales,
+    /// spacing reshapes the active density scale, and the variants reach the
+    /// component tokens that the real widgets read.
+    pub fn with_overrides(
+        mode: Mode,
+        density: Density,
+        reduced_motion: bool,
+        ov: &Overrides,
+    ) -> Self {
+        let mut core = Core::for_mode(mode);
+        if let Some(radius) = ov.radius {
+            let r = radius.clamp(0.0, 20.0);
+            core.radius = Radii {
+                none: 0.0,
+                xs: r * 0.5,
+                sm: r,
+                md: r * 1.5,
+                lg: r * 2.0,
+                pill: 999.0,
+            };
+        }
+        if let Some(weight) = ov.border_weight {
+            let w = weight.clamp(0.5, 4.0);
+            core.border.thin = w;
+            core.border.divider = w.max(0.5);
+            core.border.focus = (w + 1.0).max(2.0);
+        }
+        if let Some(colour) = ov.accent {
+            core.accent = ramp_from_base(colour);
+        }
+        if let Some(colour) = ov.success {
+            core.success = ramp_from_base(colour);
+        }
+        if let Some(colour) = ov.warning {
+            core.warning = ramp_from_base(colour);
+        }
+        if let Some(colour) = ov.danger {
+            core.danger = ramp_from_base(colour);
+        }
+        if let Some(colour) = ov.info {
+            core.info = ramp_from_base(colour);
+        }
+        let mut semantic = Semantic::derive(&core);
+        let panel = semantic.surface.panel;
+        let dark = mode.is_dark();
+        if ov.accent.is_some() {
+            guard_status(&mut semantic.status.accent, panel, dark);
+            semantic.ink.link = semantic.status.accent.text;
+            semantic.focus.color = semantic.status.accent.text;
+            semantic.border.focus = semantic.status.accent.text;
+        }
+        if ov.success.is_some() {
+            guard_status(&mut semantic.status.success, panel, dark);
+        }
+        if ov.warning.is_some() {
+            guard_status(&mut semantic.status.warning, panel, dark);
+        }
+        if ov.danger.is_some() {
+            guard_status(&mut semantic.status.danger, panel, dark);
+        }
+        if ov.info.is_some() {
+            guard_status(&mut semantic.status.info, panel, dark);
+        }
+        let mut scale = semantic.density.pick(density);
+        if let Some(v) = ov.row_height {
+            scale.row_h = v.clamp(16.0, 48.0);
+            scale.table_row_h = scale.row_h;
+        }
+        if let Some(v) = ov.control_height {
+            scale.control_h = v.clamp(16.0, 48.0);
+        }
+        if let Some(v) = ov.toolbar_gap {
+            scale.gap = v.clamp(0.0, 16.0);
+        }
+        if let Some(v) = ov.toolbar_pad {
+            scale.panel_pad = v.clamp(0.0, 32.0);
+        }
+        match density {
+            Density::Dense => semantic.density.dense = scale,
+            Density::Comfortable => semantic.density.comfortable = scale,
+        }
+        let mut components = Components::derive(&core, &semantic, density);
+        components.button_style = ov.button_style.unwrap_or_default();
+        components.toggle_style = ov.toggle_style.unwrap_or_default();
+        components.tag_style = ov.tag_style.unwrap_or_default();
+        components.panel_header_style = ov.panel_header_style.unwrap_or_default();
+        components.panel_header = panel_header_tokens(components.panel_header_style, &semantic);
+        apply_button_style(&mut components.button, components.button_style, &semantic);
         Self {
             mode,
             density,

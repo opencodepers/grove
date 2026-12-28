@@ -82,10 +82,11 @@ pub(super) fn header(
 ) -> (bool, bool) {
     let t = crate::ui::tokens::tokens(ui);
     let tb = t.components.toolbar;
+    let ph = t.components.panel_header;
     let scale = t.density_scale();
     let height = crate::theme::bar_height(&t, HEADER_H);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, theme.palette.bg_raised);
+    ui.painter().rect_filled(rect, 0.0, ph.bg);
     let mut gear_clicked = false;
     let mut close_clicked = false;
     let hit_size = scale.control_h.max(22.0);
@@ -102,11 +103,7 @@ pub(super) fn header(
             ui.painter()
                 .rect_filled(hit, button_radius, theme.palette.bg_hover);
         }
-        let color = if response.hovered() {
-            theme.palette.text_primary
-        } else {
-            theme.palette.text_secondary
-        };
+        let color = if response.hovered() { ph.fg } else { ph.icon };
         icon(
             ui.painter(),
             Rect::from_center_size(hit.center(), vec2(scale.icon, scale.icon)),
@@ -129,11 +126,7 @@ pub(super) fn header(
             ui.painter()
                 .rect_filled(hit, button_radius, theme.palette.bg_hover);
         }
-        let color = if response.hovered() {
-            theme.palette.text_primary
-        } else {
-            theme.palette.text_secondary
-        };
+        let color = if response.hovered() { ph.fg } else { ph.icon };
         icon(
             ui.painter(),
             Rect::from_center_size(hit.center(), vec2(scale.icon, scale.icon)),
@@ -160,7 +153,7 @@ pub(super) fn header(
         title_rect,
         title,
         crate::ui::typography::TypeRole::Title,
-        theme.palette.text_primary,
+        ph.fg,
         Align2::LEFT_CENTER,
         true,
     );
@@ -170,7 +163,7 @@ pub(super) fn header(
             vec2(rect.width(), t.core.border.thin),
         ),
         0.0,
-        theme.palette.border_subtle,
+        ph.border,
     );
     (gear_clicked, close_clicked)
 }

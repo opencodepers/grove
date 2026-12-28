@@ -22,6 +22,7 @@ pub mod impostor;
 pub mod mcp;
 pub mod preview;
 pub mod renderer;
+pub mod settings;
 pub mod text;
 pub mod theme;
 pub mod time;

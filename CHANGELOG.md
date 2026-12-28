@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Settings screen in the Workbench.** **Window → Settings** (and the drawer's **Settings** button, or `?screen=settings` in the browser) opens the Workbench as a live Settings page: theme, density, accent, success, warning, danger and info colours, radius, border weight, toolbar gap, panel pad, row height, control height, button style (Solid/Outline/Soft), toggle style (Checkbox/Switch), tag style (Soft/Outline/Solid) and panel header style (Flat/Filled/Accent). `src/settings.rs` stores one version-1 JSON document with the same keys and defaults on desktop (`<platform config dir>/grove/settings.json`, or `$GROVE_SETTINGS_DIR/settings.json`) and in the browser (`localStorage` key `grove.settings`); changes apply at once through `tokens::Theme::with_overrides` with WCAG AA guards on status colours, survive a restart or reload, and reset per row or all at once. The specimen gallery stays reachable from the Settings header. Proof tests are in `tests/settings.rs`, docs in `docs/SETTINGS-UI.md`, screenshots in `docs/shots/settings/`.
+
 ### Changed
 
 - **Workbench spacing polish.** One spacing block, `components.toolbar` (`gap`, `pad`, `row`), now drives the Workbench, the top bar, the tool shelf and the Timeline in both themes and densities. Shelf tool cells share one icon cell pitch (`gap + icon + 4 px + label + gap`) with equal gaps inside and between groups; the top bar, its File button, scene tab, Light/Dark switch and Window menu sit on one density row height (`theme::row_height`, 22 px dense, 28 px comfortable); the Workbench is a compact four-column live specimen whose header switches theme and density, and it fits at 1440x900 in comfortable density without scrolling; the Timeline has a labelled second ruler, clip track and gust curve inset by the panel pad and flush with the panel title, and its height comes from the tokens. Proof tests are in `tests/spacing.rs` with unit guards in `src/ui/{tokens,panels,workbench,shell}.rs`; screenshots for desktop and browser in `docs/shots/workbench-spacing/`.

@@ -94,16 +94,6 @@ pub fn draw(state: &mut AppState, ui: &mut Ui) {
     let scale = t.density_scale();
     let pane = full.shrink(tb.pad);
 
-    let mut demo = ui
-        .data(|d| d.get_temp::<Demo>(demo_key()))
-        .unwrap_or_default();
-    let mut dialog_open = ui
-        .data(|d| d.get_temp::<bool>(key("dialog_open")))
-        .unwrap_or(false);
-    let mut drawer_open = ui
-        .data(|d| d.get_temp::<bool>(key("drawer_open")))
-        .unwrap_or(false);
-
     // Header: one row height (the density control height) for the title, the
     // theme toggle, the density switch and the Back button.
     let header_rect = Rect::from_min_size(pane.min, vec2(pane.width(), scale.control_h));
@@ -137,22 +127,27 @@ pub fn draw(state: &mut AppState, ui: &mut Ui) {
             .on_hover_text("Switch between the light and dark theme.")
             .clicked()
         {
-            state.theme_mode = if state.theme_mode == ThemeMode::Dark {
+            let mode = if state.theme_mode == ThemeMode::Dark {
                 ThemeMode::Light
             } else {
                 ThemeMode::Dark
             };
-            ui.ctx().request_repaint();
+            state.set_theme_mode(ui.ctx(), mode);
         }
         let mut selected = usize::from(state.density == Density::Comfortable);
         let segments = [Segment::new("Dense"), Segment::new("Comfortable")];
         if kit::segmented(ui, &mut selected, &segments, None).changed() {
-            state.density = if selected == 1 {
+            let next = if selected == 1 {
                 Density::Comfortable
             } else {
                 Density::Dense
             };
-            ui.ctx().request_repaint();
+            state.set_density(next);
+            state.commit_settings(ui.ctx());
+        }
+        if kit::button(ui, "Settings", ButtonKind::Secondary).clicked() {
+            state.settings_open = true;
+            state.workbench_open = false;
         }
         ui.label(
             RichText::new(format!("{:.0} px controls", scale.control_h))
@@ -172,27 +167,52 @@ pub fn draw(state: &mut AppState, ui: &mut Ui) {
     ui.painter()
         .rect_filled(rule, 0.0, t.semantic.border.subtle);
     let body = Rect::from_min_max(pos2(pane.left(), rule.bottom() + tb.gap), pane.max);
+    draw_gallery_section(state, ui, body, "grove_workbench_scroll", true);
+}
+
+/// Draw the specimen gallery and its live overlays inside `body`. The
+/// Workbench and the Settings screen use this same gallery. `salt` names the
+/// scroll area state.
+pub(super) fn draw_gallery_section(
+    state: &mut AppState,
+    ui: &mut Ui,
+    body: Rect,
+    salt: &str,
+    track_scroll: bool,
+) {
+    let t = tokens::tokens(ui);
+    let tb = t.components.toolbar;
+    let mut demo = ui
+        .data(|d| d.get_temp::<Demo>(demo_key()))
+        .unwrap_or_default();
+    let mut dialog_open = ui
+        .data(|d| d.get_temp::<bool>(key("dialog_open")))
+        .unwrap_or(false);
+    let mut drawer_open = ui
+        .data(|d| d.get_temp::<bool>(key("drawer_open")))
+        .unwrap_or(false);
     let mut body_ui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(body)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     let output = egui::ScrollArea::vertical()
-        .id_salt("grove_workbench_scroll")
+        .id_salt(salt.to_owned())
         .auto_shrink([false, false])
         .show_viewport(&mut body_ui, |ui, viewport| {
             ui.spacing_mut().item_spacing = vec2(tb.gap, tb.gap);
             ui.set_width(viewport.width());
             display_gallery(ui, &mut demo, &t, &mut dialog_open, &mut drawer_open);
         });
-    let scrolls = output.content_size.y > output.inner_rect.height() + 0.5;
-    ui.data_mut(|d| d.insert_temp(scrolls_id(), scrolls));
-
+    if track_scroll {
+        let scrolls = output.content_size.y > output.inner_rect.height() + 0.5;
+        ui.data_mut(|d| d.insert_temp(scrolls_id(), scrolls));
+    }
     ui.data_mut(|d| d.insert_temp(demo_key(), demo));
     ui.data_mut(|d| d.insert_temp(key("dialog_open"), dialog_open));
     ui.data_mut(|d| d.insert_temp(key("drawer_open"), drawer_open));
 
-    // Live overlays, drawn once over the whole workbench.
+    // Live overlays, drawn once over the whole body.
     let ctx = ui.ctx().clone();
     if drawer_open {
         let outcome = kit::drawer(
@@ -254,6 +274,25 @@ pub fn draw(state: &mut AppState, ui: &mut Ui) {
         );
     }
     state.toasts.show(&ctx, now);
+}
+
+/// Draw the gallery into the current scroll body, with no scroll area of its
+/// own. The Settings screen places it under the settings band.
+pub(super) fn gallery_inline(_state: &mut AppState, ui: &mut Ui) {
+    let t = tokens::tokens(ui);
+    let mut demo = ui
+        .data(|d| d.get_temp::<Demo>(demo_key()))
+        .unwrap_or_default();
+    let mut dialog_open = false;
+    let mut drawer_open = false;
+    ui.spacing_mut().item_spacing = vec2(t.components.toolbar.gap, t.components.toolbar.gap);
+    display_gallery(ui, &mut demo, &t, &mut dialog_open, &mut drawer_open);
+    ui.data_mut(|d| {
+        d.insert_temp(demo_key(), demo);
+        d.insert_temp(key("dialog_open"), false);
+        d.insert_temp(key("drawer_open"), false);
+        d.remove_temp::<bool>(key("want_toast"));
+    });
 }
 
 // ---- gallery ----------------------------------------------------------------

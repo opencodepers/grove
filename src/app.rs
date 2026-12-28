@@ -386,8 +386,14 @@ pub struct AppState {
     pub(crate) toasts: crate::ui::kit::ToastHost,
     /// Whether the panel drawer is open.
     pub panel_drawer_open: bool,
-    /// Whether the workbench view is open.
+    /// Whether the specimen gallery (Workbench) is open.
     pub workbench_open: bool,
+    /// Whether the Settings screen is open.
+    pub settings_open: bool,
+    /// The user settings: theme, density, colours, spacing and variants.
+    pub settings: crate::settings::Settings,
+    /// The settings the current theme was built with.
+    pub(crate) applied_settings: crate::settings::Settings,
     /// The UI clock in seconds, for timed overlays.
     pub(crate) now: f64,
     /// Where the exports go. The Output panel shows and edits this.
@@ -947,6 +953,9 @@ impl AppState {
             toasts: crate::ui::kit::ToastHost::new(),
             panel_drawer_open: false,
             workbench_open: false,
+            settings_open: false,
+            settings: crate::settings::Settings::default(),
+            applied_settings: crate::settings::Settings::default(),
             now: 0.0,
             persist_theme: false,
             selected_preset,
@@ -3490,9 +3499,64 @@ Variation seed {} · base seed {} · shape seed {}",
 }
 
 impl AppState {
-    /// Set the interface density. The theme rebuilds on the next frame.
+    /// Set the interface density through the settings store. The theme
+    /// rebuilds on the next frame.
     pub fn set_density(&mut self, density: crate::ui::tokens::Density) {
         self.density = density;
+        self.settings.set_density(density);
+    }
+
+    /// The live theme after the last settings commit.
+    pub fn current_theme(&self) -> &Theme {
+        &self.theme
+    }
+
+    /// The active density scale.
+    pub fn density(&self) -> crate::ui::tokens::Density {
+        self.density
+    }
+
+    /// Let this state own the settings store (the window and the browser do;
+    /// tests and the offscreen renderer keep it off).
+    pub fn set_persist_settings(&mut self, persist: bool) {
+        self.persist_theme = persist;
+    }
+
+    /// Apply the settings to the live theme at once and save them when this
+    /// process owns the settings store.
+    pub fn commit_settings(&mut self, ctx: &egui::Context) {
+        self.settings.sanitize();
+        self.theme_mode = self.settings.mode();
+        self.density = self.settings.density();
+        let token_theme = crate::ui::tokens::Theme::with_overrides(
+            self.theme_mode.to_tokens(),
+            self.density,
+            false,
+            &self.settings.overrides(),
+        );
+        self.theme = Theme::from_tokens(token_theme, self.theme_mode);
+        theme::apply(ctx, &self.theme);
+        theme::set_current(ctx, self.theme);
+        self.applied_theme = self.theme_mode;
+        self.applied_density = self.density;
+        self.applied_settings = self.settings.clone();
+        if self.persist_theme {
+            let _ = crate::settings::save(&self.settings);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Change the theme mode through the settings store.
+    pub fn set_theme_mode(&mut self, ctx: &egui::Context, mode: crate::theme::ThemeMode) {
+        self.settings.set_mode(mode);
+        self.commit_settings(ctx);
+    }
+
+    /// Replace the settings with the stored document (desktop file or
+    /// browser localStorage) and rebuild the theme.
+    pub fn load_settings(&mut self, ctx: &egui::Context) {
+        self.settings = crate::settings::load();
+        self.commit_settings(ctx);
     }
 
     /// Draw the whole interface into `ui`. This is the same code the window,
@@ -3500,16 +3564,32 @@ impl AppState {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.now = ui.input(|input| input.time);
-        if self.applied_theme != self.theme_mode || self.applied_density != self.density {
-            let theme_changed = self.applied_theme != self.theme_mode;
-            let token_theme =
-                crate::ui::tokens::Theme::with(self.theme_mode.to_tokens(), self.density, false);
+        let mut settings_dirty = self.applied_settings != self.settings;
+        if self.settings.mode() != self.theme_mode {
+            self.settings.set_mode(self.theme_mode);
+            settings_dirty = true;
+        }
+        if self.settings.density() != self.density {
+            self.settings.set_density(self.density);
+            settings_dirty = true;
+        }
+        if self.applied_theme != self.theme_mode
+            || self.applied_density != self.density
+            || settings_dirty
+        {
+            let token_theme = crate::ui::tokens::Theme::with_overrides(
+                self.theme_mode.to_tokens(),
+                self.density,
+                false,
+                &self.settings.overrides(),
+            );
             self.theme = Theme::from_tokens(token_theme, self.theme_mode);
             theme::apply(&ctx, &self.theme);
             self.applied_theme = self.theme_mode;
             self.applied_density = self.density;
-            if theme_changed && self.persist_theme {
-                theme::save_mode(self.theme_mode);
+            self.applied_settings = self.settings.clone();
+            if self.persist_theme && settings_dirty {
+                let _ = crate::settings::save(&self.settings);
             }
         }
         theme::set_current(&ctx, self.theme);
@@ -5764,8 +5844,15 @@ pub struct GroveApp {
 
 impl GroveApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
-        let mode = theme::load_saved_mode_or_dark();
-        let theme = Theme::for_mode(mode);
+        let settings = crate::settings::load();
+        let mode = settings.mode();
+        let token_theme = crate::ui::tokens::Theme::with_overrides(
+            mode.to_tokens(),
+            settings.density(),
+            false,
+            &settings.overrides(),
+        );
+        let theme = Theme::from_tokens(token_theme, mode);
         theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, &theme);
         let render_state = cc.wgpu_render_state.clone().ok_or_else(|| {
@@ -5778,12 +5865,12 @@ impl GroveApp {
             options.leaf_texture = Some("assets/textures/leaf.png".to_owned());
             options.file_path = "grove_tree.json".to_owned();
         }
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut state = AppState::new(render_state, options)?;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            state.persist_theme = true;
-        }
+        state.density = settings.density();
+        state.theme_mode = mode;
+        state.settings = settings;
+        // Both the desktop window and the browser page own a settings store.
+        state.persist_theme = true;
         Ok(Self { state })
     }
 }

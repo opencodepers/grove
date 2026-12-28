@@ -1230,6 +1230,9 @@ pub fn checkbox_with(
     reason: &str,
 ) -> Response {
     let t = theme(ui);
+    if t.components.toggle_style == crate::ui::tokens::ToggleStyle::Switch {
+        return switch_with(ui, enabled, checked, label, reason);
+    }
     let c = &t.components.checkbox;
     let d = t.density_scale();
     let enabled = enabled && ui.is_enabled();
@@ -1528,9 +1531,23 @@ pub fn radio_group(ui: &mut Ui, selected: &mut usize, options: &[&str], horizont
 
 /// A switch with a sliding thumb. Click, Enter or Space toggles it.
 pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    let enabled = ui.is_enabled();
+    switch_with(ui, enabled, on, label, "")
+}
+
+/// A switch with an explicit enabled state and hover reason. A checkbox
+/// draws this same control when the toggle style setting is `Switch`.
+pub fn switch_with(
+    ui: &mut Ui,
+    enabled: bool,
+    on: &mut bool,
+    label: &str,
+    reason: &str,
+) -> Response {
     let t = theme(ui);
     let c = &t.components.switch;
     let d = t.density_scale();
+    let enabled = enabled && ui.is_enabled();
     let text_w = if label.is_empty() {
         0.0
     } else {
@@ -1541,17 +1558,27 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let (rect, _) = ui.allocate_exact_size(vec2(w, d.control_h), Sense::hover());
     let id = ui.next_auto_id();
     ui.skip_ahead_auto_ids(1);
-    let mut response = ui.interact(rect, id, Sense::click());
-    if response.clicked() || key_activated(ui, &response) {
+    let mut response = ui.interact(
+        rect,
+        id,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    if enabled && (response.clicked() || key_activated(ui, &response)) {
         *on = !*on;
         response.mark_changed();
     }
-    let hovered = response.hovered();
+    let hovered = enabled && response.hovered();
     let track = Rect::from_center_size(
         pos2(rect.left() + c.track_w * 0.5, rect.center().y),
         vec2(c.track_w, c.track_h),
     );
-    let track_bg = if *on {
+    let track_bg = if !enabled {
+        c.off_bg
+    } else if *on {
         if hovered { c.on_hover } else { c.on_bg }
     } else if hovered {
         c.off_hover
@@ -1573,8 +1600,13 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     } else {
         track.left() + c.thumb * 0.5 + 2.0
     };
+    let thumb_fg = if enabled {
+        c.thumb_fg
+    } else {
+        t.semantic.ink.disabled
+    };
     ui.painter()
-        .circle_filled(pos2(thumb_x, track.center().y), c.thumb * 0.5, c.thumb_fg);
+        .circle_filled(pos2(thumb_x, track.center().y), c.thumb * 0.5, thumb_fg);
     if !label.is_empty() {
         let label_rect = Rect::from_min_max(
             pos2(track.right() + c.gap, rect.top()),
@@ -1586,7 +1618,11 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
             label_rect,
             label,
             TypeRole::Body,
-            c.fg,
+            if enabled {
+                c.fg
+            } else {
+                t.semantic.ink.disabled
+            },
             Align2::LEFT_CENTER,
             true,
         );
@@ -1594,15 +1630,20 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     response.widget_info(|| {
         WidgetInfo::selected(
             egui::accesskit::Role::Switch,
-            true,
+            enabled,
             *on,
             if label.is_empty() { "Switch" } else { label },
         )
     });
-    take_initial_focus(ui, &response);
-    focus_ring(ui, rect, t.core.radius.sm, &response, &t);
-    if response.hovered() {
-        response = response.on_hover_cursor(CursorIcon::PointingHand);
+    if enabled {
+        take_initial_focus(ui, &response);
+        focus_ring(ui, rect, t.core.radius.sm, &response, &t);
+        if response.hovered() {
+            response = response.on_hover_cursor(CursorIcon::PointingHand);
+        }
+    }
+    if !enabled && !reason.is_empty() {
+        return response.on_hover_text(reason);
     }
     response
 }
@@ -2851,14 +2892,41 @@ fn badge_impl(ui: &mut Ui, text: &str, tone: Tone, dot: bool, active: bool) -> R
     let t = theme(ui);
     let b = &t.components.badge;
     let (bg, fg, border) = tone.colors(b);
+    let role = match tone {
+        Tone::Neutral => None,
+        Tone::Accent => Some(t.semantic.status.accent),
+        Tone::Success => Some(t.semantic.status.success),
+        Tone::Warning => Some(t.semantic.status.warning),
+        Tone::Danger => Some(t.semantic.status.danger),
+        Tone::Info => Some(t.semantic.status.info),
+    };
+    let (bg, fg, border, radius) = match t.components.tag_style {
+        crate::ui::tokens::TagStyle::Soft => (bg, fg, border, corner(b.radius)),
+        crate::ui::tokens::TagStyle::Outline => {
+            let (fg, border) = match role {
+                Some(role) => (role.text, role.border),
+                None => (fg, border),
+            };
+            (Color32::TRANSPARENT, fg, border, corner(t.core.radius.sm))
+        }
+        crate::ui::tokens::TagStyle::Solid => match role {
+            Some(role) => (role.fill, role.on, role.fill, corner(b.radius)),
+            None => (
+                t.semantic.ink.secondary,
+                t.semantic.surface.raised,
+                t.semantic.ink.secondary,
+                corner(b.radius),
+            ),
+        },
+    };
     let text_w = typography::measure(ui.ctx(), text, TypeRole::Micro);
     let dot_w = if dot { b.dot + b.gap } else { 0.0 };
     let w = (text_w + dot_w + 2.0 * b.pad_x).max(b.height);
     let (rect, _) = ui.allocate_exact_size(vec2(w, b.height), Sense::hover());
-    ui.painter().rect_filled(rect, corner(b.radius), bg);
+    ui.painter().rect_filled(rect, radius, bg);
     ui.painter().rect_stroke(
         rect,
-        corner(b.radius),
+        radius,
         Stroke::new(t.core.border.thin, border),
         StrokeKind::Inside,
     );

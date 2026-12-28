@@ -739,58 +739,34 @@ pub fn settings_path() -> PathBuf {
     PathBuf::from("grove_settings.json")
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-struct SavedSettings {
-    theme: Option<String>,
-}
-
-/// Read a saved theme choice. A missing or invalid file returns `None`, so the
-/// caller keeps the dark default.
+/// Read a saved theme choice from the settings file. A missing or invalid
+/// file returns `None`, so the caller keeps the dark default.
 pub fn load_saved_mode(path: &Path) -> Option<ThemeMode> {
     let text = std::fs::read_to_string(path).ok()?;
-    let saved: SavedSettings = serde_json::from_str(&text).ok()?;
-    match saved.theme?.to_ascii_lowercase().as_str() {
-        "light" => Some(ThemeMode::Light),
-        "dark" => Some(ThemeMode::Dark),
-        _ => None,
-    }
+    let settings = crate::settings::Settings::from_json(&text)?;
+    Some(settings.mode())
 }
 
-/// Write the theme choice to `path`, so the next start uses it.
+/// Write the theme choice to the settings file at `path`, keeping every
+/// other setting that is already there.
 pub fn save_mode_to(path: &Path, mode: ThemeMode) -> Result<(), String> {
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("Cannot create {}: {error}", parent.display()))?;
-    }
-    let saved = SavedSettings {
-        theme: Some(mode.label().to_ascii_lowercase()),
-    };
-    let text = serde_json::to_string_pretty(&saved)
-        .map_err(|error| format!("Cannot encode the settings: {error}"))?;
-    std::fs::write(path, text).map_err(|error| format!("Cannot write {}: {error}", path.display()))
+    let mut settings = crate::settings::load_from(path).unwrap_or_default();
+    settings.set_mode(mode);
+    crate::settings::save_to(path, &settings)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// The theme choice from the settings store (file on desktop, localStorage
+/// in the browser).
 pub fn load_saved_mode_or_dark() -> ThemeMode {
-    load_saved_mode(&settings_path()).unwrap_or_default()
+    crate::settings::load().mode()
 }
 
-/// The browser keeps the dark default and does not write local settings.
-#[cfg(target_arch = "wasm32")]
-pub fn load_saved_mode_or_dark() -> ThemeMode {
-    ThemeMode::default()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
+/// Save just the theme choice to the settings store.
 pub fn save_mode(mode: ThemeMode) {
-    let _ = save_mode_to(&settings_path(), mode);
+    let mut settings = crate::settings::load();
+    settings.set_mode(mode);
+    let _ = crate::settings::save(&settings);
 }
-
-#[cfg(target_arch = "wasm32")]
-pub fn save_mode(_mode: ThemeMode) {}
 
 // ---- chrome helpers --------------------------------------------------------
 

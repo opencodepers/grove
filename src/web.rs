@@ -47,7 +47,22 @@ pub fn run() -> Result<(), JsValue> {
                 Box::new(|cc| {
                     REPAINT.with(|slot| *slot.borrow_mut() = Some(cc.egui_ctx.clone()));
                     crate::app::GroveApp::new(cc)
-                        .map(|app| Box::new(app) as Box<dyn eframe::App>)
+                        .map(|mut app| {
+                            // ?screen=settings and ?screen=workbench open the
+                            // Settings screen or the specimen gallery at once.
+                            let query = web_sys::window()
+                                .and_then(|window| window.location().search().ok())
+                                .unwrap_or_default()
+                                .to_ascii_lowercase();
+                            if query.contains("screen=settings") {
+                                app.state.settings_open = true;
+                                app.state.workbench_open = false;
+                            } else if query.contains("screen=workbench") {
+                                app.state.workbench_open = true;
+                                app.state.settings_open = false;
+                            }
+                            Box::new(app) as Box<dyn eframe::App>
+                        })
                         .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
                             error.into()
                         })

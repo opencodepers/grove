@@ -64,6 +64,18 @@ table are in [`THEME.md`](THEME.md#workbench-and-workspace-spacing); shots for
 desktop and browser in light and dark, dense and comfortable, are in
 `docs/shots/workbench-spacing/`.
 
+## Settings and variants
+
+The Settings screen (in the Workbench) exposes user settings live through
+`tokens::Theme::with_overrides`: accent and status colours (guarded for WCAG AA),
+theme, density, radius, border weight, the density gap/pad/row/control values,
+and four component variants on `Components` — button style (Solid, Outline,
+Soft), toggle style (Checkbox, Switch), tag style (Soft, Outline, Solid) and
+panel header style (Flat, Filled, Accent). Every real widget reads the variant
+tokens; nothing checks the settings file in a widget. Stores, keys, defaults
+and reset rules are in [`SETTINGS-UI.md`](SETTINGS-UI.md), and `tests/settings.rs`
+proves the stores, restart, reset and the headless screen.
+
 ## Verification
 
 - `tests/tokens.rs` — tiers complete, AA contrast in both themes, theme switch
