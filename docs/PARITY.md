@@ -433,3 +433,76 @@ responses extend it and no copy replaces it.
 | Kept Grove's own | SpeedTree layout, two toolbar rows, panel frames/positions/splitters, custom icon set and rect-based toolbar toggles/icon buttons, graph/curve/timeline painting, plain section header, top-bar theme switch, warning/info status colours |
 | Verified | Full release tests (including `tests/theme.rs` and `tests/design_system.rs`), fmt/check/clippy, desktop build, wasm32 check and `tools/build-web.sh` browser bundle; screenshots in `docs/shots/ds-wiring/` |
 | Not verified | Live browser interaction (the wasm bundle is built, not driven in a browser by this repository); pixel parity with the removed Ember palette (intentionally replaced by the kit palette with GROVE accent) |
+
+## Cross-surface capability and workflow parity
+
+This section supplements the feature-specific matrices above. It defines the cross-surface contract; it does not imply identical rendering or hardware access.
+
+### Status definitions
+- **Shared:** same core data model/algorithm powers the surfaces.
+- **Native:** surface-specific implementation is documented.
+- **Export contract:** capability is represented in an interchange artifact, not an interactive editor.
+- **Limited:** narrower workflow/fallback exists; name the exact limit.
+- **Unverified:** no reproducible proof. Source presence alone is not evidence.
+- **Not applicable:** capability does not belong on that surface.
+
+### Surface responsibilities and proof
+
+| Surface | Responsibility | Parity means | Required proof |
+|---|---|---|---|
+| Desktop | Author species, trees, forests, materials, growth, seasons, roots, environment and wind; inspect in wgpu viewport | Full documented interactive workflow; edits update document; undo/redo and save preserve it | Real desktop workflow, tests, project round trip and screenshots |
+| Browser/WASM | Browser-accessible authoring and inspection | Every claimed shared feature works through browser-safe controls; native-only gaps explicit | Real browser interaction, console checks, file picker/download tests |
+| CLI/headless | Create, validate, render, bake and export | Same core semantics for equivalent inputs; deterministic output where promised | Integration tests, fixture outputs, JSON/error checks |
+| MCP | Agent access to supported operations | Schema, defaults, validation, result and errors match underlying operation | Protocol tests, tools/list snapshot, real tools/call |
+| Exports | Trees, forests, LODs, billboards, materials, wind/growth data, atlases | Geometry, transforms, materials, metadata and animation are self-consistent | Independent parser, manifest and invariant tests |
+| Unity/Unreal helpers | Convert manifests into engine setup scripts | Script uses manifest values and reports missing assets | Script tests plus manual import in named engine/version |
+| Shared core | Generation, species, growth, wind, materials and file semantics | Front ends do not fork the same business rules | Core tests and cross-surface fixture comparison |
+
+### End-to-end workflow matrix
+
+| Workflow | Required lifecycle | Completion evidence |
+|---|---|---|
+| Single plant | Species/preset → settings/seed → generate → inspect → materials/growth/wind → save/reopen → export | Fixed-seed reproducibility; round-trip settings; validated geometry/material metadata |
+| Species | Create/load → edit form, materials, leaves and variation → validate → save → reuse | Schema tests, invalid-field errors, stable IDs and load-save-load comparison |
+| Variation | Fixed/random seed → generate individuals → inspect → persist accepted seed/settings | Fixed-seed match; accepted random result reproducible |
+| Forest | Area/density/spacing → species shares → cluster/jitter/tilt/scale → age/season overrides → generate → inspect LOD/wind → export | Deterministic placement, valid transforms, stable per-tree metadata and correct counts |
+| Environment | Terrain/obstacles → evaluate trunk/branch response and roots → change obstacle → update | No stale geometry; deterministic collision/avoidance and root-ground fixtures |
+| Materials | Bark/leaf/ground materials and shader graph → preview → save → export | Values survive round trip and map to supported export channels |
+| Growth/animation | Age/stage → blend/spread → preview wind/growth → bake supported data | Samples match documented model; unsupported engine playback stated |
+| LOD/billboard | Configure thresholds → generate chain/billboard → export manifest/meshes → import helper | Counts, screen sizes, names and references agree |
+| Atlas | Bake bark/leaf atlases → remap UVs → export | No tile overlap, UVs in bounds, edge padding and matching metadata |
+| Batch | Scene/species/forest inputs → render/export → collect outputs/errors | CLI/MCP core parity; interrupted jobs never appear complete |
+
+### Data and interchange invariants
+
+- Fixed-seed operations define every seed source; no hidden entropy enters deterministic paths.
+- Species and presets share validation. Unknown fields must not be silently erased by editing or migration.
+- Scene round trips preserve supported generator settings, species references, variation, forest entries, materials, season/growth, environment and output settings.
+- Each exported tree has stable identity/metadata linking its species and transform to forest manifest.
+- Mesh indices, normals, UVs, material assignments, LOD order and bounds are valid and consistent.
+- Wind/growth bake states sampling range and meaning; a preview pose is not a complete animation.
+- Texture dimensions, colour space, channel meaning, UV transforms and padding are explicit.
+- Engine scripts derive settings from manifest, report unresolved assets and avoid unrelated overwrites.
+
+### Platform-specific constraints
+
+| Concern | Desktop | Browser | CLI/MCP |
+|---|---|---|---|
+| GPU | Native wgpu backend | WebGL2/browser capability and fallback | Only when command requests GPU rendering |
+| Files | Native paths/dialogs | Picker/download/in-memory path | Explicit paths and bounded roots where applicable |
+| Long work | Progress, cancel, responsive UI | Non-blocking execution and supported cancellation | Exit status, structured output and safe interruption |
+| Persistence | Native project files | Browser persistence only if documented | Filesystem files |
+| Performance | CPU/GPU/memory/draw-call measurements | Separate WASM/browser measurements | Separate headless throughput/peak memory |
+
+### Parity audit procedure
+
+1. Name workflow, reference feature, exact scope and official source.
+2. Trace shared core type/function and every exposed surface.
+3. Add a row with status, limitation and evidence path.
+4. Test core behavior, then each CLI/MCP/desktop/browser surface.
+5. Compare deterministic outputs with same fixture and seed.
+6. Run real desktop and browser workflows; capture 1:1 and close-up screenshots.
+7. Validate exports independently. Distinguish script generation from an actual Unity/Unreal import.
+8. Update this file, feature docs, roadmap and changelog together.
+
+A build proves compilation, a unit test proves only its assertion, a screenshot proves only the pictured state, and a parsed manifest does not prove engine import. Keep claims separate.
