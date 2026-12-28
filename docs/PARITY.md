@@ -67,7 +67,7 @@ just because the desktop implementation exists.
 | Real generator changes: levels, angles, taper, branch count and length, leaf size and count, root flare | Generator reads staged parameters | Generator and software preview read them | glTF/GLB, OBJ, LODs, billboards, atlases and collision use staged geometry | Same generator |
 | Forest stage spread from a deterministic seed | **Stage spread** slider in Forest mode | `--stage-spread`, MCP `stage_spread` / `stageSpread` | Per-tree resolved stage in forest models and `forest.json` | Shared forest builders |
 | Per-species stage overrides | Forest species entries and species files | Species, scene, forest and preset files | Resolved per tree | Shared data |
-| Growth window with the same species at five stages | Real wgpu pipeline previews, cached by tree, materials, season and growth | n/a (`--growth-window` renders the window into UI shots) | n/a | **Differences:** the window shows a message that the five previews render on the desktop build and the viewport shows the selected stage |
+| Growth window with the same species at five stages | Real wgpu pipeline previews, cached by tree, materials, season and growth | n/a (`--growth-window` renders the window into UI shots) | n/a | Same window; the stage previews and age strip use the software preview (same framing and cache key as the desktop strips) and clicking an age sets it |
 | Files round-trip stage fields | Open and save keep stage, blend and forest spread | `new`, `export`, `atlas` and `render` read the flags and write files | `forest.json` carries stage top-level and per tree | Shared file parsing and saving |
 | Season window follows the selected stage | Four season previews use staged parameters | n/a | n/a | Desktop only, like the Season window |
 
@@ -89,11 +89,11 @@ just because the desktop implementation exists.
 
 ### What is not verified here
 
-- **Browser runtime.** The browser build is compiled by CI, not exercised by an
-  automated browser test in this repository, and it was not run in this
-  environment. Its stage viewport, Growth row and exports rely on the shared
-  Rust code listed above. The five-preview Growth window is the known
-  intentional difference and is explained in the window itself.
+- **Browser runtime.** The browser build is compiled by CI. Its stage
+  viewport, Growth row, Growth window previews and exports rely on the shared
+  Rust code and software preview listed above; the 0.9.0 browser build was
+  opened and checked by hand, and the repository still has no automated browser
+  test.
 - **Pixel-for-pixel equality.** The GPU viewport, the software preview and the
   billboard rasteriser use the same staged parameters, but their lighting and
   sampling differ, so images are not identical pixels.
@@ -374,14 +374,17 @@ responses extend it and no copy replaces it.
 | GPU wind on the single tree | Single-tree viewport draws through the instanced wind pipeline and uniform; a frame writes the wind and clock, not vertices | n/a (shared renderer) | CPU pose in `src/wind.rs` and `src/wind_shader.rs` stays the reference | Same wasm viewport shader |
 | Per-tree shape variation in instances | Height and width scale, twist, lean and lump in the instance data; one shared mesh and draw call per material part | n/a | Exports keep full per-tree meshes | Shared shader and instance data |
 | GPU pose matches CPU pose | `SceneRenderer::debug_world_positions` reads the instanced shader's world positions back from the GPU | `tests/wind_channels.rs` holds every bark, root and leaf vertex to `wind::apply_place` within 0.1 mm | n/a | Shared shader |
-| Growth animation bake | Output panel **Growth bake (glTF)** row with seconds (0.5 to 10) | `--growth-bake on\|off`, `--growth-seconds`; MCP `growth_bake`, `growth_seconds`; rejects OBJ and forest exports | `growth` clip: one scale channel per skeleton joint, 30 keys/s, trunk first then branch order, leafy bones later, seed shifts timing, last key 1.0 | Same exporter and browser download |
+| Growth animation bake | Output panel **Growth bake (glTF)** row with seconds (0.5 to 10) and **yr/s** | `--growth-bake on\|off`, `--growth-seconds`, `--growth-years-per-second`; MCP `growth_bake`, `growth_seconds`, `growth_years_per_second`; rejects OBJ | `growth` clip: one scale channel per skeleton joint, 30 keys/s, trunk first then branch order, leafy bones later, seed shifts timing, last key 1.0 | Same exporter and browser download |
+| Growth bake in a forest glTF/GLB | Same **Growth bake (glTF)** row in Forest mode | Same flags; wind bake is refused for forests | One `growth` clip for the whole stand, one skin and joint set per tree, each tree growing along its own age and seed, in the per-tree and shared-mesh routes; `extras.grove.growth.trees` lists each tree's years | Same exporter |
 | Wind and growth in one GLB | Both rows on in the Output panel | `--wind-bake on --growth-bake on`; MCP both flags | One skin and joint set, `wind` rotation clips and `growth` scale clip side by side | Shared exporter |
 
 ### What is verified
 
 - `tests/growth_bake.rs` checks the static default, the growth clip timing
   and clamping, seed shifts, GLB scale channels, both clips in one GLB on one
-  skin, the CLI flags and errors, and the MCP tool schema and exports.
+  skin, the CLI flags and errors, the MCP tool schema and exports, and forest
+  growth bake on three trees in both mesh routes (one skin per tree, per-tree
+  end years, wind bake rejected for forests, static export unchanged).
 - `tests/wind_channels.rs` checks the instanced GPU single-tree pose against
   `wind::apply_place` within 0.1 mm at three wind moments and checks that two
   trees of one instanced group differ in shape from instance data alone.
@@ -398,8 +401,9 @@ responses extend it and no copy replaces it.
   test here.
 - **Vendor GPUs.** The GPU pose comparison ran on Mesa lavapipe (software
   Vulkan), not on a hardware card.
-- **Growth bake in forest exports.** Forest exports reject the bake; growth
-  animation spans the single tree skeleton only.
+- **Wind and growth together on forests.** Forest growth bake writes the
+  `growth` clip only; wind bake stays on the single-tree export, so a forest
+  GLB never carries both clips.
 
 ## Related docs
 

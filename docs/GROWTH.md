@@ -78,9 +78,10 @@ change is fast at the start and slow at the end.
   `Year 0 → N yr`, the last age the clip reaches.
 - **Forest mode.** See **Forest age spread** and **Adaptive growth** below.
 - **Browser build.** Shares the Growth row, Age field and slider, Growth
-  window age readout, scrub bar and exporters. Like the Season window, the
-  Growth window's preview pictures are desktop only and the browser shows the
-  age, stage and age range as text.
+  window, scrub bar and exporters. The Growth window draws the five stage
+  previews and the age strip with the software preview (same framing, colours
+  and caching key as the desktop strips), so it works in the browser too. The
+  Season window previews remain desktop only.
 
 ## The five looks
 
@@ -444,7 +445,11 @@ same baked GLB.
   trunk before deepest branches, leaf-bearing bones after bare ones, seed
   timing, clamping, GLB scale channels, wind and growth beside each other on
   one skin, the CLI flags and errors, and the MCP arguments and export tool
-  schema.
+  schema. For forests it checks the bake on three trees in both the per-tree
+  and shared-mesh routes: one `growth` clip, one skin and joint set per tree
+  with skin joints equal to joints, seedling start and full-size end, per-tree
+  `extras.grove.growth.trees` end years equal to each tree's age, wind bake
+  rejected for forests, and the static export unchanged when the bake is off.
 - `tests/wind_channels.rs` holds the instanced GPU single-tree pose to the CPU
   pose within 0.1 mm and checks the per-tree instance shape variation.
 - `tests/shell.rs` checks the viewport Age scrub bar drags and clicks the age
@@ -460,5 +465,13 @@ same baked GLB.
   preview strip open, `age-tree-<theme>-<size>.png` with the viewport scrub bar
   and Growth row, `age-forest-<theme>-<size>.png` with Forest mode Age spread,
   `age-bake-<theme>-1440x900.png` with the Output growth bake row and year
-  readout, and `age-browser-<theme>-<size>.png` from the built browser app,
-  plus `scene.json`. `tools/render_age.rs` draws the desktop shots.
+  readout, and `age-browser-<theme>-<size>.png` from the built browser app with
+  the Growth window open on the stage and age previews, plus `scene.json`.
+  `tools/render_age.rs` draws the desktop shots. The 0.9.0 shots show the
+  Forest Growth row with the **Age spread** checkbox and the **Ages** line
+  (**Youngest age** / **Oldest age**) reading in full at both sizes, and the
+  oak with its ground props.
+- `docs/shots/oak/` holds the 0.9.0 proof shots at 1440x900 and 1280x800 in
+  dark and light for the desktop window (`oak-<theme>-<size>.png`), the
+  browser app (`oak-browser-<theme>-<size>.png`), the headless render
+  (`oak-render-1440x900.png`) and `scene.json`.

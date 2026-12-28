@@ -1,0 +1,19 @@
+{
+  "preset": "oak",
+  "size": "1440x900 and 1280x800",
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "shots": {
+    "desktop": "oak-<theme>-<size>.png: real Grove window drawn by tools/render_ui with the Ground props controls open (--props-open)",
+    "browser": "oak-browser-<theme>-<size>.png: Grove 0.9.0 web build in a real browser (Chromium) with the Ground props controls open",
+    "headless": "oak-render-1440x900.png: grove render of the default oak scene at 1440x900 lit"
+  },
+  "scene": "default oak preset with default ground props (on, seed 7, Meadow grass 260 tufts, Limestone 18 rocks)",
+  "mesh": "246,846 triangles and 262,118 vertices at LOD0 without props (241,206 triangles in the viewport model box)",
+  "builds": {
+    "web": "bash tools/build-web.sh dist-web",
+    "desktop": "cargo build --release --locked --bin render_ui --bin grove"
+  }
+}

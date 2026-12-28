@@ -73,7 +73,7 @@ matches the viewport.
 
 ### Per-zone response
 
-Every zone row in the Generation panel (Trunk, Branches 1 to 4, Leaves) has
+Every zone row in the Generation panel (Trunk, Branches 1 to 5, Leaves) has
 three wind numbers in its Properties section:
 
 | Field | Range | What it does |

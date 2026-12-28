@@ -145,3 +145,57 @@ Any ground flag other than `--ground off` puts the scene in Forest mode.
 - **Wind.** Ground plants are still; the wind bends trees only.
 - **Dense forests.** The ground layer caps its candidate grid near 3400 cells,
   so a very large forest has a coarser ground spacing.
+
+## Ground props (single tree)
+
+Around a single tree, Grove scatters grass tufts and rocks on the ground at the
+trunk base. **Props** on the Roots row of the Generation panel opens the
+**Ground props** controls in the Generation scroll area; **On** / **Off** turns
+the props on or off and **Settings** hides the controls without turning the
+props off.
+
+| Control | Range | Default |
+| --- | --- | --- |
+| Props | on or off | on |
+| Seed | 0 to 999,999 | 7 |
+| Grass species | Meadow grass, Tall fescue, Bent grass, Wood sedge | Meadow grass |
+| Grass tufts | 0 to 400 | 260 |
+| Grass radius | 0.5 to 16 m | 5.6 |
+| Grass height | 0.05 to 1.2 m | 0.50 |
+| Rock species | Limestone, Sandstone, Granite, Slate | Limestone |
+| Rocks | 0 to 60 | 18 |
+| Rock radius | 0.5 to 16 m | 5.8 |
+| Rock size | 0.08 to 1.5 m | 0.62 |
+
+The grass species differ in blade count (7 to 12), blade width, arch and
+colour: Meadow grass is soft green and the default, Tall fescue is dry and
+upright, Bent grass is fine and short, and Wood sedge is dark and arching. The
+rock species differ in stone colour and flatness: Limestone is pale grey,
+Sandstone warm and layered, Granite a round speckled boulder and Slate flat
+dark plates. The scatter is seeded and deterministic: the same seed and
+settings give the same ground every time. Every mesh carries its colour in
+vertex colours, so grass draws through the leaf shader and rocks through the
+bark shader with its stone detail.
+
+Files and exports:
+
+- The scene JSON stores the settings as `ground_props` (`on`, `seed`, `grass`,
+  `grass_count`, `grass_radius`, `grass_height`, `rock`, `rock_count`,
+  `rock_radius`, `rock_size`). A scene saved before ground props existed loads
+  with the default props on; out-of-range values are clamped on load.
+- The desktop viewport and the browser build draw the same seeded meshes, and
+  changing a control rebuilds only the props, not the tree.
+- `grove render` and the app's previews draw the props on the ground under the
+  tree.
+- glTF/GLB export writes `ground_grass` and `ground_rocks` nodes with
+  `COLOR_0` colour on plain white materials. OBJ export writes `GroundGrass`
+  and `GroundRocks` materials. CLI `export` and `render` read `ground_props`
+  from the scene file.
+- In Forest mode the scene stores default props; the forest ground layer
+  below covers the ground there.
+
+Proof: `tests/ground_props.rs` checks the seeded build and species, defaults
+and bounds, scene save and load (including old scenes without the field), the
+props in the headless render, the OBJ materials, the glTF nodes and `COLOR_0`,
+the browser export path and the viewport drawing the props and following their
+settings. `docs/shots/oak/` holds the screenshots.

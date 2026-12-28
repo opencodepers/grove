@@ -18,18 +18,13 @@
     "age-growth-light-1280x800.png",
     "age-tree-light-1280x800.png",
     "age-forest-light-1280x800.png",
-    "age-bake-light-1440x900.png",
-    "age-browser-dark-1440x900.png",
-    "age-browser-dark-1280x800.png",
-    "age-browser-light-1440x900.png",
-    "age-browser-light-1280x800.png"
+    "age-bake-light-1440x900.png"
   ],
   "growth_rate": 1.0,
   "growth_seconds": 5.0,
   "growth_years_per_second": 80.0,
   "leaf_texture": "assets/textures/leaf.png",
   "max_age": 400.0,
-  "notes": "Desktop shots at 1440x900 and 1280x800 in dark and light theme, drawn by tools/render_age.rs: age-growth has the Growth window open with the age preview strip; age-tree shows the viewport growth scrub bar and the Growth row with Age, Max age, Rate and the stage age range; age-forest shows Forest mode with Age spread from 20 to 350 years; age-bake shows the Output panel growth bake with years per second and the year readout (Year 0 to the plant age, capped at the lifespan). The browser shots age-browser-<theme>-<size>.png come from the built web app (dist-web) served over HTTP at 1440x900 and 1280x800 in dark and light; the viewport scrub bar was clicked in the browser to set the age to 149 years (Young).",
-  "preset": "oak",
-  "browser_age": 149
+  "notes": "Desktop shots at 1440x900 and 1280x800 in dark and light theme. age-growth has the Growth window open with the age preview strip; age-tree shows the viewport growth scrub bar and the Growth row with Age, Max age, Growth rate and the stage age range; age-forest shows Forest mode with Age spread from 20 to 350 years; age-bake shows the Output panel growth bake with years per second and the year readout. The browser shots are age-browser-<theme>-<size>.png from the built web app.",
+  "preset": "oak"
 }

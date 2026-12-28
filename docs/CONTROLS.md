@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 215 controls work, 0 is disabled.
+Totals: 225 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -52,13 +52,23 @@ Totals: 215 controls work, 0 is disabled.
 | Generation | Season window | works | Opens the Season window with the same tree in all four seasons, drawn by the real renderer. |
 | Generation | Growth | works | Segmented control: Seedling, Sapling, Young, Mature or Old. Changes the real generator inputs for trunk, branches, leaves and root flare through `stage_params`. |
 | Generation | Growth blend | works | Blends from the selected stage (0) to the next older stage (1). |
-| Generation | Growth window | works | Opens the Growth window with the same species at all five stages and the age strip, drawn by the real renderer. |
+| Generation | Growth window | works | Opens the Growth window with the same species at all five stages and the age strip, drawn by the real renderer; in the browser build the previews and age strip are drawn with the software preview again. |
 | Generation | Age | works | Age of the plant in years, 0 to the lifespan (Max age). Moves the tree along the age curve: fast when young, slow when old, and shows the stage and its age range under the row. |
 | Generation | Max age | works | Lifespan in years, 1 to 5000: the age at which the plant reaches Old. |
 | Generation | Rate | works | Growth rate of the species, 0.05 to 10: 1 is the standard curve, higher reaches every stage earlier in life. |
 | Growth window | Age preview | works | The six previews from birth to the lifespan (birth, the middle of the Seedling, Sapling, Young and Mature bands, and Old at the lifespan). Clicking a preview sets that age. |
 | Generation | Stage spread | works | Forest mode only: gives each tree a different stage from the forest seed (0 keeps one age, 1 spreads Seedling to Old). |
-| Generation | Age spread | works | Forest mode only: gives each forest tree its own age in years from the forest seed inside the Youngest to Oldest range, saved in `forest.json` and GLB node names. |
+| Generation | Age spread | works | Forest mode only: gives each forest tree its own age in years from the forest seed between Youngest age and Oldest age, saved in `forest.json` and GLB node names. Sits on its own line; ticking it shows the **Ages** row. |
+| Generation | Youngest age | works | Forest mode only, with Age spread on: the youngest age in years a forest tree can get (the Ages row). |
+| Generation | Oldest age | works | Forest mode only, with Age spread on: the oldest age in years a forest tree can get (the Ages row). |
+| Generation | Props | works | Checkbox on the Roots row: opens the **Ground props** controls in the Generation scroll area; the props stay on. |
+| Generation | Ground props On / Off | works | Turns the grass tufts and rocks around a single tree on or off. |
+| Generation | Ground props Settings | works | Hides or shows the Ground props controls without turning the props off. |
+| Generation | Grass species | works | Meadow grass, Tall fescue, Bent grass or Wood sedge: the grass that grows around the base. |
+| Generation | Rock species | works | Limestone, Sandstone, Granite or Slate: the stone of the rocks and stones on the ground. |
+| Generation | Seed (Ground props) | works | Scatter seed, 0 to 999,999. The same seed and settings give the same ground every time. |
+| Generation | Grass tufts / Grass radius / Grass height | works | Number of tufts (0 to 400), radius of the grassy patch (0.5 to 16 m) and height of one tuft (0.05 to 1.2 m). |
+| Generation | Rocks / Rock radius / Rock size | works | Number of rocks (0 to 60), radius of the rock scatter (0.5 to 16 m) and base size of a rock (0.08 to 1.5 m). |
 | Generation | Ground On | works | Forest mode only: grows the ground layer of grasses, flowers, moss, ferns and bushes under the trees. |
 | Generation | Ground Off | works | Turns the ground layer off; the forest stays as it was. |
 | Generation | Ground seed | works | Ground layer seed field. The same seed and settings give the same ground every time. |

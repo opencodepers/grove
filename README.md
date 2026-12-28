@@ -2,6 +2,10 @@
 
 ![An oak tree at LOD0 from the game export](docs/shots/export/lod0.png)
 
+![The Grove window at 1440x900 in dark theme with the mature English oak, grass tufts and rocks around its base, and the Ground props controls in the Generation panel](docs/shots/oak/oak-dark-1440x900.png)
+
+![The Grove browser app at 1280x800 in light theme with the mature English oak and the ground props around its base](docs/shots/oak/oak-browser-light-1280x800.png)
+
 ![The Grove window with the Shader window open on the bark node graph and the viewport drawing the live shader preview](docs/shots/shaders/shaders-1440x900.png)
 
 ![The Grove window with the Surface material controls and a tree that uses translucent leaves, bark bump, bark wetness and seeded plant variation](docs/shots/materials/materials-1440x900.png)
@@ -15,7 +19,7 @@
 
 ![The Grove window in Forest mode with Age spread from 20 to 350 years and mixed-age oak trees](docs/shots/age/age-forest-dark-1440x900.png)
 
-![The Grove browser app in light theme with the Age controls and a 150 year oak](docs/shots/age/age-browser-light-1280x800.png)
+![The Grove browser app in light theme at 1280x800 with the Growth window open on the five stage previews and the age strip for a 150 year oak](docs/shots/age/age-browser-light-1280x800.png)
 
 ![The Grove window in Forest mode with a mixed forest on hills, the Ecosystem controls in the Forest panel and the Ground cover window drawing the density map and canopy layers](docs/shots/ecosystems/ecosystems-1440x900.png)
 
@@ -42,8 +46,17 @@ The shaders in [`engine/`](engine/) run the same wind maths as the app, on the G
 
 **Try it in your browser:** <https://opencodepers.github.io/grove/>. The same editor, viewport and exporters run in the web build. Project page: <https://opencodepers.github.io/projects/grove.html>.
 
-Version 0.8.0. It adds seasons, growth stages, vegetation painting, ground ecosystems, advanced bark and leaf materials, the `opencodepers-ui` v0.2.0 design system wiring and the node shader system for bark, leaf and snow materials. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.9.0. It gives the oak a lush, mature English oak look (about 14 m tall, a wide dense crown of small oak leaves, shaded canopy, leaf translucency and bark colour and roughness detail), adds grass tufts and rock props around the tree base, rounds off adaptive growth with air temperature and soil type, bakes growth into forest glTF/GLB exports and draws the Growth window previews in the browser. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
+
+## What is in 0.9.0
+
+- **Mature English oak look.** The built-in **Oak** preset is a lush, realistic mature English oak: five branch levels, about 18,500 small oak leaves on real 3D leaf meshes with the **Oak** leaf shape (a lobed outline with a midrib fold), about 14 m tall and 14 m wide at full size. Leaves carry baked canopy shade (darker inside the crown, lighter at the tips) and small colour and size variation, bark carries colour and roughness variation with ridge relief and a soft ground shadow, and the renderer adds leaf translucency and subsurface light for the canopy. Node graphs, zones, curves, wind and exports go up to five branch levels. See the screenshots in [`docs/shots/oak/`](docs/shots/oak/).
+- **Ground props.** Grass tufts and rocks sit around the base of every tree. The **Props** checkbox on the Roots row turns them on or off; the **Ground props** controls in the Generation panel set the grass species (**Meadow**, **Fescue**, **Bent**, **Sedge**), count, radius and height and the rock species (**Limestone**, **Sandstone**, **Granite**, **Slate**), count, radius and size, with one seed. Props save in the scene, draw in the desktop viewport and the browser, and export in the headless render and in OBJ (`GroundGrass`, `GroundRocks`) and glTF/GLB (`ground_grass`, `ground_rocks`, with `COLOR_0` variation). See [`docs/GROUND.md`](docs/GROUND.md) and the screenshots in [`docs/shots/oak/`](docs/shots/oak/).
+- **Adaptive growth with temperature and soil.** Growth speed for an age now also reads the air **Temperature** (15 °C neutral, -30 to 45 °C) and the soil type at the tree's place (soil, sand, rock, snow): cold and heat slow growth, sand, rock and snow slow it more than soil, and forest trees read the surface under each tree. The **Temperature** row sits in the Environment section; CLI takes `--env-temperature`, MCP takes `env_temperature`. See [`docs/GROWTH.md`](docs/GROWTH.md).
+- **Age spread row fix.** In Forest mode the Growth row has an **Age spread** checkbox on its own line and, when it is on, an **Ages** line with **Youngest age** and **Oldest age** fields that read in full at 1440x900 and 1280x800.
+- **Growth window previews in the browser.** The Growth window in the browser build draws the five stage previews and the 0 to max age strip with the software preview again, so the previews and clicking an age work there as on the desktop.
+- **Growth bake in forest glTF/GLB.** The growth bake now works for forests as well: one `growth` animation, one skin and joint set per tree, and each tree grows along its own age and seed, with the per-tree year range in `extras.grove.growth.trees`. Wind bake stays on the single-tree export only. See [`docs/GROWTH.md`](docs/GROWTH.md).
 
 ## What is in 0.8.0
 
@@ -55,9 +68,11 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 
 ## What Grove does today
 
+- **Mature English oak look.** The built-in **Oak** preset grows a lush, realistic mature English oak: five branch levels, about 18,500 small oak leaves on real 3D leaf meshes with the **Oak** leaf shape, about 14 m tall with a 14 m wide dense crown at full size. Leaves carry baked canopy shade (darker inside the crown, lighter at the tips) and small colour and size variation, bark carries colour and roughness variation with ridge relief and a soft ground shadow, and the renderer adds leaf translucency and subsurface light for the canopy. Node graphs, zones, curves, wind and exports go up to five branch levels. See the screenshots in [`docs/shots/oak/`](docs/shots/oak/).
+- **Ground props.** Grass tufts and rocks sit around the base of every tree. The **Props** checkbox on the Roots row turns them on or off; the **Ground props** controls in the Generation panel set the grass species (**Meadow**, **Fescue**, **Bent**, **Sedge**), count, radius and height and the rock species (**Limestone**, **Sandstone**, **Granite**, **Slate**), count, radius and size, with one seed. Props save in the scene, draw in the desktop viewport and the browser, and export in the headless render and in OBJ (`GroundGrass`, `GroundRocks`) and glTF/GLB (`ground_grass`, `ground_rocks`, with `COLOR_0` variation). See [`docs/GROUND.md`](docs/GROUND.md) and the screenshots in [`docs/shots/oak/`](docs/shots/oak/).
 - **Large-forest performance: instancing, incremental rebuilds and LOD hysteresis.** The forest view draws every copy of a species at one LOD from one instance buffer with one instanced draw call per material part. The instance data holds each tree's transform, tint and wind phase (ground origin and seed), and the vertex shader bends every tree in the wind from one small uniform; a 495-tree forest of one oak species costs 5 draw calls. Changing one species entry, the variation seed or a paint stroke rebuilds only the affected trees, using the 8 m tile map; the status bar shows the tree count, draw calls and trees rebuilt. LODs switch by distance with a 12 percent hysteresis band, so a camera that moves back and forth across a switch distance does not flicker, and the billboard takes over at the far distance. Proof tests are in `tests/forest_perf.rs`; measured before and after in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md); screenshots in [`docs/shots/forest-perf/`](docs/shots/forest-perf/).
 - **Procedural roots.** Plants grow a tap root, lateral roots and branching fine roots under the trunk. The **Roots** section of the Generation panel has **On** / **Off**, **Levels**, **Spread**, **Depth**, **Spread angle**, **Length ratio** and **Ground depth**, a ground obstacle list with **Add** / **Remove** (centre, radius, height) and **Tap root**, **Lateral roots** and **Fine roots** tabs, each with **Count**, **Angle**, **Taper**, **Spread** and **Depth**; roots off keeps the classic plant. Trees and bushes grow the full system, grass tufts and ferns grow a small fibrous mat and the palm grows a shallow spread. Roots follow the ground (deep near the centre, shallow at the rim), fade to thin tips, bend around the obstacle list and stop at the ground plane depth, use the bark material, wind and seasonal colour, and export in OBJ and glTF/GLB as their own `Roots` / `roots` node with bark material. Settings save in scenes, species, presets and forest files; CLI (`--roots`, `--root-levels`, `--root-spread`, `--root-depth`, `--root-obstacle` and the generator flags) and MCP take the same fields. Docs in [`docs/ROOTS.md`](docs/ROOTS.md). See screenshots in [`docs/shots/roots/`](docs/shots/roots/).
-- **Environment-aware growth.** Trees react to terrain, light and obstacles. A heightmap image or procedural terrain (`Flat`, `Procedural`, `Image`) gives elevation, slope and a surface type (`Soil`, `Rock`, `Sand`, `Snow`): steep slopes slow growth and stop it past **Slope limit**, roots follow the terrain surface and snow shortens the season. A sun direction (**Sun azimuth**, **Sun height**) and a sky visibility test against the plant's own tubes stretch shaded branches and thin low dark ones, scaled by **Light response strength**. The root obstacle list also bends the trunk and branches with the same push-away rule (**Branch obstacles**). Every setting sits in the **Environment** section of the Generation panel, saves in scenes, species, presets and forest files and exports in `forest.json`; CLI (`--environment`, `--env-*`) and MCP take the same fields. Old scenes load neutral. With the environment on, the slope and sun at the tree's place also scale how fast it grows for its age, so two trees of the same age look different. Docs in [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md). See screenshots in [`docs/shots/environment/`](docs/shots/environment/).
+- **Environment-aware growth.** Trees react to terrain, light and obstacles. A heightmap image or procedural terrain (`Flat`, `Procedural`, `Image`) gives elevation, slope and a surface type (`Soil`, `Rock`, `Sand`, `Snow`): steep slopes slow growth and stop it past **Slope limit**, roots follow the terrain surface and snow shortens the season. A sun direction (**Sun azimuth**, **Sun height**) and a sky visibility test against the plant's own tubes stretch shaded branches and thin low dark ones, scaled by **Light response strength**. The root obstacle list also bends the trunk and branches with the same push-away rule (**Branch obstacles**). Every setting sits in the **Environment** section of the Generation panel, saves in scenes, species, presets and forest files and exports in `forest.json`; CLI (`--environment`, `--env-*`) and MCP take the same fields. Old scenes load neutral. The **Temperature** row in the section sets the air temperature (-30 to 45 °C, 15 °C neutral) and the terrain's surface type under the tree sets its soil, and with the environment on the slope, sun, temperature and soil at the tree's place scale how fast it grows for its age, so two trees of the same age look different. Docs in [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md). See screenshots in [`docs/shots/environment/`](docs/shots/environment/).
 - **Ecosystems and natural distribution.** Forest mode places trees by an **elevation band**, a **slope limit**, a **moisture map**, **exclusion areas** (circles and rectangles) and a **distribution mask** image, combined into a density map that the cluster and spacing rules read. Every species entry has its own elevation, slope and moisture ranges, so a mixed forest sorts species onto the ground; a **competition** spacing floor thins crowded trees and every tree gets a canopy layer (emergent, canopy, understory, ground) from its height. The **ECOSYSTEM** section of the Forest panel edits every field and the **Ground cover** window draws the density map and the layer dots. CLI (`--eco`, `--eco-*`), MCP (`eco_*`), forest files and `forest.json` carry every field. Docs in [`docs/ECOSYSTEMS.md`](docs/ECOSYSTEMS.md). See screenshots in [`docs/shots/ecosystems/`](docs/shots/ecosystems/).
 - **Eight plant presets.** Oak, pine, birch, palm, bush, grass tuft, fern and dead tree. Each is a full set of parameters with its own bark and leaf color. Click one, then keep editing.
 - **A generator, not a modeler.** Zones for the trunk, each branch level and the leaves. Numbers for height, radius, taper, curve and lean; branch count, angle, length, taper, spacing and children; leaf density, size and aspect; the sides and segments of the tubes.
@@ -66,7 +81,7 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Forces.** Bend, twist and gravity, each with its own strength and a curve that weights it from the root to the crown.
 - **Pruning and knots.** Remove branches that grow below a height or from wood that is too thin, and leave a stub where a pruned branch was.
 - **Resolution and levels of detail.** 1 to 4 LODs from one tree, with the screen height where each level takes over, and a triangle count for each level.
-- **Stronger wind.** Wind has two gust terms: a pulse gust and a **travelling gust**, a slow waveset that rolls over the ground at **Gust speed** along the wind with a sharp envelope and a wavelength of **Gust length**, so a crest reaches forest trees one after another and each bends as it arrives. Every zone row in the Generation panel (Trunk, Branches 1 to 4, Leaves) has its own **Sway**, **Flutter** and **Phase** response; a zero sway keeps the zone still. The same maths runs in the viewport, the software preview, the forest view, the billboard bake, the baked wind clip, `src/wind_shader.rs`, the Unity shader, the Unreal material and `engine/wind_samples.json`. Wind samples carry UV4 (sway response, flutter response); CLI takes `--gust-strength`, `--gust-length`, `--gust-speed` and `--wind-zone zone:sway:flutter:phase`; MCP takes `gust_strength`, `gust_length`, `gust_speed` and `wind_zones`. Docs in [`docs/WIND.md`](docs/WIND.md); screenshots in [`docs/shots/wind-gusts/`](docs/shots/wind-gusts/).
+- **Stronger wind.** Wind has two gust terms: a pulse gust and a **travelling gust**, a slow waveset that rolls over the ground at **Gust speed** along the wind with a sharp envelope and a wavelength of **Gust length**, so a crest reaches forest trees one after another and each bends as it arrives. Every zone row in the Generation panel (Trunk, Branches 1 to 5, Leaves) has its own **Sway**, **Flutter** and **Phase** response; a zero sway keeps the zone still. The same maths runs in the viewport, the software preview, the forest view, the billboard bake, the baked wind clip, `src/wind_shader.rs`, the Unity shader, the Unreal material and `engine/wind_samples.json`. Wind samples carry UV4 (sway response, flutter response); CLI takes `--gust-strength`, `--gust-length`, `--gust-speed` and `--wind-zone zone:sway:flutter:phase`; MCP takes `gust_strength`, `gust_length`, `gust_speed` and `wind_zones`. Docs in [`docs/WIND.md`](docs/WIND.md); screenshots in [`docs/shots/wind-gusts/`](docs/shots/wind-gusts/).
 - **Materials.** Bark, frond and leaf rows with a color, a tiling and an image slot. A leaf atlas, cutouts, a back material, leaf meshes, displacements and rules. A **Surface** group adds leaf translucency, subsurface look, bark bump, bark wetness and seeded per-plant colour variation, shared by the viewport, preview, billboards and exports.
 - **A wgpu viewport.** Lit, unlit, wireframe, normals and alpha cutout modes, a ground grid, ambient occlusion, a collision proxy and seasonal leaf colour, density and snow.
 - **Undo and redo.** Scene edits, zone edits, graph edits and paint strokes.
@@ -76,8 +91,8 @@ Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches
 - **Reusable presets.** Save a plant, a forest or a whole project under a name and load it again with its materials, leaf settings, seeds and camera. One versioned JSON format holds all three kinds and embeds every species it needs, so it works on another machine; old species files and old plant presets still load. The compact Preset library sits at the top of the Generation panel, with built-in examples first and saved presets below; save, load, rename, delete and Reset all work there without covering Materials. Browser builds show the built-in and in-tab saved presets, and Save downloads the preset file. Screenshots are in `docs/shots/presets/`.
 - **Texture atlas baker.** Forest mode bakes every bark texture into one bark atlas and every leaf texture into one leaf atlas. Tiles pack with padding that repeats the edge pixels, so mipmaps do not bleed between tiles. Every tree's UVs move into its tile, and the baked forest writes one `bark` material and one `leaves` material with the two atlas images, `atlas.json` and `forest.json`. Press **Bake atlas** in the Output panel to bake the current forest with progress lines and a Forest atlas window, run `grove atlas forest.json --out folder`, or add `--atlas on` to a forest `export`. The plain export is unchanged when you do not bake. See screenshots in `docs/shots/atlas/`.
 - **Seasons.** Give a tree, a species or a forest a season. Spring, Summer, Autumn and Winter each set leaf colour tints, leaf density, bark tint and a snow amount; Winter drops most leaves and adds snow to upward-facing leaf cards and branches. A per-season colour override lets an oak and a maple differ in autumn. The **Season** row at the top of the Generation panel has Spring, Summer, Autumn and Winter, an **Amount** slider from 0 (the previous season) to 1 (the selected season) and a **Season window** that shows the same tree in all four seasons side by side with the real renderer. The viewport, glTF/GLB, OBJ/MTL, billboards and browser build show the same season, and season fields save in species, presets, scenes and `forest.json`. CLI: `grove render --season autumn --season-amount 0.7`; docs in [`docs/SEASONS.md`](docs/SEASONS.md). See screenshots in `docs/shots/seasons/`.
-- **GPU wind and growth bake.** The single-tree viewport bends through the same instanced GPU wind shader and uniform as the forest, so it is not re-posed on the CPU or re-uploaded each frame; `tests/wind_channels.rs` holds the GPU pose to the CPU reference in `src/wind.rs` within 0.1 mm. Instanced forest groups bake per-tree shape variation (height and width scale, twist, lean and branch-spread lump) into their instance data, keeping one shared mesh and draw call per material part. **Growth bake (glTF)** in the Output panel, `grove export --growth-bake on --growth-seconds N [--growth-years-per-second N]` and MCP `growth_bake` / `growth_seconds` / `growth_years_per_second` add a `growth` clip that grows the skeleton from birth along the age curve (fast when young, slow when old) and the branch order (leaf-bearing bones open later, timing shifted by the seed) beside the `wind` clip in one GLB. Each second of the clip is N years; the default spreads the whole life over the clip, the clip ends at the plant's age when it has one (else the lifespan), and the Output row shows a `Year 0 → N yr` readout. Docs in [`docs/GROWTH.md`](docs/GROWTH.md). See screenshots in [`docs/shots/growth-bake/`](docs/shots/growth-bake/).
-- **Growth stages and age.** Each species has a lifespan (**Max age**, default 400 years) and a growth rate. Type an **Age** in years (for example 150) or drag its slider and the tree moves smoothly through Seedling, Sapling, Young, Mature and Old on a curve that is fast when young and slow when old; the caption names the stage and its age range. Seedling, Sapling, Young, Mature and Old change the real generator inputs: trunk height and girth, branch levels, angles, taper, branch count and length, leaf size and density, crown spread and the root flare. Old grows a thicker trunk with a stronger root flare, fewer larger branches and sparse foliage; Mature is the unchanged reference. The **Growth** row in the Generation panel has the five stages, a **Blend** slider to the next older stage, the **Age** field and slider, **Max age** and **Rate**, and in Forest mode **Age spread** (**Youngest age** / **Oldest age**) to give each tree its own age from the forest seed; the **Stage spread** slider still works when no age is set. The **Growth window** shows the same species at all five stages side by side with the real renderer and an age strip from 0 to max age; a bar at the bottom of the viewport scrubs the age in years. Age, lifespan, growth rate and age spread save in species, presets, scenes, forest files and `forest.json`; `forest.json` and GLB node names (`tree_0001_oak_age150`) carry each tree's age. With an environment or ecosystem on, slope, sun, shade, moisture, crowding, air temperature (**Temperature** field, 15 °C neutral) and the soil type at the place (soil, sand, rock, snow) scale each tree's growth speed for the same age. CLI: `--age`, `--max-age`, `--growth-rate`, `--age-spread`; MCP `age`, `max_age`, `growth_rate`, `age_spread`. Docs in [`docs/GROWTH.md`](docs/GROWTH.md). See screenshots in `docs/shots/growth/` and `docs/shots/age/`.
+- **GPU wind and growth bake.** The single-tree viewport bends through the same instanced GPU wind shader and uniform as the forest, so it is not re-posed on the CPU or re-uploaded each frame; `tests/wind_channels.rs` holds the GPU pose to the CPU reference in `src/wind.rs` within 0.1 mm. Instanced forest groups bake per-tree shape variation (height and width scale, twist, lean and branch-spread lump) into their instance data, keeping one shared mesh and draw call per material part. **Growth bake (glTF)** in the Output panel, `grove export --growth-bake on --growth-seconds N [--growth-years-per-second N]` and MCP `growth_bake` / `growth_seconds` / `growth_years_per_second` add a `growth` clip that grows the skeleton from birth along the age curve (fast when young, slow when old) and the branch order (leaf-bearing bones open later, timing shifted by the seed) beside the `wind` clip in one GLB. Each second of the clip is N years; the default spreads the whole life over the clip, the clip ends at the plant's age when it has one (else the lifespan), and the Output row shows a `Year 0 → N yr` readout. Forest glTF/GLB export bakes growth too: one `growth` animation, one skin and joint set per tree, and each tree follows its own age and seed, with the per-tree year range in `extras.grove.growth.trees`; wind bake stays on the single-tree export only. Docs in [`docs/GROWTH.md`](docs/GROWTH.md). See screenshots in [`docs/shots/growth-bake/`](docs/shots/growth-bake/).
+- **Growth stages and age.** Each species has a lifespan (**Max age**, default 400 years) and a growth rate. Type an **Age** in years (for example 150) or drag its slider and the tree moves smoothly through Seedling, Sapling, Young, Mature and Old on a curve that is fast when young and slow when old; the caption names the stage and its age range. Seedling, Sapling, Young, Mature and Old change the real generator inputs: trunk height and girth, branch levels, angles, taper, branch count and length, leaf size and density, crown spread and the root flare. Old grows a thicker trunk with a stronger root flare, fewer larger branches and sparse foliage; Mature is the unchanged reference. The **Growth** row in the Generation panel has the five stages, a **Blend** slider to the next older stage, the **Age** field and slider, **Max age** and **Rate**, and in Forest mode an **Age spread** checkbox on its own line with an **Ages** line holding **Youngest age** and **Oldest age** fields to give each tree its own age from the forest seed; the **Stage spread** slider still works when no age is set. The **Growth window** shows the same species at all five stages side by side with the real renderer (the software preview in the browser build) and an age strip from 0 to max age; a bar at the bottom of the viewport scrubs the age in years. Age, lifespan, growth rate and age spread save in species, presets, scenes, forest files and `forest.json`; `forest.json` and GLB node names (`tree_0001_oak_age150`) carry each tree's age. With an environment or ecosystem on, slope, sun, shade, moisture, crowding, air temperature (**Temperature** field, 15 °C neutral) and the soil type at the place (soil, sand, rock, snow) scale each tree's growth speed for the same age. CLI: `--age`, `--max-age`, `--growth-rate`, `--age-spread`; MCP `age`, `max_age`, `growth_rate`, `age_spread`. Docs in [`docs/GROWTH.md`](docs/GROWTH.md). See screenshots in `docs/shots/growth/` and `docs/shots/age/`.
 - **Vegetation painting.** In Forest mode a soft-edge brush places and removes trees on the ground. **Add** and **Erase** modes, radius, density, scale, rotation and a species picker; the brush ring shows the radius and the soft edge. One drag is one stroke and one undo step. Strokes save in scenes, presets, forest files and `forest.json`, replay on load, and only touch the 8 m tiles under the brush. Docs in [`docs/PAINT.md`](docs/PAINT.md). See screenshots in `docs/shots/paint/`.
 - **Ground ecosystems.** A ground layer under a forest grows grasses, flowers, moss, ferns and bushes from a saved seed and saved species settings. **Density**, **Height**, **Colour** variation, **Patches** and **Clearings** sit in the **Ground** row of the Generation panel; the same seed and settings give the same ground every time. The layer saves in scenes, presets, forest files and `forest.json`, and the forest GLB carries one ground node, mesh and material per kind with colour variation. CLI and MCP take `--ground`, `--ground-seed`, `--ground-density`, `--ground-height`, `--ground-color`, `--ground-patches` and `--ground-clearings`. Docs in [`docs/GROUND.md`](docs/GROUND.md). See screenshots in [`docs/shots/ground/`](docs/shots/ground/).
 - **Advanced bark and leaf materials.** The **Surface** group in the Materials Settings sub-tab sets **Leaf translucency**, **Subsurface**, **Bark bump**, **Bark wetness**, **Plant variation** and **Variation seed**. The viewport, the software preview, the billboards, the glTF/GLB exports (tinted colours plus an `extras.grove` block), the OBJ/MTL exports and the forest GLB all read the same values. CLI and MCP take `--leaf-translucency`, `--subsurface`, `--bark-bump`, `--bark-wetness`, `--material-variation` and `--material-seed`. Docs in [`docs/MATERIALS.md`](docs/MATERIALS.md). See screenshots in [`docs/shots/materials/`](docs/shots/materials/).
@@ -274,7 +289,7 @@ LOD0 is the full tree.
 | LOD 3 at | 0 to 1 | Screen height where LOD3 takes over. |
 
 The section also prints the numbers of the last build: the triangle count of the whole tree and the time it took, in milliseconds.
-The default oak is 15,810 triangles and the default pine is 5,396 triangles at LOD0.
+The default oak is 246,846 triangles and the default pine is 38,062 triangles at LOD0.
 
 **Billboard** has **Planes** (1 to 3) and **Casts a shadow**.
 The billboard is the last level of the export: Grove bakes the full tree into one image (or a 4- or 8-view atlas) and builds crossed quads that use it, so the last level is a few triangles.
@@ -338,7 +353,7 @@ The Presets list shows the eight built-in presets:
 
 | Preset | Form | Shape |
 | --- | --- | --- |
-| Oak | Tree | Short thick trunk and a wide, heavy round crown. |
+| Oak | Tree | Mature English oak: short thick trunk, wide dense crown of small oak leaves (about 14 m tall at full size). |
 | Pine | Tree | Tall narrow spire, short branches near the top. |
 | Birch | Tree | Two slim pale trunks with a light, airy crown. |
 | Palm | Palm | A bare ringed trunk with a crown of long drooping fronds. |
@@ -393,6 +408,47 @@ grove export tree.json --format glb --growth-bake on --growth-seconds 5 --growth
 ```
 
 Age, the curve, Adaptive growth, forest Age spread, file fields and parity between desktop, CLI, exports and the browser are in [`docs/GROWTH.md`](docs/GROWTH.md) and [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 in light and dark are in [`docs/shots/age/`](docs/shots/age/) and [`docs/shots/growth/`](docs/shots/growth/).
+
+## The mature English oak
+
+![The Grove window at 1440x900 in dark theme with the mature English oak, ground props around its base and the Ground props controls in the Generation panel](docs/shots/oak/oak-dark-1440x900.png)
+
+![The Grove window at 1440x900 in light theme with the mature English oak, ground props and the Ground props controls](docs/shots/oak/oak-light-1440x900.png)
+
+![The Grove window at 1280x800 in dark theme with the mature English oak, ground props and the Ground props controls](docs/shots/oak/oak-dark-1280x800.png)
+
+![The Grove window at 1280x800 in light theme with the mature English oak, ground props and the Ground props controls](docs/shots/oak/oak-light-1280x800.png)
+
+![The mature English oak with grass tufts and rocks from the headless render](docs/shots/oak/oak-render-1440x900.png)
+
+The built-in **Oak** preset at its default settings is a mature English oak: 13.8 m tall with a 13.9 m wide dense crown, five branch levels, 246,846 triangles and 262,118 vertices at LOD0, and about 18,500 small oak leaves on real 3D leaf meshes with the **Oak** leaf shape. Twigs and leaves reach the crown edge. Each leaf carries a baked canopy shade (brighter at the crown edge, darker inside) and small colour and size variation, the bark carries colour and roughness variation with ridge relief, the renderer adds leaf translucency and subsurface light, and the ground shadow is soft.
+
+The headless render (`grove render`), the glTF/GLB and OBJ exports and the browser build draw the same look. Node graphs, zones, curves, wind and exports go up to five branch levels.
+
+The browser build:
+
+![The Grove browser app at 1440x900 in dark theme with the mature English oak and ground props](docs/shots/oak/oak-browser-dark-1440x900.png)
+
+![The Grove browser app at 1440x900 in light theme with the mature English oak and ground props](docs/shots/oak/oak-browser-light-1440x900.png)
+
+![The Grove browser app at 1280x800 in dark theme with the mature English oak and ground props](docs/shots/oak/oak-browser-dark-1280x800.png)
+
+![The Grove browser app at 1280x800 in light theme with the mature English oak and ground props](docs/shots/oak/oak-browser-light-1280x800.png)
+
+## Ground props
+
+Around a single tree, Grove scatters grass tufts and rocks on the ground at the trunk base. **Props** on the Roots row opens the **Ground props** controls in the Generation panel.
+
+| Control | What it does |
+| --- | --- |
+| **Ground props** | **On** / **Off** turns the props on or off; **Settings** hides the controls without turning the props off |
+| Grass species | **Meadow grass** (default), **Tall fescue**, **Bent grass** or **Wood sedge** |
+| Rock species | **Limestone** (default), **Sandstone**, **Granite** or **Slate** |
+| Seed | One scatter seed, 0 to 999,999, default 7: the same seed and settings give the same ground |
+| Grass tufts, Grass radius, Grass height | Tuft count (0 to 400, default 260), patch radius (default 5.6 m) and tuft height (default 0.50 m) |
+| Rocks, Rock radius, Rock size | Rock count (0 to 60, default 18), scatter radius (default 5.8 m) and base size (default 0.62 m) |
+
+The default scene grows 260 meadow grass tufts and 18 limestone rocks around the tree base. The props save in the scene (`ground_props`), show in the desktop viewport and the browser build, are drawn by the headless render and app previews, and export in glTF/GLB (`ground_grass` and `ground_rocks` nodes with `COLOR_0` colours) and OBJ (`GroundGrass` and `GroundRocks` materials). Details are in [`docs/GROUND.md`](docs/GROUND.md), proof tests in `tests/ground_props.rs`, and screenshots in [`docs/shots/oak/`](docs/shots/oak/).
 
 ## Vegetation painting
 
@@ -481,7 +537,7 @@ Type an export folder in the Output panel and run a row, or press **Export…** 
 {
   "version": 1,
   "lods": [
-    { "file": "tree_LOD0.glb", "triangles": 15810, "screen_size": 1.0 }
+    { "file": "tree_LOD0.glb", "triangles": 246846, "screen_size": 1.0 }
   ]
 }
 ```
@@ -510,26 +566,25 @@ Both engine READMEs give the full steps, the parameter list and the things that 
 
 ## Performance
 
-The numbers come from `tools/measure` and `tools/bench_wind` on the oak and pine scenes.
-The frame times are from one Windows PC with an Intel Iris Xe integrated card and the Vulkan backend, at 1600x900.
+The triangle, vertex and file size numbers are for the 0.9.0 oak and pine meshes, without ground props, measured from the release build on the default scenes. The build time, wind pose and frame times were measured on the 0.8.0 oak and pine with `tools/measure` and `tools/bench_wind` on one Windows PC with an Intel Iris Xe integrated card and the Vulkan backend at 1600x900; the 0.9.0 oak is much larger, so they are not re-measured here.
 
 | Measure | Oak | Pine |
 | --- | --- | --- |
-| Triangles, LOD0 | 15,810 | 5,396 |
-| Vertices, LOD0 | 17,637 | 7,209 |
-| Build time, full tree | 1.5 ms | 0.9 ms |
-| Wind pose, one frame | 0.34 ms | 0.13 ms |
+| Triangles, LOD0 (0.9.0) | 246,846 | 38,062 |
+| Vertices, LOD0 (0.9.0) | 262,118 | 36,901 |
+| Build time, full tree (0.8.0) | 1.5 ms | 0.9 ms |
+| Wind pose, one frame (0.8.0) | 0.34 ms | 0.13 ms |
 
 | Measure | Value |
 | --- | --- |
-| Frame time, Lit, 1600x900, oak | 1.48 ms |
-| Frame time, Wireframe, 1600x900, oak | 1.84 ms |
-| Frame time, Alpha Cutout, 1600x900, oak | 0.86 ms |
-| Ambient occlusion pass, 1600x900 | 0.25 to 0.54 ms |
-| OBJ and MTL | 2.10 MB |
-| glTF binary | 1.13 MB |
-| LOD set, 3 levels | 2.38 MB |
-| Billboard | 0.10 MB |
+| Frame time, Lit, 1600x900, oak (0.8.0) | 1.48 ms |
+| Frame time, Wireframe, 1600x900, oak (0.8.0) | 1.84 ms |
+| Frame time, Alpha Cutout, 1600x900, oak (0.8.0) | 0.86 ms |
+| Ambient occlusion pass, 1600x900 (0.8.0) | 0.25 to 0.54 ms |
+| OBJ and MTL (0.9.0) | 36.44 MB |
+| glTF binary (0.9.0) | 19.74 MB |
+| LOD set, 4 files (0.9.0) | 43.48 MB |
+| Billboard (0.9.0) | 0.32 MB |
 
 The build time covers the whole tree, including every LOD.
 The wind pose cost is the CPU work only: it rebuilds the posed mesh and excludes the vertex buffer upload and the draw.
@@ -561,7 +616,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **The camera and the display mode are not saved** in the scene file.
 - **Preset files embed species data, not texture images.** A preset carries its species definitions, colours, material settings and texture paths, but image files must travel with it or be loaded again on another machine.
 - **No shadow map.** The ground shadow is a blob, and the viewport has no MSAA.
-- **The Season and Growth window previews are desktop only.** The browser build shows the selected season and growth stage in the viewport and browser exports carry them, but the windows there explain that the previews render on the desktop build.
+- **The Season window previews are desktop only.** The browser build shows the selected season in the viewport and browser exports carry it, and the Growth window draws its stage previews and age strip in the browser, but the Season window there explains that its previews render on the desktop build.
 - **The measurements come from one card.** The frame times are from an Intel Iris Xe. Another GPU will give other numbers.
 
 ## Contributing
