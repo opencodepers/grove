@@ -42,20 +42,19 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(10.0);
-            egui::ComboBox::from_id_salt("game_export_format")
-                .selected_text(
-                    egui::RichText::new(state.export_format.label()).font(theme::caption()),
-                )
-                .width(136.0)
-                .show_ui(ui, |ui| {
-                    for format in GameExportFormat::ALL {
-                        ui.selectable_value(&mut state.export_format, format, format.label());
-                    }
-                })
-                .response
-                .on_hover_text(
-                    "Only glTF 2.0 (.glb) is written now. More formats can be added here.",
-                );
+            let mut format = state.export_format;
+            let options: Vec<(GameExportFormat, &str)> = GameExportFormat::ALL
+                .iter()
+                .map(|f| (*f, f.label()))
+                .collect();
+            let response =
+                crate::ui::kit::select(ui, &mut format, &options, 136.0, true, "Export format");
+            if format != state.export_format {
+                state.export_format = format;
+            }
+            let _ = response.on_hover_text(
+                "Only glTF 2.0 (.glb) is written now. More formats can be added here.",
+            );
         });
     });
 
@@ -67,10 +66,10 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
                 .color(theme.palette.text_secondary),
         );
         let width = (ui.available_width() - 12.0).max(80.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut state.export_path)
-                .desired_width(width)
-                .font(theme::code()),
+        crate::ui::kit::text_field_with(
+            ui,
+            &mut state.export_path,
+            crate::ui::kit::TextInputOptions::new(width).code(true),
         )
         .on_hover_text("The .glb file to write. The billboard atlas PNG goes beside it.");
     });
@@ -83,26 +82,13 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
                 .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
-        ui.checkbox(
-            &mut state.export_lod0,
-            egui::RichText::new("LOD0").font(theme::caption()),
-        )
-        .on_hover_text("Full tree mesh in the .glb.");
-        ui.checkbox(
-            &mut state.export_lod1,
-            egui::RichText::new("LOD1").font(theme::caption()),
-        )
-        .on_hover_text("First reduced mesh in the .glb.");
-        ui.checkbox(
-            &mut state.export_lod2,
-            egui::RichText::new("LOD2").font(theme::caption()),
-        )
-        .on_hover_text("Lightest tree mesh in the .glb.");
-        ui.checkbox(
-            &mut state.export_billboard,
-            egui::RichText::new("Billboard").font(theme::caption()),
-        )
-        .on_hover_text(
+        crate::ui::kit::checkbox(ui, &mut state.export_lod0, "LOD0")
+            .on_hover_text("Full tree mesh in the .glb.");
+        crate::ui::kit::checkbox(ui, &mut state.export_lod1, "LOD1")
+            .on_hover_text("First reduced mesh in the .glb.");
+        crate::ui::kit::checkbox(ui, &mut state.export_lod2, "LOD2")
+            .on_hover_text("Lightest tree mesh in the .glb.");
+        crate::ui::kit::checkbox(ui, &mut state.export_billboard, "Billboard").on_hover_text(
             "Baked 2x2 billboard plane as the last LOD, with the atlas PNG beside the .glb.",
         );
     });
@@ -115,10 +101,13 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
                 .color(theme.palette.text_secondary),
         );
         ui.spacing_mut().slider_width = (ui.available_width() - 48.0).clamp(48.0, 150.0);
-        ui.add(egui::Slider::new(&mut state.export_drop, 0.0..=1.0).show_value(false))
-            .on_hover_text(
-                "How much detail the LODs drop. 0% keeps full detail; 100% drops the most.",
-            );
+        crate::ui::kit::slider_inline(
+            ui,
+            &mut state.export_drop,
+            0.0..=1.0,
+            ui.spacing().slider_width,
+        )
+        .on_hover_text("How much detail the LODs drop. 0% keeps full detail; 100% drops the most.");
         ui.label(
             egui::RichText::new(format!("{:.0}%", state.export_drop * 100.0))
                 .font(theme::caption())

@@ -34,35 +34,34 @@ pub(super) fn zones_strip(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState
         );
         ui.add_space(4.0);
         ui.spacing_mut().item_spacing.x = 6.0;
-        ui.menu_button(egui::RichText::new("New").font(theme::caption()), |ui| {
-            let has_trunk = state.params.zone(ZoneKind::Trunk, 0).is_some();
-            let has_leaves = state.params.zone(ZoneKind::Leaves, 0).is_some();
-            let levels = state
-                .params
-                .zones
-                .iter()
-                .filter(|zone| zone.kind == ZoneKind::Branches)
-                .map(|zone| zone.level)
-                .max()
-                .unwrap_or(0);
-            let branch = ui.add_enabled(levels < 4, egui::Button::new("Branch zone"));
-            if branch
+        let has_trunk = state.params.zone(ZoneKind::Trunk, 0).is_some();
+        let has_leaves = state.params.zone(ZoneKind::Leaves, 0).is_some();
+        let levels = state
+            .params
+            .zones
+            .iter()
+            .filter(|zone| zone.kind == ZoneKind::Branches)
+            .map(|zone| zone.level)
+            .max()
+            .unwrap_or(0);
+        let trigger = crate::ui::kit::button(ui, "New", crate::ui::kit::ButtonKind::Subtle);
+        egui::Popup::menu(&trigger).show(|ui| {
+            ui.set_min_width(130.0);
+            if crate::ui::kit::menu_item(ui, "Branch zone", "", levels < 4)
                 .on_hover_text("Add a zone for the next branch level.")
                 .clicked()
             {
                 add = Some(ZoneKind::Branches);
                 ui.close();
             }
-            let trunk = ui.add_enabled(!has_trunk, egui::Button::new("Trunk zone"));
-            if trunk
+            if crate::ui::kit::menu_item(ui, "Trunk zone", "", !has_trunk)
                 .on_hover_text("The tree has one trunk zone.")
                 .clicked()
             {
                 add = Some(ZoneKind::Trunk);
                 ui.close();
             }
-            let leaves = ui.add_enabled(!has_leaves, egui::Button::new("Leaves zone"));
-            if leaves
+            if crate::ui::kit::menu_item(ui, "Leaves zone", "", !has_leaves)
                 .on_hover_text("The tree has one leaves zone.")
                 .clicked()
             {
@@ -181,7 +180,7 @@ fn value_row(
         name.on_hover_text(label);
         let response = ui.add_sized(
             [84.0, 24.0],
-            egui::DragValue::new(value)
+            crate::ui::kit::Number::new(value)
                 .range(range)
                 .speed(speed)
                 .suffix(suffix)
@@ -405,7 +404,10 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
             );
             let mut sides = zone.properties.sides;
             if ui
-                .add_sized([84.0, 24.0], egui::DragValue::new(&mut sides).range(3..=12))
+                .add_sized(
+                    [84.0, 24.0],
+                    crate::ui::kit::Number::new(&mut sides).range(3..=12),
+                )
                 .on_hover_text(
                     "Sides of the tubes this zone writes. Fewer sides is coarser and faster.",
                 )
@@ -432,7 +434,7 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
             if ui
                 .add_sized(
                     [84.0, 24.0],
-                    egui::DragValue::new(&mut segments).range(range.clone()),
+                    crate::ui::kit::Number::new(&mut segments).range(range.clone()),
                 )
                 .on_hover_text("Segments along this zone. A dense tree uses more.")
                 .changed()
@@ -461,7 +463,10 @@ pub(super) fn zone_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppStat
         );
         let mut lods = zone.properties.lods;
         if ui
-            .add_sized([84.0, 24.0], egui::DragValue::new(&mut lods).range(0..=4))
+            .add_sized(
+                [84.0, 24.0],
+                crate::ui::kit::Number::new(&mut lods).range(0..=4),
+            )
             .on_hover_text("How many LOD levels keep this zone. 0 drops it from every LOD.")
             .changed()
         {
@@ -578,7 +583,7 @@ fn force_rows(
 ) {
     ui.horizontal(|ui| {
         ui.add_space(10.0);
-        let tick = ui.checkbox(&mut force.on, label);
+        let tick = crate::ui::kit::checkbox(ui, &mut force.on, label);
         *started |= tick.clicked();
         *changed |= tick.changed();
     });
@@ -670,7 +675,7 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
         let prune = &mut state.params.prune;
         ui.horizontal(|ui| {
             ui.add_space(10.0);
-            let tick = ui.checkbox(&mut prune.on, "Prune growth");
+            let tick = crate::ui::kit::checkbox(ui, &mut prune.on, "Prune growth");
             started |= tick.clicked();
             changed |= tick.changed();
         });
@@ -689,7 +694,7 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
             if ui
                 .add_sized(
                     [84.0, 24.0],
-                    egui::DragValue::new(&mut height)
+                    crate::ui::kit::Number::new(&mut height)
                         .range(0.0..=20.0)
                         .speed(0.05)
                         .suffix(" m")
@@ -718,7 +723,7 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
             if ui
                 .add_sized(
                     [84.0, 24.0],
-                    egui::DragValue::new(&mut radius)
+                    crate::ui::kit::Number::new(&mut radius)
                         .range(0.0..=0.5)
                         .speed(0.002)
                         .suffix(" m")
@@ -735,7 +740,7 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
         let knots = &mut state.params.knots;
         ui.horizontal(|ui| {
             ui.add_space(10.0);
-            let tick = ui.checkbox(&mut knots.on, "Knots");
+            let tick = crate::ui::kit::checkbox(ui, &mut knots.on, "Knots");
             started |= tick.clicked();
             changed |= tick.changed();
         });
@@ -754,7 +759,7 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
             if ui
                 .add_sized(
                     [84.0, 24.0],
-                    egui::DragValue::new(&mut size)
+                    crate::ui::kit::Number::new(&mut size)
                         .range(0.02..=0.6)
                         .speed(0.005)
                         .suffix(" m")
@@ -796,7 +801,10 @@ pub(super) fn quality_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppS
         );
         let mut count = state.lod_count;
         if ui
-            .add_sized([84.0, 24.0], egui::DragValue::new(&mut count).range(1..=4))
+            .add_sized(
+                [84.0, 24.0],
+                crate::ui::kit::Number::new(&mut count).range(1..=4),
+            )
             .on_hover_text("How many levels of detail each zone is built into.")
             .changed()
         {
@@ -825,7 +833,7 @@ pub(super) fn quality_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppS
             if ui
                 .add_sized(
                     [84.0, 24.0],
-                    egui::DragValue::new(&mut value)
+                    crate::ui::kit::Number::new(&mut value)
                         .speed(0.01)
                         .range(0.0..=1.0)
                         .fixed_decimals(2),

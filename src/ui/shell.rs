@@ -21,6 +21,10 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 
 /// Draw the whole shell into `ui`.
 pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
+    if state.workbench_open {
+        super::workbench::draw(state, ui);
+        return;
+    }
     let theme = state.theme;
     let full = ui.available_rect_before_wrap();
     ui.painter().rect_filled(full, 0.0, theme.palette.bg_canvas);
@@ -115,10 +119,17 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
             properties_panel(ui, state, props_rect);
         }
         if gen_open && props_open {
-            if let Some(delta) = splitter(ui, gen_split, false, "Splitter generation") {
-                state.layout.generation_height =
-                    (state.layout.generation_height + delta).clamp(GEN_MIN, GEN_MAX);
-            }
+            splitter(
+                ui,
+                gen_split,
+                false,
+                "Splitter generation",
+                &mut state.layout.generation_height,
+                GEN_MIN,
+                GEN_MAX,
+                450.0,
+                false,
+            );
         }
     }
 
@@ -164,10 +175,17 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
             pos2(centre_rect.left(), view_rect.bottom()),
             vec2(centre_rect.width(), SPLIT),
         );
-        if let Some(delta) = splitter(ui, split_rect, false, "Splitter timeline") {
-            state.layout.timeline_height =
-                (state.layout.timeline_height - delta).clamp(TL_MIN, TL_MAX);
-        }
+        splitter(
+            ui,
+            split_rect,
+            false,
+            "Splitter timeline",
+            &mut state.layout.timeline_height,
+            TL_MIN,
+            TL_MAX,
+            210.0,
+            true,
+        );
     }
 
     // Right column: Materials over Output.
@@ -208,27 +226,119 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
             output_panel(ui, state, out_rect);
         }
         if mat_open && out_open {
-            if let Some(delta) = splitter(ui, mat_split, false, "Splitter materials") {
-                state.layout.materials_height =
-                    (state.layout.materials_height + delta).clamp(MAT_MIN, MAT_MAX);
-            }
+            splitter(
+                ui,
+                mat_split,
+                false,
+                "Splitter materials",
+                &mut state.layout.materials_height,
+                MAT_MIN,
+                MAT_MAX,
+                590.0,
+                false,
+            );
         }
     }
 
     // Column splitters.
     if left_open {
-        if let Some(delta) = splitter(ui, left_split, true, "Splitter left") {
-            state.layout.left_width = (state.layout.left_width + delta).clamp(LEFT_MIN, LEFT_MAX);
-        }
+        splitter(
+            ui,
+            left_split,
+            true,
+            "Splitter left",
+            &mut state.layout.left_width,
+            LEFT_MIN,
+            LEFT_MAX,
+            300.0,
+            false,
+        );
     }
     if right_open {
-        if let Some(delta) = splitter(ui, right_split, true, "Splitter right") {
-            state.layout.right_width =
-                (state.layout.right_width - delta).clamp(RIGHT_MIN, RIGHT_MAX);
-        }
+        splitter(
+            ui,
+            right_split,
+            true,
+            "Splitter right",
+            &mut state.layout.right_width,
+            RIGHT_MIN,
+            RIGHT_MAX,
+            420.0,
+            true,
+        );
     }
 
     windows(state, ui);
+    panel_drawer(state, ui);
+    let now = ui.input(|input| input.time);
+    state.toasts.show(ui.ctx(), now);
+}
+
+/// The panel drawer: every panel's visibility, the density tier and the
+/// workbench entry, in a right-hand drawer that closes with Escape.
+fn panel_drawer(state: &mut AppState, ui: &mut egui::Ui) {
+    if !state.panel_drawer_open {
+        return;
+    }
+    let ctx = ui.ctx().clone();
+    let outcome = crate::ui::kit::drawer(
+        &ctx,
+        egui::Id::unique("grove_panel_drawer"),
+        crate::ui::kit::DrawerSide::Right,
+        true,
+        "Panels",
+        |ui| {
+            ui.set_width(248.0);
+            ui.label(
+                egui::RichText::new("Panels")
+                    .font(theme::caption())
+                    .color(state.theme.palette.text_secondary),
+            );
+            ui.add_space(4.0);
+            for panel in Panel::ALL {
+                let mut open = state.layout.visible(panel);
+                if crate::ui::kit::switch(ui, &mut open, panel.label()).changed() {
+                    state.layout.set_visible(panel, open);
+                }
+            }
+            crate::ui::kit::overlay_divider(ui);
+            ui.label(
+                egui::RichText::new("Density")
+                    .font(theme::caption())
+                    .color(state.theme.palette.text_secondary),
+            );
+            ui.add_space(4.0);
+            let mut density = match state.density {
+                crate::ui::tokens::Density::Dense => 0usize,
+                crate::ui::tokens::Density::Comfortable => 1usize,
+            };
+            if crate::ui::kit::radio_group(ui, &mut density, &["Dense", "Comfortable"], false) {
+                state.density = if density == 0 {
+                    crate::ui::tokens::Density::Dense
+                } else {
+                    crate::ui::tokens::Density::Comfortable
+                };
+            }
+            crate::ui::kit::overlay_divider(ui);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if crate::ui::kit::button(ui, "Workbench", crate::ui::kit::ButtonKind::Primary)
+                    .clicked()
+                {
+                    state.workbench_open = true;
+                    state.panel_drawer_open = false;
+                }
+                if crate::ui::kit::button(ui, "Done", crate::ui::kit::ButtonKind::Secondary)
+                    .clicked()
+                {
+                    state.panel_drawer_open = false;
+                }
+            });
+        },
+    );
+    if outcome.dismissed {
+        state.panel_drawer_open = false;
+    }
 }
 
 // ---- tab strip and toolbar -------------------------------------------------
@@ -249,37 +359,15 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     // The File menu sits at the left of the strip, before the scene tab.
     let file_rect =
         Rect::from_min_size(pos2(rect.left() + 10.0, rect.top() + 7.0), vec2(52.0, 28.0));
-    let file_response = ui.interact(file_rect, egui::Id::unique("file_menu"), Sense::click());
-    ui.painter().rect_filled(
+    let file_response = crate::ui::kit::button_at(
+        ui,
         file_rect,
-        6.0,
-        if file_response.hovered() || state.file_menu_open {
-            theme.palette.bg_hover
-        } else {
-            theme.palette.bg_raised
-        },
-    );
-    ui.painter().rect_stroke(
-        file_rect,
-        6.0,
-        Stroke::new(
-            1.0,
-            if file_response.hovered() || state.file_menu_open {
-                theme.palette.border_strong
-            } else {
-                theme.palette.border_subtle
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        file_rect.center(),
-        Align2::CENTER_CENTER,
+        egui::Id::unique("file_menu"),
         "File",
-        theme::body_strong(),
-        theme.palette.text_primary,
+        crate::ui::kit::ButtonKind::Secondary,
+        true,
+        state.file_menu_open,
     );
-    file_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "File"));
     if file_response.clicked() {
         state.file_menu_open = !state.file_menu_open;
     }
@@ -352,119 +440,63 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     }
 
     // The Window menu restores any hidden panel.
-    let response = ui.interact(menu_rect, egui::Id::unique("window_menu"), Sense::click());
-    ui.painter().rect_filled(
+    let window_response = crate::ui::kit::button_at(
+        ui,
         menu_rect,
-        6.0,
-        if response.hovered() {
-            theme.palette.bg_hover
-        } else {
-            theme.palette.bg_raised
-        },
-    );
-    ui.painter().rect_stroke(
-        menu_rect,
-        6.0,
-        Stroke::new(
-            1.0,
-            if response.hovered() {
-                theme.palette.border_strong
-            } else {
-                theme.palette.border_subtle
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        pos2(menu_rect.left() + 12.0, menu_rect.center().y),
-        Align2::LEFT_CENTER,
+        egui::Id::unique("window_menu"),
         "Window",
-        theme::body_strong(),
-        theme.palette.text_primary,
+        crate::ui::kit::ButtonKind::Secondary,
+        true,
+        false,
     );
-    icon(
-        ui.painter(),
-        Rect::from_center_size(
-            pos2(menu_rect.right() - 12.0, menu_rect.center().y),
-            vec2(10.0, 10.0),
-        ),
-        Icon::Chevron,
-        theme.palette.text_secondary,
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Window"));
-    egui::Popup::menu(&response).show(|ui| {
+    egui::Popup::menu(&window_response).show(|ui| {
+        ui.set_min_width(190.0);
         for panel in Panel::ALL {
             let mut open = state.layout.visible(panel);
-            if ui
-                .checkbox(&mut open, format!("Show {}", panel.label()))
-                .changed()
-            {
+            let label = format!("Show {}", panel.label());
+            if crate::ui::kit::checkbox(ui, &mut open, &label).changed() {
                 state.layout.set_visible(panel, open);
             }
+        }
+        crate::ui::kit::menu_separator(ui);
+        if crate::ui::kit::menu_item(ui, "Panel drawer", "", true).clicked() {
+            state.panel_drawer_open = !state.panel_drawer_open;
+            ui.close();
+        }
+        if crate::ui::kit::menu_item(ui, "Workbench", "", true).clicked() {
+            state.workbench_open = true;
+            ui.close();
         }
     });
 }
 
-/// The light/dark switch in the top bar: two segments with the Ember states.
-fn theme_switch(ui: &mut egui::Ui, state: &mut AppState, rect: Rect, theme: &Theme) {
-    let radius = egui::CornerRadius::same(theme::SHAPE_M);
-    ui.painter()
-        .rect_filled(rect, radius, theme.palette.bg_sunken);
-    ui.painter().rect_stroke(
-        rect,
-        radius,
-        Stroke::new(1.0, theme.palette.border_subtle),
-        StrokeKind::Inside,
+/// The light/dark switch in the top bar: a two-segment control drawn at
+/// `rect`. The segments carry the accessible names "Light theme" and "Dark
+/// theme".
+fn theme_switch(ui: &mut egui::Ui, state: &mut AppState, rect: Rect, _theme: &Theme) {
+    let mut selected = match state.theme_mode {
+        crate::theme::ThemeMode::Light => 0usize,
+        crate::theme::ThemeMode::Dark => 1usize,
+    };
+    let segments = [
+        crate::ui::kit::Segment::new("Light").label("Light theme"),
+        crate::ui::kit::Segment::new("Dark").label("Dark theme"),
+    ];
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
+            if crate::ui::kit::segmented(ui, &mut selected, &segments, Some(rect.width())).changed()
+            {
+                state.theme_mode = if selected == 0 {
+                    crate::theme::ThemeMode::Light
+                } else {
+                    crate::theme::ThemeMode::Dark
+                };
+            }
+        },
     );
-    let half = (rect.width() - 4.0) / 2.0;
-    for (index, mode) in [
-        crate::theme::ThemeMode::Light,
-        crate::theme::ThemeMode::Dark,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let cell = Rect::from_min_size(
-            pos2(rect.left() + 2.0 + index as f32 * half, rect.top() + 2.0),
-            vec2(half, rect.height() - 4.0),
-        );
-        let id = egui::Id::unique(("theme_mode", mode.label()));
-        let response = ui.interact(cell, id, Sense::click());
-        let selected = state.theme_mode == mode;
-        if selected {
-            ui.painter()
-                .rect_filled(cell, radius, theme.palette.bg_overlay);
-            ui.painter().rect_stroke(
-                cell,
-                radius,
-                Stroke::new(1.0, theme.palette.border_strong),
-                StrokeKind::Inside,
-            );
-        } else if response.hovered() {
-            ui.painter()
-                .rect_filled(cell, radius, theme.palette.bg_hover);
-        }
-        ui.painter().text(
-            cell.center(),
-            Align2::CENTER_CENTER,
-            mode.label(),
-            theme::medium(theme::FONT_CAPTION),
-            if selected {
-                theme.palette.text_primary
-            } else {
-                theme.palette.text_secondary
-            },
-        );
-        let label = match mode {
-            crate::theme::ThemeMode::Light => "Light theme",
-            crate::theme::ThemeMode::Dark => "Dark theme",
-        };
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
-        if response.clicked() && !selected {
-            state.theme_mode = mode;
-        }
-    }
 }
 
 /// The File menu. An item is real only when its target is in the build; the
@@ -486,36 +518,28 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
                 .inner_margin(egui::Margin::same(4))
                 .show(ui, |ui| {
                 ui.set_min_width(180.0);
-                let samples = ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("Browse samples").font(theme::caption()))
-                            .min_size(vec2(180.0, 22.0)),
-                    )
-                    .on_hover_text("Open the examples folder in the file browser.");
-                if samples.clicked() {
+                if crate::ui::kit::menu_item(ui, "Browse samples", "", true)
+                    .on_hover_text("Open the examples folder in the file browser.")
+                    .clicked()
+                {
                     action = Some(crate::app::open_local(std::path::Path::new("examples")));
                     close = true;
                 }
-                let docs = ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("Documentation").font(theme::caption()))
-                            .min_size(vec2(180.0, 22.0)),
-                    )
-                    .on_hover_text("Open the docs folder: CONTROLS.md, PERFORMANCE.md and the images.");
-                if docs.clicked() {
+                if crate::ui::kit::menu_item(ui, "Documentation", "", true)
+                    .on_hover_text("Open the docs folder: CONTROLS.md, PERFORMANCE.md and the images.")
+                    .clicked()
+                {
                     action = Some(crate::app::open_local(std::path::Path::new("docs")));
                     close = true;
                 }
-                let about = ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("About Grove").font(theme::caption()))
-                            .min_size(vec2(180.0, 22.0)),
-                    )
-                    .on_hover_text("Show the Grove version, license and local-first note.");
-                if about.clicked() {
+                if crate::ui::kit::menu_item(ui, "About Grove", "", true)
+                    .on_hover_text("Show the Grove version, license and local-first note.")
+                    .clicked()
+                {
                     state.about_window = true;
                     close = true;
                 }
+                crate::ui::kit::menu_separator(ui);
                 for (label, reason) in [
                     (
                         "Video tutorials",
@@ -530,15 +554,9 @@ fn file_menu(ui: &mut egui::Ui, state: &mut AppState, anchor: Rect) {
                         "Grove has no model shop in this build, so there is nothing to open.",
                     ),
                 ] {
-                    let _ = ui
-                        .add_enabled(
-                            false,
-                            egui::Button::new(egui::RichText::new(label).font(theme::caption()))
-                                .min_size(vec2(180.0, 22.0)),
-                        )
-                        .on_hover_text(reason);
+                    let _ = crate::ui::kit::menu_item(ui, label, "", false).on_hover_text(reason);
                 }
-                ui.separator();
+                crate::ui::kit::menu_separator(ui);
                 let _ = ui
                     .label(
                         egui::RichText::new("The greyed rows have no local target.")
@@ -844,8 +862,7 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     toggle_response(ui, &theme, hit, item.icon, label, on, enabled, reason);
                 egui::Popup::menu(&response).show(|ui| {
                     for mode in DisplayMode::ALL {
-                        if ui
-                            .selectable_label(state.mode == mode, mode.label())
+                        if crate::ui::kit::selectable_label(ui, state.mode == mode, mode.label())
                             .clicked()
                         {
                             state.mode = mode;
@@ -865,9 +882,12 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                 egui::Popup::menu(&response).show(|ui| match item.action {
                     ToolAction::EditSeason => {
                         for season in Season::ALL {
-                            if ui
-                                .selectable_label(state.season == season, season.label())
-                                .clicked()
+                            if crate::ui::kit::selectable_label(
+                                ui,
+                                state.season == season,
+                                season.label(),
+                            )
+                            .clicked()
                             {
                                 state.set_season(season);
                                 ui.close();
@@ -881,9 +901,12 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     }
                     ToolAction::SceneObjects => {
                         for object in SceneObject::ALL {
-                            if ui
-                                .selectable_label(state.scene_object == object, object.label())
-                                .clicked()
+                            if crate::ui::kit::selectable_label(
+                                ui,
+                                state.scene_object == object,
+                                object.label(),
+                            )
+                            .clicked()
                             {
                                 state.scene_object = object;
                                 ui.close();
@@ -891,11 +914,11 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                         }
                     }
                     ToolAction::Show => {
-                        ui.checkbox(&mut state.show.grid, "Grid");
-                        ui.checkbox(&mut state.show.axes, "Axes");
-                        ui.checkbox(&mut state.show.bounds, "Bounds");
-                        ui.checkbox(&mut state.show.stats, "Stats line");
-                        ui.checkbox(&mut state.show.ao, "Ambient occlusion");
+                        crate::ui::kit::checkbox(ui, &mut state.show.grid, "Grid");
+                        crate::ui::kit::checkbox(ui, &mut state.show.axes, "Axes");
+                        crate::ui::kit::checkbox(ui, &mut state.show.bounds, "Bounds");
+                        crate::ui::kit::checkbox(ui, &mut state.show.stats, "Stats line");
+                        crate::ui::kit::checkbox(ui, &mut state.show.ao, "Ambient occlusion");
                     }
                     ToolAction::Zoom => {
                         if ui.button("Fit the tree (F)").clicked() {
@@ -1683,160 +1706,147 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
     let theme = state.theme;
     let ctx = ui.ctx().clone();
 
-    if state.close_confirm {
-        let mut open = true;
-        egui::Window::new("Close scene?")
-            .collapsible(false)
-            .resizable(false)
-            .default_width(360.0)
-            .open(&mut open)
-            .show(&ctx, |ui| {
-                ui.label(
-                    egui::RichText::new(
-                        "The scene closes and a new empty scene opens. Unsaved changes are lost.",
-                    )
-                    .font(theme::body())
-                    .color(theme.palette.text_secondary),
-                );
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if theme::button(ui, "Cancel", 84.0).clicked() {
-                        state.close_confirm = false;
-                    }
-                    if theme::primary_button(ui, "Close scene", 110.0).clicked() {
-                        state.close_scene();
-                        state.close_confirm = false;
-                    }
-                });
-            });
-        if !open {
+    match crate::ui::kit::confirm_dialog(
+        &ctx,
+        egui::Id::unique("close_scene_dialog"),
+        state.close_confirm,
+        "Close scene?",
+        "The scene closes and a new empty scene opens. Unsaved changes are lost.",
+        "Close scene",
+        false,
+    ) {
+        crate::ui::kit::ConfirmOutcome::Confirmed => {
+            state.close_scene();
             state.close_confirm = false;
         }
+        crate::ui::kit::ConfirmOutcome::Cancelled => state.close_confirm = false,
+        crate::ui::kit::ConfirmOutcome::Open => {}
     }
 
     if state.wind_wizard {
         let mut open = true;
-        egui::Window::new("Wind wizard")
-            .collapsible(false)
-            .resizable(false)
-            .default_width(300.0)
-            .open(&mut open)
-            .show(&ctx, |ui| {
-                ui.label(egui::RichText::new("1. Direction").strong());
-                let (dial, _) = ui.allocate_exact_size(vec2(140.0, 140.0), Sense::hover());
-                let center = dial.center();
-                let radius = 52.0;
-                ui.painter().circle_stroke(
-                    center,
-                    radius,
-                    Stroke::new(1.0, theme.palette.border_strong),
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Wind wizard")),
+            "Wind wizard",
+            &mut open,
+        )
+        .resizable(false)
+        .width(300.0)
+        .show(&ctx, |ui| {
+            ui.label(egui::RichText::new("1. Direction").strong());
+            let (dial, _) = ui.allocate_exact_size(vec2(140.0, 140.0), Sense::hover());
+            let center = dial.center();
+            let radius = 52.0;
+            ui.painter().circle_stroke(
+                center,
+                radius,
+                Stroke::new(1.0, theme.palette.border_strong),
+            );
+            for (index, name) in ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+                .iter()
+                .enumerate()
+            {
+                let angle =
+                    index as f32 * std::f32::consts::FRAC_PI_4 - std::f32::consts::FRAC_PI_2;
+                let pos = center + egui::vec2(angle.cos(), angle.sin()) * (radius + 12.0);
+                let hit = Rect::from_center_size(pos, vec2(24.0, 16.0));
+                let response =
+                    ui.interact(hit, egui::Id::unique(("compass", index)), Sense::click());
+                let selected = (state.wind.direction_degrees - index as f32 * 45.0).abs() < 1.0;
+                ui.painter().text(
+                    pos,
+                    Align2::CENTER_CENTER,
+                    *name,
+                    FontId::proportional(11.0),
+                    if selected {
+                        theme.palette.accent_default
+                    } else {
+                        theme.palette.text_secondary
+                    },
                 );
-                for (index, name) in ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
-                    .iter()
-                    .enumerate()
-                {
-                    let angle =
-                        index as f32 * std::f32::consts::FRAC_PI_4 - std::f32::consts::FRAC_PI_2;
-                    let pos = center + egui::vec2(angle.cos(), angle.sin()) * (radius + 12.0);
-                    let hit = Rect::from_center_size(pos, vec2(24.0, 16.0));
-                    let response =
-                        ui.interact(hit, egui::Id::unique(("compass", index)), Sense::click());
-                    let selected = (state.wind.direction_degrees - index as f32 * 45.0).abs() < 1.0;
-                    ui.painter().text(
-                        pos,
-                        Align2::CENTER_CENTER,
-                        *name,
-                        FontId::proportional(11.0),
-                        if selected {
-                            theme.palette.accent_default
-                        } else {
-                            theme.palette.text_secondary
-                        },
-                    );
-                    if response.clicked() {
-                        state.wind.direction_degrees = index as f32 * 45.0;
-                    }
+                if response.clicked() {
+                    state.wind.direction_degrees = index as f32 * 45.0;
                 }
-                let angle = state.wind.direction_degrees.to_radians();
-                let tip = center + egui::vec2(angle.sin(), -angle.cos()) * radius;
-                ui.painter().line_segment(
-                    [center, tip],
-                    Stroke::new(2.0, theme.palette.accent_default),
-                );
-                theme::slider_f32(
-                    ui,
-                    &mut state.wind.direction_degrees,
-                    0.0..=360.0,
-                    "Direction",
-                    "°",
-                    0,
-                );
+            }
+            let angle = state.wind.direction_degrees.to_radians();
+            let tip = center + egui::vec2(angle.sin(), -angle.cos()) * radius;
+            ui.painter().line_segment(
+                [center, tip],
+                Stroke::new(2.0, theme.palette.accent_default),
+            );
+            theme::slider_f32(
+                ui,
+                &mut state.wind.direction_degrees,
+                0.0..=360.0,
+                "Direction",
+                "°",
+                0,
+            );
 
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new("2. Strength").strong());
-                theme::slider_f32(
-                    ui,
-                    &mut state.wind.strength,
-                    0.0..=1.0,
-                    "Calm to storm",
-                    "",
-                    2,
-                );
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("2. Strength").strong());
+            theme::slider_f32(
+                ui,
+                &mut state.wind.strength,
+                0.0..=1.0,
+                "Calm to storm",
+                "",
+                2,
+            );
 
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new("3. Gust").strong());
-                theme::slider_f32(
-                    ui,
-                    &mut state.wind.gust_scale,
-                    0.2..=4.0,
-                    "Frequency",
-                    "",
-                    2,
-                );
-                theme::slider_f32(
-                    ui,
-                    &mut state.wind.gust_amount,
-                    0.0..=1.0,
-                    "Amplitude",
-                    "",
-                    2,
-                );
-                theme::slider_f32(
-                    ui,
-                    &mut state.wind.gust_strength,
-                    0.0..=1.0,
-                    "Travelling gust strength",
-                    "",
-                    2,
-                );
-                theme::slider_f32(
-                    ui,
-                    &mut state.wind.gust_length,
-                    2.0..=120.0,
-                    "Gust length",
-                    " m",
-                    0,
-                );
-                theme::slider_f32(
-                    ui,
-                    &mut state.wind.gust_speed,
-                    0.0..=60.0,
-                    "Gust speed",
-                    " m/s",
-                    0,
-                );
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("3. Gust").strong());
+            theme::slider_f32(
+                ui,
+                &mut state.wind.gust_scale,
+                0.2..=4.0,
+                "Frequency",
+                "",
+                2,
+            );
+            theme::slider_f32(
+                ui,
+                &mut state.wind.gust_amount,
+                0.0..=1.0,
+                "Amplitude",
+                "",
+                2,
+            );
+            theme::slider_f32(
+                ui,
+                &mut state.wind.gust_strength,
+                0.0..=1.0,
+                "Travelling gust strength",
+                "",
+                2,
+            );
+            theme::slider_f32(
+                ui,
+                &mut state.wind.gust_length,
+                2.0..=120.0,
+                "Gust length",
+                " m",
+                0,
+            );
+            theme::slider_f32(
+                ui,
+                &mut state.wind.gust_speed,
+                0.0..=60.0,
+                "Gust speed",
+                " m/s",
+                0,
+            );
 
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Copy to engine samples").clicked() {
-                        state.copy_wind_samples();
-                    }
-                    if ui.button("Close").clicked() {
-                        state.wind_wizard = false;
-                    }
-                });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Copy to engine samples").clicked() {
+                    state.copy_wind_samples();
+                }
+                if ui.button("Close").clicked() {
+                    state.wind_wizard = false;
+                }
             });
+        });
         if !open {
             state.wind_wizard = false;
         }
@@ -1844,21 +1854,15 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
 
     if state.wind_window {
         let mut open = true;
-        egui::Window::new("Wind")
-            .collapsible(false)
-            .resizable(false)
-            .default_width(330.0)
-            .default_pos(egui::pos2(370.0, 150.0))
-            // A solid panel, so the tree behind it never shows through.
-            .frame(
-                egui::Frame::new()
-                    .fill(theme.palette.bg_overlay)
-                    .stroke(Stroke::new(1.0, theme.palette.border_strong))
-                    .inner_margin(egui::Margin::same(8))
-                    .corner_radius(egui::CornerRadius::same(theme::SHAPE_M)),
-            )
-            .open(&mut open)
-            .show(&ctx, |ui| {
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Wind")),
+            "Wind",
+            &mut open,
+        )
+        .resizable(false)
+        .width(330.0)
+        .pos(egui::pos2(370.0, 150.0))
+        .show(&ctx, |ui| {
                 // Pause holds the clock; the pose stays where it is. Wind on
                 // off puts the tree back straight.
                 ui.horizontal(|ui| {
@@ -1870,7 +1874,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                     if ui.button(label).clicked() {
                         state.timeline.playing = !state.timeline.playing;
                     }
-                    ui.checkbox(&mut state.toggles.wind_on, "Wind on");
+                   crate::ui::kit::checkbox(ui, &mut state.toggles.wind_on, "Wind on");
                     ui.label(
                         egui::RichText::new(if state.timeline.playing {
                             "playing"
@@ -1968,27 +1972,29 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
     if state.about_window {
         let mut open = true;
         let version = env!("CARGO_PKG_VERSION");
-        egui::Window::new("About Grove")
-            .collapsible(false)
-            .resizable(false)
-            .default_width(340.0)
-            .open(&mut open)
-            .show(&ctx, |ui| {
-                ui.label(
-                    egui::RichText::new(format!("Grove {version}"))
-                        .font(theme::heading())
-                        .strong()
-                        .color(state.theme.palette.text_primary),
-                );
-                ui.add_space(4.0);
-                ui.label("Procedural tree and plant generator for game foliage.");
-                ui.label("MIT license. Local files only: no account and no network call.");
-                ui.label("Build, CLI and MCP are in one program.");
-                ui.add_space(6.0);
-                if ui.button("Close").clicked() {
-                    state.about_window = false;
-                }
-            });
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "About Grove")),
+            "About Grove",
+            &mut open,
+        )
+        .resizable(false)
+        .width(340.0)
+        .show(&ctx, |ui| {
+            ui.label(
+                egui::RichText::new(format!("Grove {version}"))
+                    .font(theme::heading())
+                    .strong()
+                    .color(state.theme.palette.text_primary),
+            );
+            ui.add_space(4.0);
+            ui.label("Procedural tree and plant generator for game foliage.");
+            ui.label("MIT license. Local files only: no account and no network call.");
+            ui.label("Build, CLI and MCP are in one program.");
+            ui.add_space(6.0);
+            if ui.button("Close").clicked() {
+                state.about_window = false;
+            }
+        });
         if !open {
             state.about_window = false;
         }
@@ -1997,13 +2003,15 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
     if state.atlas_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
-        egui::Window::new("Forest atlas")
-            .collapsible(false)
-            .resizable(false)
-            .default_width(640.0)
-            .default_pos(pos2((screen.max.x - 660.0).max(8.0), 86.0))
-            .open(&mut open)
-            .show(&ctx, |ui| atlas_window(ui, state));
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Forest atlas")),
+            "Forest atlas",
+            &mut open,
+        )
+        .resizable(false)
+        .width(640.0)
+        .pos(pos2((screen.max.x - 660.0).max(8.0), 86.0))
+        .show(&ctx, |ui| atlas_window(ui, state));
         if !open {
             state.atlas_window = false;
         }
@@ -2012,13 +2020,15 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
     if state.season_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
-        egui::Window::new("Season")
-            .collapsible(false)
-            .resizable(false)
-            .default_width(932.0)
-            .default_pos(pos2((screen.max.x - 956.0).max(320.0), 86.0))
-            .open(&mut open)
-            .show(&ctx, |ui| season_window(ui, state));
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Season")),
+            "Season",
+            &mut open,
+        )
+        .resizable(false)
+        .width(932.0)
+        .pos(pos2((screen.max.x - 956.0).max(320.0), 86.0))
+        .show(&ctx, |ui| season_window(ui, state));
         if !open {
             state.season_window = false;
         }
@@ -2027,13 +2037,15 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
     if state.growth_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
-        egui::Window::new("Growth")
-            .collapsible(false)
-            .resizable(false)
-            .default_width(940.0)
-            .default_pos(pos2((screen.max.x - 964.0).max(320.0), 86.0))
-            .open(&mut open)
-            .show(&ctx, |ui| growth_window(ui, state));
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Growth")),
+            "Growth",
+            &mut open,
+        )
+        .resizable(false)
+        .width(940.0)
+        .pos(pos2((screen.max.x - 964.0).max(320.0), 86.0))
+        .show(&ctx, |ui| growth_window(ui, state));
         if !open {
             state.growth_window = false;
         }
@@ -2042,13 +2054,15 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
     if state.ground_cover_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
-        egui::Window::new("Ground cover")
-            .collapsible(false)
-            .resizable(false)
-            .default_width(376.0)
-            .default_pos(pos2((screen.max.x - 400.0).max(60.0), 86.0))
-            .open(&mut open)
-            .show(&ctx, |ui| ground_cover_window(ui, state));
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Ground cover")),
+            "Ground cover",
+            &mut open,
+        )
+        .resizable(false)
+        .width(376.0)
+        .pos(pos2((screen.max.x - 400.0).max(60.0), 86.0))
+        .show(&ctx, |ui| ground_cover_window(ui, state));
         if !open {
             state.ground_cover_window = false;
         }
@@ -2057,14 +2071,16 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
     if state.shader_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
-        egui::Window::new("Shader")
-            .collapsible(false)
-            .resizable(true)
-            .default_width(600.0)
-            .default_height(620.0)
-            .default_pos(pos2((screen.max.x - 620.0).max(60.0), 70.0))
-            .open(&mut open)
-            .show(&ctx, |ui| shader_window(ui, state));
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Shader")),
+            "Shader",
+            &mut open,
+        )
+        .resizable(true)
+        .width(600.0)
+        .height(620.0)
+        .pos(pos2((screen.max.x - 620.0).max(60.0), 70.0))
+        .show(&ctx, |ui| shader_window(ui, state));
         if !open {
             state.shader_window = false;
         }
@@ -2073,23 +2089,25 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
     if state.variation_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
-        egui::Window::new("Variation")
-            .collapsible(false)
-            .resizable(false)
-            .default_width(350.0)
-            .default_height(490.0)
-            .fixed_size([350.0, 490.0])
-            .default_pos(egui::pos2((screen.max.x - 380.0).max(8.0), 70.0))
-            .open(&mut open)
-            .show(&ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("variation_window")
-                    .max_height(470.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        state.variation_section(ui, false);
-                    });
-            });
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Variation")),
+            "Variation",
+            &mut open,
+        )
+        .resizable(false)
+        .width(350.0)
+        .height(490.0)
+        .fixed_size([350.0, 490.0])
+        .pos(egui::pos2((screen.max.x - 380.0).max(8.0), 70.0))
+        .show(&ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("variation_window")
+                .max_height(470.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    state.variation_section(ui, false);
+                });
+        });
         if !open {
             state.variation_window = false;
         }
@@ -2097,250 +2115,228 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
 
     if state.scene_window {
         let mut open = true;
-        egui::Window::new("Global properties")
-            .collapsible(false)
-            .resizable(true)
-            .default_width(360.0)
-            .default_height(700.0)
-            .open(&mut open)
-            .show(&ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("global_props")
-                    .max_height(660.0)
-                    .show(ui, |ui| {
-                        state.species_section(ui);
-                        state.variation_section(ui, true);
-                        theme::section_header(ui, "Tree");
-                        let theme = state.theme;
-                        let p = &mut state.params;
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("Seed")
-                                    .font(theme::body())
-                                    .color(theme.palette.text_primary),
-                            );
-                            ui.add(egui::DragValue::new(&mut p.seed).speed(1.0));
-                        });
-                        egui::CollapsingHeader::new("Trunk")
-                            .default_open(true)
-                            .show(ui, |ui| {
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.trunk_height,
-                                    2.0..=20.0,
-                                    "Height",
-                                    " m",
-                                    2,
-                                );
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.base_radius,
-                                    0.05..=1.0,
-                                    "Base radius",
-                                    " m",
-                                    2,
-                                );
-                                theme::slider_f32(ui, &mut p.taper, 0.02..=1.0, "Taper", "", 2);
-                                theme::slider_f32(ui, &mut p.curve, -1.0..=1.0, "Curve", "", 2);
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.lean_degrees,
-                                    -45.0..=45.0,
-                                    "Lean",
-                                    "°",
-                                    1,
-                                );
-                                theme::slider_u32(ui, &mut p.stems, 1..=5, "Stems", "");
-                            });
-                        egui::CollapsingHeader::new("Branches")
-                            .default_open(true)
-                            .show(ui, |ui| {
-                                theme::slider_u32(
-                                    ui,
-                                    &mut p.branch_count,
-                                    0..=24,
-                                    "From trunk",
-                                    "",
-                                );
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.branch_start,
-                                    0.05..=0.95,
-                                    "Branch start",
-                                    "",
-                                    2,
-                                );
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.split_angle,
-                                    5.0..=85.0,
-                                    "Split angle",
-                                    "°",
-                                    1,
-                                );
-                                theme::slider_f32(ui, &mut p.spread, 0.0..=1.0, "Spread", "", 2);
-                                theme::slider_u32(
-                                    ui,
-                                    &mut p.children_per_split,
-                                    0..=3,
-                                    "Children per split",
-                                    "",
-                                );
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.length_ratio,
-                                    0.3..=0.9,
-                                    "Length ratio",
-                                    "",
-                                    2,
-                                );
-                                theme::slider_u32(ui, &mut p.levels, 1..=4, "Levels", "");
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.crown_taper,
-                                    0.0..=1.0,
-                                    "Crown taper",
-                                    "",
-                                    2,
-                                );
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.branch_droop,
-                                    0.0..=1.0,
-                                    "Droop",
-                                    "",
-                                    2,
-                                );
-                                theme::slider_f32(ui, &mut p.gnarl, 0.0..=1.0, "Gnarl", "", 2);
-                            });
-                        egui::CollapsingHeader::new("Leaves")
-                            .default_open(true)
-                            .show(ui, |ui| {
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.leaf_density,
-                                    0.0..=1.0,
-                                    "Density",
-                                    "",
-                                    2,
-                                );
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.leaf_size,
-                                    0.05..=2.0,
-                                    "Card length",
-                                    " m",
-                                    2,
-                                );
-                                theme::slider_f32(
-                                    ui,
-                                    &mut p.leaf_aspect,
-                                    0.05..=1.0,
-                                    "Card width",
-                                    "",
-                                    2,
-                                );
-                            });
-                        egui::CollapsingHeader::new("Mesh quality")
-                            .default_open(false)
-                            .show(ui, |ui| {
-                                theme::slider_u32(
-                                    ui,
-                                    &mut p.radial_segments,
-                                    3..=12,
-                                    "Tube sides",
-                                    "",
-                                );
-                                theme::slider_u32(
-                                    ui,
-                                    &mut p.segments_per_branch,
-                                    2..=8,
-                                    "Segments per branch",
-                                    "",
-                                );
-                            });
-                        theme::section_header(ui, "Growth and levels");
-                        theme::slider_f32(ui, &mut state.growth, 0.0..=1.0, "Growth", "", 2);
-                        theme::slider_u32(
-                            ui,
-                            &mut state.lod_count,
-                            1..=crate::lod::LOD_COUNT,
-                            "LOD count",
-                            "",
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Global properties")),
+            "Global properties",
+            &mut open,
+        )
+        .resizable(true)
+        .width(360.0)
+        .height(700.0)
+        .show(&ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("global_props")
+                .max_height(660.0)
+                .show(ui, |ui| {
+                    state.species_section(ui);
+                    state.variation_section(ui, true);
+                    theme::section_header(ui, "Tree");
+                    let theme = state.theme;
+                    let p = &mut state.params;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Seed")
+                                .font(theme::body())
+                                .color(theme.palette.text_primary),
                         );
-                        ui.checkbox(&mut state.billboard_enabled, "Billboard (last level)");
-                        theme::section_header(ui, "Materials");
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("Bark color")
-                                    .font(theme::body())
-                                    .color(theme.palette.text_primary),
-                            );
-                            let mut bark = state.season_base_bark;
-                            if ui
-                                .color_edit_button_rgb(&mut bark)
-                                .on_hover_text(
-                                    "The authored bark colour; the season tint is applied over it.",
-                                )
-                                .changed()
-                            {
-                                state.set_bark_colour(bark);
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("Leaf color")
-                                    .font(theme::body())
-                                    .color(theme.palette.text_primary),
-                            );
-                            let mut leaf = state.season_base_leaf;
-                            if ui
-                                .color_edit_button_rgb(&mut leaf)
-                                .on_hover_text(
-                                    "The authored leaf colour; the season tint is applied over it.",
-                                )
-                                .changed()
-                            {
-                                state.set_leaf_colour(leaf);
-                            }
-                        });
-                        state.texture_row(ui, "Bark texture", MaterialSlot::Bark);
-                        state.texture_row(ui, "Leaf texture", MaterialSlot::Leaves);
-                        theme::section_header(ui, "File");
-                        theme::text_field(
-                            ui,
-                            &mut state.file_path,
-                            ui.available_width(),
-                            "grove_tree.json",
-                        );
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            if theme::button(ui, "Save scene", 120.0).clicked() {
-                                state.save_scene_dialog();
-                            }
-                            if theme::button(ui, "Open scene", 120.0).clicked() {
-                                state.open_scene_dialog();
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            if theme::button(ui, "Export OBJ", 120.0).clicked() {
-                                state.export_obj();
-                            }
-                            if theme::button(ui, "Export glTF", 120.0).clicked() {
-                                state.export_gltf();
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            if theme::button(ui, "Frame tree", 120.0).clicked() {
-                                state.camera.frame(state.params.trunk_height);
-                            }
-                            if theme::button(ui, "Reset view", 120.0).clicked() {
-                                state.camera = crate::camera::OrbitCamera::default();
-                                state.camera.frame(state.params.trunk_height);
-                            }
-                        });
+                        ui.add(crate::ui::kit::Number::new(&mut p.seed).speed(1.0));
                     });
-            });
+                    egui::CollapsingHeader::new("Trunk")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            theme::slider_f32(
+                                ui,
+                                &mut p.trunk_height,
+                                2.0..=20.0,
+                                "Height",
+                                " m",
+                                2,
+                            );
+                            theme::slider_f32(
+                                ui,
+                                &mut p.base_radius,
+                                0.05..=1.0,
+                                "Base radius",
+                                " m",
+                                2,
+                            );
+                            theme::slider_f32(ui, &mut p.taper, 0.02..=1.0, "Taper", "", 2);
+                            theme::slider_f32(ui, &mut p.curve, -1.0..=1.0, "Curve", "", 2);
+                            theme::slider_f32(
+                                ui,
+                                &mut p.lean_degrees,
+                                -45.0..=45.0,
+                                "Lean",
+                                "°",
+                                1,
+                            );
+                            theme::slider_u32(ui, &mut p.stems, 1..=5, "Stems", "");
+                        });
+                    egui::CollapsingHeader::new("Branches")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            theme::slider_u32(ui, &mut p.branch_count, 0..=24, "From trunk", "");
+                            theme::slider_f32(
+                                ui,
+                                &mut p.branch_start,
+                                0.05..=0.95,
+                                "Branch start",
+                                "",
+                                2,
+                            );
+                            theme::slider_f32(
+                                ui,
+                                &mut p.split_angle,
+                                5.0..=85.0,
+                                "Split angle",
+                                "°",
+                                1,
+                            );
+                            theme::slider_f32(ui, &mut p.spread, 0.0..=1.0, "Spread", "", 2);
+                            theme::slider_u32(
+                                ui,
+                                &mut p.children_per_split,
+                                0..=3,
+                                "Children per split",
+                                "",
+                            );
+                            theme::slider_f32(
+                                ui,
+                                &mut p.length_ratio,
+                                0.3..=0.9,
+                                "Length ratio",
+                                "",
+                                2,
+                            );
+                            theme::slider_u32(ui, &mut p.levels, 1..=4, "Levels", "");
+                            theme::slider_f32(
+                                ui,
+                                &mut p.crown_taper,
+                                0.0..=1.0,
+                                "Crown taper",
+                                "",
+                                2,
+                            );
+                            theme::slider_f32(ui, &mut p.branch_droop, 0.0..=1.0, "Droop", "", 2);
+                            theme::slider_f32(ui, &mut p.gnarl, 0.0..=1.0, "Gnarl", "", 2);
+                        });
+                    egui::CollapsingHeader::new("Leaves")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            theme::slider_f32(ui, &mut p.leaf_density, 0.0..=1.0, "Density", "", 2);
+                            theme::slider_f32(
+                                ui,
+                                &mut p.leaf_size,
+                                0.05..=2.0,
+                                "Card length",
+                                " m",
+                                2,
+                            );
+                            theme::slider_f32(
+                                ui,
+                                &mut p.leaf_aspect,
+                                0.05..=1.0,
+                                "Card width",
+                                "",
+                                2,
+                            );
+                        });
+                    egui::CollapsingHeader::new("Mesh quality")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            theme::slider_u32(ui, &mut p.radial_segments, 3..=12, "Tube sides", "");
+                            theme::slider_u32(
+                                ui,
+                                &mut p.segments_per_branch,
+                                2..=8,
+                                "Segments per branch",
+                                "",
+                            );
+                        });
+                    theme::section_header(ui, "Growth and levels");
+                    theme::slider_f32(ui, &mut state.growth, 0.0..=1.0, "Growth", "", 2);
+                    theme::slider_u32(
+                        ui,
+                        &mut state.lod_count,
+                        1..=crate::lod::LOD_COUNT,
+                        "LOD count",
+                        "",
+                    );
+                    crate::ui::kit::checkbox(
+                        ui,
+                        &mut state.billboard_enabled,
+                        "Billboard (last level)",
+                    );
+                    theme::section_header(ui, "Materials");
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Bark color")
+                                .font(theme::body())
+                                .color(theme.palette.text_primary),
+                        );
+                        let mut bark = state.season_base_bark;
+                        if crate::ui::kit::color_field(ui, &mut bark, "Colour", true, 52.0)
+                            .on_hover_text(
+                                "The authored bark colour; the season tint is applied over it.",
+                            )
+                            .changed()
+                        {
+                            state.set_bark_colour(bark);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Leaf color")
+                                .font(theme::body())
+                                .color(theme.palette.text_primary),
+                        );
+                        let mut leaf = state.season_base_leaf;
+                        if crate::ui::kit::color_field(ui, &mut leaf, "Colour", true, 52.0)
+                            .on_hover_text(
+                                "The authored leaf colour; the season tint is applied over it.",
+                            )
+                            .changed()
+                        {
+                            state.set_leaf_colour(leaf);
+                        }
+                    });
+                    state.texture_row(ui, "Bark texture", MaterialSlot::Bark);
+                    state.texture_row(ui, "Leaf texture", MaterialSlot::Leaves);
+                    theme::section_header(ui, "File");
+                    theme::text_field(
+                        ui,
+                        &mut state.file_path,
+                        ui.available_width(),
+                        "grove_tree.json",
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if theme::button(ui, "Save scene", 120.0).clicked() {
+                            state.save_scene_dialog();
+                        }
+                        if theme::button(ui, "Open scene", 120.0).clicked() {
+                            state.open_scene_dialog();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if theme::button(ui, "Export OBJ", 120.0).clicked() {
+                            state.export_obj();
+                        }
+                        if theme::button(ui, "Export glTF", 120.0).clicked() {
+                            state.export_gltf();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if theme::button(ui, "Frame tree", 120.0).clicked() {
+                            state.camera.frame(state.params.trunk_height);
+                        }
+                        if theme::button(ui, "Reset view", 120.0).clicked() {
+                            state.camera = crate::camera::OrbitCamera::default();
+                            state.camera.frame(state.params.trunk_height);
+                        }
+                    });
+                });
+        });
         if !open {
             state.scene_window = false;
         }
@@ -2651,7 +2647,7 @@ fn shader_param_row(
                 .color(theme.palette.text_secondary),
         );
         ui.add(
-            egui::DragValue::new(value)
+            crate::ui::kit::Number::new(value)
                 .range(min..=max)
                 .speed(0.01)
                 .fixed_decimals(2),
@@ -2677,7 +2673,7 @@ fn shader_node_inspector(
                         .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
-                changed |= ui.color_edit_button_rgb(color).changed();
+                changed |= crate::ui::kit::color_field(ui, color, "Colour", true, 52.0).changed();
             });
             changed |= shader_param_row(ui, theme, "Alpha", alpha, 0.0, 1.0);
         }
@@ -2688,10 +2684,13 @@ fn shader_node_inspector(
                         .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
-                changed |= ui
-                    .add(egui::TextEdit::singleline(path).desired_width(170.0))
-                    .on_hover_text("Image path, such as assets/textures/leaf.png.")
-                    .changed();
+                changed |= crate::ui::kit::text_field_with(
+                    ui,
+                    path,
+                    crate::ui::kit::TextInputOptions::new(170.0).label("Image path"),
+                )
+                .on_hover_text("Image path, such as assets/textures/leaf.png.")
+                .changed();
             });
             changed |= shader_param_row(ui, theme, "Tiling", tiling, 0.05, 64.0);
             ui.horizontal(|ui| {
@@ -2700,7 +2699,7 @@ fn shader_node_inspector(
                         .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
-                changed |= ui.color_edit_button_rgb(tint).changed();
+                changed |= crate::ui::kit::color_field(ui, tint, "Colour", true, 52.0).changed();
             });
         }
         ShaderNodeKind::Noise {
@@ -2709,13 +2708,14 @@ fn shader_node_inspector(
             detail,
             seed,
         } => {
-            egui::ComboBox::from_id_salt("shader_noise_kind")
-                .selected_text(kind.label())
-                .show_ui(ui, |ui| {
-                    for option in NoiseKind::ALL {
-                        changed |= ui.selectable_value(kind, option, option.label()).changed();
-                    }
-                });
+            let mut pick = *kind;
+            let options: Vec<(NoiseKind, &str)> =
+                NoiseKind::ALL.iter().map(|o| (*o, o.label())).collect();
+            if crate::ui::kit::select(ui, &mut pick, &options, 140.0, true, "Noise kind").changed()
+            {
+                *kind = pick;
+                changed = true;
+            }
             changed |= shader_param_row(ui, theme, "Scale", scale, 0.05, 64.0);
             changed |= shader_param_row(ui, theme, "Detail", detail, 1.0, 8.0);
             ui.horizontal(|ui| {
@@ -2725,7 +2725,11 @@ fn shader_node_inspector(
                         .color(theme.palette.text_secondary),
                 );
                 changed |= ui
-                    .add(egui::DragValue::new(seed).range(0..=999_999).speed(1.0))
+                    .add(
+                        crate::ui::kit::Number::new(seed)
+                            .range(0..=999_999)
+                            .speed(1.0),
+                    )
                     .changed();
             });
         }
@@ -2736,38 +2740,40 @@ fn shader_node_inspector(
             position,
             amount,
         } => {
-            egui::ComboBox::from_id_salt("shader_gradient_kind")
-                .selected_text(kind.label())
-                .show_ui(ui, |ui| {
-                    for option in GradientKind::ALL {
-                        changed |= ui.selectable_value(kind, option, option.label()).changed();
-                    }
-                });
+            let mut pick = *kind;
+            let options: Vec<(GradientKind, &str)> =
+                GradientKind::ALL.iter().map(|o| (*o, o.label())).collect();
+            if crate::ui::kit::select(ui, &mut pick, &options, 140.0, true, "Gradient kind")
+                .changed()
+            {
+                *kind = pick;
+                changed = true;
+            }
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Start")
                         .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
-                changed |= ui.color_edit_button_rgb(start).changed();
+                changed |= crate::ui::kit::color_field(ui, start, "Colour", true, 52.0).changed();
                 ui.label(
                     egui::RichText::new("End")
                         .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
-                changed |= ui.color_edit_button_rgb(end).changed();
+                changed |= crate::ui::kit::color_field(ui, end, "Colour", true, 52.0).changed();
             });
             changed |= shader_param_row(ui, theme, "Position", position, 0.0, 1.0);
             changed |= shader_param_row(ui, theme, "Amount", amount, 0.0, 1.0);
         }
         ShaderNodeKind::Mix { mode, factor } => {
-            egui::ComboBox::from_id_salt("shader_mix_mode")
-                .selected_text(mode.label())
-                .show_ui(ui, |ui| {
-                    for option in MixMode::ALL {
-                        changed |= ui.selectable_value(mode, option, option.label()).changed();
-                    }
-                });
+            let mut pick = *mode;
+            let options: Vec<(MixMode, &str)> =
+                MixMode::ALL.iter().map(|o| (*o, o.label())).collect();
+            if crate::ui::kit::select(ui, &mut pick, &options, 140.0, true, "Mix mode").changed() {
+                *mode = pick;
+                changed = true;
+            }
             changed |= shader_param_row(ui, theme, "Factor", factor, 0.0, 1.0);
         }
         ShaderNodeKind::Fresnel {
@@ -2787,7 +2793,7 @@ fn shader_node_inspector(
                         .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
-                changed |= ui.color_edit_button_rgb(warmth).changed();
+                changed |= crate::ui::kit::color_field(ui, warmth, "Colour", true, 52.0).changed();
             });
         }
         ShaderNodeKind::Normal {
@@ -2802,9 +2808,12 @@ fn shader_node_inspector(
                         .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
-                changed |= ui
-                    .add(egui::TextEdit::singleline(map).desired_width(170.0))
-                    .changed();
+                changed |= crate::ui::kit::text_field_with(
+                    ui,
+                    map,
+                    crate::ui::kit::TextInputOptions::new(170.0).label("Normal map path"),
+                )
+                .changed();
             });
             changed |= shader_param_row(ui, theme, "Strength", strength, 0.0, 1.0);
             changed |= shader_param_row(ui, theme, "Bump", bump, 0.0, 1.0);
@@ -2830,7 +2839,7 @@ fn shader_node_inspector(
                         .font(theme::caption())
                         .color(theme.palette.text_secondary),
                 );
-                changed |= ui.color_edit_button_rgb(color).changed();
+                changed |= crate::ui::kit::color_field(ui, color, "Colour", true, 52.0).changed();
             });
             changed |= shader_param_row(ui, theme, "Amount", amount, 0.0, 1.0);
             changed |= shader_param_row(ui, theme, "Threshold", threshold, 0.0, 1.0);
@@ -2860,7 +2869,7 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
                 .color(theme.palette.text_secondary),
         );
         for option in ShaderTarget::ALL {
-            ui.selectable_value(&mut state.shader_target, option, option.label());
+            crate::ui::kit::selectable_value(ui, &mut state.shader_target, option, option.label());
         }
     });
     let target = state.shader_target;

@@ -377,6 +377,18 @@ pub struct AppState {
     /// Where the studio pages start scrolled. The render tool sets it, so the
     /// images can show the map grid and the lower groups.
     pub studio_scroll: f32,
+    /// The density tier the shell uses.
+    pub(crate) density: crate::ui::tokens::Density,
+    /// The density the current theme was built with.
+    applied_density: crate::ui::tokens::Density,
+    /// The toast stack drawn over the shell.
+    pub(crate) toasts: crate::ui::kit::ToastHost,
+    /// Whether the panel drawer is open.
+    pub(crate) panel_drawer_open: bool,
+    /// Whether the workbench view is open.
+    pub(crate) workbench_open: bool,
+    /// The UI clock in seconds, for timed overlays.
+    pub(crate) now: f64,
     /// Where the exports go. The Output panel shows and edits this.
     pub export_folder: String,
     /// The export run in flight, if any.
@@ -890,6 +902,12 @@ impl AppState {
             theme,
             theme_mode,
             applied_theme: theme_mode,
+            density: crate::ui::tokens::Density::Dense,
+            applied_density: crate::ui::tokens::Density::Dense,
+            toasts: crate::ui::kit::ToastHost::new(),
+            panel_drawer_open: false,
+            workbench_open: false,
+            now: 0.0,
             persist_theme: false,
             selected_preset,
             selected_species,
@@ -2291,7 +2309,10 @@ impl AppState {
                     .color(theme.palette.text_primary),
             );
             let mut seed = self.variation.seed;
-            if ui.add(egui::DragValue::new(&mut seed).speed(1.0)).changed() {
+            if ui
+                .add(crate::ui::kit::Number::new(&mut seed).speed(1.0))
+                .changed()
+            {
                 self.variation.seed = seed;
                 changed = true;
             }
@@ -3300,11 +3321,16 @@ impl AppState {
     /// the offscreen renderer and the tests use.
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        if self.applied_theme != self.theme_mode {
-            self.theme = Theme::for_mode(self.theme_mode);
+        self.now = ui.input(|input| input.time);
+        if self.applied_theme != self.theme_mode || self.applied_density != self.density {
+            let theme_changed = self.applied_theme != self.theme_mode;
+            let token_theme =
+                crate::ui::tokens::Theme::with(self.theme_mode.to_tokens(), self.density, false);
+            self.theme = Theme::from_tokens(token_theme, self.theme_mode);
             theme::apply(&ctx, &self.theme);
             self.applied_theme = self.theme_mode;
-            if self.persist_theme {
+            self.applied_density = self.density;
+            if theme_changed && self.persist_theme {
                 theme::save_mode(self.theme_mode);
             }
         }

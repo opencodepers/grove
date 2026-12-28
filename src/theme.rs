@@ -787,9 +787,8 @@ pub fn section_header(ui: &mut egui::Ui, text: &str) {
     ui.add_space(space::SPACE_2);
 }
 
-/// A row with the kit Slider and Grove's name beside it. The kit's value field
-/// shows the value inside its fill bar; keeping the name in the same row keeps
-/// the existing SpeedTree layout and the label still at every value.
+/// A row with the kit slider, a numeric value box and Grove's name beside
+/// it. The slider sits left of the label so the label stays at every value.
 pub fn slider_f32(
     ui: &mut egui::Ui,
     value: &mut f32,
@@ -798,25 +797,23 @@ pub fn slider_f32(
     suffix: &str,
     decimals: usize,
 ) -> egui::Response {
-    let theme = current(ui);
-    let t = theme.tokens;
+    let t = tokens(ui);
+    let value_w = t.components.slider.value_w.max(44.0);
     let (min, max) = (*range.start() as f64, *range.end() as f64);
     let mut temp = (*value as f64).clamp(min, max);
     let response = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = t.semantic.density.dense.gap + 2.0;
-            let response = ui.add(
-                opencodepers_ui::Slider::new(&mut temp, min..=max)
-                    .width(96.0)
-                    .decimals(decimals)
-                    .unit(suffix),
-            );
-            ui.label(
-                egui::RichText::new(label)
-                    .size(theme.type_scale.body)
-                    .color(t.semantic.ink.primary),
-            );
-            response
+            crate::ui::kit::slider_row(
+                ui,
+                &mut temp,
+                min..=max,
+                label,
+                suffix,
+                decimals,
+                96.0,
+                value_w,
+            )
         })
         .inner;
     *value = temp as f32;
@@ -838,63 +835,58 @@ pub fn slider_u32(
     response
 }
 
-/// A compact text field using the kit's `TextInput`.
+/// A compact text field drawn by the kit.
 pub fn text_field(ui: &mut egui::Ui, text: &mut String, width: f32, hint: &str) -> egui::Response {
-    ui.add(
-        opencodepers_ui::TextInput::new(text)
-            .hint(hint)
-            .width(width.max(1.0)),
+    let id = ui.next_auto_id();
+    ui.skip_ahead_auto_ids(1);
+    crate::ui::kit::text_input(
+        ui,
+        id,
+        text,
+        crate::ui::kit::TextInputOptions::new(width.max(1.0)).hint(hint),
     )
 }
 
-fn add_kit_button(
+fn add_button(
     ui: &mut egui::Ui,
-    button: opencodepers_ui::Button<'_>,
+    text: &str,
+    kind: crate::ui::kit::ButtonKind,
     width: f32,
 ) -> egui::Response {
-    let height = current(ui).tokens.components.button.height;
-    if width <= 0.0 {
-        return ui.add(button);
+    if width > 0.0 {
+        crate::ui::kit::button_sized(ui, text, kind, width)
+    } else {
+        crate::ui::kit::button(ui, text, kind)
     }
-    ui.allocate_ui_with_layout(
-        egui::vec2(width, height),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.set_min_width(width);
-            ui.add(button.full_width())
-        },
-    )
-    .inner
 }
 
-/// A secondary button using the kit's `Button` in its Secondary variant.
+/// A secondary button.
 pub fn button(ui: &mut egui::Ui, text: &str, width: f32) -> egui::Response {
-    add_kit_button(ui, opencodepers_ui::Button::new(text), width)
+    add_button(ui, text, crate::ui::kit::ButtonKind::Secondary, width)
 }
 
-/// The one primary action in an area: the kit's Primary button in GROVE.
+/// The one primary action in an area, filled with the GROVE accent.
 pub fn primary_button(ui: &mut egui::Ui, text: &str, width: f32) -> egui::Response {
-    add_kit_button(ui, opencodepers_ui::Button::primary(text), width)
+    add_button(ui, text, crate::ui::kit::ButtonKind::Primary, width)
 }
 
-/// A preset button. The selected one uses the kit's Primary fill so the accent
-/// is visible; unselected ones use the kit's subtle state.
+/// A preset button. The selected one uses the primary fill; unselected ones
+/// use the subtle state.
 pub fn preset_button(ui: &mut egui::Ui, text: &str, selected: bool, width: f32) -> egui::Response {
-    let button = if selected {
-        opencodepers_ui::Button::primary(text)
+    let kind = if selected {
+        crate::ui::kit::ButtonKind::Primary
     } else {
-        opencodepers_ui::Button::subtle(text)
+        crate::ui::kit::ButtonKind::Subtle
     };
-    add_kit_button(ui, button, width)
+    add_button(ui, text, kind, width)
 }
 
-/// A shorter preset button for the compact Season and Growth rows. It shares
-/// the kit's selected and rest states with `preset_button`.
+/// A shorter preset button for the compact Season and Growth rows.
 pub fn compact_button(ui: &mut egui::Ui, text: &str, selected: bool, width: f32) -> egui::Response {
-    let button = if selected {
-        opencodepers_ui::Button::primary(text)
+    let kind = if selected {
+        crate::ui::kit::ButtonKind::Primary
     } else {
-        opencodepers_ui::Button::subtle(text)
+        crate::ui::kit::ButtonKind::Subtle
     };
-    add_kit_button(ui, button, width)
+    add_button(ui, text, kind, width)
 }

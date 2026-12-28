@@ -10,6 +10,7 @@ pub fn build(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 pub mod export_panel;
+pub mod kit;
 pub mod panels;
 
 /// Height of the node settings area under the graph. Six rows of 20 px, the
@@ -20,4 +21,5 @@ pub mod studio;
 pub mod tokens;
 pub mod typography;
 pub mod widgets;
+pub mod workbench;
 mod zones_panel;

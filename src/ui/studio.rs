@@ -8,7 +8,7 @@
 //! The Materials page carries a preview, its four sub-tabs (Settings, Cutouts,
 //! Meshes, UV Areas), the five Settings groups and the twelve map slots.
 
-use super::widgets::{header, panel, text_width};
+use super::widgets::{header, panel};
 use crate::app::{AppState, LogLevel, Panel};
 use crate::theme::{self, Theme};
 use crate::tree::studio::{
@@ -18,10 +18,6 @@ use crate::tree::studio::{
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
-/// Height of the tab strip row. Seven tabs wrap onto two rows in a 320 px column.
-const TAB_ROW: f32 = 28.0;
-/// Height of the sub-tab row inside the Materials page.
-const SUB_ROW: f32 = 26.0;
 /// The map slot picture, in pixels.
 const SLOT_PICTURE: f32 = 18.0;
 
@@ -59,158 +55,39 @@ pub(super) fn materials_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rec
 
 // ---- tab strips ------------------------------------------------------------
 
-/// Draw a wrapping tab strip. Returns the clicked page, if any.
-fn page_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
-    let labels: Vec<(StudioPage, &'static str)> = StudioPage::ALL
+/// The page tabs across the top of the right column, as a wrapping kit tab
+/// bar.
+fn page_tabs(ui: &mut egui::Ui, _theme: &Theme, state: &mut AppState) {
+    let mut selected = StudioPage::ALL
         .iter()
-        .map(|page| (*page, page.label()))
+        .position(|page| *page == state.studio.page)
+        .unwrap_or(0);
+    let tabs: Vec<crate::ui::kit::Tab<'_>> = StudioPage::ALL
+        .iter()
+        .map(|page| crate::ui::kit::Tab::new(page.label()))
         .collect();
-    let width = ui.available_width();
-    let mut places = Vec::new();
-    let mut x = 0.0;
-    let mut y = 0.0;
-    for (page, label) in labels {
-        let tab_width = text_width(ui, label, 10.5) + 20.0;
-        if x + tab_width > width - 20.0 && x > 0.0 {
-            y += TAB_ROW;
-            x = 0.0;
-        }
-        places.push((page, label, x, y, tab_width));
-        x += tab_width + 4.0;
+    if crate::ui::kit::tab_bar(ui, &tabs, &mut selected, true).changed()
+        && let Some(page) = StudioPage::ALL.get(selected)
+    {
+        state.studio.page = *page;
     }
-    let height = y + TAB_ROW;
-    let (strip, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    for (page, label, x, y, tab_width) in places {
-        let tab = Rect::from_min_size(
-            pos2(strip.left() + 10.0 + x, strip.top() + y + 2.0),
-            vec2(tab_width, TAB_ROW - 4.0),
-        );
-        let response = ui.interact(
-            tab,
-            egui::Id::unique(("studio_page", label)),
-            Sense::click(),
-        );
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
-        let selected = state.studio.page == page;
-        if selected {
-            ui.painter()
-                .rect_filled(tab, 5.0, theme.palette.accent_faint);
-            ui.painter().rect_stroke(
-                tab,
-                5.0,
-                Stroke::new(1.0, theme::with_alpha(theme.palette.border_strong, 200)),
-                StrokeKind::Inside,
-            );
-            ui.painter().rect_filled(
-                Rect::from_min_size(
-                    pos2(tab.left() + 5.0, tab.bottom() - 2.0),
-                    vec2(tab.width() - 10.0, 2.0),
-                ),
-                1.0,
-                theme.palette.accent_default,
-            );
-        } else if response.hovered() {
-            ui.painter().rect_filled(tab, 5.0, theme.palette.bg_hover);
-        }
-        ui.painter().text(
-            tab.center(),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::new(
-                11.0,
-                if selected {
-                    theme::semibold()
-                } else {
-                    egui::FontFamily::Proportional
-                },
-            ),
-            if selected {
-                theme.palette.text_primary
-            } else {
-                theme.palette.text_secondary
-            },
-        );
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
-        if response.clicked() {
-            state.studio.page = page;
-        }
-    }
-    ui.painter().rect_filled(
-        Rect::from_min_size(pos2(strip.left(), strip.bottom()), vec2(strip.width(), 1.0)),
-        0.0,
-        theme.palette.border_subtle,
-    );
 }
 
-/// The four sub-tabs of the Materials page.
-fn sub_tabs(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
-    let width = ui.available_width();
-    let mut places = Vec::new();
-    let mut x = 0.0;
-    for tab in MaterialTab::ALL {
-        let label = tab.label();
-        let tab_width = text_width(ui, label, 10.0) + 18.0;
-        places.push((tab, label, x, tab_width));
-        x += tab_width + 4.0;
+/// The sub-tabs of the Materials page, as a wrapping kit tab bar.
+fn sub_tabs(ui: &mut egui::Ui, _theme: &Theme, state: &mut AppState) {
+    let mut selected = MaterialTab::ALL
+        .iter()
+        .position(|tab| *tab == state.studio.tab)
+        .unwrap_or(0);
+    let tabs: Vec<crate::ui::kit::Tab<'_>> = MaterialTab::ALL
+        .iter()
+        .map(|tab| crate::ui::kit::Tab::new(tab.label()))
+        .collect();
+    if crate::ui::kit::tab_bar(ui, &tabs, &mut selected, true).changed()
+        && let Some(tab) = MaterialTab::ALL.get(selected)
+    {
+        state.studio.tab = *tab;
     }
-    let (strip, _) = ui.allocate_exact_size(vec2(width, SUB_ROW + 4.0), Sense::hover());
-    for (tab, label, x, tab_width) in places {
-        let hit = Rect::from_min_size(
-            pos2(strip.left() + 10.0 + x, strip.top() + 2.0),
-            vec2(tab_width, SUB_ROW),
-        );
-        let response = ui.interact(
-            hit,
-            egui::Id::unique(("material_tab", label)),
-            Sense::click(),
-        );
-        let selected = state.studio.tab == tab;
-        if selected {
-            ui.painter()
-                .rect_filled(hit, 5.0, theme.palette.accent_faint);
-            ui.painter().rect_stroke(
-                hit,
-                5.0,
-                Stroke::new(1.0, theme::with_alpha(theme.palette.border_strong, 200)),
-                StrokeKind::Inside,
-            );
-        } else if response.hovered() {
-            ui.painter().rect_filled(hit, 5.0, theme.palette.bg_hover);
-        }
-        ui.painter().text(
-            hit.center(),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::new(
-                11.0,
-                if selected {
-                    theme::semibold()
-                } else {
-                    egui::FontFamily::Proportional
-                },
-            ),
-            if selected {
-                theme.palette.text_primary
-            } else {
-                theme.palette.text_secondary
-            },
-        );
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
-        if response.clicked() {
-            state.studio.tab = tab;
-        }
-    }
-    ui.painter().rect_filled(
-        Rect::from_min_size(
-            pos2(strip.left(), strip.bottom() - 1.0),
-            vec2(strip.width(), 1.0),
-        ),
-        0.0,
-        theme.palette.border_subtle,
-    );
 }
 
 // ---- Materials page --------------------------------------------------------
@@ -235,13 +112,12 @@ fn materials_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, change
                 .color(theme.palette.text_secondary),
         );
         let width = (ui.available_width() - 12.0).max(80.0);
-        let response = ui
-            .add(
-                egui::TextEdit::singleline(&mut name)
-                    .desired_width(width)
-                    .font(FontId::proportional(11.0)),
-            )
-            .on_hover_text("The name of the active material set.");
+        let response = crate::ui::kit::text_field_with(
+            ui,
+            &mut name,
+            crate::ui::kit::TextInputOptions::new(width).label("Material set name"),
+        )
+        .on_hover_text("The name of the active material set.");
         if response.changed()
             && let Some(set) = state.studio.material_sets.get_mut(state.studio.active_set)
         {
@@ -433,7 +309,7 @@ fn shader_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed: &
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 for target in ShaderTarget::ALL {
-                    ui.selectable_value(&mut state.shader_target, target, target.label())
+                    crate::ui::kit::selectable_value(ui, &mut state.shader_target, target, target.label())
                         .on_hover_text("The material the node shader graph shapes.");
                 }
             });
@@ -562,7 +438,7 @@ fn surface_row(ui: &mut egui::Ui, theme: &Theme, label: &str, value: &mut f32, t
                 .color(theme.palette.text_secondary),
         );
         ui.add(
-            egui::DragValue::new(value)
+            crate::ui::kit::Number::new(value)
                 .range(0.0..=1.0)
                 .speed(0.01)
                 .fixed_decimals(2),
@@ -588,8 +464,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 let mut two_sided = state.studio.two_sided;
-                if ui
-                    .checkbox(&mut two_sided, egui::RichText::new("Two-sided").font(theme::caption()))
+                if crate::ui::kit::checkbox(ui, &mut two_sided, "Two-sided")
                     .on_hover_text("The leaf card is lit the same on both faces.")
                     .changed()
                 {
@@ -667,7 +542,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 );
                 if ui
                     .add(
-                        egui::DragValue::new(&mut state.materials.material_seed)
+                        crate::ui::kit::Number::new(&mut state.materials.material_seed)
                             .range(0..=999_999)
                             .speed(1.0),
                     )
@@ -718,8 +593,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
             ui.painter().rect_filled(amount_rect, 1.0, theme.palette.accent_default);
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                if ui
-                    .color_edit_button_rgb(&mut state.studio.variation_from)
+                if crate::ui::kit::color_field(ui, &mut state.studio.variation_from, "Colour", true, 52.0)
                     .changed()
                 {
                     state.apply_variations();
@@ -730,8 +604,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                         .font(theme::caption())
                         .color(theme.palette.text_disabled),
                 );
-                if ui
-                    .color_edit_button_rgb(&mut state.studio.variation_to)
+                if crate::ui::kit::color_field(ui, &mut state.studio.variation_to, "Colour", true, 52.0)
                     .changed()
                 {
                     state.apply_variations();
@@ -752,7 +625,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 );
                 if ui
                     .add(
-                        egui::DragValue::new(&mut state.studio.variations_amount)
+                        crate::ui::kit::Number::new(&mut state.studio.variations_amount)
                             .range(0.0..=1.0)
                             .speed(0.01)
                             .fixed_decimals(2),
@@ -777,8 +650,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for option in ["Same as front", "Own colour"] {
                     let selected = state.studio.back_material == option;
-                    if ui
-                        .selectable_label(selected, egui::RichText::new(option).font(theme::caption()))
+                    if crate::ui::kit::selectable_label(ui, selected, option)
                         .on_hover_text(
                             "The material the leaf shader draws on the back face of a card.",
                         )
@@ -798,8 +670,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                             .font(theme::caption())
                             .color(theme.palette.text_secondary),
                     );
-                    if ui
-                        .color_edit_button_rgb(&mut state.studio.back_color)
+                    if crate::ui::kit::color_field(ui, &mut state.studio.back_color, "Colour", true, 52.0)
                         .on_hover_text("The colour of the back face.")
                         .changed()
                     {
@@ -816,7 +687,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 );
                 let response = ui
                     .add(
-                        egui::DragValue::new(&mut state.studio.back_spacing)
+                        crate::ui::kit::Number::new(&mut state.studio.back_spacing)
                             .range(0.0..=0.05)
                             .speed(0.001)
                             .fixed_decimals(3)
@@ -841,7 +712,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 );
                 if ui
                     .add(
-                        egui::DragValue::new(&mut state.studio.atlas_scale)
+                        crate::ui::kit::Number::new(&mut state.studio.atlas_scale)
                             .range(0.1..=4.0)
                             .speed(0.01)
                             .fixed_decimals(2),
@@ -861,8 +732,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for handling in ["Fit", "Stretch", "Crop", "Whole"] {
                     let selected = state.studio.atlas_handling == handling;
-                    if ui
-                        .selectable_label(selected, egui::RichText::new(handling).font(theme::caption()))
+                    if crate::ui::kit::selectable_label(ui, selected, handling)
                         .clicked()
                         && !selected
                     {
@@ -879,13 +749,12 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                         .color(theme.palette.text_secondary),
                 );
                 let width = (ui.available_width() - 16.0).max(60.0);
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut state.studio.atlas_name)
-                            .desired_width(width)
-                            .font(FontId::proportional(11.0)),
-                    )
-                    .changed()
+                if crate::ui::kit::text_field_with(
+                    ui,
+                    &mut state.studio.atlas_name,
+                    crate::ui::kit::TextInputOptions::new(width).label("Atlas name"),
+                )
+                .changed()
                 {
                     *changed = true;
                 }
@@ -903,8 +772,7 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for resolution in [512u32, 1024, 2048, 4096] {
                     let selected = state.studio.max_resolution == resolution;
-                    if ui
-                        .selectable_label(selected, egui::RichText::new(resolution.to_string()).font(theme::caption()))
+                    if crate::ui::kit::selectable_label(ui, selected, resolution.to_string())
                         .clicked()
                         && !selected
                     {
@@ -921,14 +789,14 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                         .color(theme.palette.text_secondary),
                 );
                 let width = (ui.available_width() - 16.0).max(60.0);
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut state.studio.user_data)
-                            .desired_width(width)
-                            .hint_text("free text")
-                            .font(FontId::proportional(11.0)),
-                    )
-                    .changed()
+                if crate::ui::kit::text_field_with(
+                    ui,
+                    &mut state.studio.user_data,
+                    crate::ui::kit::TextInputOptions::new(width)
+                        .hint("free text")
+                        .label("User data"),
+                )
+                .changed()
                 {
                     *changed = true;
                 }
@@ -1101,7 +969,7 @@ fn map_cell(
     );
     let response = ui.put(
         value_rect,
-        egui::DragValue::new(&mut slot.value)
+        crate::ui::kit::Number::new(&mut slot.value)
             .range(0.0..=1.0)
             .speed(0.01)
             .fixed_decimals(2)
@@ -1156,7 +1024,7 @@ fn cutouts_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed: 
                 );
                 if ui
                     .add(
-                        egui::DragValue::new(&mut opacity)
+                        crate::ui::kit::Number::new(&mut opacity)
                             .range(0.0..=1.0)
                             .speed(0.01)
                             .fixed_decimals(2),
@@ -1314,11 +1182,7 @@ fn material_meshes_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 let selected = state.params.leaf_kind == kind;
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    if ui
-                        .selectable_label(
-                            selected,
-                            egui::RichText::new(kind.label()).font(theme::caption()),
-                        )
+                    if crate::ui::kit::selectable_label(ui, selected, kind.label())
                         .on_hover_text("Build every leaf with this mesh.")
                         .clicked()
                         && !selected
@@ -1425,13 +1289,13 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 3.0;
                                 let name_width = (side - 84.0).max(50.0);
-                                if ui
-                                    .add_sized(
-                                        [name_width, 18.0],
-                                        egui::TextEdit::singleline(&mut area.name)
-                                            .font(FontId::proportional(11.0)),
-                                    )
-                                    .changed()
+                                if crate::ui::kit::text_field_with(
+                                    ui,
+                                    &mut area.name,
+                                    crate::ui::kit::TextInputOptions::new(name_width)
+                                        .label("UV area name"),
+                                )
+                                .changed()
                                 {
                                     touched = true;
                                 }
@@ -1468,7 +1332,7 @@ fn uv_areas_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     if ui
                                         .add_sized(
                                             [40.0, 18.0],
-                                            egui::DragValue::new(value)
+                                            crate::ui::kit::Number::new(value)
                                                 .range(0.0..=1.0)
                                                 .speed(0.005)
                                                 .fixed_decimals(2)
@@ -1843,7 +1707,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         .color(theme.palette.text_secondary),
                 );
                 if ui
-                    .add(egui::DragValue::new(&mut cards).range(1..=4))
+                    .add(crate::ui::kit::Number::new(&mut cards).range(1..=4))
                     .on_hover_text(
                         "How many cards one leaf mesh holds. The Cards kind fans them around the leaf.",
                     )
@@ -1862,7 +1726,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 );
                 if ui
                     .add(
-                        egui::DragValue::new(&mut fold)
+                        crate::ui::kit::Number::new(&mut fold)
                             .range(-90.0..=90.0)
                             .speed(0.5)
                             .suffix("°"),
@@ -1898,7 +1762,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     );
                     if ui
                         .add(
-                            egui::DragValue::new(value)
+                            crate::ui::kit::Number::new(value)
                                 .range(0.1..=4.0)
                                 .speed(0.01)
                                 .fixed_decimals(2),
@@ -1949,8 +1813,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(8.0);
                 for kind in LeafShapeKind::ALL {
                     let selected = state.params.leaf_shape_kind == kind;
-                    if ui
-                        .selectable_label(selected, egui::RichText::new(kind.label()).font(theme::caption()))
+                    if crate::ui::kit::selectable_label(ui, selected, kind.label())
                         .on_hover_text(kind.hint())
                         .clicked()
                         && !selected
@@ -1964,8 +1827,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(8.0);
                 for form in LeafForm::ALL {
                     let selected = state.params.leaf_form == form;
-                    if ui
-                        .selectable_label(selected, egui::RichText::new(form.label()).font(theme::caption()))
+                    if crate::ui::kit::selectable_label(ui, selected, form.label())
                         .on_hover_text(match form {
                             LeafForm::Flat => "One flat surface along the midrib.",
                             LeafForm::Folded => "The two halves lift along the midrib.",
@@ -2140,11 +2002,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 ui.add_space(8.0);
                 for placement in LeafPlacement::ALL {
                     let selected = state.params.leaf_placement == placement;
-                    if ui
-                        .selectable_label(
-                            selected,
-                            egui::RichText::new(placement.label()).font(theme::caption()),
-                        )
+                    if crate::ui::kit::selectable_label(ui, selected, placement.label())
                         .on_hover_text(match placement {
                             LeafPlacement::Card => "Use the card mesh on every leaf.",
                             LeafPlacement::Mesh => "Use the real leaf mesh on every leaf.",
@@ -2215,8 +2073,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         .color(theme.palette.text_secondary),
                 );
                 let mut leaf = state.season_base_leaf;
-                if ui
-                    .color_edit_button_rgb(&mut leaf)
+                if crate::ui::kit::color_field(ui, &mut leaf, "Colour", true, 52.0)
                     .on_hover_text("The leaf colour, multiplied with the leaf atlas.")
                     .changed()
                 {
@@ -2228,11 +2085,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     ("Autumn", [0.78, 0.52, 0.14]),
                     ("Deep", [0.16, 0.36, 0.18]),
                 ] {
-                    if ui
-                        .selectable_label(
-                            false,
-                            egui::RichText::new(label).font(theme::micro()),
-                        )
+                    if crate::ui::kit::selectable_label(ui, false, label)
                         .on_hover_text(format!("Set the leaf colour to {label}."))
                         .clicked()
                     {
@@ -2250,7 +2103,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 let mut tiling = state.materials.leaf_tiling;
                 if ui
                     .add(
-                        egui::DragValue::new(&mut tiling)
+                        crate::ui::kit::Number::new(&mut tiling)
                             .range(0.25..=8.0)
                             .speed(0.05)
                             .fixed_decimals(2),
@@ -2267,8 +2120,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         .color(theme.palette.text_secondary),
                 );
                 let auto = state.materials.atlas_cell.is_none() && state.materials.uv_rect.is_none();
-                if ui
-                    .selectable_label(auto, egui::RichText::new("Auto").font(theme::caption()))
+                if crate::ui::kit::selectable_label(ui, auto, "Auto")
                     .on_hover_text("Every leaf card keeps its own cell of the 2x2 atlas.")
                     .clicked()
                     && !auto
@@ -2279,11 +2131,7 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 for cell in 0..crate::tree::leaf_atlas::ATLAS_CELLS {
                     let selected = state.materials.atlas_cell == Some(cell)
                         && state.materials.uv_rect.is_none();
-                    if ui
-                        .selectable_label(
-                            selected,
-                            egui::RichText::new(format!("Cell {cell}")).font(theme::caption()),
-                        )
+                    if crate::ui::kit::selectable_label(ui, selected, format!("Cell {cell}"))
                         .on_hover_text("Use this cell of the 2x2 leaf atlas for every leaf card.")
                         .clicked()
                         && !selected
@@ -2374,17 +2222,17 @@ fn masks_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 let name_width = (side - 56.0).max(50.0);
-                                if ui
-                                    .add_sized(
-                                        [name_width, 18.0],
-                                        egui::TextEdit::singleline(&mut mask.name)
-                                            .font(FontId::proportional(11.0)),
-                                    )
-                                    .changed()
+                                if crate::ui::kit::text_field_with(
+                                    ui,
+                                    &mut mask.name,
+                                    crate::ui::kit::TextInputOptions::new(name_width)
+                                        .label("Mask name"),
+                                )
+                                .changed()
                                 {
                                     touched = true;
                                 }
-                                if ui.checkbox(&mut mask.on, "").changed() {
+                                if crate::ui::kit::checkbox(ui, &mut mask.on, "").changed() {
                                     touched = true;
                                 }
                                 if ui
@@ -2405,7 +2253,7 @@ fn masks_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 if ui
                                     .add_sized(
                                         [44.0, 18.0],
-                                        egui::DragValue::new(&mut mask.value)
+                                        crate::ui::kit::Number::new(&mut mask.value)
                                             .range(0.0..=1.0)
                                             .speed(0.01)
                                             .fixed_decimals(2)
@@ -2493,13 +2341,13 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                             ui.spacing_mut().item_spacing.y = 3.0;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                if ui
-                                    .add_sized(
-                                        [(side - 24.0).max(60.0), 18.0],
-                                        egui::TextEdit::singleline(&mut slot.name)
-                                            .font(FontId::proportional(11.0)),
-                                    )
-                                    .changed()
+                                if crate::ui::kit::text_field_with(
+                                    ui,
+                                    &mut slot.name,
+                                    crate::ui::kit::TextInputOptions::new((side - 24.0).max(60.0))
+                                        .label("Displacement name"),
+                                )
+                                .changed()
                                 {
                                     state.studio.displacements[index] = slot.clone();
                                 }
@@ -2526,7 +2374,7 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 if ui
                                     .add_sized(
                                         [42.0, 18.0],
-                                        egui::DragValue::new(&mut slot.strength)
+                                        crate::ui::kit::Number::new(&mut slot.strength)
                                             .range(0.0..=1.0)
                                             .speed(0.01)
                                             .fixed_decimals(2)
@@ -2551,7 +2399,7 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     if ui
                                         .add_sized(
                                             [38.0, 18.0],
-                                            egui::DragValue::new(&mut slot.direction[axis])
+                                            crate::ui::kit::Number::new(&mut slot.direction[axis])
                                                 .range(-1.0..=1.0)
                                                 .speed(0.01)
                                                 .fixed_decimals(2)
@@ -2572,13 +2420,12 @@ fn displacements_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 );
                                 for target in DisplacementTarget::ALL {
                                     let selected = slot.target == target;
-                                    let response = ui
-                                        .selectable_label(
-                                            selected,
-                                            egui::RichText::new(target.label())
-                                                .font(theme::caption()),
-                                        )
-                                        .on_hover_text("What this displacement moves.");
+                                    let response = crate::ui::kit::selectable_label(
+                                        ui,
+                                        selected,
+                                        target.label(),
+                                    )
+                                    .on_hover_text("What this displacement moves.");
                                     if response.clicked() && !selected {
                                         slot.target = target;
                                         state.studio.displacements[index] = slot.clone();
@@ -2680,13 +2527,13 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                             ui.spacing_mut().item_spacing.y = 3.0;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 3.0;
-                                if ui
-                                    .add_sized(
-                                        [(side - 100.0).max(50.0), 18.0],
-                                        egui::TextEdit::singleline(&mut rule.name)
-                                            .font(FontId::proportional(11.0)),
-                                    )
-                                    .changed()
+                                if crate::ui::kit::text_field_with(
+                                    ui,
+                                    &mut rule.name,
+                                    crate::ui::kit::TextInputOptions::new((side - 100.0).max(50.0))
+                                        .label("Rule name"),
+                                )
+                                .changed()
                                 {
                                     state.studio.rules[index] = rule.clone();
                                 }
@@ -2736,11 +2583,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 );
                                 for condition in RuleCondition::ALL {
                                     let selected = rule.condition == condition;
-                                    if ui
-                                        .selectable_label(
-                                            selected,
-                                            egui::RichText::new(condition.label()).font(theme::caption()),
-                                        )
+                                    if crate::ui::kit::selectable_label(ui, selected, condition.label())
                                         .clicked()
                                         && !selected
                                     {
@@ -2752,7 +2595,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     && ui
                                         .add_sized(
                                             [42.0, 18.0],
-                                            egui::DragValue::new(&mut rule.threshold)
+                                            crate::ui::kit::Number::new(&mut rule.threshold)
                                                 .range(0.0..=20.0)
                                                 .speed(0.05)
                                                 .fixed_decimals(2)
@@ -2775,11 +2618,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 );
                                 for change in RuleChange::ALL {
                                     let selected = rule.change == change;
-                                    if ui
-                                        .selectable_label(
-                                            selected,
-                                            egui::RichText::new(change.label()).font(theme::caption()),
-                                        )
+                                    if crate::ui::kit::selectable_label(ui, selected, change.label())
                                         .clicked()
                                         && !selected
                                     {
@@ -2790,7 +2629,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                 if ui
                                     .add_sized(
                                         [42.0, 18.0],
-                                        egui::DragValue::new(&mut rule.amount)
+                                        crate::ui::kit::Number::new(&mut rule.amount)
                                             .range(0.0..=1.0)
                                             .speed(0.01)
                                             .fixed_decimals(2)
@@ -2804,8 +2643,7 @@ fn rules_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                                     state.studio.rules[index] = rule.clone();
                                 }
                                 if rule.change == RuleChange::LeafColour
-                                    && ui
-                                        .color_edit_button_rgb(&mut rule.colour)
+                                    && crate::ui::kit::color_field(ui, &mut rule.colour, "Colour", true, 52.0)
                                         .on_hover_text("The colour this rule moves the leaves toward.")
                                         .changed()
                                 {
@@ -2883,7 +2721,7 @@ fn leaf_field(
         );
         if ui
             .add(
-                egui::DragValue::new(value)
+                crate::ui::kit::Number::new(value)
                     .range(range)
                     .speed(speed)
                     .fixed_decimals(decimals)

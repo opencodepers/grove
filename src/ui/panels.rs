@@ -73,13 +73,16 @@ pub(super) fn slider_row(
     started: &mut bool,
     changed: &mut bool,
 ) {
-    let response = ui.add(
-        egui::Slider::new(value, range)
-            .text(label)
-            .fixed_decimals(2),
-    );
+    let lo = *range.start();
+    let hi = *range.end();
+    let mut v = (*value).clamp(lo, hi) as f64;
+    let response =
+        crate::ui::kit::slider_row(ui, &mut v, lo as f64..=hi as f64, label, "", 2, 84.0, 46.0);
     *started |= response.drag_started() || response.clicked();
-    *changed |= response.changed();
+    if response.changed() {
+        *value = (v as f32).clamp(lo, hi);
+        *changed = true;
+    }
 }
 
 pub(super) fn count_row(
@@ -90,9 +93,19 @@ pub(super) fn count_row(
     started: &mut bool,
     changed: &mut bool,
 ) {
-    let response = ui.add(egui::Slider::new(value, range).text(label));
+    let lo = *range.start();
+    let hi = *range.end();
+    let mut v = (*value).clamp(lo, hi) as f64;
+    let response =
+        crate::ui::kit::slider_row(ui, &mut v, lo as f64..=hi as f64, label, "", 0, 84.0, 46.0);
     *started |= response.drag_started() || response.clicked();
-    *changed |= response.changed();
+    if response.changed() {
+        let n = (v.round() as u32).clamp(lo, hi);
+        if n != *value {
+            *value = n;
+            *changed = true;
+        }
+    }
 }
 
 /// The settings of the selected tile, inside the Generation panel.
@@ -184,8 +197,7 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                         state.params.length_ratio,
                     );
                     let mut custom = edited.custom;
-                    let toggle = child
-                        .checkbox(&mut custom, egui::RichText::new("Own numbers").font(theme::caption()))
+                    let toggle = crate::ui::kit::checkbox(child, &mut custom, "Own numbers")
                         .on_hover_text(
                             "Off follows the shared count, angle and length. On sets this level apart.",
                         );
@@ -411,12 +423,7 @@ fn paint_slider_row(
                 .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
-        let response = ui
-            .add(
-                egui::Slider::new(value, range)
-                    .show_value(false)
-                    .trailing_fill(true),
-            )
+        let response = crate::ui::kit::slider_inline(ui, value, range, ui.spacing().slider_width)
             .on_hover_text(hint);
         ui.label(
             egui::RichText::new(format!("{value:.decimals$}{suffix}"))
@@ -685,14 +692,20 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     if state.forest_species_edit == Some(index) {
                         ui.indent(("species_edit", index), |ui| {
                             let entry = &mut forest.species[index];
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut entry.share, 0.0..=10.0)
-                                        .text("Share")
-                                        .fixed_decimals(2),
-                                )
-                                .changed()
+                            let mut share = entry.share as f64;
+                            if crate::ui::kit::slider_row(
+                                ui,
+                                &mut share,
+                                0.0..=10.0,
+                                "Share",
+                                "",
+                                2,
+                                84.0,
+                                46.0,
+                            )
+                            .changed()
                             {
+                                entry.share = share as f32;
                                 changed = true;
                             }
                             ui.horizontal(|ui| {
@@ -703,7 +716,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                 );
                                 if ui
                                     .add(
-                                        egui::DragValue::new(&mut entry.scale_min)
+                                        crate::ui::kit::Number::new(&mut entry.scale_min)
                                             .speed(0.01)
                                             .range(0.4..=2.0)
                                             .prefix("min "),
@@ -714,7 +727,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                 }
                                 if ui
                                     .add(
-                                        egui::DragValue::new(&mut entry.scale_max)
+                                        crate::ui::kit::Number::new(&mut entry.scale_max)
                                             .speed(0.01)
                                             .range(0.4..=2.0)
                                             .prefix("max "),
@@ -736,8 +749,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                     } else {
                                         format!("{level}")
                                     };
-                                    if ui
-                                        .selectable_label(entry.lod == level, label)
+                                    if crate::ui::kit::selectable_label(ui, entry.lod == level, label)
                                         .on_hover_text("Highest LOD level this species uses.")
                                         .clicked()
                                     {
@@ -746,8 +758,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                     }
                                 }
                                 let mut billboards = entry.billboards;
-                                if ui
-                                    .checkbox(&mut billboards, "Billboards")
+                                if crate::ui::kit::checkbox(ui, &mut billboards, "Billboards")
                                     .on_hover_text("Let far trees of this species drop to the billboard.")
                                     .changed()
                                 {
@@ -761,7 +772,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                         .font(theme::micro())
                                         .color(theme.palette.text_secondary),
                                 );
-                                if ui.color_edit_button_rgb(&mut entry.tint).changed() {
+                                if crate::ui::kit::color_field(ui, &mut entry.tint, "Colour", true, 52.0).changed() {
                                     changed = true;
                                 }
                             });
@@ -773,7 +784,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                 );
                                 changed |= ui
                                     .add(
-                                        egui::DragValue::new(&mut entry.elevation_range[0])
+                                        crate::ui::kit::Number::new(&mut entry.elevation_range[0])
                                             .speed(0.2)
                                             .prefix("min "),
                                     )
@@ -781,7 +792,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                     .changed();
                                 changed |= ui
                                     .add(
-                                        egui::DragValue::new(&mut entry.elevation_range[1])
+                                        crate::ui::kit::Number::new(&mut entry.elevation_range[1])
                                             .speed(0.2)
                                             .prefix("max "),
                                     )
@@ -796,7 +807,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                 );
                                 changed |= ui
                                     .add(
-                                        egui::DragValue::new(&mut entry.slope_range[0])
+                                        crate::ui::kit::Number::new(&mut entry.slope_range[0])
                                             .speed(0.2)
                                             .range(0.0..=90.0)
                                             .prefix("min "),
@@ -804,7 +815,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                     .changed();
                                 changed |= ui
                                     .add(
-                                        egui::DragValue::new(&mut entry.slope_range[1])
+                                        crate::ui::kit::Number::new(&mut entry.slope_range[1])
                                             .speed(0.2)
                                             .range(0.0..=90.0)
                                             .prefix("max "),
@@ -819,7 +830,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                 );
                                 changed |= ui
                                     .add(
-                                        egui::DragValue::new(&mut entry.moisture_range[0])
+                                        crate::ui::kit::Number::new(&mut entry.moisture_range[0])
                                             .speed(0.01)
                                             .range(0.0..=1.0)
                                             .prefix("min "),
@@ -827,7 +838,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                     .changed();
                                 changed |= ui
                                     .add(
-                                        egui::DragValue::new(&mut entry.moisture_range[1])
+                                        crate::ui::kit::Number::new(&mut entry.moisture_range[1])
                                             .speed(0.01)
                                             .range(0.0..=1.0)
                                             .prefix("max "),
@@ -852,11 +863,15 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 }
                 let mut add: Option<ForestSpecies> = None;
                 ui.horizontal_wrapped(|ui| {
-                    ui.menu_button("+ Add species", |ui| {
-                        if ui
-                            .button(format!("Current tree · {fallback_label}"))
-                            .clicked()
-                        {
+                    let trigger = crate::ui::kit::button(
+                        ui,
+                        "+ Add species",
+                        crate::ui::kit::ButtonKind::Subtle,
+                    );
+                    egui::Popup::menu(&trigger).show(|ui| {
+                        ui.set_min_width(170.0);
+                        let current = format!("Current tree · {fallback_label}");
+                        if crate::ui::kit::menu_item(ui, &current, "", true).clicked() {
                             add = Some(ForestSpecies {
                                 share: 1.0,
                                 scale_min: forest.scale_min,
@@ -866,10 +881,10 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                             ui.close();
                         }
                         if !names.is_empty() {
-                            ui.separator();
+                            crate::ui::kit::menu_separator(ui);
                         }
                         for (name, path) in &names {
-                            if ui.button(name).clicked() {
+                            if crate::ui::kit::menu_item(ui, name, "", true).clicked() {
                                 let mut entry = ForestSpecies::from_file(path, 1.0);
                                 entry.scale_min = forest.scale_min;
                                 entry.scale_max = forest.scale_max;
@@ -1145,11 +1160,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
 
             forest_heading(ui, &theme, "ECOSYSTEM");
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .checkbox(
-                        &mut forest.ecosystem.on,
-                        egui::RichText::new("Ecosystem").font(theme::caption()),
-                    )
+                if crate::ui::kit::checkbox(ui, &mut forest.ecosystem.on, "Ecosystem")
                     .on_hover_text(
                         "Place trees by an elevation band, a slope limit, moisture, exclusions and a distribution mask.",
                     )
@@ -1157,11 +1168,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 {
                     changed = true;
                 }
-                if ui
-                    .checkbox(
-                        &mut forest.environment.on,
-                        egui::RichText::new("Terrain growth").font(theme::caption()),
-                    )
+                if crate::ui::kit::checkbox(ui, &mut forest.environment.on, "Terrain growth")
                     .on_hover_text(
                         "Let every tree react to the terrain: steep slopes slow growth, roots follow the surface, snow shortens the season.",
                     )
@@ -1186,7 +1193,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     );
                     changed |= ui
                         .add(
-                            egui::DragValue::new(&mut forest.ecosystem.elevation_min)
+                            crate::ui::kit::Number::new(&mut forest.ecosystem.elevation_min)
                                 .speed(0.1)
                                 .prefix("min ")
                                 .suffix(" m"),
@@ -1195,7 +1202,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                         .changed();
                     changed |= ui
                         .add(
-                            egui::DragValue::new(&mut forest.ecosystem.elevation_max)
+                            crate::ui::kit::Number::new(&mut forest.ecosystem.elevation_max)
                                 .speed(0.1)
                                 .prefix("max ")
                                 .suffix(" m"),
@@ -1221,7 +1228,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     );
                     changed |= ui
                         .add(
-                            egui::DragValue::new(&mut forest.ecosystem.moisture_min)
+                            crate::ui::kit::Number::new(&mut forest.ecosystem.moisture_min)
                                 .speed(0.01)
                                 .range(0.0..=1.0)
                                 .prefix("min "),
@@ -1229,7 +1236,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                         .changed();
                     changed |= ui
                         .add(
-                            egui::DragValue::new(&mut forest.ecosystem.moisture_max)
+                            crate::ui::kit::Number::new(&mut forest.ecosystem.moisture_max)
                                 .speed(0.01)
                                 .range(0.0..=1.0)
                                 .prefix("max "),
@@ -1264,13 +1271,13 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                 .font(theme::micro())
                                 .color(theme.palette.text_secondary),
                         );
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(value)
-                                    .desired_width((ui.available_width() - 8.0).max(60.0)),
-                            )
-                            .on_hover_text(hint)
-                            .changed()
+                        if crate::ui::kit::text_field_with(
+                            ui,
+                            value,
+                            crate::ui::kit::TextInputOptions::new((ui.available_width() - 8.0).max(60.0)),
+                        )
+                        .on_hover_text(hint)
+                        .changed()
                         {
                             changed = true;
                         }
@@ -1319,14 +1326,14 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                         match area {
                             crate::tree::ecosystem::Exclusion::Circle { center, radius } => {
                                 changed |= ui
-                                    .add(egui::DragValue::new(&mut center[0]).speed(0.1).prefix("x "))
+                                    .add(crate::ui::kit::Number::new(&mut center[0]).speed(0.1).prefix("x "))
                                     .changed();
                                 changed |= ui
-                                    .add(egui::DragValue::new(&mut center[1]).speed(0.1).prefix("z "))
+                                    .add(crate::ui::kit::Number::new(&mut center[1]).speed(0.1).prefix("z "))
                                     .changed();
                                 changed |= ui
                                     .add(
-                                        egui::DragValue::new(radius)
+                                        crate::ui::kit::Number::new(radius)
                                             .speed(0.1)
                                             .range(0.05..=500.0)
                                             .prefix("r "),
@@ -1335,14 +1342,14 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                             }
                             crate::tree::ecosystem::Exclusion::Rect { center, size } => {
                                 changed |= ui
-                                    .add(egui::DragValue::new(&mut center[0]).speed(0.1).prefix("x "))
+                                    .add(crate::ui::kit::Number::new(&mut center[0]).speed(0.1).prefix("x "))
                                     .changed();
                                 changed |= ui
-                                    .add(egui::DragValue::new(&mut center[1]).speed(0.1).prefix("z "))
+                                    .add(crate::ui::kit::Number::new(&mut center[1]).speed(0.1).prefix("z "))
                                     .changed();
                                 changed |= ui
                                     .add(
-                                        egui::DragValue::new(&mut size[0])
+                                        crate::ui::kit::Number::new(&mut size[0])
                                             .speed(0.1)
                                             .range(0.05..=1000.0)
                                             .prefix("w "),
@@ -1350,7 +1357,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                     .changed();
                                 changed |= ui
                                     .add(
-                                        egui::DragValue::new(&mut size[1])
+                                        crate::ui::kit::Number::new(&mut size[1])
                                             .speed(0.1)
                                             .range(0.05..=1000.0)
                                             .prefix("d "),
@@ -1402,13 +1409,13 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                 .font(theme::micro())
                                 .color(theme.palette.text_secondary),
                         );
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(&mut forest.environment.heightmap)
-                                    .desired_width((ui.available_width() - 8.0).max(60.0)),
-                            )
-                            .on_hover_text("Heightmap image path. White is high.")
-                            .changed()
+                        if crate::ui::kit::text_field_with(
+                            ui,
+                            &mut forest.environment.heightmap,
+                            crate::ui::kit::TextInputOptions::new((ui.available_width() - 8.0).max(60.0)),
+                        )
+                        .on_hover_text("Heightmap image path. White is high.")
+                        .changed()
                         {
                             changed = true;
                         }
@@ -1443,11 +1450,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 );
                 ui.horizontal(|ui| {
                     ui.add_space(4.0);
-                    if ui
-                        .checkbox(
-                            &mut forest.environment.light_on,
-                            egui::RichText::new("Light").font(theme::caption()),
-                        )
+                    if crate::ui::kit::checkbox(ui, &mut forest.environment.light_on, "Light")
                         .on_hover_text(
                             "Shaded branches stretch longer and low branches in deep shade die back.",
                         )
@@ -1455,11 +1458,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     {
                         changed = true;
                     }
-                    if ui
-                        .checkbox(
-                            &mut forest.environment.obstacle_bend,
-                            egui::RichText::new("Branch obstacles").font(theme::caption()),
-                        )
+                    if crate::ui::kit::checkbox(ui, &mut forest.environment.obstacle_bend, "Branch obstacles")
                         .on_hover_text("Bend the trunk and branches around the root obstacle list.")
                         .changed()
                     {
@@ -1475,11 +1474,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                         .color(theme.palette.text_secondary),
                 );
                 for level in 0..=2u32 {
-                    if ui
-                        .selectable_label(
-                            state.forest_export_lod == level,
-                            egui::RichText::new(format!("{level}")).font(theme::caption()),
-                        )
+                    if crate::ui::kit::selectable_label(ui, state.forest_export_lod == level, format!("{level}"))
                         .on_hover_text("The level every tree of forest.glb is written at.")
                         .clicked()
                     {
@@ -1487,11 +1482,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     }
                 }
                 let mut separate = !state.forest_export_shared;
-                if ui
-                    .checkbox(
-                        &mut separate,
-                        egui::RichText::new("Each tree separate").font(theme::caption()),
-                    )
+                if crate::ui::kit::checkbox(ui, &mut separate, "Each tree separate")
                     .on_hover_text(
                         "Write one mesh per tree instead of one shared mesh placed on every tree node.",
                     )
@@ -1640,17 +1631,13 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
-        let response = ui
-            .add(
-                egui::Slider::new(&mut amount, 0.0..=1.0)
-                    .show_value(false)
-                    .trailing_fill(true),
-            )
-            .on_hover_text(format!(
-                "Blend from {} (0) to {} (1).",
-                state.season().previous().label(),
-                state.season().label()
-            ));
+        let response =
+            crate::ui::kit::slider_inline(ui, &mut amount, 0.0..=1.0, ui.spacing().slider_width)
+                .on_hover_text(format!(
+                    "Blend from {} (0) to {} (1).",
+                    state.season().previous().label(),
+                    state.season().label()
+                ));
         if response.changed() {
             state.set_season_amount(amount);
         }
@@ -1729,12 +1716,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
-        let response = ui
-            .add(
-                egui::Slider::new(&mut blend, 0.0..=1.0)
-                    .show_value(false)
-                    .trailing_fill(true),
-            )
+        let response = crate::ui::kit::slider_inline(ui, &mut blend, 0.0..=1.0, ui.spacing().slider_width)
             .on_hover_text(format!(
                 "Blend from {} (0) to {} (1).",
                 state.stage().label(),
@@ -1772,12 +1754,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     .font(theme::micro())
                     .color(theme.palette.text_secondary),
             );
-            let response = ui
-                .add(
-                    egui::Slider::new(&mut spread, 0.0..=1.0)
-                        .show_value(false)
-                        .trailing_fill(true),
-                )
+            let response = crate::ui::kit::slider_inline(ui, &mut spread, 0.0..=1.0, ui.spacing().slider_width)
                 .on_hover_text(
                     "Give each forest tree a different stage from the forest seed. 0 keeps one age; 1 spreads Seedling to Old. The same seed gives the same forest.",
                 );
@@ -1825,12 +1802,7 @@ fn ground_slider(
                 );
             },
         );
-        let response = ui
-            .add(
-                egui::Slider::new(value, range)
-                    .show_value(false)
-                    .trailing_fill(true),
-            )
+        let response = crate::ui::kit::slider_inline(ui, value, range, ui.spacing().slider_width)
             .on_hover_text(hint);
         if response.changed() {
             changed = true;
@@ -1887,7 +1859,7 @@ fn ground_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         );
         let seed = ui
             .add(
-                egui::DragValue::new(&mut ground.seed)
+                crate::ui::kit::Number::new(&mut ground.seed)
                     .speed(1.0)
                     .range(0..=999_999u64),
             )
@@ -1977,15 +1949,17 @@ fn root_count_slider(
                 );
             },
         );
-        if ui
-            .add(
-                egui::Slider::new(value, range)
-                    .show_value(false)
-                    .trailing_fill(true),
-            )
-            .on_hover_text(hint)
-            .changed()
+        let mut v = *value as f32;
+        if crate::ui::kit::slider_inline(
+            ui,
+            &mut v,
+            *range.start() as f32..=*range.end() as f32,
+            ui.spacing().slider_width,
+        )
+        .on_hover_text(hint)
+        .changed()
         {
+            *value = (v.round() as u32).clamp(*range.start(), *range.end());
             changed = true;
         }
         ui.add_sized(
@@ -2038,8 +2012,7 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         // The environment switch shares the Roots row so it adds no height
         // when it is off and the node graph keeps its room.
         let mut env = state.environment_settings();
-        if ui
-            .checkbox(&mut env.on, egui::RichText::new("Environment").font(theme::micro()))
+        if crate::ui::kit::checkbox(ui, &mut env.on, "Environment")
             .on_hover_text(
                 "Environment-aware growth: terrain, light and obstacles. Off keeps the classic tree.",
             )
@@ -2138,7 +2111,7 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 );
                 changed |= ui
                     .add(
-                        egui::DragValue::new(&mut obstacle.center[0])
+                        crate::ui::kit::Number::new(&mut obstacle.center[0])
                             .speed(0.05)
                             .prefix("x "),
                     )
@@ -2146,7 +2119,7 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     .changed();
                 changed |= ui
                     .add(
-                        egui::DragValue::new(&mut obstacle.center[1])
+                        crate::ui::kit::Number::new(&mut obstacle.center[1])
                             .speed(0.05)
                             .prefix("z "),
                     )
@@ -2154,7 +2127,7 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     .changed();
                 changed |= ui
                     .add(
-                        egui::DragValue::new(&mut obstacle.radius)
+                        crate::ui::kit::Number::new(&mut obstacle.radius)
                             .speed(0.02)
                             .range(0.05..=20.0)
                             .prefix("r "),
@@ -2163,7 +2136,7 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     .changed();
                 changed |= ui
                     .add(
-                        egui::DragValue::new(&mut obstacle.height)
+                        crate::ui::kit::Number::new(&mut obstacle.height)
                             .speed(0.05)
                             .range(0.0..=12.0)
                             .prefix("h "),
@@ -2291,11 +2264,7 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 .font(theme::micro())
                 .color(theme.palette.text_muted),
         );
-        if ui
-            .checkbox(
-                &mut env.on,
-                egui::RichText::new("On").font(theme::caption()),
-            )
+        if crate::ui::kit::checkbox(ui, &mut env.on, "On")
             .on_hover_text(
                 "Let terrain, light and obstacles shape growth. Off keeps the classic tree.",
             )
@@ -2338,13 +2307,13 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         .font(theme::micro())
                         .color(theme.palette.text_secondary),
                 );
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut env.heightmap)
-                            .desired_width((ui.available_width() - 14.0).max(60.0)),
-                    )
-                    .on_hover_text("Heightmap image path (PNG, JPEG or GIF). White is high.")
-                    .changed()
+                if crate::ui::kit::text_field_with(
+                    ui,
+                    &mut env.heightmap,
+                    crate::ui::kit::TextInputOptions::new((ui.available_width() - 14.0).max(60.0)),
+                )
+                .on_hover_text("Heightmap image path (PNG, JPEG or GIF). White is high.")
+                .changed()
                 {
                     changed = true;
                 }
@@ -2428,11 +2397,7 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.horizontal(|ui| {
             ui.add_space(9.0);
             ui.spacing_mut().item_spacing.x = 4.0;
-            if ui
-                .checkbox(
-                    &mut env.light_on,
-                    egui::RichText::new("Light").font(theme::caption()),
-                )
+            if crate::ui::kit::checkbox(ui, &mut env.light_on, "Light")
                 .on_hover_text(
                     "Shaded branches stretch longer and low branches in deep shade die back.",
                 )
@@ -2440,11 +2405,7 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             {
                 changed = true;
             }
-            if ui
-                .checkbox(
-                    &mut env.obstacle_bend,
-                    egui::RichText::new("Branch obstacles").font(theme::caption()),
-                )
+            if crate::ui::kit::checkbox(ui, &mut env.obstacle_bend, "Branch obstacles")
                 .on_hover_text("Bend the trunk and branches around the root obstacle list.")
                 .changed()
             {
@@ -3187,39 +3148,83 @@ fn object_properties(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 SceneObject::Ground => {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new("Colour").font(theme::caption()));
-                        ui.color_edit_button_rgb(&mut state.ground_color);
+                        crate::ui::kit::color_field(
+                            ui,
+                            &mut state.ground_color,
+                            "Colour",
+                            true,
+                            52.0,
+                        );
                     });
-                    ui.add(
-                        egui::Slider::new(&mut state.ground_size, 4.0..=80.0)
-                            .text("Size")
-                            .fixed_decimals(1),
-                    );
+                    let mut size = state.ground_size as f64;
+                    if crate::ui::kit::slider_row(
+                        ui,
+                        &mut size,
+                        4.0..=80.0,
+                        "Size",
+                        "",
+                        1,
+                        80.0,
+                        46.0,
+                    )
+                    .changed()
+                    {
+                        state.ground_size = size as f32;
+                    }
                 }
                 SceneObject::Sun => {
-                    ui.add(
-                        egui::Slider::new(&mut state.sun_angle, 0.0..=90.0)
-                            .text("Angle")
-                            .suffix("°"),
-                    );
+                    let mut angle = state.sun_angle as f64;
+                    if crate::ui::kit::slider_row(
+                        ui,
+                        &mut angle,
+                        0.0..=90.0,
+                        "Angle",
+                        "°",
+                        0,
+                        78.0,
+                        44.0,
+                    )
+                    .changed()
+                    {
+                        state.sun_angle = angle as f32;
+                    }
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new("Colour").font(theme::caption()));
-                        ui.color_edit_button_rgb(&mut state.sun_color);
+                        crate::ui::kit::color_field(ui, &mut state.sun_color, "Colour", true, 52.0);
                     });
                 }
                 SceneObject::Camera => {
-                    ui.add(
-                        egui::Slider::new(&mut state.camera.fov_degrees, 10.0..=100.0)
-                            .text("Field of view")
-                            .suffix("°"),
-                    );
-                    if ui.button("Fit the tree").clicked() {
+                    let mut fov = state.camera.fov_degrees as f64;
+                    if crate::ui::kit::slider_row(
+                        ui,
+                        &mut fov,
+                        10.0..=100.0,
+                        "Field of view",
+                        "°",
+                        0,
+                        64.0,
+                        44.0,
+                    )
+                    .changed()
+                    {
+                        state.camera.fov_degrees = fov as f32;
+                    }
+                    if crate::ui::kit::button(
+                        ui,
+                        "Fit the tree",
+                        crate::ui::kit::ButtonKind::Subtle,
+                    )
+                    .clicked()
+                    {
                         state.fit_view();
                     }
                 }
                 SceneObject::Tree => {}
             }
             ui.add_space(4.0);
-            if ui.button("Back to the tree").clicked() {
+            if crate::ui::kit::button(ui, "Back to the tree", crate::ui::kit::ButtonKind::Subtle)
+                .clicked()
+            {
                 state.scene_object = SceneObject::Tree;
             }
         });
@@ -3481,7 +3486,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                     let mut seed = state.params.seed as f64;
                     let response = ui.add_sized(
                         [84.0, 24.0],
-                        egui::DragValue::new(&mut seed)
+                        crate::ui::kit::Number::new(&mut seed)
                             .speed(1.0)
                             .range(0.0..=999_999.0),
                     );
@@ -3605,11 +3610,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                     );
                     for sides in 3..=12u32 {
                         let selected = state.params.radial_segments == sides;
-                        if ui
-                            .selectable_label(
-                                selected,
-                                egui::RichText::new(sides.to_string()).font(theme::caption()),
-                            )
+                        if crate::ui::kit::selectable_label(ui, selected, sides.to_string())
                             .clicked()
                         {
                             state.params.radial_segments = sides;
@@ -3626,7 +3627,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                     );
                     for style in crate::model::CapStyle::ALL {
                         let selected = state.params.cap == style;
-                        if ui.selectable_label(selected, style.label()).clicked() {
+                        if crate::ui::kit::selectable_label(ui, selected, style.label()).clicked() {
                             state.params.cap = style;
                             changed = true;
                         }
@@ -3649,7 +3650,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                         .color(theme.palette.text_secondary),
                 );
                 let mut planes = state.params.billboard_planes;
-                let response = ui.add(egui::DragValue::new(&mut planes).range(1..=3));
+                let response = ui.add(crate::ui::kit::Number::new(&mut planes).range(1..=3));
                 if response.changed() {
                     state.params.billboard_planes = planes.clamp(1, 3);
                     changed = true;
@@ -3663,7 +3664,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 let mut shadow = state.params.cast_shadow;
-                if ui.checkbox(&mut shadow, "Casts a shadow").changed() {
+                if crate::ui::kit::checkbox(ui, &mut shadow, "Casts a shadow").changed() {
                     state.params.cast_shadow = shadow;
                     changed = true;
                 }
@@ -3888,7 +3889,7 @@ fn seed_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) -> bool {
         let mut seed = state.params.seed as f64;
         let response = ui.add_sized(
             [84.0, 24.0],
-            egui::DragValue::new(&mut seed)
+            crate::ui::kit::Number::new(&mut seed)
                 .speed(1.0)
                 .range(0.0..=999_999.0),
         );
@@ -3965,7 +3966,7 @@ fn number_row(
         let mut current = value;
         let response = ui.add_sized(
             [84.0, 24.0],
-            egui::DragValue::new(&mut current)
+            crate::ui::kit::Number::new(&mut current)
                 .speed(0.02)
                 .range(min..=max)
                 .suffix(unit),
@@ -4139,7 +4140,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                     .color(theme.palette.text_secondary),
             );
             ui.add(
-                egui::DragValue::new(&mut state.timeline.time)
+                crate::ui::kit::Number::new(&mut state.timeline.time)
                     .speed(0.01)
                     .range(0.0..=state.timeline.end),
             );
@@ -4159,7 +4160,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                     .color(theme.palette.text_secondary),
             );
             ui.add(
-                egui::DragValue::new(&mut state.timeline.end)
+                crate::ui::kit::Number::new(&mut state.timeline.end)
                     .speed(0.1)
                     .range(0.1..=600.0),
             );
@@ -4170,7 +4171,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                     .color(theme.palette.text_secondary),
             );
             ui.add(
-                egui::DragValue::new(&mut state.timeline.fps)
+                crate::ui::kit::Number::new(&mut state.timeline.fps)
                     .speed(1.0)
                     .range(1.0..=120.0),
             );
@@ -4277,7 +4278,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                             .color(theme.palette.text_secondary),
                     );
                     ui.add(
-                        egui::DragValue::new(&mut state.atlas_padding)
+                        crate::ui::kit::Number::new(&mut state.atlas_padding)
                             .speed(1)
                             .range(0..=32)
                             .suffix(" px"),
@@ -4293,11 +4294,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     );
                     for size in [1024u32, 2048, 4096] {
                         let selected = state.atlas_size == size;
-                        if ui
-                            .selectable_label(
-                                selected,
-                                egui::RichText::new(format!("{size}")).font(theme::caption()),
-                            )
+                        if crate::ui::kit::selectable_label(ui, selected, format!("{size}"))
                             .on_hover_text("Largest atlas side in pixels.")
                             .clicked()
                         {
@@ -4351,10 +4348,10 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                             .color(theme.palette.text_secondary),
                     );
                     let width = (ui.available_width() - 26.0).max(80.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.export_folder)
-                            .desired_width(width)
-                            .font(theme::code()),
+                    crate::ui::kit::text_field_with(
+                        ui,
+                        &mut state.export_folder,
+                        crate::ui::kit::TextInputOptions::new(width).code(true),
                     )
                     .on_hover_text("Every export writes here. The default is examples/export/.");
                 });
@@ -4363,17 +4360,14 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                 // writes the same static .glb as before.
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(10.0);
-                    ui.checkbox(
-                        &mut state.export_wind_bake,
-                        egui::RichText::new("Wind bake (glTF)").font(theme::caption()),
-                    )
+                    crate::ui::kit::checkbox(ui, &mut state.export_wind_bake, "Wind bake (glTF)")
                     .on_hover_text(
                         "Bake the Grove wind as a looping 'wind' animation on a bone chain in the glTF row. Off writes the static .glb.",
                     );
                     ui.add_space(4.0);
                     ui.add_enabled(
                         state.export_wind_bake,
-                        egui::DragValue::new(&mut state.export_wind_seconds)
+                        crate::ui::kit::Number::new(&mut state.export_wind_seconds)
                             .speed(0.1)
                             .range(0.5..=10.0)
                             .fixed_decimals(1)
@@ -4382,7 +4376,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     .on_hover_text("Length of the wind clip in seconds.");
                     ui.add_enabled(
                         state.export_wind_bake,
-                        egui::DragValue::new(&mut state.export_wind_fps)
+                        crate::ui::kit::Number::new(&mut state.export_wind_fps)
                             .speed(1)
                             .range(5..=60)
                             .suffix(" fps"),
@@ -4393,17 +4387,14 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                 // glTF growth bake: seedling to full size over the clip.
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(10.0);
-                    ui.checkbox(
-                        &mut state.export_growth_bake,
-                        egui::RichText::new("Growth bake (glTF)").font(theme::caption()),
-                    )
+                    crate::ui::kit::checkbox(ui, &mut state.export_growth_bake, "Growth bake (glTF)")
                     .on_hover_text(
                         "Bake the plant's growth as a 'growth' animation on the glTF skeleton: the trunk grows first, then each branch order and its leaves. Can sit beside the wind clip.",
                     );
                     ui.add_space(4.0);
                     ui.add_enabled(
                         state.export_growth_bake,
-                        egui::DragValue::new(&mut state.export_growth_seconds)
+                        crate::ui::kit::Number::new(&mut state.export_growth_seconds)
                             .speed(0.1)
                             .range(0.5..=10.0)
                             .fixed_decimals(1)
@@ -4423,8 +4414,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     );
                     for views in crate::billboard::VIEW_COUNTS {
                         let selected = state.export_billboard_views == views;
-                        if ui
-                            .selectable_label(selected, egui::RichText::new(views.to_string()).font(theme::caption()))
+                        if crate::ui::kit::selectable_label(ui, selected, views.to_string())
                             .on_hover_text(match views {
                                 1 => "One front view, the default.",
                                 4 => "Four views, 90 degrees apart, in a 2x2 atlas.",
@@ -4443,8 +4433,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     );
                     for size in crate::billboard::ATLAS_SIZES {
                         let selected = state.export_billboard_atlas == size;
-                        if ui
-                            .selectable_label(selected, egui::RichText::new(format!("{size}")).font(theme::caption()))
+                        if crate::ui::kit::selectable_label(ui, selected, format!("{size}"))
                             .on_hover_text("Total atlas height in pixels. The width follows the tree shape.")
                             .clicked()
                         {
@@ -4465,11 +4454,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                         );
                         for level in 0..=2u32 {
                             let selected = state.forest_export_lod == level;
-                            if ui
-                                .selectable_label(
-                                    selected,
-                                    egui::RichText::new(format!("{level}")).font(theme::caption()),
-                                )
+                            if crate::ui::kit::selectable_label(ui, selected, format!("{level}"))
                                 .on_hover_text("The level every tree of the file is written at.")
                                 .clicked()
                             {
@@ -4477,10 +4462,7 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                             }
                         }
                         ui.add_space(6.0);
-                        ui.checkbox(
-                            &mut state.forest_export_shared,
-                            egui::RichText::new("Share one mesh").font(theme::caption()),
-                        )
+                        crate::ui::kit::checkbox(ui, &mut state.forest_export_shared, "Share one mesh")
                         .on_hover_text(
                             "Write one tree mesh and place it on every tree node. The file is small, but every tree has the same shape. glTF rows only.",
                         );

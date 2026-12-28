@@ -50,40 +50,24 @@ pub(super) fn panel(ui: &mut egui::Ui, rect: Rect, theme: &Theme, add: impl FnOn
     add(&mut child);
 }
 
-pub(super) fn splitter(ui: &mut egui::Ui, rect: Rect, vertical: bool, label: &str) -> Option<f32> {
+/// A split-pane handle: drag, double-click to reset, arrow keys when focused.
+/// Updates `value` in place and returns true when it changed.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn splitter(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    vertical: bool,
+    label: &str,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    default: f32,
+    invert: bool,
+) -> bool {
     if rect.width() < 1.0 || rect.height() < 1.0 {
-        return None;
+        return false;
     }
-    let theme = theme::current(ui);
-    let response = ui.interact(rect, egui::Id::unique(label), Sense::drag());
-    let active = response.hovered() || response.dragged();
-    let color = if active {
-        theme.palette.accent_default
-    } else {
-        theme.palette.border_subtle
-    };
-    let line = if vertical {
-        Rect::from_center_size(rect.center(), vec2(1.0, rect.height()))
-    } else {
-        Rect::from_center_size(rect.center(), vec2(rect.width(), 1.0))
-    };
-    ui.painter().rect_filled(line, 0.0, color);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
-    let dragged = response.dragged();
-    let delta = response.drag_delta();
-    if active {
-        let cursor = if vertical {
-            egui::CursorIcon::ResizeHorizontal
-        } else {
-            egui::CursorIcon::ResizeVertical
-        };
-        response.on_hover_cursor(cursor);
-    }
-    if dragged {
-        Some(if vertical { delta.x } else { delta.y })
-    } else {
-        None
-    }
+    crate::ui::kit::split_pane(ui, rect, vertical, label, value, min, max, default, invert)
 }
 
 /// A panel header: title on the left, a gear and a close button on the right.
@@ -221,7 +205,6 @@ pub(super) enum Icon {
     Shuffle,
     Grid,
     List,
-    Chevron,
 }
 
 pub(super) fn icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -453,10 +436,6 @@ pub(super) fn icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color
                 painter.line_segment([p(0.36, y), p(0.82, y)], thin);
             }
         }
-        Icon::Chevron => {
-            painter.line_segment([p(0.3, 0.42), p(0.5, 0.62)], thin);
-            painter.line_segment([p(0.5, 0.62), p(0.7, 0.42)], thin);
-        }
     }
 }
 
@@ -475,14 +454,14 @@ pub(super) fn toggle(
     reason: &str,
 ) -> bool {
     let response = toggle_response(ui, theme, rect, icon_kind, label, on, enabled, reason);
-    enabled && response.clicked()
+    enabled && (response.clicked() || crate::ui::kit::key_activated(ui, &response))
 }
 
 /// The same button, but the caller keeps the response so it can anchor a menu.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn toggle_response(
     ui: &mut egui::Ui,
-    theme: &Theme,
+    _theme: &Theme,
     rect: Rect,
     icon_kind: Icon,
     label: &str,
@@ -490,59 +469,15 @@ pub(super) fn toggle_response(
     enabled: bool,
     reason: &str,
 ) -> egui::Response {
-    let response = ui.interact(
+    let response = crate::ui::kit::toggle_at(
+        ui,
         rect,
         egui::Id::unique(("toggle", label)),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let (bg, border, fg) = if !enabled {
-        (
-            Color32::TRANSPARENT,
-            theme.palette.border_subtle,
-            theme.palette.text_disabled,
-        )
-    } else if on {
-        (
-            theme.palette.accent_faint,
-            theme.palette.accent_default,
-            theme.palette.text_primary,
-        )
-    } else if response.hovered() {
-        (
-            theme.palette.bg_hover,
-            theme.palette.border_strong,
-            theme.palette.text_primary,
-        )
-    } else {
-        (
-            Color32::TRANSPARENT,
-            theme.palette.border_subtle,
-            theme.palette.text_primary,
-        )
-    };
-    let radius = egui::CornerRadius::same(theme::SHAPE_S);
-    ui.painter().rect_filled(rect, radius, bg);
-    ui.painter()
-        .rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
-    icon(
-        ui.painter(),
-        Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), vec2(10.0, 10.0)),
-        icon_kind,
-        fg,
-    );
-    ui.painter().text(
-        pos2(rect.left() + 20.0, rect.center().y),
-        Align2::LEFT_CENTER,
         label,
-        theme::caption_strong(),
-        fg,
+        on,
+        enabled,
+        |painter, icon_rect, color| icon(painter, icon_rect, icon_kind, color),
     );
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_owned()));
     if !enabled && !reason.is_empty() {
         return response.on_hover_text(reason);
     }
@@ -553,7 +488,7 @@ pub(super) fn toggle_response(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn icon_button(
     ui: &mut egui::Ui,
-    theme: &Theme,
+    _theme: &Theme,
     rect: Rect,
     icon_kind: Icon,
     label: &str,
@@ -561,53 +496,19 @@ pub(super) fn icon_button(
     enabled: bool,
     reason: &str,
 ) -> bool {
-    let response = ui.interact(
+    let response = crate::ui::kit::toggle_at(
+        ui,
         rect,
         egui::Id::unique(("icon", label)),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
+        "",
+        on,
+        enabled,
+        |painter, icon_rect, color| icon(painter, icon_rect, icon_kind, color),
     );
-    let (bg, border, fg) = if !enabled {
-        (
-            Color32::TRANSPARENT,
-            theme.palette.border_subtle,
-            theme.palette.text_disabled,
-        )
-    } else if on {
-        (
-            theme.palette.accent_faint,
-            theme.palette.accent_default,
-            theme.palette.text_primary,
-        )
-    } else if response.hovered() {
-        (
-            theme.palette.bg_hover,
-            theme.palette.border_strong,
-            theme.palette.text_primary,
-        )
-    } else {
-        (
-            Color32::TRANSPARENT,
-            theme.palette.border_subtle,
-            theme.palette.text_secondary,
-        )
-    };
-    let radius = egui::CornerRadius::same(theme::SHAPE_S);
-    ui.painter().rect_filled(rect, radius, bg);
-    ui.painter()
-        .rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
-    icon(
-        ui.painter(),
-        Rect::from_center_size(rect.center(), vec2(12.0, 12.0)),
-        icon_kind,
-        fg,
-    );
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_owned()));
-    let clicked = enabled && response.clicked();
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, on, label.to_owned())
+    });
+    let clicked = enabled && (response.clicked() || crate::ui::kit::key_activated(ui, &response));
     if !enabled && !reason.is_empty() {
         response.on_hover_text(reason);
     }
