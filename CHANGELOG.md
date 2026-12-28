@@ -4,6 +4,10 @@
 
 ### Documentation
 
+- Expanded root `AGENTS.md` with mandatory token/primitive usage, precise geometry rules, desktop/browser screenshot inspection, 300–400% close-up checks and evidence requirements.
+
+### Documentation
+
 - Added root `design.md` to formalise Grove's existing token system, precision requirements and screenshot-based visual QA for desktop and browser UI.
 
 ### Changed

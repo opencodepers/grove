@@ -5,7 +5,7 @@ Where Grove is, what comes next, and what it will not do.
 Grove aims to be a powerful, free and open-source procedural vegetation creation tool. From individual plants to entire ecosystems, Grove should make it possible to create diverse, detailed and natural environments with complete control over how vegetation is generated, grows and interacts with its surroundings.
 
 
-The root [design.md](../design.md) defines Grove's existing token-and-primitive visual standard, with explicit spacing, icon alignment and screenshot QA requirements. It does not replace the completed audit or mark any new audit work as done.
+The root [design.md](../design.md) defines Grove's existing token-and-primitive visual standard. Root [AGENTS.md](../AGENTS.md) now makes those requirements mandatory for agents, including 300–400% inspection of icon insets, border spacing, typography, states, desktop/browser screenshots and audit evidence. This documentation does not replace the completed audit or mark new audit work as done.
 
 ## Done
 
