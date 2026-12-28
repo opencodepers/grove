@@ -40,6 +40,8 @@ The license is MIT, so you can use it and its output in a commercial game.
 Grove builds a tree, shows it in a real GPU viewport, poses wind on it, makes up to four levels of detail and an optional billboard, and exports meshes that you can import into Unity or Unreal.
 The shaders in [`engine/`](engine/) run the same wind maths as the app, on the GPU.
 
+**Try it in your browser:** <https://opencodepers.github.io/grove/>. The same editor, viewport and exporters run in the web build. Project page: <https://opencodepers.github.io/projects/grove.html>.
+
 Version 0.8.0. It adds seasons, growth stages, vegetation painting, ground ecosystems, advanced bark and leaf materials, the `opencodepers-ui` v0.2.0 design system wiring and the node shader system for bark, leaf and snow materials. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
