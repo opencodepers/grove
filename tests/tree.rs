@@ -1574,6 +1574,8 @@ fn a_level_bend_curve_bends_the_branch_and_clears_to_straight() {
         .clamped();
     params.levels = 1;
     params.branch_count = 5;
+    // A clear droop so the bend curves shape the branch, whatever the preset.
+    params.branch_droop = 0.35;
     params.level_bend_curves = vec![None];
     let straight = bark_positions(&params);
 

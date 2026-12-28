@@ -527,7 +527,9 @@ fn exports_carry_seasonal_colours_density_and_snow() {
     let materials = base_materials();
 
     // Summer: neutral, no snow material, the old material count stays two.
-    let summer_scene = base_scene();
+    // Ground props are off so the material list holds season materials only.
+    let mut summer_scene = base_scene();
+    summer_scene.ground_props.on = false;
     let summer_glb = dir.path().join("summer.glb");
     agent::export_scene_with_atlas(
         &summer_scene,
@@ -556,6 +558,7 @@ fn exports_carry_seasonal_colours_density_and_snow() {
 
     // Winter: snow material, snowy primitives, fewer leaf triangles.
     let mut winter_scene = base_scene();
+    winter_scene.ground_props.on = false;
     winter_scene.season = Season::Winter;
     let winter_glb = dir.path().join("winter.glb");
     agent::export_scene_with_atlas(
@@ -642,6 +645,7 @@ fn exports_carry_seasonal_colours_density_and_snow() {
 
     // Autumn: warm leaf colour in the glTF and the OBJ, no snow.
     let mut autumn_scene = base_scene();
+    autumn_scene.ground_props.on = false;
     autumn_scene.season = Season::Autumn;
     autumn_scene.season_amount = 0.7;
     let autumn_obj = dir.path().join("autumn.obj");

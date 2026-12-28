@@ -192,7 +192,7 @@ fn pine() -> Preset {
         "Tall narrow spire with short horizontal branches near the top.",
         TreeParams {
             seed: 33_001,
-            trunk_height: 14.0,
+            trunk_height: 18.5,
             base_radius: 0.30,
             taper: 0.06,
             curve: 0.04,

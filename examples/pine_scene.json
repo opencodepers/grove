@@ -1,8 +1,9 @@
 {
-  "version": 1,
+  "version": 2,
   "params": {
+    "form": "tree",
     "seed": 33001,
-    "trunk_height": 14.0,
+    "trunk_height": 18.5,
     "base_radius": 0.3,
     "taper": 0.06,
     "curve": 0.04,
@@ -27,6 +28,18 @@
     "leaf_card_width": 1.0,
     "leaf_card_height": 1.0,
     "leaf_back_spacing": 0.0,
+    "leaf_shape_kind": "Oval",
+    "leaf_form": "Folded",
+    "leaf_thickness": 0.0,
+    "leaf_stem": 0.15,
+    "leaf_roll_degrees": 25.0,
+    "leaf_pitch_degrees": 15.0,
+    "leaf_scale_variation": 0.2,
+    "leaf_tint_amount": 0.15,
+    "leaf_placement": "Mixed",
+    "leaf_count_per_meter": 42.0,
+    "leaf_offset": 0.0,
+    "leaf_spread": 0.0,
     "displacement_bakes": [],
     "bend_curve": null,
     "taper_curve": null,
@@ -50,7 +63,7 @@
         "kind": "Trunk",
         "level": 0,
         "properties": {
-          "height": 14.0,
+          "height": 18.5,
           "radius": 0.3,
           "taper": 0.06,
           "curve": 0.04,
@@ -65,7 +78,10 @@
           "aspect": 0.85,
           "sides": 7,
           "segments": 28,
-          "lods": 4
+          "lods": 4,
+          "wind_sway": 1.0,
+          "wind_flutter": 1.0,
+          "wind_phase": 0.0
         },
         "curves": {
           "radius": [
@@ -154,7 +170,10 @@
           "aspect": 0.85,
           "sides": 7,
           "segments": 5,
-          "lods": 4
+          "lods": 4,
+          "wind_sway": 1.0,
+          "wind_flutter": 1.0,
+          "wind_phase": 0.0
         },
         "curves": {
           "radius": [
@@ -239,7 +258,10 @@
           "aspect": 0.07,
           "sides": 7,
           "segments": 5,
-          "lods": 4
+          "lods": 4,
+          "wind_sway": 1.0,
+          "wind_flutter": 1.0,
+          "wind_phase": 0.0
         },
         "curves": {
           "radius": [
@@ -360,6 +382,57 @@
     "knots": {
       "on": true,
       "size": 0.12
+    },
+    "roots": {
+      "on": false,
+      "levels": 1,
+      "spread": 2.6,
+      "depth": 2.4,
+      "spread_angle": 12.0,
+      "length_ratio": 0.55,
+      "ground_depth": 4.0,
+      "obstacles": [],
+      "tap": {
+        "count": 1,
+        "angle": 82.0,
+        "taper": 0.35,
+        "spread": 0.18,
+        "depth": 2.4
+      },
+      "lateral": {
+        "count": 6,
+        "angle": 68.0,
+        "taper": 0.3,
+        "spread": 2.6,
+        "depth": 1.0
+      },
+      "fine": {
+        "count": 3,
+        "angle": 38.0,
+        "taper": 0.55,
+        "spread": 0.9,
+        "depth": 0.45
+      }
+    },
+    "environment": {
+      "on": false,
+      "terrain": "flat",
+      "heightmap": "",
+      "height_scale": 6.0,
+      "map_size": 60.0,
+      "wavelength": 36.0,
+      "surface": "soil",
+      "rock_slope": 32.0,
+      "snow_line": 0.72,
+      "sand_level": 0.0,
+      "slope_limit": 38.0,
+      "temperature": 15.0,
+      "snow_shorten": 0.5,
+      "light_on": true,
+      "light_strength": 0.6,
+      "sun_azimuth": 120.0,
+      "sun_elevation": 45.0,
+      "obstacle_bend": true
     }
   },
   "materials": {
@@ -390,7 +463,9 @@
     ],
     "back_own": false,
     "back_spacing": 0.0,
-    "uv_rect": null
+    "uv_rect": null,
+    "leaf_normal": 1.0,
+    "leaf_roughness": 1.0
   },
   "wind": {
     "strength": 0.55,
@@ -399,12 +474,21 @@
     "gust_amount": 0.45,
     "gust_scale": 1.2,
     "trunk": 0.8,
-    "flutter": 1.4
+    "flutter": 1.4,
+    "gust_strength": 0.35,
+    "gust_length": 12.0,
+    "gust_speed": 6.0
   },
   "lod_count": 3,
   "growth": 1.0,
   "graph": null,
   "season": "Summer",
+  "season_amount": 1.0,
+  "stage": "Mature",
+  "stage_blend": 0.0,
+  "stage_spread": 0.0,
+  "lifespan": 400.0,
+  "growth_rate": 1.0,
   "ao": false,
   "studio": {
     "page": "Materials",
@@ -440,7 +524,9 @@
           ],
           "back_own": false,
           "back_spacing": 0.0,
-          "uv_rect": null
+          "uv_rect": null,
+          "leaf_normal": 1.0,
+          "leaf_roughness": 1.0
         }
       }
     ],
@@ -593,5 +679,100 @@
       }
     ],
     "uv_active": 0
+  },
+  "mode": "single_tree",
+  "forest": {
+    "count": 50,
+    "width": 60.0,
+    "depth": 60.0,
+    "seed": 2026,
+    "jitter": 0.6,
+    "scale_min": 0.8,
+    "scale_max": 1.25,
+    "rotation_degrees": 360.0,
+    "seed_offset": 97,
+    "ground": "flat",
+    "hill_height": 6.0,
+    "hill_scale": 45.0,
+    "placement": "count",
+    "density": 1.4,
+    "slope_min": 0.0,
+    "slope_max": 90.0,
+    "spacing": 1.0,
+    "species": [],
+    "cluster_strength": 0.0,
+    "cluster_size": 14.0,
+    "tilt_degrees": 0.0,
+    "season": "Summer",
+    "season_amount": 1.0,
+    "stage": "Mature",
+    "stage_blend": 0.0,
+    "stage_spread": 0.0,
+    "lifespan": 400.0,
+    "growth_rate": 1.0,
+    "paint": {
+      "mode": "add",
+      "radius": 7.0,
+      "density": 0.5,
+      "scale": 1.0,
+      "rotation": 0.0,
+      "species": 0
+    },
+    "environment": {
+      "on": false,
+      "terrain": "flat",
+      "heightmap": "",
+      "height_scale": 6.0,
+      "map_size": 60.0,
+      "wavelength": 36.0,
+      "surface": "soil",
+      "rock_slope": 32.0,
+      "snow_line": 0.72,
+      "sand_level": 0.0,
+      "slope_limit": 38.0,
+      "temperature": 15.0,
+      "snow_shorten": 0.5,
+      "light_on": true,
+      "light_strength": 0.6,
+      "sun_azimuth": 120.0,
+      "sun_elevation": 45.0,
+      "obstacle_bend": true
+    },
+    "ecosystem": {
+      "on": false,
+      "elevation_min": -1000.0,
+      "elevation_max": 1000.0,
+      "slope_limit": 90.0,
+      "moisture_min": 0.0,
+      "moisture_max": 1.0,
+      "moisture_map": "",
+      "mask": "",
+      "exclusions": [],
+      "spacing": 0.0
+    }
+  },
+  "variation": {
+    "seed": 0,
+    "trunk_height": 0.0,
+    "trunk_radius": 0.0,
+    "branch_angle": 0.0,
+    "branch_count": 0.0,
+    "foliage_size": 0.0,
+    "lean": 0.0,
+    "twist": 0.0
+  },
+  "seed_mode": "fixed",
+  "variation_index": 0,
+  "ground_props": {
+    "on": true,
+    "seed": 7,
+    "grass": "meadow",
+    "grass_count": 260,
+    "grass_radius": 5.6,
+    "grass_height": 0.5,
+    "rock": "limestone",
+    "rock_count": 18,
+    "rock_radius": 5.8,
+    "rock_size": 0.62
   }
 }
