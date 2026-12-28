@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 207 controls work, 0 is disabled.
+Totals: 211 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -52,7 +52,11 @@ Totals: 207 controls work, 0 is disabled.
 | Generation | Season window | works | Opens the Season window with the same tree in all four seasons, drawn by the real renderer. |
 | Generation | Growth | works | Segmented control: Seedling, Sapling, Young, Mature or Old. Changes the real generator inputs for trunk, branches, leaves and root flare through `stage_params`. |
 | Generation | Growth blend | works | Blends from the selected stage (0) to the next older stage (1). |
-| Generation | Growth window | works | Opens the Growth window with the same species at all five stages, drawn by the real renderer. |
+| Generation | Growth window | works | Opens the Growth window with the same species at all five stages and the age strip, drawn by the real renderer. |
+| Generation | Age | works | Age of the plant in years, 0 to the lifespan (Max age). Moves the tree along the age curve: fast when young, slow when old, and shows the stage and its age range under the row. |
+| Generation | Max age | works | Lifespan in years, 1 to 5000: the age at which the plant reaches Old. |
+| Generation | Rate | works | Growth rate of the species, 0.05 to 10: 1 is the standard curve, higher reaches every stage earlier in life. |
+| Growth window | Age preview | works | The six previews from birth to the lifespan (birth, the middle of the Seedling, Sapling, Young and Mature bands, and Old at the lifespan). Clicking a preview sets that age. |
 | Generation | Stage spread | works | Forest mode only: gives each tree a different stage from the forest seed (0 keeps one age, 1 spreads Seedling to Old). |
 | Generation | Ground On | works | Forest mode only: grows the ground layer of grasses, flowers, moss, ferns and bushes under the trees. |
 | Generation | Ground Off | works | Turns the ground layer off; the forest stays as it was. |

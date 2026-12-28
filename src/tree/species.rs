@@ -314,6 +314,17 @@ pub struct SpeciesFile {
     /// Blend from `stage` (0) to the next older stage (1).
     #[serde(default = "crate::tree::growth::default_blend")]
     pub stage_blend: f32,
+    /// The species lifespan in years: the age at which it reaches Old.
+    #[serde(default = "crate::tree::growth::default_lifespan")]
+    pub lifespan: f32,
+    /// How fast the species moves through its life: 1 is the standard age
+    /// curve, more reaches every stage earlier and less later.
+    #[serde(default = "crate::tree::growth::default_growth_rate")]
+    pub growth_rate: f32,
+    /// Age in years. When set, the age drives the stage and blend along the
+    /// age curve; when missing the stored stage and blend are used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age: Option<f32>,
 }
 
 impl Default for SpeciesFile {
@@ -330,6 +341,9 @@ impl Default for SpeciesFile {
             season_amount: crate::tree::season::default_amount(),
             stage: crate::tree::growth::GrowthStage::Mature,
             stage_blend: 0.0,
+            lifespan: crate::tree::growth::default_lifespan(),
+            growth_rate: crate::tree::growth::default_growth_rate(),
+            age: None,
         }
     }
 }
@@ -396,10 +410,14 @@ impl SpeciesFile {
             season_amount: crate::tree::season::default_amount(),
             stage: crate::tree::growth::GrowthStage::Mature,
             stage_blend: 0.0,
+            lifespan: crate::tree::growth::default_lifespan(),
+            growth_rate: crate::tree::growth::default_growth_rate(),
+            age: None,
         }
     }
 
-    /// Set the species growth stage and blend amount, clamped to range.
+    /// Set the species growth stage and blend amount, clamped to range. This
+    /// clears any saved age, so the stage and blend drive the look again.
     pub fn with_stage(mut self, stage: crate::tree::growth::GrowthStage, amount: f32) -> Self {
         self.stage = stage;
         self.stage_blend = if amount.is_finite() {
@@ -407,22 +425,96 @@ impl SpeciesFile {
         } else {
             0.0
         };
+        self.age = None;
         self
     }
 
-    /// The growth look at the species' stage and blend amount.
+    /// Set the species lifespan in years, clamped to the accepted range. A
+    /// saved age stays inside the new lifespan.
+    pub fn with_lifespan(mut self, years: f32) -> Self {
+        self.lifespan = crate::tree::growth::clamp_lifespan(years);
+        self.age = self
+            .age
+            .map(|age| crate::tree::growth::clamp_age(age, self.lifespan));
+        self
+    }
+
+    /// Set the species growth rate, clamped to the accepted range.
+    pub fn with_growth_rate(mut self, rate: f32) -> Self {
+        self.growth_rate = crate::tree::growth::clamp_growth_rate(rate);
+        self
+    }
+
+    /// Set the age in years. The age drives the stage and blend along the age
+    /// curve, and the stored stage and blend are kept in step with it.
+    pub fn with_age(mut self, years: f32) -> Self {
+        let years = crate::tree::growth::clamp_age(years, self.lifespan);
+        let (stage, blend) =
+            crate::tree::growth::age_to_stage(years, self.lifespan, self.growth_rate);
+        self.age = Some(years);
+        self.stage = stage;
+        self.stage_blend = blend;
+        self
+    }
+
+    /// Set the saved age state: Some uses the age, None clears it and keeps
+    /// the current stage and blend.
+    pub fn with_age_state(mut self, age: Option<f32>) -> Self {
+        match age {
+            Some(years) => self.with_age(years),
+            None => {
+                self.age = None;
+                self
+            }
+        }
+    }
+
+    /// The stage and blend this species actually builds with: from the saved
+    /// age when there is one, else the stored stage and blend.
+    pub fn effective_stage(&self) -> (crate::tree::growth::GrowthStage, f32) {
+        match self.age {
+            Some(age) => crate::tree::growth::age_to_stage(age, self.lifespan, self.growth_rate),
+            None => (self.stage, self.stage_blend),
+        }
+    }
+
+    /// The species age in years: the saved age, or the age of the stored
+    /// stage and blend for this lifespan and growth rate.
+    pub fn age_years(&self) -> f32 {
+        match self.age {
+            Some(age) => crate::tree::growth::clamp_age(age, self.lifespan),
+            None => crate::tree::growth::stage_to_age(
+                self.stage,
+                self.stage_blend,
+                self.lifespan,
+                self.growth_rate,
+            ),
+        }
+    }
+
+    /// The age band of the species' current stage in years.
+    pub fn stage_age_range(&self) -> (f32, f32) {
+        let (stage, _) = self.effective_stage();
+        crate::tree::growth::stage_age_range(stage, self.lifespan, self.growth_rate)
+    }
+
+    /// The growth look at the species' stage and blend amount, from its age
+    /// when it has one.
     pub fn stage_look(&self) -> crate::tree::growth::GrowthLook {
-        self.stage.look_at(self.stage_blend)
+        let (stage, blend) = self.effective_stage();
+        stage.look_at(blend)
     }
 
     /// The species generator settings with the growth stage applied.
     pub fn stage_params(&self) -> TreeParams {
-        crate::tree::growth::stage_params(&self.params(), self.stage, self.stage_blend)
+        let (stage, blend) = self.effective_stage();
+        crate::tree::growth::stage_params(&self.params(), stage, blend)
     }
 
     /// The species generator settings with the season and growth stage applied.
     pub fn effective_params(&self) -> TreeParams {
-        crate::tree::growth::stage_params(&self.seasonal_params(), self.stage, self.stage_blend)
+        let (stage, blend) = self.effective_stage();
+        crate::tree::growth::stage_params(&self.seasonal_params(), stage, blend)
     }
 
     /// Set the species season and blend amount, clamped to range.
@@ -565,6 +657,14 @@ impl SpeciesFile {
             } else {
                 0.0
             },
+            lifespan: crate::tree::growth::clamp_lifespan(species.lifespan),
+            growth_rate: crate::tree::growth::clamp_growth_rate(species.growth_rate),
+            age: species.age.map(|age| {
+                crate::tree::growth::clamp_age(
+                    age,
+                    crate::tree::growth::clamp_lifespan(species.lifespan),
+                )
+            }),
         })
     }
 }

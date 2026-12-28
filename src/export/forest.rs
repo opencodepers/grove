@@ -717,7 +717,7 @@ pub fn forest_json_text_with(
             } else {
                 tree.species_name.clone()
             };
-            json!({
+            let mut entry = json!({
                 "name": tree_name_for(index, &tree.species_name),
                 "species": species,
                 "position": [
@@ -734,7 +734,11 @@ pub fn forest_json_text_with(
                 "season_amount": tree.season_amount,
                 "stage": tree.stage.id(),
                 "stage_blend": tree.stage_blend,
-            })
+            });
+            if let Some(age) = tree.age {
+                entry["age"] = json!(age);
+            }
+            entry
         })
         .collect();
     let first = trees.first();
@@ -745,7 +749,7 @@ pub fn forest_json_text_with(
         .unwrap_or(crate::tree::growth::GrowthStage::Mature);
     let stage_blend = first.map(|tree| tree.stage_blend).unwrap_or(0.0);
     let stage_spread = first.map(|tree| tree.stage_spread).unwrap_or(0.0);
-    let document = json!({
+    let mut document = json!({
         "version": 1,
         "units": "meters, Y up",
         "tree_count": trees.len(),
@@ -754,11 +758,16 @@ pub fn forest_json_text_with(
         "stage": stage.id(),
         "stage_blend": stage_blend,
         "stage_spread": stage_spread,
+        "lifespan": forest.lifespan,
+        "growth_rate": forest.growth_rate,
         "paint": forest.paint,
         "paint_strokes": forest.paint_strokes,
         "forest": forest,
         "trees": entries,
     });
+    if let Some(age) = forest.age {
+        document["age"] = json!(age);
+    }
     let mut text = serde_json::to_string_pretty(&document)
         .map_err(|error| format!("Cannot write forest JSON: {error}"))?;
     text.push('\n');

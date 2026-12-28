@@ -13,7 +13,11 @@ use grove::species::SpeciesFile;
 use grove::theme::ThemeMode;
 use grove::tree::forest::{ForestParams, ForestScene, ForestSpecies, ForestVariation, SceneMode};
 use grove::tree::generator;
-use grove::tree::growth::{GrowthLook, GrowthStage, spread_stage, stage_params};
+use grove::tree::growth::{
+    GrowthLook, GrowthStage, age_progress, age_to_stage, clamp_age, clamp_growth_rate,
+    clamp_lifespan, default_growth_rate, default_lifespan, progress_to_age, progress_to_stage,
+    spread_stage, stage_age_range, stage_params, stage_progress, stage_to_age,
+};
 use image::RgbaImage;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
@@ -1101,4 +1105,793 @@ fn gpu_growth_window_and_state_round_trip() {
     assert_eq!(state.stage(), GrowthStage::Sapling);
     assert!(close(state.stage_blend(), 0.6));
     assert!(close(state.stage_spread(), 0.0));
+}
+
+#[test]
+fn age_curve_drives_stage_and_blend() {
+    // Defaults and clamping.
+    assert_eq!(default_lifespan(), 400.0);
+    assert_eq!(default_growth_rate(), 1.0);
+    assert_eq!(clamp_lifespan(f32::NAN), 400.0);
+    assert_eq!(clamp_lifespan(0.0), 1.0);
+    assert_eq!(clamp_lifespan(99_999.0), 5000.0);
+    assert_eq!(clamp_lifespan(250.0), 250.0);
+    assert_eq!(clamp_growth_rate(f32::INFINITY), 1.0);
+    assert_eq!(clamp_growth_rate(0.0), 0.05);
+    assert_eq!(clamp_growth_rate(500.0), 10.0);
+    assert_eq!(clamp_growth_rate(1.4), 1.4);
+    assert_eq!(clamp_age(-20.0, 400.0), 0.0);
+    assert_eq!(clamp_age(900.0, 400.0), 400.0);
+    assert_eq!(clamp_age(f32::NAN, 400.0), 0.0);
+
+    // Progress runs from 0 at birth to 1 at the lifespan, whatever the rate.
+    assert_eq!(age_progress(0.0, 400.0, 1.0), 0.0);
+    assert_eq!(age_progress(400.0, 400.0, 1.0), 1.0);
+    assert_eq!(age_progress(-5.0, 400.0, 1.0), 0.0);
+    assert_eq!(age_progress(900.0, 400.0, 1.0), 1.0);
+    assert!(close(age_progress(400.0, 400.0, 2.5), 1.0));
+    assert!(close(progress_to_age(1.0, 400.0, 2.5), 400.0));
+    for rate in [0.05, 0.5, 1.0, 1.4, 3.0, 10.0] {
+        for fraction in [0.0, 0.06, 0.16, 0.38, 0.65, 0.9, 1.0] {
+            let age = fraction * 400.0;
+            let progress = age_progress(age, 400.0, rate);
+            if progress < 0.99 {
+                assert!(
+                    (progress_to_age(progress, 400.0, rate) - age).abs() < 0.01,
+                    "progress_to_age inverts age_progress at rate {rate}, age {age}"
+                );
+            }
+        }
+    }
+
+    // A growth rate above 1 reaches every stage earlier in life: fast early,
+    // slow late. Rate 1 is the standard curve; below 1 is slower.
+    let fast = age_progress(100.0, 400.0, 2.0);
+    let standard = age_progress(100.0, 400.0, 1.0);
+    let slow = age_progress(100.0, 400.0, 0.5);
+    assert!(fast > standard && standard > slow);
+    assert!(close(fast, 1.0 - 0.75 * 0.75));
+    assert!(close(slow, 1.0 - 0.75_f32.sqrt()));
+    // With a rate above 1 the first quarter of life adds more progress than
+    // the last quarter.
+    let early = age_progress(100.0, 400.0, 2.0) - age_progress(0.0, 400.0, 2.0);
+    let late = age_progress(400.0, 400.0, 2.0) - age_progress(300.0, 400.0, 2.0);
+    assert!(early > late * 3.0, "early {early} vs late {late}");
+
+    // The stage thresholds are the stage band starts.
+    let oak = (400.0, 1.0);
+    assert_eq!(
+        age_to_stage(0.0, oak.0, oak.1),
+        (GrowthStage::Seedling, 0.0)
+    );
+    assert_eq!(age_to_stage(400.0, oak.0, oak.1), (GrowthStage::Old, 0.0));
+    for (before, after, stage) in [
+        (23.0_f32, 25.0_f32, GrowthStage::Sapling),
+        (63.0, 65.0, GrowthStage::Young),
+        (151.0, 153.0, GrowthStage::Mature),
+        (259.0, 261.0, GrowthStage::Old),
+    ] {
+        let (earlier, _) = age_to_stage(before, oak.0, oak.1);
+        assert_eq!(earlier.next(), stage, "just before {after} yr");
+        let (later, blend) = age_to_stage(after, oak.0, oak.1);
+        assert_eq!(later, stage, "just after {after} yr");
+        assert!(
+            blend < 0.05,
+            "age {after} starts the {} band: {blend}",
+            stage.label()
+        );
+    }
+    let (stage, blend) = age_to_stage(100.0, 400.0, 1.0);
+    assert_eq!(stage, GrowthStage::Young);
+    assert!(
+        blend > 0.6 && blend < 0.7,
+        "blend inside the Young band: {blend}"
+    );
+
+    // The stage name and its age range. The bands tile 0..lifespan in order.
+    let mut from_expected = 0.0;
+    for stage in GrowthStage::ALL {
+        let (from, to) = stage_age_range(stage, oak.0, oak.1);
+        assert!(
+            close(from, from_expected),
+            "{} starts at {from}",
+            stage.label()
+        );
+        assert!(to > from, "{} band is empty", stage.label());
+        let mid = (from + to) * 0.5;
+        assert_eq!(
+            age_to_stage(mid, oak.0, oak.1).0,
+            stage,
+            "the middle of the {} band is {}",
+            stage.label(),
+            mid
+        );
+        from_expected = to;
+    }
+    assert!(close(from_expected, 400.0), "Old ends at the lifespan");
+    assert!(close(
+        stage_age_range(GrowthStage::Seedling, 400.0, 1.0).1,
+        24.0
+    ));
+    assert!(close(
+        stage_age_range(GrowthStage::Mature, 400.0, 1.0).0,
+        152.0
+    ));
+    let (old_from, old_to) = stage_age_range(GrowthStage::Old, 250.0, 1.0);
+    assert!(close(old_from, 162.5) && close(old_to, 250.0));
+    // A faster rate moves every band start to an earlier age.
+    let (young_fast, _) = stage_age_range(GrowthStage::Young, 400.0, 2.0);
+    let (young_standard, _) = stage_age_range(GrowthStage::Young, 400.0, 1.0);
+    assert!(young_fast < young_standard);
+    assert!(close(young_fast, 400.0 * (1.0 - (1.0 - 0.16_f32).sqrt())));
+
+    // Every stage blend round-trips through its age for every rate. Blends
+    // inside a band come back exact; blend 0 sits on a band boundary where
+    // the stage before with blend 1 is the same look.
+    for rate in [0.5, 1.0, 1.4, 2.0] {
+        for stage in GrowthStage::ALL {
+            for blend in [0.15, 0.3, 0.75] {
+                let age = stage_to_age(stage, blend, 300.0, rate);
+                let (back, back_blend) = age_to_stage(age, 300.0, rate);
+                if stage == GrowthStage::Old {
+                    assert_eq!(back, GrowthStage::Old);
+                    continue;
+                }
+                assert_eq!(back, stage, "rate {rate} blend {blend} age {age}");
+                assert!(
+                    (back_blend - blend).abs() < 1e-3,
+                    "rate {rate} {} blend {blend} came back {back_blend}",
+                    stage.label()
+                );
+            }
+        }
+    }
+    // Progress to stage is continuous and never moves backwards.
+    let mut last_index = 0;
+    let mut last_blend = 0.0;
+    for step in 0..=200 {
+        let progress = step as f32 / 200.0;
+        let (stage, blend) = progress_to_stage(progress);
+        assert!(stage.index() >= last_index, "stage went back at {progress}");
+        if stage.index() == last_index {
+            assert!(blend + 1e-6 >= last_blend, "blend went back at {progress}");
+        }
+        last_index = stage.index();
+        last_blend = blend;
+        if stage == GrowthStage::Old {
+            assert_eq!(blend, 0.0, "Old holds its look at every age");
+            assert!(progress >= 0.649);
+        } else {
+            assert!(
+                close(stage_progress(stage, blend), progress),
+                "stage_progress inverts progress_to_stage at {progress}"
+            );
+        }
+    }
+
+    // The same age gives the same oak a different stage at a different rate.
+    assert_eq!(age_to_stage(100.0, 400.0, 1.0).0, GrowthStage::Young);
+    assert_eq!(age_to_stage(100.0, 400.0, 2.0).0, GrowthStage::Mature);
+    assert_eq!(age_to_stage(100.0, 400.0, 0.5).0, GrowthStage::Sapling);
+
+    // The real generator follows the curve: a trunk-only tree grows taller
+    // with age, without ever going back. Most height arrives early in life
+    // and the last quarter adds almost nothing.
+    let trunk = TreeParams {
+        levels: 0,
+        branch_count: 0,
+        leaf_density: 0.0,
+        leaf_mesh: false,
+        trunk_height: 6.0,
+        base_radius: 0.3,
+        ..TreeParams::default()
+    };
+    let height_at = |age: f32| {
+        let (stage, blend) = age_to_stage(age, 400.0, 1.0);
+        let staged = stage_params(&trunk, stage, blend);
+        let mesh = generator::generate_level(&staged, 0, 1.0);
+        mesh.bounds.max.y - mesh.bounds.min.y
+    };
+    let heights: Vec<f32> = (0..=8).map(|step| height_at(step as f32 * 50.0)).collect();
+    for pair in heights.windows(2) {
+        assert!(
+            pair[1] >= pair[0] - 1e-4,
+            "the tree shrank with age: {:?}",
+            heights
+        );
+    }
+    assert!(
+        heights[8] > heights[0] * 5.0,
+        "age 400 is much taller than age 0"
+    );
+    let early_gain = heights[2] - heights[0];
+    let late_gain = heights[8] - heights[6];
+    assert!(
+        early_gain > late_gain * 20.0,
+        "growth is fast early and slow late: early {early_gain}, late {late_gain}"
+    );
+    // Ages close together blend smoothly: two nearby ages differ, but only a
+    // little, and both sit between their neighbours.
+    let (stage_a, blend_a) = age_to_stage(100.0, 400.0, 1.0);
+    let (stage_b, blend_b) = age_to_stage(104.0, 400.0, 1.0);
+    let staged_a = stage_params(&trunk, stage_a, blend_a);
+    let staged_b = stage_params(&trunk, stage_b, blend_b);
+    assert_ne!(staged_a, staged_b, "4 years changes the tree");
+    assert!(
+        (staged_a.trunk_height - staged_b.trunk_height).abs() < trunk.trunk_height * 0.05,
+        "4 years is a small step, not a jump"
+    );
+}
+
+#[test]
+fn age_saves_and_reloads_in_every_format_cli_and_mcp() {
+    let base = params();
+    let materials = base_materials();
+
+    // Species file: age, lifespan and growth rate round-trip, and the age
+    // drives the stage and blend.
+    let species = SpeciesFile::from_plant("Young oak", &base, &materials)
+        .with_lifespan(250.0)
+        .with_growth_rate(1.3)
+        .with_age_state(Some(150.0));
+    let species_json = species.to_json().expect("species json");
+    let value: Value = serde_json::from_str(&species_json).expect("species value");
+    assert!(close(
+        value["lifespan"].as_f64().expect("lifespan") as f32,
+        250.0
+    ));
+    assert!(close(
+        value["growth_rate"].as_f64().expect("rate") as f32,
+        1.3
+    ));
+    assert!(close(value["age"].as_f64().expect("age") as f32, 150.0));
+    let species_back = SpeciesFile::from_json(&species_json).expect("species back");
+    assert_eq!(species_back, species);
+    assert_eq!(species_back.age, Some(150.0));
+    assert_eq!(species_back.lifespan, 250.0);
+    assert_eq!(species_back.growth_rate, 1.3);
+    let (stage, blend) = age_to_stage(150.0, 250.0, 1.3);
+    assert_eq!(species_back.effective_stage(), (stage, blend));
+    assert_eq!(
+        species_back.effective_params(),
+        stage_params(&species_back.seasonal_params(), stage, blend)
+    );
+    // An old species file with no age keeps its stage and blend, and takes
+    // the default lifespan and rate.
+    let mut old_value: Value = serde_json::from_str(&species_json).expect("value");
+    let object = old_value.as_object_mut().expect("object");
+    object.remove("age");
+    object.remove("lifespan");
+    object.remove("growth_rate");
+    object.insert("stage".to_owned(), Value::String("old".to_owned()));
+    object.insert("stage_blend".to_owned(), Value::from(0.35));
+    let old_species = SpeciesFile::from_json(&serde_json::to_string(&old_value).expect("old json"))
+        .expect("old species");
+    assert_eq!(old_species.age, None);
+    assert_eq!(old_species.lifespan, 400.0);
+    assert_eq!(old_species.growth_rate, 1.0);
+    // Old with a blend still looks Old, like the stage editor always did.
+    assert_eq!(old_species.effective_stage(), (GrowthStage::Old, 0.35));
+    assert_eq!(
+        old_species.effective_params(),
+        stage_params(&old_species.seasonal_params(), GrowthStage::Old, 0.35)
+    );
+    // Picking a stage clears the age, so stage edits win over a saved age.
+    let staged = species_back.clone().with_stage(GrowthStage::Sapling, 0.4);
+    assert_eq!(staged.age, None);
+    assert_eq!(staged.effective_stage(), (GrowthStage::Sapling, 0.4));
+
+    // Scene file.
+    let mut scene = base_scene();
+    scene.age = Some(120.0);
+    scene.lifespan = 300.0;
+    scene.growth_rate = 1.2;
+    let scene_json = scene.to_json().expect("scene json");
+    let scene_value: Value = serde_json::from_str(&scene_json).expect("scene value");
+    assert!(close(
+        scene_value["age"].as_f64().expect("scene age") as f32,
+        120.0
+    ));
+    let scene_back = SceneFile::from_json(&scene_json).expect("scene back");
+    assert_eq!(scene_back.age, Some(120.0));
+    assert_eq!(scene_back.lifespan, 300.0);
+    assert_eq!(scene_back.growth_rate, 1.2);
+    let (stage, blend) = age_to_stage(120.0, 300.0, 1.2);
+    assert_eq!(scene_back.effective_stage(), (stage, blend));
+    assert_eq!(
+        scene_back.effective_params(),
+        stage_params(&scene_back.seasonal_params(), stage, blend)
+    );
+
+    // Plant preset file.
+    let preset = grove::presets::PresetFile::from_tree("Aged oak", base.clone(), &materials)
+        .with_age_details(260.0, 1.5, Some(90.0));
+    let preset_json = serde_json::to_string_pretty(&preset).expect("preset json");
+    let preset_back: grove::presets::PresetFile =
+        serde_json::from_str(&preset_json).expect("preset back");
+    assert!(close(preset_back.lifespan, 260.0));
+    assert!(close(preset_back.growth_rate, 1.5));
+    assert_eq!(preset_back.age, Some(90.0));
+    // Out-of-range values in a preset file are clamped on load.
+    let mut bad_preset: Value = serde_json::from_str(&preset_json).expect("value");
+    bad_preset["lifespan"] = Value::from(-4.0);
+    bad_preset["growth_rate"] = Value::from(99.0);
+    bad_preset["age"] = Value::from(900.0);
+    let clamped = grove::presets::PresetFile::from_json(
+        &serde_json::to_string(&bad_preset).expect("bad json"),
+    )
+    .expect("clamped preset");
+    assert_eq!(clamped.lifespan, 1.0);
+    assert_eq!(clamped.growth_rate, 10.0);
+    assert_eq!(clamped.age, Some(1.0));
+
+    // Forest settings in a forest file.
+    let forest = ForestParams {
+        count: 6,
+        seed: 11,
+        width: 14.0,
+        depth: 14.0,
+        age: Some(150.0),
+        lifespan: 320.0,
+        growth_rate: 1.1,
+        ..ForestParams::default()
+    };
+    let forest_file = serde_json::to_string_pretty(&forest).expect("forest json");
+    let loaded_forest: ForestParams = serde_json::from_str(&forest_file).expect("forest back");
+    assert_eq!(loaded_forest.age, Some(150.0));
+    assert_eq!(loaded_forest.lifespan, 320.0);
+    assert_eq!(loaded_forest.growth_rate, 1.1);
+
+    // forest.json carries the age per tree and at the top.
+    let mut flat = forest.clone();
+    flat.species.clear();
+    let built = ForestScene::build_export_at_with_variation_and_materials(
+        &base,
+        &materials,
+        &flat,
+        &ForestVariation::default(),
+        1.0,
+        0,
+    );
+    assert!(built.trees.iter().all(|tree| tree.age == Some(150.0)));
+    let (stage, blend) = age_to_stage(150.0, 320.0, 1.1);
+    assert!(built.trees.iter().all(|tree| tree.stage == stage));
+    assert!(
+        built
+            .trees
+            .iter()
+            .all(|tree| close(tree.stage_blend, blend))
+    );
+    let text =
+        grove::export::forest::forest_json_text_with(&flat, &built.trees).expect("forest.json");
+    let value: Value = serde_json::from_str(&text).expect("forest.json value");
+    assert!(close(value["age"].as_f64().expect("top age") as f32, 150.0));
+    assert!(close(
+        value["lifespan"].as_f64().expect("lifespan") as f32,
+        320.0
+    ));
+    for entry in value["trees"].as_array().expect("trees") {
+        assert!(close(
+            entry["age"].as_f64().expect("tree age") as f32,
+            150.0
+        ));
+        assert_eq!(entry["stage"], stage.id());
+    }
+    // The same file loads back through the agent's forest loader.
+    let dir = tempfile::tempdir().expect("temp dir");
+    let forest_path = dir.path().join("aged_forest.json");
+    std::fs::write(&forest_path, &text).expect("write forest.json");
+    let via_agent = agent::load_forest_file(&forest_path).expect("load forest.json");
+    assert_eq!(via_agent.age, Some(150.0));
+    assert_eq!(via_agent.lifespan, 320.0);
+    assert_eq!(via_agent.growth_rate, 1.1);
+
+    // CLI: --age, --max-age and --growth-rate build the same state.
+    let out = dir.path().join("aged.json");
+    let output = grove(&[
+        "new".to_owned(),
+        "--preset".to_owned(),
+        "oak".to_owned(),
+        "--age".to_owned(),
+        "150".to_owned(),
+        "--max-age".to_owned(),
+        "250".to_owned(),
+        "--growth-rate".to_owned(),
+        "1.25".to_owned(),
+        "--out".to_owned(),
+        out.display().to_string(),
+    ]);
+    assert!(
+        output.status.success(),
+        "grove new --age failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let scene =
+        SceneFile::from_json(&std::fs::read_to_string(&out).expect("scene text")).expect("scene");
+    assert_eq!(scene.age, Some(150.0));
+    assert_eq!(scene.lifespan, 250.0);
+    assert_eq!(scene.growth_rate, 1.25);
+    let (stage, blend) = age_to_stage(150.0, 250.0, 1.25);
+    assert_eq!(scene.stage, stage);
+    assert!(
+        close(scene.stage_blend, blend),
+        "{} vs {blend}",
+        scene.stage_blend
+    );
+    assert_eq!(scene.forest.age, Some(150.0));
+    assert_eq!(scene.forest.lifespan, 250.0);
+    // Exporting an aged scene with a new age writes a real file.
+    let glb = dir.path().join("aged.glb");
+    let output = grove(&[
+        "export".to_owned(),
+        out.display().to_string(),
+        "--age".to_owned(),
+        "20".to_owned(),
+        "--format".to_owned(),
+        "glb".to_owned(),
+        "--out".to_owned(),
+        glb.display().to_string(),
+    ]);
+    assert!(
+        output.status.success(),
+        "grove export --age failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(std::fs::metadata(&glb).expect("glb metadata").len() > 1000);
+    // An aged forest scene keeps the age on the forest.
+    let forest_out = dir.path().join("aged_forest_scene.json");
+    let output = grove(&[
+        "new".to_owned(),
+        "--preset".to_owned(),
+        "birch".to_owned(),
+        "--forest".to_owned(),
+        "--forest-count".to_owned(),
+        "6".to_owned(),
+        "--age".to_owned(),
+        "55".to_owned(),
+        "--out".to_owned(),
+        forest_out.display().to_string(),
+    ]);
+    assert!(
+        output.status.success(),
+        "grove new forest --age failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let forest_scene =
+        SceneFile::from_json(&std::fs::read_to_string(&forest_out).expect("forest text"))
+            .expect("forest scene");
+    assert!(forest_scene.mode.is_forest());
+    assert_eq!(forest_scene.age, Some(55.0));
+    assert_eq!(forest_scene.forest.age, Some(55.0));
+    assert_eq!(forest_scene.forest.lifespan, 110.0, "birch lifespan");
+    let (stage, blend) = age_to_stage(55.0, 110.0, 1.4);
+    assert_eq!(forest_scene.forest.stage, stage);
+    assert!(close(forest_scene.forest.stage_blend, blend));
+    // A bad age or lifespan fails clearly.
+    let bad = grove(&[
+        "new".to_owned(),
+        "--preset".to_owned(),
+        "oak".to_owned(),
+        "--age".to_owned(),
+        "-3".to_owned(),
+        "--out".to_owned(),
+        dir.path().join("bad.json").display().to_string(),
+    ]);
+    assert!(!bad.status.success(), "a negative age must fail");
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("--age"));
+    let bad = grove(&[
+        "new".to_owned(),
+        "--preset".to_owned(),
+        "oak".to_owned(),
+        "--max-age".to_owned(),
+        "0".to_owned(),
+        "--out".to_owned(),
+        dir.path().join("bad2.json").display().to_string(),
+    ]);
+    assert!(!bad.status.success(), "a zero lifespan must fail");
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("--max-age"));
+
+    // MCP: the age arguments are in the schema and drive the new_tree result.
+    struct Client {
+        child: std::process::Child,
+        stdin: std::process::ChildStdin,
+        stdout: BufReader<std::process::ChildStdout>,
+    }
+    impl Client {
+        fn start() -> Self {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_grove"))
+                .arg("--mcp")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start grove --mcp");
+            let stdin = child.stdin.take().expect("stdin");
+            let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+            Self {
+                child,
+                stdin,
+                stdout,
+            }
+        }
+        fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
+            let line = serde_json::to_string(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": params
+            }))
+            .expect("json");
+            writeln!(self.stdin, "{line}").expect("write");
+            self.stdin.flush().expect("flush");
+            let mut reply = String::new();
+            self.stdout.read_line(&mut reply).expect("read");
+            serde_json::from_str(&reply).expect("response")
+        }
+        fn call(&mut self, id: u64, name: &str, arguments: Value) -> String {
+            let response = self.request(
+                id,
+                "tools/call",
+                serde_json::json!({ "name": name, "arguments": arguments }),
+            );
+            let result = &response["result"];
+            assert_eq!(result["isError"], false, "tool {name} failed: {result}");
+            result["content"][0]["text"]
+                .as_str()
+                .expect("text")
+                .to_owned()
+        }
+    }
+    impl Drop for Client {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    let mut client = Client::start();
+    client.request(
+        1,
+        "initialize",
+        serde_json::json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "grove-age-test", "version": "1" }
+        }),
+    );
+    let list = client.request(2, "tools/list", serde_json::json!({}));
+    let new_tree = list["result"]["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .find(|tool| tool["name"] == "new_tree")
+        .expect("new_tree tool");
+    for key in ["age", "max_age", "growth_rate"] {
+        assert!(
+            new_tree["inputSchema"]["properties"].get(key).is_some(),
+            "new_tree schema has {key}"
+        );
+    }
+    let mcp_out = dir.path().join("mcp_age.json");
+    client.call(
+        3,
+        "new_tree",
+        serde_json::json!({
+            "preset": "pine",
+            "age": 150,
+            "max_age": 300,
+            "out": mcp_out.display().to_string()
+        }),
+    );
+    let scene = SceneFile::from_json(&std::fs::read_to_string(&mcp_out).expect("scene text"))
+        .expect("scene");
+    assert_eq!(scene.age, Some(150.0));
+    assert_eq!(scene.lifespan, 300.0);
+    let (stage, blend) = age_to_stage(150.0, 300.0, 0.9);
+    assert_eq!(scene.stage, stage);
+    assert!(close(scene.stage_blend, blend));
+    let mcp_forest = dir.path().join("mcp_forest_age.json");
+    client.call(
+        4,
+        "new_tree",
+        serde_json::json!({
+            "preset": "oak",
+            "forest": true,
+            "forest_count": 5,
+            "age": 310,
+            "out": mcp_forest.display().to_string()
+        }),
+    );
+    let forest_scene =
+        SceneFile::from_json(&std::fs::read_to_string(&mcp_forest).expect("forest text"))
+            .expect("forest scene");
+    assert!(forest_scene.mode.is_forest());
+    assert_eq!(forest_scene.forest.age, Some(310.0));
+    assert_eq!(forest_scene.forest.stage, GrowthStage::Old);
+}
+
+#[test]
+fn gpu_age_preview_strip_and_state() {
+    let base = base_materials();
+    let frames = match gpu::render_ages(&params(), &base, 400.0, 1.0, 1.0, [140, 156]) {
+        Ok(frames) => frames,
+        Err(error) if gpu::is_no_adapter(&error) => return,
+        Err(error) => panic!("render ages: {error}"),
+    };
+    assert_eq!(frames.len(), gpu::AGE_PREVIEW_SAMPLES);
+    assert_eq!(frames.len(), 6);
+    let ages: Vec<f32> = frames.iter().map(|(age, _)| *age).collect();
+    // Birth, the middle of the Seedling, Sapling, Young and Mature bands, and
+    // the lifespan. The first age is 0, the last is the lifespan, and every
+    // age falls in its own stage band (so every preview is a different look).
+    assert_eq!(gpu::age_preview_ages(400.0, 1.0, 6), ages);
+    assert!(close(ages[0], 0.0));
+    assert!(close(ages[5], 400.0));
+    let stages: Vec<GrowthStage> = ages
+        .iter()
+        .map(|age| age_to_stage(*age, 400.0, 1.0).0)
+        .collect();
+    assert_eq!(
+        stages,
+        vec![
+            GrowthStage::Seedling,
+            GrowthStage::Seedling,
+            GrowthStage::Sapling,
+            GrowthStage::Young,
+            GrowthStage::Mature,
+            GrowthStage::Old,
+        ]
+    );
+    for (index, age) in ages.iter().enumerate() {
+        if index == 1 {
+            continue;
+        }
+        let (from, to) = stage_age_range(stages[index], 400.0, 1.0);
+        assert!(
+            *age >= from && *age <= to,
+            "age {age} sits in its {} band {from}..{to}",
+            stages[index].label()
+        );
+    }
+    for (age, image) in &frames {
+        assert_eq!(image.dimensions(), (140, 156), "age {age} size");
+        assert!(unique_pixels(image) > 40, "age {age} preview looks flat");
+    }
+    for i in 0..frames.len() {
+        for j in (i + 1)..frames.len() {
+            assert_ne!(
+                frames[i].1.as_raw(),
+                frames[j].1.as_raw(),
+                "ages {} and {} are identical",
+                ages[i],
+                ages[j]
+            );
+        }
+    }
+    // A different growth rate changes the strip.
+    let fast = gpu::render_ages(&params(), &base, 400.0, 2.0, 1.0, [140, 156]).expect("fast ages");
+    assert_ne!(frames[1].1.as_raw(), fast[1].1.as_raw());
+
+    // A rendered Growth window carries both the five stages and the age strip.
+    let options = grove::ui_render::RenderOptions {
+        width: 1440,
+        height: 900,
+        preset: "oak".to_owned(),
+        theme: ThemeMode::Dark,
+        age: Some(150.0),
+        growth_window: true,
+        ..Default::default()
+    };
+    let rendered = match grove::ui_render::render(&options) {
+        Ok(rendered) => rendered,
+        Err(error) if gpu::is_no_adapter(&error) => return,
+        Err(error) => panic!("render the aged Growth window: {error}"),
+    };
+    assert_eq!(rendered.growth_previews.len(), 5);
+    assert_eq!(rendered.age_previews.len(), 6);
+    assert!(close(rendered.age_previews[0].0, 0.0));
+    assert!(close(rendered.age_previews[5].0, 400.0));
+    for (age, image) in &rendered.age_previews {
+        assert!(unique_pixels(image) > 40, "age {age} preview looks flat");
+    }
+    let plain = grove::ui_render::RenderOptions {
+        age: None,
+        growth_window: false,
+        ..options.clone()
+    };
+    let plain = grove::ui_render::render(&plain).expect("plain oak");
+    assert_ne!(
+        rendered.image.as_raw(),
+        plain.image.as_raw(),
+        "age 150 looks different from the default mature oak"
+    );
+
+    // App state: the Age control moves the real tree through the stages.
+    let render_state = match gpu::headless_render_state() {
+        Ok(state) => state,
+        Err(error) if gpu::is_no_adapter(&error) => return,
+        Err(error) => panic!("headless GPU: {error}"),
+    };
+    let mut state = AppState::new(
+        render_state,
+        grove::app::UiOptions {
+            preset: Some("oak".to_owned()),
+            lod_count: 2,
+            theme: ThemeMode::Dark,
+            leaf_texture: Some("assets/textures/leaf.png".to_owned()),
+            file_path: "age-test.json".to_owned(),
+            wind_strength: 0.0,
+        },
+    )
+    .expect("app state");
+    assert_eq!(state.age_max(), 400.0, "oak lifespan");
+    assert_eq!(state.growth_rate, 1.0);
+    let height = |state: &AppState| {
+        let bounds = state.tree().bounds;
+        bounds.max.y - bounds.min.y
+    };
+    state.set_age(30.0);
+    assert_eq!(state.age(), 30.0);
+    assert_eq!(state.effective_stage(), age_to_stage(30.0, 400.0, 1.0));
+    assert_eq!(state.stage(), GrowthStage::Sapling);
+    let (from, to) = state.age_stage_range();
+    assert!(from <= 30.0 && 30.0 <= to);
+    let sapling_height = height(&state);
+    state.set_age(150.0);
+    assert_eq!(state.stage(), GrowthStage::Young);
+    let young_height = height(&state);
+    assert!(
+        young_height > sapling_height * 1.3,
+        "age 150 is taller than age 15: {young_height} vs {sapling_height}"
+    );
+    assert_eq!(state.forest_params().age, Some(150.0));
+    // Changing the growth rate moves the same age to an older stage.
+    state.set_growth_rate(2.0);
+    assert_eq!(state.growth_rate, 2.0);
+    assert_eq!(state.stage(), GrowthStage::Mature);
+    assert_eq!(state.effective_stage(), age_to_stage(150.0, 400.0, 2.0));
+    let fast_height = height(&state);
+    assert!(
+        fast_height > young_height,
+        "a faster rate grows taller by 150"
+    );
+    state.set_growth_rate(1.0);
+    assert_eq!(state.stage(), GrowthStage::Young);
+    // Lowering the lifespan clamps the age and moves the tree to Old at the end.
+    state.set_lifespan(200.0);
+    assert_eq!(state.age(), 150.0);
+    assert_eq!(state.age_max(), 200.0);
+    assert_eq!(state.stage(), GrowthStage::Old);
+    state.set_age(500.0);
+    assert_eq!(state.age(), 200.0, "the age stops at the lifespan");
+
+    // Save and reopen the scene: age, lifespan and rate come back.
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("aged-scene.json");
+    state.set_lifespan(300.0);
+    state.set_age(140.0);
+    state.save_scene_to(&path).expect("save scene");
+    let saved_text = std::fs::read_to_string(&path).expect("saved text");
+    let saved = SceneFile::from_json(&saved_text).expect("saved scene");
+    assert_eq!(saved.age, Some(140.0));
+    assert_eq!(saved.lifespan, 300.0);
+    assert_eq!(saved.forest.age, Some(140.0));
+    assert_eq!(saved.forest.lifespan, 300.0);
+    state.set_age(30.0);
+    assert_eq!(state.stage(), GrowthStage::Sapling);
+    state.open_scene_from(&path).expect("reopen scene");
+    assert_eq!(state.age(), 140.0);
+    assert_eq!(state.age_max(), 300.0);
+    assert_eq!(state.effective_stage(), age_to_stage(140.0, 300.0, 1.0));
+    assert_eq!(state.forest_params().age, Some(140.0));
+
+    // The Growth window age strip refreshes from the app state.
+    state.growth_window = true;
+    state.refresh_growth_window();
+    assert!(state.growth_window_error().is_none());
+    assert_eq!(state.age_previews().len(), 6);
+    assert!(close(state.age_previews()[0].0, 0.0));
+    assert!(close(state.age_previews()[5].0, 300.0));
+    for (age, image) in state.age_previews() {
+        assert!(unique_pixels(image) > 40, "age {age} preview looks flat");
+    }
 }

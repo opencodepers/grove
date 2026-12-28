@@ -83,9 +83,10 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
             let share = if state.scene_mode().is_forest() {
                 0.72
             } else {
-                // The Season and Growth rows sit above the graph, so the
-                // tree mode keeps enough of the left column for the panel.
-                0.62
+                // The Season and Growth rows (with the age controls) sit
+                // above the graph, so the tree mode keeps enough of the left
+                // column for the panel while Properties still has room.
+                0.74
             };
             let height = state
                 .layout
@@ -127,7 +128,7 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
                 &mut state.layout.generation_height,
                 GEN_MIN,
                 GEN_MAX,
-                450.0,
+                535.0,
                 false,
             );
         }
@@ -2498,17 +2499,54 @@ fn growth_window(ui: &mut egui::Ui, state: &mut AppState) {
         state.growth_thumb_textures = textures;
         state.growth_thumb_texture_revision = state.growth_thumb_revision;
     }
+    if !state.age_thumbs.is_empty() && state.age_thumb_texture_revision != state.age_thumb_revision
+    {
+        let mut textures = Vec::new();
+        for (index, (_, image)) in state.age_thumbs.iter().enumerate() {
+            let color = egui::ColorImage::from_rgba_unmultiplied(
+                [image.width() as usize, image.height() as usize],
+                image.as_raw(),
+            );
+            textures.push(Some(ui.ctx().load_texture(
+                format!("grove_age_preview_{index}"),
+                color,
+                egui::TextureOptions::LINEAR,
+            )));
+        }
+        state.age_thumb_textures = textures;
+        state.age_thumb_texture_revision = state.age_thumb_revision;
+    }
     if let Some(error) = &state.growth_window_error {
         ui.label(
             egui::RichText::new(error)
                 .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
-        if state.growth_thumbs.is_empty() {
-            return;
-        }
     }
-    ui.horizontal(|ui| {
+    if state.growth_thumbs.is_empty() && state.age_thumbs.is_empty() {
+        // The browser has no preview renderer: the Age row in the Generation
+        // panel still sets the age, and the viewport shows the result.
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let (stage, _) = state.effective_stage();
+            let (from, to) = state.age_stage_range();
+            ui.label(
+                egui::RichText::new(format!(
+                    "Age {:.0} of {:.0} yr · {} · ages {:.0}–{:.0} yr",
+                    state.age(),
+                    state.age_max(),
+                    stage.label(),
+                    from,
+                    to,
+                ))
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+            );
+        });
+        return;
+    }
+    if !state.growth_thumbs.is_empty() {
+        ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         for (index, stage) in GrowthStage::ALL.iter().enumerate() {
             let stage = *stage;
@@ -2582,6 +2620,113 @@ fn growth_window(ui: &mut egui::Ui, state: &mut AppState) {
             });
         }
     });
+        ui.add_space(10.0);
+    }
+    // The age strip: the same species along the age curve from 0 to the
+    // lifespan. Click a preview to set that age.
+    ui.horizontal(|ui| {
+        let (stage, _) = state.effective_stage();
+        let (from, to) = state.age_stage_range();
+        ui.label(
+            egui::RichText::new("Age")
+                .font(theme::title())
+                .strong()
+                .color(theme.palette.text_primary),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "{:.0} of {:.0} yr · {} · ages {:.0}–{:.0} yr",
+                state.age(),
+                state.age_max(),
+                stage.label(),
+                from,
+                to,
+            ))
+            .font(theme::caption())
+            .color(theme.palette.text_secondary),
+        );
+    });
+    ui.add_space(4.0);
+    if state.age_thumbs.is_empty() {
+        ui.label(
+            egui::RichText::new("Age previews are drawn with the real GPU renderer on desktop.")
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+        );
+    } else {
+        let current = state.age();
+        let lifespan = state.age_max().max(1.0);
+        let ages: Vec<f32> = state.age_thumbs.iter().map(|(age, _)| *age).collect();
+        let step = lifespan / (ages.len().max(2) - 1) as f32;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (index, age) in ages.into_iter().enumerate() {
+                ui.vertical(|ui| {
+                    ui.set_width(140.0);
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(140.0, 156.0), Sense::click());
+                    if let Some(Some(texture)) = state.age_thumb_textures.get(index) {
+                        ui.painter().image(
+                            texture.id(),
+                            rect,
+                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            theme::IMAGE_TINT,
+                        );
+                    } else {
+                        ui.painter().rect_filled(
+                            rect,
+                            egui::CornerRadius::same(4),
+                            theme.palette.bg_raised,
+                        );
+                    }
+                    let selected = (current - age).abs() <= step * 0.5;
+                    if selected {
+                        ui.painter().rect_stroke(
+                            rect,
+                            egui::CornerRadius::same(4),
+                            Stroke::new(2.0, theme.palette.accent_default),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    let (stage, blend) =
+                        crate::tree::growth::age_to_stage(age, lifespan, state.growth_rate);
+                    let look = stage.look_at(blend);
+                    let response = response.on_hover_text(format!(
+                        "{:.0} yr · {}: trunk height {:.0}%, girth {:.0}%, branches {:.0}% and length {:.0}%, leaf size {:.0}% and density {:.0}%, crown spread {:.0}%, root flare {:.0}%. Click to set this age.",
+                        age,
+                        stage.label(),
+                        look.trunk_height_scale * 100.0,
+                        look.trunk_girth_scale * 100.0,
+                        look.branch_count_scale * 100.0,
+                        look.branch_length_scale * 100.0,
+                        look.leaf_size_scale * 100.0,
+                        look.leaf_density_factor * 100.0,
+                        look.crown_spread_scale * 100.0,
+                        look.root_flare_scale * 100.0,
+                    ));
+                    if response.clicked() {
+                        state.set_age(age);
+                    }
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new(format!("{:.0} yr", age))
+                            .font(theme::title())
+                            .strong()
+                            .color(if selected {
+                                theme.palette.accent_default
+                            } else {
+                                theme.palette.text_primary
+                            }),
+                    );
+                    ui.label(
+                        egui::RichText::new(stage.label())
+                            .font(theme::micro())
+                            .color(theme.palette.text_secondary),
+                    );
+                });
+            }
+        });
+    }
 }
 
 /// The Forest atlas window: the bark and leaf atlas images, their sizes and

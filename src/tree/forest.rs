@@ -334,6 +334,18 @@ pub struct ForestParams {
     /// seed; 0 keeps every tree at the base stage and blend.
     #[serde(default)]
     pub stage_spread: f32,
+    /// The forest age in years. When set, every tree's age drives its stage
+    /// and blend along the age curve; when missing the stage and blend are
+    /// used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age: Option<f32>,
+    /// The forest lifespan in years: the age at which a tree reaches Old.
+    #[serde(default = "crate::tree::growth::default_lifespan")]
+    pub lifespan: f32,
+    /// How fast the forest trees move through their lives: 1 is the
+    /// standard curve.
+    #[serde(default = "crate::tree::growth::default_growth_rate")]
+    pub growth_rate: f32,
     /// The live paint brush: radius, density, scale, rotation and species.
     #[serde(default)]
     pub paint: crate::tree::paint::PaintBrush,
@@ -386,6 +398,9 @@ impl Default for ForestParams {
             stage: crate::tree::growth::GrowthStage::Mature,
             stage_blend: 0.0,
             stage_spread: 0.0,
+            age: None,
+            lifespan: crate::tree::growth::default_lifespan(),
+            growth_rate: crate::tree::growth::default_growth_rate(),
             paint: crate::tree::paint::PaintBrush::default(),
             paint_strokes: Vec::new(),
             ground_layer: crate::tree::ground::GroundParams::default(),
@@ -511,6 +526,14 @@ impl ForestParams {
             } else {
                 0.0
             },
+            lifespan: crate::tree::growth::clamp_lifespan(self.lifespan),
+            growth_rate: crate::tree::growth::clamp_growth_rate(self.growth_rate),
+            age: self.age.map(|age| {
+                crate::tree::growth::clamp_age(
+                    age,
+                    crate::tree::growth::clamp_lifespan(self.lifespan),
+                )
+            }),
             paint: {
                 let mut paint = self.paint.clamped();
                 paint.species = paint.species.min(self.species.len().saturating_sub(1));
@@ -1198,6 +1221,8 @@ pub struct ForestTree {
     pub stage_blend: f32,
     /// The forest stage spread this tree was built with, for forest.json.
     pub stage_spread: f32,
+    /// The tree's age in years when the forest or species sets one.
+    pub age: Option<f32>,
 }
 
 impl ForestTree {
@@ -1228,6 +1253,23 @@ struct SpeciesSetup {
     stage: crate::tree::growth::GrowthStage,
     /// The blend amount of the species stage.
     stage_blend: f32,
+    /// The base age in years for every tree of this species, when set.
+    age: Option<f32>,
+    /// The species lifespan in years.
+    lifespan: f32,
+    /// The species growth rate.
+    growth_rate: f32,
+}
+
+impl SpeciesSetup {
+    /// The stage and blend this species builds with before any spread: from
+    /// its age when it has one, else its stage and blend.
+    fn effective_stage(&self) -> (crate::tree::growth::GrowthStage, f32) {
+        match self.age {
+            Some(age) => crate::tree::growth::age_to_stage(age, self.lifespan, self.growth_rate),
+            None => (self.stage, self.stage_blend),
+        }
+    }
 }
 
 impl SpeciesSetup {
@@ -1252,6 +1294,9 @@ impl SpeciesSetup {
             season_amount: crate::tree::season::default_amount(),
             stage: crate::tree::growth::GrowthStage::Mature,
             stage_blend: 0.0,
+            age: file.age,
+            lifespan: file.lifespan,
+            growth_rate: file.growth_rate,
         }
     }
 }
@@ -1281,6 +1326,9 @@ fn resolve_species(
         season_amount: crate::tree::season::default_amount(),
         stage: crate::tree::growth::GrowthStage::Mature,
         stage_blend: 0.0,
+        age: forest.age,
+        lifespan: forest.lifespan,
+        growth_rate: forest.growth_rate,
     };
     let apply_stage = |setup: &mut SpeciesSetup, entry: Option<&ForestSpecies>| {
         setup.stage = entry.and_then(|entry| entry.stage).unwrap_or(forest.stage);
@@ -1288,6 +1336,19 @@ fn resolve_species(
             .and_then(|entry| entry.stage_blend)
             .unwrap_or(forest.stage_blend)
             .clamp(0.0, 1.0);
+        // The forest age applies to every tree; an explicit per-species stage
+        // override takes its place for that species. A fallback entry that
+        // is not a species file takes the forest lifespan and growth rate.
+        if entry.is_some_and(|entry| entry.stage.is_some() || entry.stage_blend.is_some()) {
+            setup.age = None;
+        } else if forest.age.is_some() {
+            setup.age = forest.age;
+        }
+        if entry.is_some_and(|entry| entry.definition.is_none() && entry.species.trim().is_empty())
+        {
+            setup.lifespan = forest.lifespan;
+            setup.growth_rate = forest.growth_rate;
+        }
     };
     // The forest environment is the terrain every tree reacts to when it is
     // on; a species keeps its own environment when the forest one is off.
@@ -1365,8 +1426,8 @@ pub fn species_billboard_sources(
     setups
         .iter()
         .map(|setup| {
-            let staged =
-                crate::tree::growth::stage_params(&setup.params, setup.stage, setup.stage_blend);
+            let (stage, blend) = setup.effective_stage();
+            let staged = crate::tree::growth::stage_params(&setup.params, stage, blend);
             let mesh = generator::generate_level(&staged, 0, growth);
             (setup.name.clone(), mesh, setup.materials.clone())
         })
@@ -1385,6 +1446,30 @@ pub fn species_materials(
         .into_iter()
         .map(|setup| (setup.name, setup.materials))
         .collect()
+}
+
+/// The stage, blend and optional age for one forest tree: its age along the
+/// age curve when the forest or species sets one, else the old stage spread
+/// from the forest seed.
+fn resolved_stage(
+    setup: &SpeciesSetup,
+    forest: &ForestParams,
+    index: u32,
+) -> ((crate::tree::growth::GrowthStage, f32), Option<f32>) {
+    if let Some(age) = setup.age {
+        let age = crate::tree::growth::clamp_age(age, setup.lifespan);
+        let (stage, blend) =
+            crate::tree::growth::age_to_stage(age, setup.lifespan, setup.growth_rate);
+        return ((stage, blend), Some(age));
+    }
+    let (stage, blend) = crate::tree::growth::spread_stage(
+        setup.stage,
+        setup.stage_blend,
+        forest.stage_spread,
+        forest.seed,
+        index,
+    );
+    ((stage, blend), None)
 }
 
 /// Build one tree of one species from its species setup at one growth stage.
@@ -1611,13 +1696,7 @@ impl ForestScene {
             let index = (instance.species as usize).min(species.len() - 1);
             let setup = &species[index];
             let billboard = billboard_for(billboards, index);
-            let (stage, stage_blend) = crate::tree::growth::spread_stage(
-                setup.stage,
-                setup.stage_blend,
-                forest.stage_spread,
-                forest.seed,
-                instance.index,
-            );
+            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index);
             let (level, mesh) = choose_tree(
                 setup,
                 forest.seed,
@@ -1641,6 +1720,7 @@ impl ForestScene {
                 stage,
                 stage_blend,
                 stage_spread: forest.stage_spread,
+                age,
             });
         }
         Self::from_trees(
@@ -1715,13 +1795,7 @@ impl ForestScene {
                     .get(instance.species as usize)
                     .unwrap_or(&species[0]);
                 let tree_level = level.min(setup.lod as usize);
-                let (stage, stage_blend) = crate::tree::growth::spread_stage(
-                    setup.stage,
-                    setup.stage_blend,
-                    forest.stage_spread,
-                    forest.seed,
-                    instance.index,
-                );
+                let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index);
                 ForestTree {
                     instance,
                     level: tree_level,
@@ -1742,6 +1816,7 @@ impl ForestScene {
                     stage,
                     stage_blend,
                     stage_spread: forest.stage_spread,
+                    age,
                 }
             })
             .collect();
@@ -1781,13 +1856,7 @@ impl ForestScene {
                     .get(instance.species as usize)
                     .unwrap_or(&species[0]);
                 let tree_level = level.min(setup.lod as usize);
-                let (stage, stage_blend) = crate::tree::growth::spread_stage(
-                    setup.stage,
-                    setup.stage_blend,
-                    forest.stage_spread,
-                    forest.seed,
-                    instance.index,
-                );
+                let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index);
                 ForestTree {
                     instance,
                     level: tree_level,
@@ -1808,6 +1877,7 @@ impl ForestScene {
                     stage,
                     stage_blend,
                     stage_spread: forest.stage_spread,
+                    age,
                 }
             })
             .collect();
@@ -2019,13 +2089,7 @@ impl ForestScene {
                 camera.distance_to(&instance, local_height),
                 local_height * instance.scale,
             );
-            let (stage, stage_blend) = crate::tree::growth::spread_stage(
-                setup.stage,
-                setup.stage_blend,
-                forest.stage_spread,
-                forest.seed,
-                instance.index,
-            );
+            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index);
             let (level, mesh) = choose_tree(
                 setup,
                 forest.seed,
@@ -2058,6 +2122,7 @@ impl ForestScene {
                 stage,
                 stage_blend,
                 stage_spread: forest.stage_spread,
+                age,
             });
             built += 1;
         }
@@ -2449,13 +2514,7 @@ impl ForestScene {
             let billboard = billboard_for(&self.billboards, species_index);
             let distance = camera.distance_to(&instance, height);
             let raw_level = camera.level_for_stable(self.trees[index].level, distance, height);
-            let (stage, stage_blend) = crate::tree::growth::spread_stage(
-                setup.stage,
-                setup.stage_blend,
-                forest.stage_spread,
-                forest.seed,
-                instance.index,
-            );
+            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index);
             let (level, mesh) = choose_tree(
                 setup,
                 forest.seed,
@@ -2475,6 +2534,7 @@ impl ForestScene {
             tree.stage = stage;
             tree.stage_blend = stage_blend;
             tree.stage_spread = forest.stage_spread;
+            tree.age = age;
             tree.mesh = mesh.clone();
             self.posed[index] = mesh.clone();
             self.caches[index] = PoseCache::default();

@@ -123,7 +123,7 @@ impl Default for Layout {
         Self {
             left_width: 300.0,
             right_width: 420.0,
-            generation_height: 450.0,
+            generation_height: 535.0,
             materials_height: 590.0,
             timeline_height: 210.0,
             visible: [true; 5],
@@ -568,6 +568,13 @@ pub struct AppState {
     pub stage_blend: f32,
     /// Forest stage spread, 0 for trees of one age and 1 for the full range.
     pub stage_spread: f32,
+    /// The age of the single tree and the forest base age in years. None
+    /// keeps the stage and blend; Some drives them along the age curve.
+    pub age: Option<f32>,
+    /// The plant lifespan in years: the age at which it reaches Old.
+    pub lifespan: f32,
+    /// How fast the plant moves through its life: 1 is the standard curve.
+    pub growth_rate: f32,
     /// The Growth window with the same species at all five stages.
     pub growth_window: bool,
     /// The Ground cover window with the ecosystem density map and the canopy
@@ -592,6 +599,15 @@ pub struct AppState {
     pub(crate) growth_thumb_texture_revision: u64,
     pub(crate) growth_thumb_textures: Vec<Option<egui::TextureHandle>>,
     pub(crate) growth_window_error: Option<String>,
+    /// The age preview strip: one real-renderer preview per sampled year.
+    pub(crate) age_thumbs: Vec<(f32, image::RgbaImage)>,
+    /// What the age previews were rendered from, so a change renders again.
+    pub(crate) age_thumb_key: Option<String>,
+    /// Bumped every time the age previews are rendered again.
+    pub(crate) age_thumb_revision: u64,
+    /// The revision the egui textures of the age strip currently show.
+    pub(crate) age_thumb_texture_revision: u64,
+    pub(crate) age_thumb_textures: Vec<Option<egui::TextureHandle>>,
     pub(crate) scene_object: SceneObject,
     pub(crate) show: ShowAids,
     pub(crate) freehand: Vec<[f32; 2]>,
@@ -767,6 +783,8 @@ impl AppState {
         let theme = Theme::for_mode(theme_mode);
         let mut params = TreeParams::default();
         let mut materials = Materials::default();
+        let mut preset_lifespan = crate::tree::growth::default_lifespan();
+        let mut preset_growth_rate = crate::tree::growth::default_growth_rate();
         // In the browser the built-in leaf image is embedded in the wasm, so
         // the leaf atlas is always available.
         #[cfg(target_arch = "wasm32")]
@@ -784,6 +802,8 @@ impl AppState {
                 )
             })?;
             preset.apply(&mut params, &mut materials);
+            preset_lifespan = preset.lifespan;
+            preset_growth_rate = preset.growth_rate;
             selected_preset = Some(preset.id.to_owned());
             status.ok(format!("Loaded preset “{}”.", preset.name));
         }
@@ -978,6 +998,9 @@ impl AppState {
             stage: GrowthStage::Mature,
             stage_blend: 0.0,
             stage_spread: 0.0,
+            age: None,
+            lifespan: preset_lifespan,
+            growth_rate: preset_growth_rate,
             growth_window: false,
             ground_cover_window: false,
             generation_scroll: None,
@@ -989,6 +1012,11 @@ impl AppState {
             growth_thumb_texture_revision: 0,
             growth_thumb_textures: Vec::new(),
             growth_window_error: None,
+            age_thumbs: Vec::new(),
+            age_thumb_key: None,
+            age_thumb_revision: 0,
+            age_thumb_texture_revision: 0,
+            age_thumb_textures: Vec::new(),
             scene_object: SceneObject::Tree,
             show: ShowAids::default(),
             freehand: Vec::new(),
@@ -1071,8 +1099,7 @@ impl AppState {
                         self.variation_index + index,
                     )
                 };
-                let staged =
-                    crate::tree::growth::stage_params(&params, self.stage, self.stage_blend);
+                let staged = self.look_params(&params);
                 generator::generate_level(&staged, 0, self.growth)
             })
             .collect();
@@ -1104,6 +1131,7 @@ impl AppState {
                 stage: self.stage,
                 stage_blend: self.stage_blend,
                 stage_spread: 0.0,
+                age: None,
             })
             .collect();
         let mut out = TreeMesh::default();
@@ -1120,8 +1148,7 @@ impl AppState {
         let individual =
             self.variation
                 .apply_individual(&self.params, self.seed_mode, self.variation_index);
-        let effective =
-            crate::tree::growth::stage_params(&individual, self.stage, self.stage_blend);
+        let effective = self.look_params(&individual);
         let tree_stale = self.built_params.as_ref() != Some(&effective)
             || self.built_variation != Some(key_variation)
             || self.built_lod_count != Some(self.lod_count)
@@ -1266,9 +1293,11 @@ impl AppState {
         self.forest.stage = self.stage;
         self.forest.stage_blend = self.stage_blend;
         self.forest.stage_spread = self.stage_spread;
+        self.forest.age = self.age;
+        self.forest.lifespan = self.lifespan;
+        self.forest.growth_rate = self.growth_rate;
         let individual = self.effective_params();
-        let effective =
-            crate::tree::growth::stage_params(&individual, self.stage, self.stage_blend);
+        let effective = self.look_params(&individual);
         let key_variation = self.variation_key();
         let layout_stale = match &self.built_forest {
             Some(built) => !built.same_layout(&self.forest),
@@ -1304,6 +1333,9 @@ impl AppState {
                     || built.stage != self.stage
                     || built.stage_blend != self.stage_blend
                     || built.stage_spread != self.stage_spread
+                    || built.age != self.age
+                    || built.lifespan != self.lifespan
+                    || built.growth_rate != self.growth_rate
                 {
                     return None;
                 }
@@ -1349,6 +1381,9 @@ impl AppState {
             forest.stage = self.stage;
             forest.stage_blend = self.stage_blend;
             forest.stage_spread = self.stage_spread;
+            forest.age = self.age;
+            forest.lifespan = self.lifespan;
+            forest.growth_rate = self.growth_rate;
             let growth = self.growth;
             let outcome = self.forest_scene.as_mut().map(|scene| {
                 let tiles: std::collections::BTreeSet<(i32, i32)> = scene
@@ -1427,6 +1462,9 @@ impl AppState {
         self.forest.stage = self.stage;
         self.forest.stage_blend = self.stage_blend;
         self.forest.stage_spread = self.stage_spread;
+        self.forest.age = self.age;
+        self.forest.lifespan = self.lifespan;
+        self.forest.growth_rate = self.growth_rate;
         let base_params = self.season_base_params();
         let base_materials = self.season_base_materials();
         // The single tree is the source of the forest, so keep it current.
@@ -1728,9 +1766,15 @@ impl AppState {
         self.stage = GrowthStage::Mature;
         self.stage_blend = 0.0;
         self.stage_spread = 0.0;
+        self.age = None;
+        self.lifespan = crate::tree::growth::clamp_lifespan(preset.lifespan);
+        self.growth_rate = crate::tree::growth::clamp_growth_rate(preset.growth_rate);
         self.forest.stage = self.stage;
         self.forest.stage_blend = self.stage_blend;
         self.forest.stage_spread = self.stage_spread;
+        self.forest.age = None;
+        self.forest.lifespan = self.lifespan;
+        self.forest.growth_rate = self.growth_rate;
         self.season_density = self.params.leaf_density;
         self.season_base_leaf = self.materials.leaf_color;
         self.season_base_bark = self.materials.bark_color;
@@ -1779,6 +1823,9 @@ impl AppState {
         )
         .with_season(self.season, self.season_amount)
         .with_stage(self.stage, self.stage_blend)
+        .with_lifespan(self.lifespan)
+        .with_growth_rate(self.growth_rate)
+        .with_age_state(self.age)
     }
 
     /// Save the current plant, forest or whole project under a name. On the
@@ -1802,6 +1849,9 @@ impl AppState {
                 forest.stage = self.stage;
                 forest.stage_blend = self.stage_blend;
                 forest.stage_spread = self.stage_spread;
+                forest.age = self.age;
+                forest.lifespan = self.lifespan;
+                forest.growth_rate = self.growth_rate;
                 SetupPreset::from_forest(name, &forest, &current)
             }
             PresetKind::Project => {
@@ -2545,6 +2595,9 @@ Variation seed {} · base seed {} · shape seed {}",
         scene.stage = self.stage;
         scene.stage_blend = self.stage_blend;
         scene.stage_spread = self.stage_spread;
+        scene.age = self.age;
+        scene.lifespan = self.lifespan;
+        scene.growth_rate = self.growth_rate;
         scene.ao = self.show.ao;
         scene.mode = self.scene_mode;
         let mut forest = self.forest.clone();
@@ -2553,6 +2606,9 @@ Variation seed {} · base seed {} · shape seed {}",
         forest.stage = self.stage;
         forest.stage_blend = self.stage_blend;
         forest.stage_spread = self.stage_spread;
+        forest.age = self.age;
+        forest.lifespan = self.lifespan;
+        forest.growth_rate = self.growth_rate;
         scene.forest = forest;
         scene.variation = self.variation.clamped();
         scene.seed_mode = self.seed_mode;
@@ -2608,15 +2664,26 @@ Variation seed {} · base seed {} · shape seed {}",
         } else {
             (scene.season, scene.season_amount)
         };
-        let (scene_stage, scene_blend, scene_spread) = if scene.mode.is_forest() {
-            (
-                scene.forest.stage,
-                scene.forest.stage_blend,
-                scene.forest.stage_spread,
-            )
-        } else {
-            (scene.stage, scene.stage_blend, scene.stage_spread)
-        };
+        let (scene_stage, scene_blend, scene_spread, scene_age, scene_lifespan, scene_rate) =
+            if scene.mode.is_forest() {
+                (
+                    scene.forest.stage,
+                    scene.forest.stage_blend,
+                    scene.forest.stage_spread,
+                    scene.forest.age,
+                    scene.forest.lifespan,
+                    scene.forest.growth_rate,
+                )
+            } else {
+                (
+                    scene.stage,
+                    scene.stage_blend,
+                    scene.stage_spread,
+                    scene.age,
+                    scene.lifespan,
+                    scene.growth_rate,
+                )
+            };
         self.forest = scene.forest;
         self.season_density = self.params.leaf_density;
         self.season = scene_season;
@@ -2626,9 +2693,15 @@ Variation seed {} · base seed {} · shape seed {}",
         self.stage = scene_stage;
         self.stage_blend = scene_blend;
         self.stage_spread = scene_spread;
+        self.age = scene_age;
+        self.lifespan = scene_lifespan;
+        self.growth_rate = scene_rate;
         self.forest.stage = self.stage;
         self.forest.stage_blend = self.stage_blend;
         self.forest.stage_spread = self.stage_spread;
+        self.forest.age = self.age;
+        self.forest.lifespan = self.lifespan;
+        self.forest.growth_rate = self.growth_rate;
         self.materials = scene.materials;
         self.shader_selected = None;
         self.shader_selected_link = None;
@@ -3157,7 +3230,10 @@ Variation seed {} · base seed {} · shape seed {}",
             self.variation,
         )
         .with_season(self.season, self.season_amount)
-        .with_stage(self.stage, self.stage_blend);
+        .with_stage(self.stage, self.stage_blend)
+        .with_lifespan(self.lifespan)
+        .with_growth_rate(self.growth_rate)
+        .with_age_state(self.age);
         match species::save_species_file(path, &file) {
             Ok(()) => {
                 self.refresh_user_species();
@@ -3194,9 +3270,15 @@ Variation seed {} · base seed {} · shape seed {}",
         self.stage = file.stage;
         self.stage_blend = file.stage_blend;
         self.stage_spread = 0.0;
+        self.age = file.age;
+        self.lifespan = file.lifespan;
+        self.growth_rate = file.growth_rate;
         self.forest.stage = file.stage;
         self.forest.stage_blend = file.stage_blend;
         self.forest.stage_spread = 0.0;
+        self.forest.age = file.age;
+        self.forest.lifespan = file.lifespan;
+        self.forest.growth_rate = file.growth_rate;
         self.variation = file.variation.clamped();
         self.seed_mode = file.seed.mode;
         self.variation_index = 0;
@@ -3394,6 +3476,9 @@ impl AppState {
         self.stage = GrowthStage::Mature;
         self.stage_blend = 0.0;
         self.stage_spread = 0.0;
+        self.age = None;
+        self.lifespan = crate::tree::growth::default_lifespan();
+        self.growth_rate = crate::tree::growth::default_growth_rate();
         self.season_density = self.params.leaf_density;
         self.season_base_leaf = self.materials.leaf_color;
         self.season_base_bark = self.materials.bark_color;
@@ -3403,6 +3488,9 @@ impl AppState {
         self.forest.stage = self.stage;
         self.forest.stage_blend = self.stage_blend;
         self.forest.stage_spread = self.stage_spread;
+        self.forest.age = None;
+        self.forest.lifespan = self.lifespan;
+        self.forest.growth_rate = self.growth_rate;
         self.forest.paint = PaintBrush::default();
         self.forest.paint_strokes.clear();
         self.forest_tiles = None;
@@ -3966,11 +4054,9 @@ impl AppState {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let params = crate::tree::growth::stage_params(
-                &self.season_base_params(),
-                self.stage,
-                self.stage_blend,
-            );
+            let (stage, blend) = self.effective_stage();
+            let params =
+                crate::tree::growth::stage_params(&self.season_base_params(), stage, blend);
             let materials = self.season_base_materials();
             let key = format!(
                 "{}|{}|{}",
@@ -4017,13 +4103,16 @@ impl AppState {
             let params = self.params.clone();
             let materials = self.materials.clone();
             let key = format!(
-                "{}|{}|{}",
+                "{}|{}|{}|{}|{}",
                 serde_json::to_string(&params).unwrap_or_default(),
                 serde_json::to_string(&materials).unwrap_or_default(),
-                self.growth
+                self.growth,
+                self.lifespan,
+                self.growth_rate
             );
             if self.growth_thumb_key.as_deref() == Some(key.as_str())
                 && self.growth_thumbs.len() == GrowthStage::ALL.len()
+                && self.age_thumbs.len() == crate::gpu::AGE_PREVIEW_SAMPLES
             {
                 return;
             }
@@ -4031,7 +4120,6 @@ impl AppState {
             match crate::gpu::render_stages(&params, &materials, self.growth, size) {
                 Ok(frames) => {
                     self.growth_thumbs = frames;
-                    self.growth_thumb_key = Some(key);
                     self.growth_thumb_revision = self.growth_thumb_revision.wrapping_add(1);
                     self.growth_window_error = None;
                 }
@@ -4039,13 +4127,50 @@ impl AppState {
                     self.growth_thumbs.clear();
                     self.growth_thumb_key = Some(key);
                     self.growth_window_error = Some(error);
+                    return;
                 }
             }
+            let ages = match crate::gpu::render_ages(
+                &params,
+                &materials,
+                self.lifespan,
+                self.growth_rate,
+                self.growth,
+                [140u32, 156u32],
+            ) {
+                Ok(frames) => frames,
+                Err(error) => {
+                    self.age_thumbs.clear();
+                    self.growth_thumb_key = Some(key);
+                    self.growth_window_error = Some(error);
+                    return;
+                }
+            };
+            self.age_thumbs = ages;
+            self.age_thumb_key = Some(key.clone());
+            self.age_thumb_revision = self.age_thumb_revision.wrapping_add(1);
+            self.growth_thumb_key = Some(key);
         }
+    }
+
+    /// The stage and blend the tree actually builds with: from the age when
+    /// there is one, else the selected stage and blend.
+    pub fn effective_stage(&self) -> (GrowthStage, f32) {
+        match self.age {
+            Some(age) => crate::tree::growth::age_to_stage(age, self.lifespan, self.growth_rate),
+            None => (self.stage, self.stage_blend),
+        }
+    }
+
+    /// The base plant parameters with the growth stage or age applied.
+    pub(crate) fn look_params(&self, params: &TreeParams) -> TreeParams {
+        let (stage, blend) = self.effective_stage();
+        crate::tree::growth::stage_params(params, stage, blend)
     }
 
     /// Set the growth stage. The generator changes levels, angles, taper,
     /// branch count, leaf size and count and root flare through the stage.
+    /// The age moves to the start of that stage's band.
     pub fn set_stage(&mut self, stage: GrowthStage) {
         if self.stage == stage {
             return;
@@ -4053,6 +4178,14 @@ impl AppState {
         self.snapshot();
         self.stage = stage;
         self.forest.stage = stage;
+        let age = crate::tree::growth::stage_to_age(
+            stage,
+            self.stage_blend,
+            self.lifespan,
+            self.growth_rate,
+        );
+        self.age = Some(age);
+        self.forest.age = Some(age);
         self.built_params = None;
         self.built_forest = None;
         self.rebuild_if_changed();
@@ -4071,6 +4204,92 @@ impl AppState {
         }
         self.stage_blend = amount;
         self.forest.stage_blend = amount;
+        if self.age.is_some() {
+            let age = crate::tree::growth::stage_to_age(
+                self.stage,
+                amount,
+                self.lifespan,
+                self.growth_rate,
+            );
+            self.age = Some(age);
+            self.forest.age = Some(age);
+        }
+        self.built_params = None;
+        self.built_forest = None;
+        self.rebuild_if_changed();
+    }
+
+    /// Set the age of the single tree and the forest base age in years. The
+    /// age moves the stage and blend along the age curve and regrows the tree.
+    pub fn set_age(&mut self, years: f32) {
+        let years = crate::tree::growth::clamp_age(years, self.lifespan);
+        if let Some(current) = self.age
+            && (current - years).abs() < 1e-3
+        {
+            return;
+        }
+        if self.age.is_none() {
+            self.snapshot();
+        }
+        let (stage, blend) =
+            crate::tree::growth::age_to_stage(years, self.lifespan, self.growth_rate);
+        self.age = Some(years);
+        self.stage = stage;
+        self.stage_blend = blend;
+        self.forest.age = Some(years);
+        self.forest.stage = stage;
+        self.forest.stage_blend = blend;
+        self.built_params = None;
+        self.built_forest = None;
+        self.rebuild_if_changed();
+        self.log(
+            LogLevel::Info,
+            format!("Age: {:.0} yr ({}).", years, stage.label()),
+        );
+    }
+
+    /// Set the lifespan in years (the age at which the tree reaches Old). A
+    /// live age stays inside the new lifespan.
+    pub fn set_lifespan(&mut self, years: f32) {
+        let years = crate::tree::growth::clamp_lifespan(years);
+        if (self.lifespan - years).abs() < 1e-3 {
+            return;
+        }
+        self.lifespan = years;
+        self.forest.lifespan = years;
+        if let Some(age) = self.age {
+            let age = crate::tree::growth::clamp_age(age, years);
+            let (stage, blend) =
+                crate::tree::growth::age_to_stage(age, self.lifespan, self.growth_rate);
+            self.age = Some(age);
+            self.stage = stage;
+            self.stage_blend = blend;
+            self.forest.age = Some(age);
+            self.forest.stage = stage;
+            self.forest.stage_blend = blend;
+        }
+        self.built_params = None;
+        self.built_forest = None;
+        self.rebuild_if_changed();
+    }
+
+    /// Set the growth rate: 1 is the standard age curve, more reaches every
+    /// stage earlier and less later.
+    pub fn set_growth_rate(&mut self, rate: f32) {
+        let rate = crate::tree::growth::clamp_growth_rate(rate);
+        if (self.growth_rate - rate).abs() < 1e-3 {
+            return;
+        }
+        self.growth_rate = rate;
+        self.forest.growth_rate = rate;
+        if let Some(age) = self.age {
+            let (stage, blend) =
+                crate::tree::growth::age_to_stage(age, self.lifespan, self.growth_rate);
+            self.stage = stage;
+            self.stage_blend = blend;
+            self.forest.stage = stage;
+            self.forest.stage_blend = blend;
+        }
         self.built_params = None;
         self.built_forest = None;
         self.rebuild_if_changed();
@@ -4202,9 +4421,40 @@ impl AppState {
         self.stage_spread
     }
 
+    /// The age shown in the Age field: the saved age in years, or the age of
+    /// the selected stage and blend.
+    pub fn age(&self) -> f32 {
+        match self.age {
+            Some(age) => crate::tree::growth::clamp_age(age, self.lifespan),
+            None => crate::tree::growth::stage_to_age(
+                self.stage,
+                self.stage_blend,
+                self.lifespan,
+                self.growth_rate,
+            ),
+        }
+    }
+
+    /// The lifespan in years: the age at which the tree reaches Old.
+    pub fn age_max(&self) -> f32 {
+        self.lifespan
+    }
+
+    /// The age band of the current stage in years.
+    pub fn age_stage_range(&self) -> (f32, f32) {
+        let (stage, _) = self.effective_stage();
+        crate::tree::growth::stage_age_range(stage, self.lifespan, self.growth_rate)
+    }
+
     /// The five Growth window previews, when they have been rendered.
     pub fn growth_previews(&self) -> &[(GrowthStage, image::RgbaImage)] {
         &self.growth_thumbs
+    }
+
+    /// The age preview strip: one real-renderer preview per sampled year from
+    /// 0 to the lifespan.
+    pub fn age_previews(&self) -> &[(f32, image::RgbaImage)] {
+        &self.age_thumbs
     }
 
     /// The Growth window message, such as the desktop-only note in the

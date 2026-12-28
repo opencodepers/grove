@@ -506,6 +506,9 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         stage: None,
         stage_blend: None,
         stage_spread: None,
+        age: None,
+        max_age: None,
+        growth_rate: None,
         ground: None,
         ground_seed: None,
         ground_density: None,
@@ -544,6 +547,9 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     options.stage_blend = optional_f32(args, "stage_blend")?.or(optional_f32(args, "stageBlend")?);
     options.stage_spread =
         optional_f32(args, "stage_spread")?.or(optional_f32(args, "stageSpread")?);
+    options.age = optional_f32(args, "age")?;
+    options.max_age = optional_f32(args, "max_age")?.or(optional_f32(args, "maxAge")?);
+    options.growth_rate = optional_f32(args, "growth_rate")?.or(optional_f32(args, "growthRate")?);
     if let Some(value) = args.get("ground") {
         options.ground = Some(match value {
             Value::Bool(flag) => *flag,
@@ -1281,6 +1287,9 @@ fn tool_list() -> Vec<Value> {
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
                     "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
+                    "age": { "type": "number", "description": "Age in years, 0 to the lifespan. Drives the stage and blend along the age curve: fast when young, slow when old." },
+                    "max_age": { "type": "number", "description": "Lifespan in years, 1 to 5000: the age at which the plant reaches Old. Default 400." },
+                    "growth_rate": { "type": "number", "description": "Growth rate from 0.05 to 10, default 1. Higher reaches every stage earlier in life." },
                     "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
                     "ground": { "type": "boolean", "description": "Grow the ground layer of grasses, flowers, moss, ferns and bushes under the forest." },
                     "ground_seed": { "type": "integer", "description": "Ground layer seed. The same seed and settings give the same ground." },
@@ -1411,6 +1420,9 @@ fn tool_list() -> Vec<Value> {
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
                     "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
+                    "age": { "type": "number", "description": "Age in years, 0 to the lifespan. Drives the stage and blend along the age curve: fast when young, slow when old." },
+                    "max_age": { "type": "number", "description": "Lifespan in years, 1 to 5000: the age at which the plant reaches Old. Default 400." },
+                    "growth_rate": { "type": "number", "description": "Growth rate from 0.05 to 10, default 1. Higher reaches every stage earlier in life." },
                     "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
                     "ground": { "type": "boolean", "description": "Grow the ground layer of grasses, flowers, moss, ferns and bushes under the forest." },
                     "ground_seed": { "type": "integer", "description": "Ground layer seed. The same seed and settings give the same ground." },
@@ -1518,6 +1530,9 @@ fn tool_list() -> Vec<Value> {
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
                     "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
+                    "age": { "type": "number", "description": "Age in years, 0 to the lifespan. Drives the stage and blend along the age curve: fast when young, slow when old." },
+                    "max_age": { "type": "number", "description": "Lifespan in years, 1 to 5000: the age at which the plant reaches Old. Default 400." },
+                    "growth_rate": { "type": "number", "description": "Growth rate from 0.05 to 10, default 1. Higher reaches every stage earlier in life." },
                     "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
                     "ground": { "type": "boolean", "description": "Grow the ground layer of grasses, flowers, moss, ferns and bushes under the forest." },
                     "ground_seed": { "type": "integer", "description": "Ground layer seed. The same seed and settings give the same ground." },

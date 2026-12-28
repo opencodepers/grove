@@ -833,6 +833,12 @@ pub struct SceneOptions {
     pub stage_blend: Option<f32>,
     /// Forest stage spread, 0 to 1.
     pub stage_spread: Option<f32>,
+    /// Age override in years. Drives the stage and blend along the age curve.
+    pub age: Option<f32>,
+    /// Lifespan override in years: the age at which the plant reaches Old.
+    pub max_age: Option<f32>,
+    /// Growth rate override: 1 is the standard age curve.
+    pub growth_rate: Option<f32>,
     /// Ground layer on or off.
     pub ground: Option<bool>,
     /// Ground layer seed.
@@ -990,6 +996,39 @@ impl SceneOptions {
                 ));
             }
             options.stage_spread = Some(amount);
+        }
+        if let Some(value) = parsed.option("age") {
+            let age = parse_f32(value, "age")?;
+            if !age.is_finite() || age < 0.0 || age > crate::tree::growth::MAX_LIFESPAN {
+                return Err(format!(
+                    "Cannot read --age '{value}'. Use a number of years from 0 to 5000."
+                ));
+            }
+            options.age = Some(age);
+        }
+        if let Some(value) = parsed.option("max-age") {
+            let max_age = parse_f32(value, "max-age")?;
+            if !max_age.is_finite()
+                || !(crate::tree::growth::MIN_LIFESPAN..=crate::tree::growth::MAX_LIFESPAN)
+                    .contains(&max_age)
+            {
+                return Err(format!(
+                    "Cannot read --max-age '{value}'. Use a lifespan in years from 1 to 5000."
+                ));
+            }
+            options.max_age = Some(max_age);
+        }
+        if let Some(value) = parsed.option("growth-rate") {
+            let rate = parse_f32(value, "growth-rate")?;
+            if !rate.is_finite()
+                || !(crate::tree::growth::MIN_GROWTH_RATE..=crate::tree::growth::MAX_GROWTH_RATE)
+                    .contains(&rate)
+            {
+                return Err(format!(
+                    "Cannot read --growth-rate '{value}'. Use a rate from 0.05 to 10."
+                ));
+            }
+            options.growth_rate = Some(rate);
         }
         if let Some(value) = parsed.option("ground") {
             options.ground = Some(match value.trim().to_ascii_lowercase().as_str() {
@@ -1445,6 +1484,26 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
             scene.mode = SceneMode::Forest;
         }
     }
+    // An explicit stage takes the tree off the age curve. The age, when
+    // given, drives the stage and blend for both the tree and the forest.
+    if options.stage.is_some() || options.stage_blend.is_some() {
+        scene.age = None;
+        scene.forest.age = None;
+    }
+    if let Some(max_age) = options.max_age {
+        let lifespan = crate::tree::growth::clamp_lifespan(max_age);
+        scene.lifespan = lifespan;
+        scene.forest.lifespan = lifespan;
+    }
+    if let Some(rate) = options.growth_rate {
+        let rate = crate::tree::growth::clamp_growth_rate(rate);
+        scene.growth_rate = rate;
+        scene.forest.growth_rate = rate;
+    }
+    if let Some(age) = options.age {
+        scene.age = Some(age);
+        scene.forest.age = Some(age);
+    }
     if let Some(on) = options.ground {
         scene.forest.ground_layer.on = on;
         if on && options.forest != Some(false) {
@@ -1590,6 +1649,13 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         if options.stage_spread.is_none() {
             scene.stage_spread = scene.forest.stage_spread;
         }
+        if options.age.is_none() {
+            scene.age = scene.forest.age;
+        }
+        if options.max_age.is_none() {
+            scene.lifespan = scene.forest.lifespan;
+            scene.growth_rate = scene.forest.growth_rate;
+        }
     }
     scene.season_amount = if scene.season_amount.is_finite() {
         scene.season_amount.clamp(0.0, 1.0)
@@ -1606,6 +1672,37 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
     } else {
         0.0
     };
+    scene.lifespan = crate::tree::growth::clamp_lifespan(scene.lifespan);
+    scene.growth_rate = crate::tree::growth::clamp_growth_rate(scene.growth_rate);
+    scene.age = scene
+        .age
+        .map(|age| crate::tree::growth::clamp_age(age, scene.lifespan));
+    scene.forest.lifespan = crate::tree::growth::clamp_lifespan(scene.forest.lifespan);
+    scene.forest.growth_rate = crate::tree::growth::clamp_growth_rate(scene.forest.growth_rate);
+    scene.forest.age = scene
+        .forest
+        .age
+        .map(|age| crate::tree::growth::clamp_age(age, scene.forest.lifespan));
+    if !scene.mode.is_forest() {
+        // One tree: the forest settings follow the scene.
+        scene.forest.lifespan = scene.lifespan;
+        scene.forest.growth_rate = scene.growth_rate;
+        scene.forest.age = scene.age;
+    }
+    if let Some(age) = scene.age {
+        let (stage, blend) =
+            crate::tree::growth::age_to_stage(age, scene.lifespan, scene.growth_rate);
+        scene.stage = stage;
+        scene.stage_blend = blend;
+        scene.forest.age = Some(age);
+        scene.forest.stage = stage;
+        scene.forest.stage_blend = blend;
+    } else if let Some(age) = scene.forest.age {
+        let (stage, blend) =
+            crate::tree::growth::age_to_stage(age, scene.forest.lifespan, scene.forest.growth_rate);
+        scene.forest.stage = stage;
+        scene.forest.stage_blend = blend;
+    }
     Ok(())
 }
 
@@ -1639,8 +1736,14 @@ pub fn scene_from_species_with(path: &Path, options: &SceneOptions) -> Result<Sc
     scene.forest.season_amount = species.season_amount;
     scene.stage = species.stage;
     scene.stage_blend = species.stage_blend;
+    scene.age = species.age;
+    scene.lifespan = species.lifespan;
+    scene.growth_rate = species.growth_rate;
     scene.forest.stage = species.stage;
     scene.forest.stage_blend = species.stage_blend;
+    scene.forest.age = species.age;
+    scene.forest.lifespan = species.lifespan;
+    scene.forest.growth_rate = species.growth_rate;
     scene.variation = species.variation;
     scene.seed_mode = species.seed.mode;
     apply_scene_options(&mut scene, options)?;
@@ -1722,6 +1825,9 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "age",
+        "max-age",
+        "growth-rate",
         "ground",
         "ground-seed",
         "ground-density",
@@ -1853,6 +1959,9 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "age",
+        "max-age",
+        "growth-rate",
         "ground",
         "ground-seed",
         "ground-density",
@@ -2033,6 +2142,9 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "age",
+        "max-age",
+        "growth-rate",
         "ground",
         "ground-seed",
         "ground-density",
@@ -2128,6 +2240,9 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "age",
+        "max-age",
+        "growth-rate",
         "ground",
         "ground-seed",
         "ground-density",
@@ -2332,7 +2447,12 @@ pub fn new_scene(preset_id: &str, seed: Option<u64>) -> Result<SceneFile, String
     let mut materials = Materials::default();
     materials.bark_color = preset.bark_color;
     materials.leaf_color = preset.leaf_color;
-    let scene = SceneFile::new(params, materials, Wind::default(), LOD_COUNT, 1.0);
+    let mut scene = SceneFile::new(params, materials, Wind::default(), LOD_COUNT, 1.0);
+    // The preset brings its species lifespan and growth rate.
+    scene.lifespan = crate::tree::growth::clamp_lifespan(preset.lifespan);
+    scene.growth_rate = crate::tree::growth::clamp_growth_rate(preset.growth_rate);
+    scene.forest.lifespan = scene.lifespan;
+    scene.forest.growth_rate = scene.growth_rate;
     Ok(scene)
 }
 

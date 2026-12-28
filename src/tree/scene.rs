@@ -45,6 +45,16 @@ pub struct SceneFile {
     /// age range from the forest seed.
     #[serde(default)]
     pub stage_spread: f32,
+    /// Age in years. When set, the age drives the stage and blend along the
+    /// age curve; when missing the stored stage and blend are used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age: Option<f32>,
+    /// The plant lifespan in years: the age at which it reaches Old.
+    #[serde(default = "crate::tree::growth::default_lifespan")]
+    pub lifespan: f32,
+    /// How fast the plant moves through its life: 1 is the standard curve.
+    #[serde(default = "crate::tree::growth::default_growth_rate")]
+    pub growth_rate: f32,
     /// The ambient occlusion switch. Older scenes load with it off.
     #[serde(default)]
     pub ao: bool,
@@ -102,6 +112,9 @@ impl SceneFile {
             stage: crate::tree::growth::GrowthStage::Mature,
             stage_blend: 0.0,
             stage_spread: 0.0,
+            age: None,
+            lifespan: crate::tree::growth::default_lifespan(),
+            growth_rate: crate::tree::growth::default_growth_rate(),
             ao: false,
             studio: crate::tree::studio::Studio::default(),
             mode: SceneMode::SingleTree,
@@ -138,20 +151,47 @@ impl SceneFile {
         seasonal
     }
 
-    /// The growth look at the scene's stage and blend amount.
+    /// The stage and blend this scene actually builds with: from the saved
+    /// age when there is one, else the stored stage and blend.
+    pub fn effective_stage(&self) -> (crate::tree::growth::GrowthStage, f32) {
+        match self.age {
+            Some(age) => crate::tree::growth::age_to_stage(age, self.lifespan, self.growth_rate),
+            None => (self.stage, self.stage_blend),
+        }
+    }
+
+    /// The scene age in years: the saved age, or the age of its stage and
+    /// blend for its lifespan and growth rate.
+    pub fn age_years(&self) -> f32 {
+        match self.age {
+            Some(age) => crate::tree::growth::clamp_age(age, self.lifespan),
+            None => crate::tree::growth::stage_to_age(
+                self.stage,
+                self.stage_blend,
+                self.lifespan,
+                self.growth_rate,
+            ),
+        }
+    }
+
+    /// The growth look at the scene's stage and blend amount, from its age
+    /// when it has one.
     pub fn stage_look(&self) -> crate::tree::growth::GrowthLook {
-        self.stage.look_at(self.stage_blend)
+        let (stage, blend) = self.effective_stage();
+        stage.look_at(blend)
     }
 
     /// The generator settings with the growth stage applied, before season.
     pub fn stage_params(&self) -> TreeParams {
-        crate::tree::growth::stage_params(&self.individual_params(), self.stage, self.stage_blend)
+        let (stage, blend) = self.effective_stage();
+        crate::tree::growth::stage_params(&self.individual_params(), stage, blend)
     }
 
     /// The generator settings for the individual this scene shows, with both
     /// the season's leaf density and the selected growth stage applied.
     pub fn effective_params(&self) -> TreeParams {
-        crate::tree::growth::stage_params(&self.seasonal_params(), self.stage, self.stage_blend)
+        let (stage, blend) = self.effective_stage();
+        crate::tree::growth::stage_params(&self.seasonal_params(), stage, blend)
     }
 
     /// The materials with the season's leaf colour, bark colour and snow.
@@ -176,10 +216,12 @@ impl SceneFile {
     /// The stage fields are reset to Mature so nothing applies the stage twice.
     pub fn stage_applied(&self) -> SceneFile {
         let mut scene = self.season_applied();
-        let staged = crate::tree::growth::stage_params(&scene.params, self.stage, self.stage_blend);
+        let (stage, blend) = self.effective_stage();
+        let staged = crate::tree::growth::stage_params(&scene.params, stage, blend);
         scene.params = staged;
         scene.stage = crate::tree::growth::GrowthStage::Mature;
         scene.stage_blend = 0.0;
+        scene.age = None;
         scene
     }
 
@@ -233,6 +275,9 @@ impl SceneFile {
             scene.stage = forest.stage;
             scene.stage_blend = forest.stage_blend;
             scene.stage_spread = forest.stage_spread;
+            scene.age = forest.age;
+            scene.lifespan = forest.lifespan;
+            scene.growth_rate = forest.growth_rate;
             scene.forest = forest;
             return Ok(scene);
         }
@@ -271,6 +316,14 @@ impl SceneFile {
             } else {
                 0.0
             },
+            lifespan: crate::tree::growth::clamp_lifespan(scene.lifespan),
+            growth_rate: crate::tree::growth::clamp_growth_rate(scene.growth_rate),
+            age: scene.age.map(|age| {
+                crate::tree::growth::clamp_age(
+                    age,
+                    crate::tree::growth::clamp_lifespan(scene.lifespan),
+                )
+            }),
             ao: scene.ao,
             studio: scene.studio,
             mode: scene.mode,

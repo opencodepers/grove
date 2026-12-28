@@ -1104,7 +1104,7 @@ fn the_panels_reach_their_last_row_at_720() {
     );
 
     // Properties: the last row of the panel.
-    scroll_to_bottom(&mut harness, egui::pos2(160.0, 500.0));
+    scroll_to_bottom(&mut harness, egui::pos2(160.0, 620.0));
     let row = harness.root().get_by_label("Wind wizard…").rect();
     assert!(
         row.bottom() <= 721.0,

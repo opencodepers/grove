@@ -10,6 +10,14 @@
 //! A forest can also set a stage spread. A deterministic hash of the forest
 //! seed and the tree index moves each tree along the age range, so the same
 //! seed always gives the same forest.
+//!
+//! Real age in years sits on top of the stages. A species has a lifespan in
+//! years and a growth rate; an age from 0 to the lifespan maps continuously
+//! onto the stage bands with the age curve in this module: fast while young,
+//! slow while old. The bands widen with age (Seedling 0 to 6 percent of a
+//! life, Sapling 6 to 16, Young 16 to 38, Mature 38 to 65, Old 65 to 100) and
+//! the blend inside each band eases out, so a tree changes quickly at first
+//! and settles gently into each older stage.
 
 use crate::model::TreeParams;
 use crate::tree::zones::ZoneKind;
@@ -426,4 +434,149 @@ pub fn spread_stage(
     let stage = GrowthStage::from_index(position.floor() as usize);
     let amount = position - stage.index() as f32;
     (stage, amount.clamp(0.0, 1.0))
+}
+
+/// Stage band starts as a fraction of a normalised growth life from 0 to 1.
+/// The bands widen with age, so the same number of years changes a young tree
+/// more than an old one.
+pub const STAGE_STARTS: [f32; 5] = [0.0, 0.06, 0.16, 0.38, 0.65];
+
+/// Default lifespan of a plant in years: the age at which it reaches Old.
+pub fn default_lifespan() -> f32 {
+    400.0
+}
+
+/// Default growth rate: 1 is the standard age curve.
+pub fn default_growth_rate() -> f32 {
+    1.0
+}
+
+/// Smallest and largest lifespan the tools accept, in years.
+pub const MIN_LIFESPAN: f32 = 1.0;
+pub const MAX_LIFESPAN: f32 = 5000.0;
+/// Smallest and largest growth rate the tools accept.
+pub const MIN_GROWTH_RATE: f32 = 0.05;
+pub const MAX_GROWTH_RATE: f32 = 10.0;
+
+/// Clamp a lifespan to the accepted range. A non-finite value is the default.
+pub fn clamp_lifespan(lifespan: f32) -> f32 {
+    if lifespan.is_finite() {
+        lifespan.clamp(MIN_LIFESPAN, MAX_LIFESPAN)
+    } else {
+        default_lifespan()
+    }
+}
+
+/// Clamp a growth rate to the accepted range. A non-finite value is 1.
+pub fn clamp_growth_rate(rate: f32) -> f32 {
+    if rate.is_finite() {
+        rate.clamp(MIN_GROWTH_RATE, MAX_GROWTH_RATE)
+    } else {
+        default_growth_rate()
+    }
+}
+
+/// Clamp an age to 0 and the lifespan.
+pub fn clamp_age(age: f32, lifespan: f32) -> f32 {
+    let lifespan = clamp_lifespan(lifespan);
+    if age.is_finite() {
+        age.clamp(0.0, lifespan)
+    } else {
+        0.0
+    }
+}
+
+/// The normalised life progress from 0 to 1 for an age in years.
+///
+/// The age first becomes a fraction of the lifespan, then the growth rate
+/// bends that fraction: `1 - (1 - f)^rate`. A rate above 1 reaches every
+/// stage earlier, a rate below 1 later; 0 years is always progress 0 and the
+/// lifespan is always progress 1.
+pub fn age_progress(age: f32, lifespan: f32, growth_rate: f32) -> f32 {
+    let lifespan = clamp_lifespan(lifespan);
+    let fraction = (clamp_age(age, lifespan) / lifespan).clamp(0.0, 1.0);
+    let rate = clamp_growth_rate(growth_rate);
+    (1.0 - (1.0 - fraction).powf(rate)).clamp(0.0, 1.0)
+}
+
+/// The age in years at a normalised life progress from 0 to 1. The inverse of
+/// [`age_progress`].
+pub fn progress_to_age(progress: f32, lifespan: f32, growth_rate: f32) -> f32 {
+    let lifespan = clamp_lifespan(lifespan);
+    let progress = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let rate = clamp_growth_rate(growth_rate);
+    let fraction = 1.0 - (1.0 - progress).powf(1.0 / rate);
+    (fraction * lifespan).clamp(0.0, lifespan)
+}
+
+/// The stage and blend at a normalised life progress from 0 to 1.
+///
+/// Each stage band is `[STAGE_STARTS[i], STAGE_STARTS[i + 1])`; inside a band
+/// the blend from that stage to the next eases out (`1 - (1 - u)^2`), so the
+/// change is fast at the start of the band and slow at its end. Progress 1 is
+/// Old with blend 0. A non-finite progress behaves like 0.
+pub fn progress_to_stage(progress: f32) -> (GrowthStage, f32) {
+    let progress = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    for band in 0..4 {
+        let start = STAGE_STARTS[band];
+        let end = STAGE_STARTS[band + 1];
+        if progress < end {
+            let u = ((progress - start) / (end - start)).clamp(0.0, 1.0);
+            let blend = 1.0 - (1.0 - u) * (1.0 - u);
+            return (GrowthStage::from_index(band), blend);
+        }
+    }
+    (GrowthStage::Old, 0.0)
+}
+
+/// The normalised life progress at a stage and blend: the inverse of
+/// [`progress_to_stage`]. Old starts at its band start whatever the blend.
+pub fn stage_progress(stage: GrowthStage, blend: f32) -> f32 {
+    let index = stage.index();
+    if index >= 4 {
+        return STAGE_STARTS[4];
+    }
+    let blend = if blend.is_finite() {
+        blend.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    // Invert the ease-out blend: u = 1 - sqrt(1 - blend).
+    let u = 1.0 - (1.0 - blend).max(0.0).sqrt();
+    let start = STAGE_STARTS[index];
+    let end = STAGE_STARTS[index + 1];
+    (start + u * (end - start)).clamp(0.0, 1.0)
+}
+
+/// The stage and blend for an age in years, along the age curve.
+pub fn age_to_stage(age: f32, lifespan: f32, growth_rate: f32) -> (GrowthStage, f32) {
+    progress_to_stage(age_progress(age, lifespan, growth_rate))
+}
+
+/// The age in years at a stage and blend. The inverse of [`age_to_stage`] for
+/// every stage except Old, whose blend does not change its look.
+pub fn stage_to_age(stage: GrowthStage, blend: f32, lifespan: f32, growth_rate: f32) -> f32 {
+    progress_to_age(stage_progress(stage, blend), lifespan, growth_rate)
+}
+
+/// The age band of one stage in years for a species: `[start, end]`. Old ends
+/// at the lifespan.
+pub fn stage_age_range(stage: GrowthStage, lifespan: f32, growth_rate: f32) -> (f32, f32) {
+    let lifespan = clamp_lifespan(lifespan);
+    let index = stage.index();
+    let start = progress_to_age(STAGE_STARTS[index], lifespan, growth_rate);
+    let end = if index >= 4 {
+        lifespan
+    } else {
+        progress_to_age(STAGE_STARTS[index + 1], lifespan, growth_rate)
+    };
+    (start, end.max(start))
 }

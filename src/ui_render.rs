@@ -115,6 +115,13 @@ pub struct RenderOptions {
     pub stage_blend: Option<f32>,
     /// Forest stage spread, 0 to 1.
     pub stage_spread: Option<f32>,
+    /// Age in years, 0 to the lifespan. Applied after the stage, so it wins
+    /// when both are given.
+    pub age: Option<f32>,
+    /// Lifespan in years: the age at which the plant reaches Old.
+    pub max_age: Option<f32>,
+    /// Growth rate: 1 is the standard age curve.
+    pub growth_rate: Option<f32>,
     /// Open the Growth window with the five real-renderer previews.
     pub growth_window: bool,
     /// Ground layer settings applied before the image is drawn.
@@ -238,6 +245,9 @@ impl Default for RenderOptions {
             stage: None,
             stage_blend: None,
             stage_spread: None,
+            age: None,
+            max_age: None,
+            growth_rate: None,
             growth_window: false,
             ground: None,
             paint_active: false,
@@ -286,6 +296,8 @@ pub struct RenderedUi {
     pub season_previews: Vec<(crate::tree::season::Season, RgbaImage)>,
     /// The five stage previews drawn for the Growth window, when it was open.
     pub growth_previews: Vec<(crate::tree::growth::GrowthStage, RgbaImage)>,
+    /// The age previews drawn for the Growth window, when it was open.
+    pub age_previews: Vec<(f32, RgbaImage)>,
 }
 
 /// Draw the interface offscreen at the asked size.
@@ -603,6 +615,15 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     if let Some(spread) = options.stage_spread {
         state.set_stage_spread(spread);
     }
+    if let Some(max_age) = options.max_age {
+        state.set_lifespan(max_age);
+    }
+    if let Some(rate) = options.growth_rate {
+        state.set_growth_rate(rate);
+    }
+    if let Some(age) = options.age {
+        state.set_age(age);
+    }
     state.growth_window = options.growth_window;
     state.ground_cover_window = options.ground_cover_window;
     if let Some(brush) = options.paint_brush.clone() {
@@ -751,11 +772,13 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     let atlas = state.atlas_view.clone();
     let season_previews = state.season_thumbs.clone();
     let growth_previews = state.growth_thumbs.clone();
+    let age_previews = state.age_thumbs.clone();
     Ok(RenderedUi {
         image,
         adapter,
         atlas,
         season_previews,
         growth_previews,
+        age_previews,
     })
 }

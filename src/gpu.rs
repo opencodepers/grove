@@ -143,6 +143,86 @@ pub fn render_stages(
     Ok(frames)
 }
 
+/// How many ages the Growth window age strip shows, from 0 to the lifespan.
+pub const AGE_PREVIEW_SAMPLES: usize = 6;
+
+/// The sampled ages of the Growth window strip, from 0 to the lifespan: birth,
+/// the middle of each stage band up to Mature, and the lifespan (Old). Old is
+/// one look, so the strip ends at the lifespan instead of repeating Old.
+/// Any other count falls back to evenly spaced ages.
+pub fn age_preview_ages(lifespan: f32, growth_rate: f32, count: usize) -> Vec<f32> {
+    use crate::tree::growth::{GrowthStage, clamp_growth_rate, clamp_lifespan, stage_age_range};
+    let lifespan = clamp_lifespan(lifespan);
+    let growth_rate = clamp_growth_rate(growth_rate);
+    if count == AGE_PREVIEW_SAMPLES {
+        let mut ages = vec![0.0];
+        for stage in [
+            GrowthStage::Seedling,
+            GrowthStage::Sapling,
+            GrowthStage::Young,
+            GrowthStage::Mature,
+        ] {
+            let (from, to) = stage_age_range(stage, lifespan, growth_rate);
+            ages.push((from + to) * 0.5);
+        }
+        ages.push(lifespan);
+        return ages;
+    }
+    let count = count.max(2);
+    (0..count)
+        .map(|index| lifespan * index as f32 / (count - 1) as f32)
+        .collect()
+}
+
+/// Render the same plant at ages from 0 to its lifespan with the real
+/// viewport pipeline. All frames share one camera frame built from the oldest
+/// tree, so a seedling stands small beside the old tree.
+pub fn render_ages(
+    params: &crate::model::TreeParams,
+    materials: &Materials,
+    lifespan: f32,
+    growth_rate: f32,
+    growth: f32,
+    size: [u32; 2],
+) -> Result<Vec<(f32, RgbaImage)>, String> {
+    use crate::tree::growth::{age_to_stage, stage_params};
+    let lifespan = crate::tree::growth::clamp_lifespan(lifespan);
+    let growth_rate = crate::tree::growth::clamp_growth_rate(growth_rate);
+    let ages = age_preview_ages(lifespan, growth_rate, AGE_PREVIEW_SAMPLES);
+    let mut built = Vec::with_capacity(ages.len());
+    for &age in &ages {
+        let (stage, blend) = age_to_stage(age, lifespan, growth_rate);
+        let staged = stage_params(params, stage, blend);
+        let mesh = crate::tree::generator::generate_level(&staged, 0, growth);
+        built.push((age, mesh));
+    }
+    let mut bounds: Option<crate::mesh::Bounds> = None;
+    for (_, mesh) in &built {
+        if mesh.bounds.is_valid() {
+            match &mut bounds {
+                Some(bounds) => {
+                    bounds.add(mesh.bounds.min);
+                    bounds.add(mesh.bounds.max);
+                }
+                None => bounds = Some(mesh.bounds),
+            }
+        }
+    }
+    let bounds = bounds.ok_or("The tree has no bounds, so it cannot be rendered.")?;
+    let view = crate::preview::view_projection(
+        bounds,
+        size[0] as usize,
+        size[1] as usize,
+        crate::preview::DEFAULT_AZIMUTH,
+    );
+    let mut frames = Vec::with_capacity(built.len());
+    for (age, mesh) in built {
+        let frame = render(&mesh, materials, view, size, Backdrop::Scene)?;
+        frames.push((age, frame.image));
+    }
+    Ok(frames)
+}
+
 /// Create the wgpu state that egui needs, with no window and no surface.
 ///
 /// The same adapter path as the tree renderer is used, so a machine with a

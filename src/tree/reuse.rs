@@ -203,7 +203,10 @@ impl SetupPreset {
             scene.variation,
         )
         .with_season(scene.season, scene.season_amount)
-        .with_stage(scene.stage, scene.stage_blend);
+        .with_stage(scene.stage, scene.stage_blend)
+        .with_lifespan(scene.lifespan)
+        .with_growth_rate(scene.growth_rate)
+        .with_age_state(scene.age);
         if !scene.forest.species.is_empty() {
             scene.forest.species = scene
                 .forest
@@ -316,6 +319,9 @@ impl SetupPreset {
                 scene.season_amount = file.season_amount;
                 scene.stage = file.stage;
                 scene.stage_blend = file.stage_blend;
+                scene.age = file.age;
+                scene.lifespan = file.lifespan;
+                scene.growth_rate = file.growth_rate;
                 scene.variation = file.variation;
                 scene.seed_mode = file.seed.mode;
                 Ok(scene)
@@ -344,6 +350,9 @@ impl SetupPreset {
                 scene.stage = forest.stage;
                 scene.stage_blend = forest.stage_blend;
                 scene.stage_spread = forest.stage_spread;
+                scene.age = forest.age;
+                scene.lifespan = forest.lifespan;
+                scene.growth_rate = forest.growth_rate;
                 scene.forest = forest;
                 Ok(scene)
             }
@@ -420,6 +429,11 @@ impl SetupPreset {
             } else {
                 0.0
             };
+            scene.lifespan = crate::tree::growth::clamp_lifespan(scene.lifespan);
+            scene.growth_rate = crate::tree::growth::clamp_growth_rate(scene.growth_rate);
+            scene.age = scene
+                .age
+                .map(|age| crate::tree::growth::clamp_age(age, scene.lifespan));
             scene.forest = scene.forest.clamped();
             scene.variation = scene.variation.clamped();
         }
@@ -554,7 +568,10 @@ pub fn preset_from_scene(
         scene.variation,
     )
     .with_season(scene.season, scene.season_amount)
-    .with_stage(scene.stage, scene.stage_blend);
+    .with_stage(scene.stage, scene.stage_blend)
+    .with_lifespan(scene.lifespan)
+    .with_growth_rate(scene.growth_rate)
+    .with_age_state(scene.age);
     match kind {
         PresetKind::Plant => {
             let mut file = current;

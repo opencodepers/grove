@@ -1706,6 +1706,113 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             }
         }
     });
+    // Age row: age in years from 0 to the lifespan, with the stage band it
+    // falls in. Moving it moves the tree along the age curve.
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let label_width = text_width(ui, "Age", 10.0);
+        let field_width = 68.0;
+        let fixed = label_width + field_width + 14.0;
+        ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(40.0, 190.0);
+        let max_age = state.age_max();
+        let mut age = state.age();
+        ui.label(
+            egui::RichText::new("Age")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        let slider = crate::ui::kit::slider_inline(ui, &mut age, 0.0..=max_age, ui.spacing().slider_width)
+            .on_hover_text(format!(
+                "Age in years, 0 to the lifespan of {:.0} yr. A tree grows fast when young and slow when old.",
+                max_age
+            ));
+        let mut typed = if slider.changed() { age } else { state.age() };
+        let field = ui
+            .add(
+                crate::ui::kit::Number::new(&mut typed)
+                    .speed(0.5)
+                    .range(0.0..=max_age)
+                    .fixed_decimals(0)
+                    .suffix(" yr")
+                    .width(field_width)
+                    .label("Age"),
+            )
+            .on_hover_text("Type an age in years, for example 150.");
+        if slider.changed() {
+            state.set_age(age);
+        } else if field.changed() {
+            state.set_age(typed);
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        let (stage, _) = state.effective_stage();
+        let (from, to) = state.age_stage_range();
+        let caption = format!(
+            "{} · ages {:.0}–{:.0} yr · max {:.0} yr",
+            stage.label(),
+            from,
+            to,
+            state.age_max()
+        );
+        ui.label(
+            egui::RichText::new(caption)
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        )
+        .on_hover_text(
+            "The stage the age falls in and the ages it covers. Max age is the lifespan: the age the tree reaches Old.",
+        );
+    });
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let mut lifespan = state.age_max();
+        ui.label(
+            egui::RichText::new("Max age")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        let life = ui
+            .add(
+                crate::ui::kit::Number::new(&mut lifespan)
+                    .speed(1.0)
+                    .range(1.0..=5000.0)
+                    .fixed_decimals(0)
+                    .prefix("")
+                    .suffix(" yr")
+                    .width(66.0)
+                    .label("Max age"),
+            )
+            .on_hover_text("Lifespan in years: the age at which the plant reaches Old, 1 to 5000 yr.");
+        if life.changed() {
+            state.set_lifespan(lifespan);
+        }
+        ui.add_space(6.0);
+        let mut rate = state.growth_rate;
+        ui.label(
+            egui::RichText::new("Rate")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        let rate_response = ui
+            .add(
+                crate::ui::kit::Number::new(&mut rate)
+                    .speed(0.01)
+                    .range(0.05..=10.0)
+                    .fixed_decimals(2)
+                    .suffix("×")
+                    .width(58.0)
+                    .label("Rate"),
+            )
+            .on_hover_text("Growth rate: 1 is the standard age curve. Higher reaches every stage earlier in life, lower later.");
+        if rate_response.changed() {
+            state.set_growth_rate(rate);
+        }
+    });
     ui.add_space(2.0);
     ui.horizontal(|ui| {
         ui.add_space(9.0);

@@ -16,6 +16,10 @@ pub struct Preset {
     pub params: TreeParams,
     pub bark_color: [f32; 3],
     pub leaf_color: [f32; 3],
+    /// Lifespan in years: the age at which the plant reaches Old.
+    pub lifespan: f32,
+    /// Growth rate: 1 is the standard age curve.
+    pub growth_rate: f32,
 }
 
 impl Preset {
@@ -46,6 +50,7 @@ pub fn find_builtin(id: &str) -> Option<Preset> {
     builtin_presets().into_iter().find(|p| p.id == id)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn preset(
     id: &'static str,
     name: &'static str,
@@ -53,6 +58,8 @@ fn preset(
     params: TreeParams,
     bark_color: [f32; 3],
     leaf_color: [f32; 3],
+    lifespan: f32,
+    growth_rate: f32,
 ) -> Preset {
     Preset {
         id,
@@ -61,6 +68,8 @@ fn preset(
         params: params.clamped(),
         bark_color,
         leaf_color,
+        lifespan,
+        growth_rate,
     }
 }
 
@@ -98,6 +107,8 @@ fn oak() -> Preset {
         },
         [0.30, 0.22, 0.16],
         [0.28, 0.49, 0.20],
+        400.0,
+        1.0,
     )
 }
 
@@ -135,6 +146,8 @@ fn pine() -> Preset {
         },
         [0.27, 0.19, 0.14],
         [0.16, 0.33, 0.18],
+        300.0,
+        0.9,
     )
 }
 
@@ -172,6 +185,8 @@ fn birch() -> Preset {
         },
         [0.76, 0.74, 0.68],
         [0.42, 0.62, 0.24],
+        110.0,
+        1.4,
     )
 }
 
@@ -201,6 +216,8 @@ fn palm() -> Preset {
         },
         [0.55, 0.47, 0.36],
         [0.26, 0.52, 0.18],
+        70.0,
+        1.2,
     )
 }
 
@@ -230,6 +247,8 @@ fn bush() -> Preset {
         },
         [0.30, 0.24, 0.18],
         [0.30, 0.52, 0.20],
+        40.0,
+        1.3,
     )
 }
 
@@ -259,6 +278,8 @@ fn grass() -> Preset {
         },
         [0.20, 0.27, 0.13],
         [0.36, 0.58, 0.20],
+        3.0,
+        1.5,
     )
 }
 
@@ -288,6 +309,8 @@ fn fern() -> Preset {
         },
         [0.23, 0.31, 0.15],
         [0.24, 0.52, 0.20],
+        8.0,
+        1.4,
     )
 }
 
@@ -325,6 +348,8 @@ fn dead_tree() -> Preset {
         },
         [0.36, 0.32, 0.27],
         [0.30, 0.45, 0.20],
+        250.0,
+        0.8,
     )
 }
 
@@ -337,6 +362,15 @@ pub struct PresetFile {
     pub params: TreeParams,
     pub bark_color: [f32; 3],
     pub leaf_color: [f32; 3],
+    /// Lifespan in years: the age at which the plant reaches Old.
+    #[serde(default = "crate::tree::growth::default_lifespan")]
+    pub lifespan: f32,
+    /// Growth rate: 1 is the standard age curve.
+    #[serde(default = "crate::tree::growth::default_growth_rate")]
+    pub growth_rate: f32,
+    /// Age in years. When missing the stage and blend are used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age: Option<f32>,
 }
 
 impl PresetFile {
@@ -347,7 +381,18 @@ impl PresetFile {
             params: params.clamped(),
             bark_color: materials.bark_color,
             leaf_color: materials.leaf_color,
+            lifespan: crate::tree::growth::default_lifespan(),
+            growth_rate: crate::tree::growth::default_growth_rate(),
+            age: None,
         }
+    }
+
+    /// Set the lifespan, growth rate and age saved with the preset.
+    pub fn with_age_details(mut self, lifespan: f32, growth_rate: f32, age: Option<f32>) -> Self {
+        self.lifespan = crate::tree::growth::clamp_lifespan(lifespan);
+        self.growth_rate = crate::tree::growth::clamp_growth_rate(growth_rate);
+        self.age = age.map(|age| crate::tree::growth::clamp_age(age, self.lifespan));
+        self
     }
 
     pub fn to_json(&self) -> Result<String, String> {
@@ -363,8 +408,14 @@ impl PresetFile {
                 preset.version, PRESET_VERSION
             ));
         }
+        let lifespan = crate::tree::growth::clamp_lifespan(preset.lifespan);
         Ok(Self {
             params: preset.params.clamped(),
+            lifespan,
+            growth_rate: crate::tree::growth::clamp_growth_rate(preset.growth_rate),
+            age: preset
+                .age
+                .map(|age| crate::tree::growth::clamp_age(age, lifespan)),
             ..preset
         })
     }
