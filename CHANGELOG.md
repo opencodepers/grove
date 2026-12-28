@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Engineering quality
+
+- Expanded root `AGENTS.md` into a complete engineering contract for real tree/species/forest workflows, deterministic generation, save/load/export correctness, CLI/MCP parity, tests and regressions, data integrity, security, reliability, performance, accessibility and evidence-based visual QA.
+
 ### Documentation
 
 - Expanded root `AGENTS.md` with mandatory token/primitive usage, precise geometry rules, desktop/browser screenshot inspection, 300–400% close-up checks and evidence requirements.

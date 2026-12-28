@@ -70,3 +70,72 @@ For UI work, select the smallest relevant checks and run the broader suite when 
 - `bash tools/build-web.sh`
 
 A UI change is done only when it uses the existing token and primitive system, relevant states/themes/densities are covered, screenshots have been freshly rendered and inspected at normal and enlarged scale, the audit records the result, desktop/browser checks pass, and no known visual defect remains. Report any unverified platform or runtime explicitly.
+
+
+# Engineering quality contract — applies to every task
+
+Visual polish is only one part of quality. A feature is not finished because it looks right, compiles, or has a passing unit test. Agents are responsible for the complete user-facing result: behaviour, data, reliability, security, performance, accessibility, documentation and visual quality.
+
+## Understand the task
+- Read this file, the canonical roadmap, README, architecture/design docs, implementation and tests before editing. Inspect open issues, PRs, new comments and recent commits under repository rules.
+- Convert the request into observable acceptance criteria. Identify real user workflows, affected modules, data formats, platforms and interfaces.
+- Trace user action through state changes, generation/simulation, persistence and visible/exported results. Fix root causes in shared layers; do not ship a mock or local workaround.
+
+## Functional correctness
+- Every visible control and command must perform what it promises. No dead buttons, fake toggles, inert menu items, placeholder actions or success messages before completion.
+- Test complete workflows: create/edit/generate/save/close/reopen; load species/presets/scenes/forests; render/preview/export; CLI and MCP operations; browser workflows where applicable.
+- Test normal, empty, boundary, invalid and extreme inputs: missing files, malformed settings, unsupported formats, zero/maximum counts, invalid seeds/ranges, large forests and interrupted operations.
+- Verify deterministic behaviour when the same seed and settings are meant to produce the same output. Verify variation changes only the intended properties.
+- Compare viewport, software preview, headless render, browser render, CLI/MCP and OBJ/glTF/GLB outputs where the same feature is supposed to agree. Document intentional differences and unsupported paths.
+- Exercise progress, cancellation, errors, undo/redo, keyboard navigation, selection, drag/drop and alternate entry points where relevant.
+- Do not mark a prototype, stub, placeholder, hard-coded demo or happy-path-only feature complete. Keep incomplete work open in the roadmap.
+
+## Tests and regressions
+- Add unit tests for algorithms and data models, integration tests for persistence/export/CLI/MCP, and end-to-end or browser/desktop tests for important user workflows.
+- Test success, failure, boundaries and regression cases. Include real file round trips and parse exported assets to verify structure, geometry, materials, transforms, metadata and expected content.
+- For async or concurrent work, test races, duplicate jobs, cancellation, stale results, shutdown, cleanup and crash recovery.
+- Prefer deterministic assertions. Avoid arbitrary sleeps, mocks that bypass the real generator/exporter, flaky timing and snapshots that simply bless broken output.
+- Never skip, delete or weaken tests to obtain green CI. Fix the cause or replace an invalid test with stronger coverage.
+- Run the smallest relevant check, then affected suites and CI. Discover exact commands from repository scripts and workflows. A compile or unit test alone does not prove a complete workflow works.
+
+## Data integrity and reliability
+- Preserve scene, species, forest, preset and project formats. Test load/save round trips and backward compatibility whenever schemas change.
+- Use atomic writes and established locking patterns. Handle corrupt, missing, partial, older and newer files without silently discarding user work.
+- Prevent lost updates, duplicate work, stale in-memory state and double execution across app, CLI and MCP processes.
+- Handle missing files, permission errors, unavailable GPU/device, unsupported features, resource exhaustion and cancellation with actionable messages.
+- Ensure GPU buffers, textures, tasks, threads, file handles, event listeners and temporary outputs are cleaned up on success, failure, cancellation and shutdown.
+
+## Security and privacy
+- Treat scene files, species files, imported assets, plugin/MCP input, CLI arguments and network content as untrusted.
+- Validate sizes, counts, ranges, paths, formats and permissions. Consider path traversal, symlink escapes, arbitrary file writes, unsafe deserialization, command injection and malformed mesh/image inputs.
+- Enforce permissions at the operation boundary. Use safe defaults and least privilege.
+- Never log secrets or private user data. Review dependencies for necessity, maintenance, licence and platform support. Add tests for security boundaries; do not claim an audit that did not happen.
+
+## Performance and resource use
+- Measure the actual generation, growth, forest, viewport, simulation, export and browser paths with representative scenes and tree counts.
+- Check CPU, GPU, memory, allocations, upload/readback, startup and interactive latency. Avoid repeated generation, unbounded caches, redundant per-frame work and retaining GPU resources after scene changes.
+- Preserve visual quality, deterministic seeds and correctness when optimizing. Do not reduce geometry, quality or features silently to make a benchmark faster.
+- Report machine, build, workload and method for every measurement. Never turn a machine-specific FPS or timing into a universal claim. Say when hardware GPU or a platform was not tested.
+
+## Accessibility and usability
+- Support keyboard navigation, visible focus, meaningful labels, usable hit targets, readable contrast, text scaling and reduced motion where applicable.
+- Do not convey state through colour alone. Keep errors and progress understandable.
+- Check long labels, localization expansion, narrow windows, empty states, disabled controls and dense inspector layouts.
+
+## UI and visual quality
+- Read root `design.md`, `docs/DESIGN_SYSTEM.md`, `docs/THEME.md`, `docs/AUDIT.md` and relevant control docs before UI work. Preserve Grove's existing token/primitive design language.
+- Use tokens and shared controls in `src/ui/kit/`; no one-off colour, spacing, font, radius or per-widget styling.
+- Inspect actual rendered desktop and browser UI for icon centring and all-four-side insets, icon/label gaps, borders, corner joins, text baselines, clipping, overflow and alignment. Compare equivalent controls side by side; 1–2 px drift is a defect.
+- Verify default, hover, pressed, selected, focus, disabled, loading, empty, validation and error states; Light/Dark, Dense/Comfortable and responsive layouts where supported.
+- Capture real desktop and browser screenshots. Inspect at 1:1 and zoom affected regions to 300–400%. Compare against approved references and previous baselines. Use image diffs and layout measurements where available, but inspect the actual images.
+- Fix defects at the shared token or primitive source. Update the Workbench and `docs/AUDIT.md` with defect, cause, fix and before/after evidence. Screenshot QA never replaces functional tests, and functional tests never replace visual QA.
+
+## Architecture and documentation
+- Keep generation, scene data, UI, renderer, exporters, CLI and MCP responsibilities in their existing layers. Reuse shared algorithms and serializers rather than implementing divergent versions.
+- Keep desktop and browser behaviour consistent where supported. Clearly document platform-specific or intentionally unavailable features.
+- Update the canonical roadmap in place. Mark a feature done only with implementation and test/evidence references; list remaining limitations honestly.
+- Update changelog for user-visible changes, README limits when capability/platform support changes, and relevant docs for species, scenes, exports, CLI, MCP, performance and file formats.
+- Record meaningful architectural choices in existing decision docs. Never create competing roadmaps or invent test, performance or parity evidence.
+
+## Definition of done
+A task is done only when the real feature works end to end, important success/failure workflows are tested, generated and exported data are validated, persistence and recovery are safe, security/resource risks are addressed, performance claims are measured, desktop/browser surfaces are checked where affected, UI changes pass interaction and visual QA, documentation is accurate and required CI is green. Report changes, exact commands/tests, measured environment, untested areas, limitations, commit hashes and PR links. If a check cannot run, say why and do not imply it passed.
