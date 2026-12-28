@@ -390,6 +390,14 @@ pub struct AppState {
     pub workbench_open: bool,
     /// Whether the Settings screen is open.
     pub settings_open: bool,
+    /// Selected category in the Settings sidebar.
+    pub settings_category: crate::ui::settings_screen::SettingsCategory,
+    /// Text typed into the Settings search field.
+    pub settings_search: String,
+    /// Which Settings category sections are collapsed, indexed by category.
+    pub settings_collapsed: [bool; 5],
+    /// Whether the Settings live preview section is collapsed.
+    pub settings_preview_collapsed: bool,
     /// The user settings: theme, density, colours, spacing and variants.
     pub settings: crate::settings::Settings,
     /// The settings the current theme was built with.
@@ -954,6 +962,10 @@ impl AppState {
             panel_drawer_open: false,
             workbench_open: false,
             settings_open: false,
+            settings_category: crate::ui::settings_screen::SettingsCategory::Appearance,
+            settings_search: String::new(),
+            settings_collapsed: [false; 5],
+            settings_preview_collapsed: false,
             settings: crate::settings::Settings::default(),
             applied_settings: crate::settings::Settings::default(),
             now: 0.0,

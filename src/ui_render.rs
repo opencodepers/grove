@@ -152,6 +152,15 @@ pub struct RenderOptions {
     /// Apply this settings document before the first frame. Tests and the
     /// settings proof shots use it; the normal window loads its own store.
     pub settings_doc: Option<crate::settings::Settings>,
+    /// Settings category the Settings screen opens on.
+    pub settings_category: Option<crate::ui::settings_screen::SettingsCategory>,
+    /// Search text typed into the Settings search field.
+    pub settings_search: String,
+    /// Start with the selected Settings category section collapsed.
+    pub settings_collapse: bool,
+    /// UI scale for the image: 1.0 is 100 %, 1.25 is 125 % type (the same
+    /// effect as browser zoom or OS display scaling at 125 %).
+    pub type_scale: Option<f32>,
     /// Override the density the image is laid out at.
     pub density: Option<crate::ui::tokens::Density>,
     /// Load a built-in shader preset for this target before drawing.
@@ -279,6 +288,10 @@ impl Default for RenderOptions {
             workbench: false,
             settings_screen: false,
             settings_doc: None,
+            settings_category: None,
+            settings_search: String::new(),
+            settings_collapse: false,
+            type_scale: None,
             density: None,
             shader_preset: None,
             shader_demo: false,
@@ -359,6 +372,13 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     state.workbench_open = options.workbench;
     state.settings_open = options.settings_screen;
+    if let Some(category) = options.settings_category {
+        state.settings_category = category;
+    }
+    state.settings_search = options.settings_search.clone();
+    if options.settings_collapse {
+        state.settings_collapsed[state.settings_category.index()] = true;
+    }
     if let Some(density) = options.density {
         state.density = density;
         // Force the first frame to rebuild the theme at this density.
@@ -712,10 +732,16 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         }
     }
 
+    // Scale the whole interface by the type scale: the physical image stays
+    // width x height, the logical screen shrinks to width/zoom x height/zoom.
+    let zoom = options.type_scale.unwrap_or(1.0).clamp(0.5, 3.0);
+    if (zoom - 1.0).abs() > f32::EPSILON {
+        ctx.set_zoom_factor(zoom);
+    }
     let raw_input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
-            egui::vec2(width as f32, height as f32),
+            egui::vec2(width as f32 / zoom, height as f32 / zoom),
         )),
         ..Default::default()
     };

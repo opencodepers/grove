@@ -1,12 +1,33 @@
 # Settings screen
 
 **Window → Settings** (or **Settings** in the panel drawer, or **Settings** in
-the Workbench header) opens the Workbench as the real Settings screen. It is a
-live page, not the specimen gallery: every control changes the user settings,
-applies the change to the running interface at once and saves it. The
-**Workbench** button in the Settings header opens the specimen gallery below
-the same primitives; **Back to Grove** returns to the editor and **Escape**
-leaves the screen.
+the Workbench header) opens the live Settings screen. It is a live page, not
+the specimen gallery: every control changes the user settings, applies the
+change to the running interface at once and saves it. **Workbench** opens the
+specimen gallery, **Back to Grove** returns to the editor and **Escape** leaves
+the screen.
+
+The layout follows a project-settings window: a slim title bar, a narrow fixed
+sidebar on the left and one pane on the right.
+
+- **Title bar.** "Grove Settings" at the left with the store line under it;
+  **Back to Grove**, **Workbench** and **Reset to defaults** at the right end.
+- **Sidebar.** Five single-line categories: **Appearance**, **Colour**,
+  **Shape**, **Spacing** and **Components**. The active item is highlighted
+  and the sidebar never scrolls.
+- **Right pane.** A search field at the top, then the active category's name
+  as a collapsible section header (disclosure arrow, open by default), its
+  rows, and the collapsible **Live preview** section below them. Each row has
+  its label on the left with a one-line help text under it where it helps, its
+  control on the left edge of one fixed control column, and **Reset** at the
+  right edge. Only the right pane scrolls; the window frame never scrolls.
+- **Search.** Typing filters the sidebar categories and the rows. Only matching
+  categories stay in the sidebar, the first match is selected, sections stay
+  open while searching, and when nothing matches the pane shows "No settings
+  match".
+- **Fit.** Every category fits without scrolling at dense 1280x800 and
+  comfortable 1440x900, at 100 % and 125 % type. On the desktop render tool
+  125 % type is `--type 125` (egui zoom); in the browser it is 125 % page zoom.
 
 The page also opens from the browser address `?screen=settings`;
 `?screen=workbench` opens the specimen gallery.
@@ -93,16 +114,17 @@ startup before the first frame; a restart or page reload shows the same look.
 
 ## Controls on the screen
 
-The page has four groups in the band above the live gallery:
+| Category | Rows |
+| --- | --- |
+| **Appearance** | **Theme** (Light / Dark) and **Density** (Dense / Comfortable) segmented switches |
+| **Colour** | **Accent**, **Success**, **Warning**, **Danger** and **Info** colour fields with the stored hex value |
+| **Shape** | **Radius** and **Border weight** sliders |
+| **Spacing** | **Toolbar gap**, **Panel pad**, **Row height** and **Control height** sliders |
+| **Components** | **Button style** (Solid / Outline / Soft), **Toggle style** (Checkbox / Switch), **Tag style** (Soft / Outline / Solid) and **Panel header style** (Flat / Filled / Accent) segmented switches |
 
-- **Theme & density** — Light/Dark and Dense/Comfortable segmented switches.
-- **Colour** — Accent, Success, Warning, Danger and Info colour fields with
-  the stored hex value.
-- **Shape** — Radius and Border weight sliders.
-- **Spacing** — Gap, Panel pad, Row height and Control height sliders.
-- **Components** — Button style, Toggle style, Tag style and Panel header
-  style segmented switches, each with a live specimen of the same real
-  component beside it.
+The **Live preview** section under the rows draws real components with the
+active tokens: a panel header, buttons, toggles, tags, badges and text fields,
+so a change shows on real components at once.
 
 Every row has a **Reset** button that is enabled only when that setting differs
 from its default. Reset in a workspace row sets its key back to `null` (or its
@@ -120,21 +142,36 @@ contract), live application and persistence across a simulated restart, per
 component reset and full reset, the `GROVE_SETTINGS_DIR` store, and the Settings
 screen drawn headless in both themes. Unit tests in `src/settings.rs` cover
 sanitising, hex parsing, token overrides and WCAG AA on the guarded roles.
+`tests/spacing.rs` checks that every Settings category fits without scrolling
+at dense 1280x800 and comfortable 1440x900 at 100 % and 125 % type, that no
+shape paints outside the frame, that the search filters the sidebar categories
+and the rows, and that clicking a category header collapses and opens it.
 
-Screenshots are in `docs/shots/settings/`:
+Screenshots of the current layout are in `docs/shots/settings-layout/`:
 
-- `desktop-settings-{light,dark}-changed-{1440x900,1280x800}.png` — changed look
-  rendered with `--settings-demo`.
-- `desktop-settings-{light,dark}-reloaded-{1440x900,1280x800}.png` — a new
-  process reading the saved file with `--use-settings`.
-- `desktop-settings-dark-reset-{1440x900,1280x800}.png` — after
-  `--reset-settings`, defaults are back.
-- `browser-settings-{light,dark}-changed-{1440x900,1280x800}.png` — real
-  clicks in the browser changing the variant controls and radius.
-- `browser-settings-{light,dark}-reloaded-{1440x900,1280x800}.png` — the same
-  page reloaded, still applied from `localStorage`.
-- `browser-settings-dark-reset-{1440x900,1280x800}.png` — after clicking
-  **Reset to defaults**, defaults are back.
+- `desktop-settings-{appearance,colour,shape,spacing,components}-{light,dark}-{1440x900,1280x800}.png`
+  — each category in comfortable density at 1440x900 and dense density at
+  1280x800.
+- `desktop-settings-search-{light,dark}-{1440x900,1280x800}.png` — search text
+  `height` filtering the sidebar to Spacing and its rows.
+- `desktop-settings-collapsed-{light,dark}-{1440x900,1280x800}.png` — the
+  Appearance section collapsed with its arrow pointing right.
+- `desktop-settings-type125-{light,dark}-{1440x900,1280x800}.png` — Settings at
+  125 % type (`--type 125`).
+- `desktop-workbench-{light,dark}-{1440x900,1280x800}.png` — the regrouped
+  Workbench in the same theme and density.
+- `browser-settings-…` and `browser-workbench-…` — the same states, themes and
+  sizes in the browser build (`?screen=settings` and `?screen=workbench`, the
+  preset in `grove.settings` in `localStorage`; the type125 shots use 125 %
+  page zoom: a 1.25 device pixel ratio at a viewport of W/1.25 by H/1.25).
 
-Render tool flags: `--settings-screen`, `--settings-demo`, `--use-settings`,
-`--reset-settings` (with `GROVE_SETTINGS_DIR` naming the temporary folder).
+The earlier Settings screen shots remain in `docs/shots/settings/`
+(`desktop-settings-{light,dark}-changed-…`, `…-reloaded-…`,
+`desktop-settings-dark-reset-…`, `browser-settings-{light,dark}-changed-…`,
+`…-reloaded-…`, `browser-settings-dark-reset-…`).
+
+Render tool flags: `--size WxH`, `--density dense|comfortable`,
+`--settings-screen`, `--settings-category appearance|colour|shape|spacing|components`,
+`--settings-search TEXT`, `--settings-collapse`, `--type PERCENT`,
+`--workbench`, `--settings-demo`, `--use-settings`, `--reset-settings` (with
+`GROVE_SETTINGS_DIR` naming the temporary folder).

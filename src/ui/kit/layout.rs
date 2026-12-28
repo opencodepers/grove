@@ -11,6 +11,172 @@ use eframe::egui::{
 };
 use std::hash::Hasher;
 
+// ---- screen chrome ---------------------------------------------------------
+
+/// A full-width slim screen header bar: the title and an optional subtitle on
+/// the left, caller-drawn actions on the right and one hairline under the
+/// bar. `reserve_right` is the width the actions need, so the subtitle
+/// truncates before it and never overlaps a button. The Settings screen and
+/// the Workbench share this bar.
+pub fn screen_header(
+    ui: &mut Ui,
+    rect: Rect,
+    title: &str,
+    subtitle: Option<&str>,
+    reserve_right: f32,
+    actions: impl FnOnce(&mut Ui),
+) {
+    let t = theme(ui);
+    let tb = t.components.toolbar;
+    let line = t.core.border.thin.max(0.5);
+    ui.painter()
+        .rect_filled(rect, 0.0, t.semantic.surface.raised);
+    ui.painter().rect_filled(
+        Rect::from_min_max(pos2(rect.left(), rect.bottom() - line), rect.max),
+        0.0,
+        t.semantic.border.subtle,
+    );
+    let inner = rect.shrink2(vec2(tb.pad, tb.gap));
+    let mut bar = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = tb.gap;
+        actions(ui);
+    });
+    let title_w = typography::measure(ui.ctx(), title, TypeRole::Heading);
+    let title_w = title_w.min((inner.width() - reserve_right - tb.gap).max(0.0));
+    let title_rect = Rect::from_min_size(inner.min, vec2(title_w, inner.height()));
+    paint_in(
+        ui.painter(),
+        ui.ctx(),
+        title_rect,
+        title,
+        TypeRole::Heading,
+        t.semantic.ink.primary,
+        Align2::LEFT_CENTER,
+        true,
+    );
+    if let Some(subtitle) = subtitle {
+        let start = inner.left() + title_w + tb.gap * 2.0;
+        let end = inner.right() - reserve_right - tb.gap * 2.0;
+        if end - start > 24.0 {
+            let sub_rect = Rect::from_min_max(pos2(start, inner.top()), pos2(end, inner.bottom()));
+            paint_in(
+                ui.painter(),
+                ui.ctx(),
+                sub_rect,
+                subtitle,
+                TypeRole::Caption,
+                t.semantic.ink.muted,
+                Align2::LEFT_CENTER,
+                true,
+            );
+        }
+    }
+}
+
+/// A collapsible section header in the Settings category style: a disclosure
+/// arrow (pointing right when closed, down when open), the title and one thin
+/// divider line under the bar, with no box around it. The bar only fills on
+/// hover or focus. Returns true when clicked or activated with Enter or Space.
+pub fn section_header(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    open: bool,
+    heading: bool,
+) -> bool {
+    let t = theme(ui);
+    let tb = t.components.toolbar;
+    let d = t.density_scale();
+    let role = if heading {
+        TypeRole::Heading
+    } else {
+        TypeRole::BodyStrong
+    };
+    let height = (role.line_height() + 2.0 * d.pad_y).max(d.section_h);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let id = ui.make_persistent_id(("section_header", id_salt));
+    let enabled = ui.is_enabled();
+    let mut response = ui.interact(
+        rect,
+        id,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let focused = enabled && response.has_focus();
+    if enabled && (response.hovered() || focused) {
+        ui.painter()
+            .rect_filled(rect, corner(t.core.radius.xs), t.semantic.surface.hover);
+    }
+    let line = t.core.border.thin.max(0.5);
+    ui.painter().rect_filled(
+        Rect::from_min_max(pos2(rect.left(), rect.bottom() - line), rect.max),
+        0.0,
+        t.semantic.border.subtle,
+    );
+    let arrow_box = d.icon + tb.gap;
+    let cx = rect.left() + tb.pad + arrow_box * 0.5;
+    let cy = rect.center().y;
+    let a = d.icon * 0.55;
+    let arrow = if open {
+        vec![
+            pos2(cx - a, cy - a * 0.5),
+            pos2(cx + a, cy - a * 0.5),
+            pos2(cx, cy + a * 0.6),
+        ]
+    } else {
+        vec![
+            pos2(cx - a * 0.5, cy - a),
+            pos2(cx - a * 0.5, cy + a),
+            pos2(cx + a * 0.6, cy),
+        ]
+    };
+    ui.painter().add(egui::Shape::convex_polygon(
+        arrow,
+        t.semantic.ink.secondary,
+        Stroke::NONE,
+    ));
+    let text_x = rect.left() + tb.pad + arrow_box + tb.gap;
+    let text_rect = Rect::from_min_max(
+        pos2(text_x, rect.top()),
+        pos2(rect.right() - tb.pad, rect.bottom()),
+    );
+    paint_in(
+        ui.painter(),
+        ui.ctx(),
+        text_rect,
+        title,
+        role,
+        t.semantic.ink.primary,
+        Align2::LEFT_CENTER,
+        true,
+    );
+    response
+        .widget_info(|| WidgetInfo::selected(egui::accesskit::Role::Button, enabled, open, title));
+    let mut toggled = false;
+    if enabled {
+        take_initial_focus(ui, &response);
+        if response.clicked() {
+            response.request_focus();
+        }
+        focus_ring(ui, rect, t.core.radius.xs, &response, &t);
+        if response.hovered() {
+            response = response.on_hover_cursor(CursorIcon::PointingHand);
+        }
+        if response.clicked() || key_activated(ui, &response) {
+            toggled = true;
+        }
+    }
+    toggled
+}
+
 // ---- split panes -----------------------------------------------------------
 
 /// A split-pane handle. Drag to resize, double-click to reset to `default`,
@@ -637,7 +803,14 @@ pub fn table(
             .max_rect(body.shrink2(vec2(0.0, 1.0)))
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    child.set_clip_rect(body);
+    // Keep the row viewport inside the caller's clip: when the table sits in
+    // a scrolling pane, rows must not draw over what is above the pane.
+    let body_clip = body.intersect(ui.clip_rect());
+    child.set_clip_rect(if body_clip.is_positive() {
+        body_clip
+    } else {
+        Rect::NOTHING
+    });
     egui::ScrollArea::vertical()
         .id_salt(id.with("scroll"))
         .max_height(body.height() - 1.0)

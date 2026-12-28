@@ -61,10 +61,15 @@ fn print_help() {
          \x20         [--growth-window] [--props-open]\n\
          \x20         [--density dense|comfortable] [--workbench] [--settings-screen]\n\
          \x20         [--settings-demo] [--use-settings] [--reset-settings]\n\
+         \x20         [--settings-category appearance|colour|shape|spacing|components]\n\
+         \x20         [--settings-search TEXT] [--settings-collapse] [--type PERCENT]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, grass, fern, dead.\n\
          Pages: Materials, Material Sets, Meshes, Leaf, Masks, Displacements, Rules.\n\
-         Tabs: Settings, Cutouts, Meshes, UV Areas."
+         Tabs: Settings, Cutouts, Meshes, UV Areas.\n\
+         --type scales the whole UI (125 is 125 percent, like browser zoom);\n\
+         --settings-category, --settings-search and --settings-collapse open the\n\
+         Settings screen on that state."
     );
 }
 
@@ -299,6 +304,47 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             }
             "--workbench" => options.workbench = true,
             "--settings-screen" => options.settings_screen = true,
+            "--settings-category" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or("--settings-category needs a category name")?;
+                options.settings_category = Some(
+                    grove::ui::settings_screen::SettingsCategory::from_label(value).ok_or_else(
+                        || {
+                            format!(
+                                "Unknown settings category {value}. Use appearance, colour, shape, spacing or components."
+                            )
+                        },
+                    )?,
+                );
+                options.settings_screen = true;
+            }
+            "--settings-search" => {
+                index += 1;
+                options.settings_search = args
+                    .get(index)
+                    .ok_or("--settings-search needs text")?
+                    .clone();
+                options.settings_screen = true;
+            }
+            "--settings-collapse" => {
+                options.settings_collapse = true;
+                options.settings_screen = true;
+            }
+            "--type" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or("--type needs a percent, for example 125")?;
+                let percent: f32 = value
+                    .parse()
+                    .map_err(|_| format!("{value} is not a type percent"))?;
+                if !(50.0..=300.0).contains(&percent) {
+                    return Err(format!("--type {value} is outside 50 to 300"));
+                }
+                options.type_scale = Some(percent / 100.0);
+            }
             "--settings-demo" => settings_demo = true,
             "--use-settings" => use_settings = true,
             "--reset-settings" => reset_settings = true,
