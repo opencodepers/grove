@@ -1512,19 +1512,32 @@ fn forest_site_speeds(
     for instance in instances {
         let [x, z] = instance.position;
         let setup_index = (instance.species as usize).min(fields.len().saturating_sub(1));
-        let (slope, slope_limit, sun) = match fields.get(setup_index).and_then(Option::as_ref) {
-            Some((terrain, env)) => {
-                let slope = terrain.slope_degrees(x, z);
-                let sun = if env.light_on && env.light_strength > 0.0 {
-                    let exposure = terrain.sun_exposure(x, z, env.sun_direction());
-                    1.0 - env.light_strength * (1.0 - exposure)
-                } else {
-                    1.0
-                };
-                (slope, env.slope_limit, sun)
-            }
-            None => (0.0, 38.0, 1.0),
-        };
+        let (slope, slope_limit, sun, soil, temperature) =
+            match fields.get(setup_index).and_then(Option::as_ref) {
+                Some((terrain, env)) => {
+                    let slope = terrain.slope_degrees(x, z);
+                    let sun = if env.light_on && env.light_strength > 0.0 {
+                        let exposure = terrain.sun_exposure(x, z, env.sun_direction());
+                        1.0 - env.light_strength * (1.0 - exposure)
+                    } else {
+                        1.0
+                    };
+                    (
+                        slope,
+                        env.slope_limit,
+                        sun,
+                        terrain.surface(x, z),
+                        env.temperature,
+                    )
+                }
+                None => (
+                    0.0,
+                    38.0,
+                    1.0,
+                    crate::tree::environment::SurfaceKind::Soil,
+                    15.0,
+                ),
+            };
         let mut shade = 0.0f32;
         let mut crowding = 0.0f32;
         for other in instances {
@@ -1551,6 +1564,8 @@ fn forest_site_speeds(
             shade: shade.clamp(0.0, 1.0),
             moisture: if eco_on { eco.moisture(x, z) } else { 0.6 },
             crowding: (crowding / 5.0).clamp(0.0, 1.0),
+            temperature,
+            soil,
         };
         speeds.insert(
             instance.index,

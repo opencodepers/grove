@@ -461,6 +461,7 @@ pub struct EnvironmentOverrides {
     pub snow_line: Option<f32>,
     pub sand_level: Option<f32>,
     pub slope_limit: Option<f32>,
+    pub temperature: Option<f32>,
     pub snow_shorten: Option<f32>,
     pub light_on: Option<bool>,
     pub light_strength: Option<f32>,
@@ -482,6 +483,7 @@ impl EnvironmentOverrides {
             || self.snow_line.is_some()
             || self.sand_level.is_some()
             || self.slope_limit.is_some()
+            || self.temperature.is_some()
             || self.snow_shorten.is_some()
             || self.light_on.is_some()
             || self.light_strength.is_some()
@@ -523,6 +525,9 @@ impl EnvironmentOverrides {
         }
         if let Some(value) = self.slope_limit {
             env.slope_limit = value;
+        }
+        if let Some(value) = self.temperature {
+            env.temperature = value;
         }
         if let Some(value) = self.snow_shorten {
             env.snow_shorten = value;
@@ -1252,6 +1257,7 @@ impl SceneOptions {
             ("env-snow-line", &mut options.environment.snow_line),
             ("env-sand-level", &mut options.environment.sand_level),
             ("env-slope-limit", &mut options.environment.slope_limit),
+            ("env-temperature", &mut options.environment.temperature),
             ("env-snow-shorten", &mut options.environment.snow_shorten),
             (
                 "env-light-strength",
@@ -2885,10 +2891,9 @@ pub fn export_scene_with_bakes(
         ));
     }
     if scene.mode.is_forest() && matches!(format.as_str(), "glb" | "gltf" | "obj") {
-        if (bake.enabled || growth.enabled) && matches!(format.as_str(), "glb" | "gltf") {
+        if bake.enabled && matches!(format.as_str(), "glb" | "gltf") {
             return Err(
-                "Wind and growth bake work on the single tree glTF export, not the forest export."
-                    .to_owned(),
+                "Wind bake works on the single tree glTF export, not the forest export.".to_owned(),
             );
         }
         if let Some(parent) = parent {
@@ -2917,11 +2922,20 @@ pub fn export_scene_with_bakes(
             )
         } else {
             let ground = crate::tree::ground::layer(&scene.forest);
-            let bytes = export::export_forest_glb_with_ground(
+            let growth_age = crate::export::growth_bake::GrowthAge {
+                lifespan: scene.lifespan,
+                growth_rate: scene.growth_rate,
+                end_age: scene.age,
+                years_per_second: growth.years_per_second,
+            };
+            let bytes = export::export_forest_glb_with_ground_and_growth(
                 out,
                 &trees.trees,
                 &scene.materials,
                 Some(&ground),
+                &growth,
+                &growth_age,
+                scene.params.seed,
             )?;
             let ground_note = if ground.is_empty() {
                 String::new()

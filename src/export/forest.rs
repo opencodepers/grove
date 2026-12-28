@@ -6,13 +6,15 @@
 //! `.obj` next to one `.mtl`, with the bark and leaf materials.
 
 use crate::export::gltf::{
-    push_indices, push_vec2, push_vec2_values, push_vec3, push_vec3_values, to_glb, wind_channels,
+    COMPONENT_FLOAT, add_view, push_indices, push_joints, push_vec2, push_vec2_values, push_vec3,
+    push_vec3_values, push_weights, to_glb, wind_channels,
 };
+use crate::export::growth_bake::{self, GrowthAge, GrowthBake, GrowthClip};
 use crate::mesh::{MeshData, TreeMesh};
 use crate::model::Materials;
 use crate::tree::forest::{ForestTree, compose};
 use crate::tree::ground::{GroundKindMesh, GroundLayer};
-use glam::Quat;
+use glam::{Quat, Vec3};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -87,6 +89,28 @@ pub fn export_forest_glb_with_ground(
     write_gltf(path, &document, &bin)
 }
 
+/// The forest `.glb` with the ground layer and a `growth` clip baked in. Every
+/// tree gets its own joint set and skin, and the single `growth` clip carries
+/// the scale channels of every tree, each along its own age and seed.
+#[allow(clippy::too_many_arguments)]
+pub fn export_forest_glb_with_ground_and_growth(
+    path: &Path,
+    trees: &[ForestTree],
+    materials: &Materials,
+    ground: Option<&GroundLayer>,
+    growth_bake: &GrowthBake,
+    growth_age: &GrowthAge,
+    seed: u64,
+) -> Result<u64, String> {
+    let (document, bin) = build_forest_gltf_with_ground_and_growth(
+        trees,
+        materials,
+        ground,
+        Some((growth_bake, growth_age, seed)),
+    )?;
+    write_gltf(path, &document, &bin)
+}
+
 /// Write one tree mesh and one node per tree. Every node points at the same
 /// mesh and carries its own place, turn and scale, so the file is small. Every
 /// tree in the file is the first tree, so the per-tree shape is lost.
@@ -106,6 +130,28 @@ pub fn export_forest_glb_shared_with_ground(
     ground: Option<&GroundLayer>,
 ) -> Result<u64, String> {
     let (document, bin) = build_forest_gltf_shared_with_ground(trees, materials, ground)?;
+    write_gltf(path, &document, &bin)
+}
+
+/// The shared-mesh forest `.glb` with the ground layer and a `growth` clip.
+/// The mesh is written once; every tree node has its own joint set and skin,
+/// so the shared mesh still grows tree by tree along each age and seed.
+#[allow(clippy::too_many_arguments)]
+pub fn export_forest_glb_shared_with_ground_and_growth(
+    path: &Path,
+    trees: &[ForestTree],
+    materials: &Materials,
+    ground: Option<&GroundLayer>,
+    growth_bake: &GrowthBake,
+    growth_age: &GrowthAge,
+    seed: u64,
+) -> Result<u64, String> {
+    let (document, bin) = build_forest_gltf_shared_with_ground_and_growth(
+        trees,
+        materials,
+        ground,
+        Some((growth_bake, growth_age, seed)),
+    )?;
     write_gltf(path, &document, &bin)
 }
 
@@ -129,6 +175,71 @@ pub fn build_forest_gltf_with_ground(
     materials: &Materials,
     ground: Option<&GroundLayer>,
 ) -> Result<(Value, Vec<u8>), String> {
+    build_forest_gltf_with_ground_and_growth(trees, materials, ground, None)
+}
+
+/// One tree of the forest growth bake: its node, its skeleton and its clip.
+struct GrowthTree {
+    node_index: usize,
+    tree_index: usize,
+    clip: GrowthClip,
+    lifespan: f32,
+    growth_rate: f32,
+}
+
+/// The age settings of one forest tree: the shared lifespan and growth rate,
+/// and the tree's own age when it has one, else the scene age.
+fn forest_tree_age(tree: &ForestTree, age: &GrowthAge) -> GrowthAge {
+    let mut tree_age = age.clamped();
+    if let Some(years) = tree.age.filter(|value| value.is_finite()) {
+        tree_age.end_age = Some(crate::tree::growth::clamp_age(years, tree_age.lifespan));
+    }
+    tree_age
+}
+
+/// Sample the growth clip of one forest tree along its own age and seed.
+fn forest_tree_growth_clip(
+    tree: &ForestTree,
+    seed: u64,
+    bake: &GrowthBake,
+    age: &GrowthAge,
+) -> Result<GrowthClip, String> {
+    let tree_age = forest_tree_age(tree, age);
+    let tree_seed = seed.wrapping_add(tree.instance.seed_offset);
+    growth_bake::bake_clip_with_age(&tree.mesh, tree_seed, bake, &tree_age)
+}
+
+/// Plan the growth bake of one tree node: bake the clip and remember the node.
+fn plan_tree_growth(
+    tree: &ForestTree,
+    tree_index: usize,
+    node_index: usize,
+    growth: Option<(&GrowthBake, &GrowthAge, u64)>,
+    growth_trees: &mut Vec<GrowthTree>,
+) -> Result<(), String> {
+    let Some((bake, age, seed)) = growth.filter(|(bake, _, _)| bake.enabled) else {
+        return Ok(());
+    };
+    let clip = forest_tree_growth_clip(tree, seed, bake, age)?;
+    let tree_age = forest_tree_age(tree, age);
+    growth_trees.push(GrowthTree {
+        node_index,
+        tree_index,
+        clip,
+        lifespan: tree_age.lifespan,
+        growth_rate: tree_age.growth_rate,
+    });
+    Ok(())
+}
+
+/// The glTF document with the ground layer nodes and their own materials, and
+/// the forest `growth` clip when `growth` is given.
+pub fn build_forest_gltf_with_ground_and_growth(
+    trees: &[ForestTree],
+    materials: &Materials,
+    ground: Option<&GroundLayer>,
+    growth: Option<(&GrowthBake, &GrowthAge, u64)>,
+) -> Result<(Value, Vec<u8>), String> {
     let ground_kinds = ground.map_or(&[][..], |layer| layer.kinds.as_slice());
     let mut bin: Vec<u8> = Vec::new();
     let mut buffer_views: Vec<Value> = Vec::new();
@@ -136,6 +247,8 @@ pub fn build_forest_gltf_with_ground(
     let mut meshes: Vec<Value> = Vec::new();
     let mut nodes: Vec<Value> = Vec::new();
     let mut roots: Vec<usize> = Vec::new();
+    let mut growth_trees: Vec<GrowthTree> = Vec::new();
+    let skinned = growth.is_some_and(|(bake, _, _)| bake.enabled);
 
     let (entries, slots) = forest_materials(trees, materials);
     let snow_material = trees
@@ -153,14 +266,17 @@ pub fn build_forest_gltf_with_ground(
             base,
             tree.materials.effective_snow(),
             snow_material,
+            skinned,
         );
         if primitives.is_empty() {
             continue;
         }
         let mesh_index = meshes.len();
         meshes.push(json!({ "name": name, "primitives": primitives }));
+        let node_index = nodes.len();
         nodes.push(tree_node(tree, &name, mesh_index));
-        roots.push(nodes.len() - 1);
+        plan_tree_growth(tree, index, node_index, growth, &mut growth_trees)?;
+        roots.push(node_index);
     }
 
     if roots.is_empty() {
@@ -177,6 +293,14 @@ pub fn build_forest_gltf_with_ground(
         ground_kinds,
         ground_base,
     );
+    let (skins, animations) = append_forest_growth(
+        &mut bin,
+        &mut buffer_views,
+        &mut accessors,
+        &mut nodes,
+        trees,
+        &growth_trees,
+    );
 
     Ok(finish_forest(
         nodes,
@@ -188,6 +312,8 @@ pub fn build_forest_gltf_with_ground(
         &entries,
         snow_material.is_some(),
         ground_kinds,
+        skins,
+        animations,
     ))
 }
 
@@ -207,6 +333,18 @@ pub fn build_forest_gltf_shared_with_ground(
     materials: &Materials,
     ground: Option<&GroundLayer>,
 ) -> Result<(Value, Vec<u8>), String> {
+    build_forest_gltf_shared_with_ground_and_growth(trees, materials, ground, None)
+}
+
+/// The shared-mesh route with the ground layer nodes and materials, and the
+/// forest `growth` clip when `growth` is given. Every tree gets its own joint
+/// set and skin, so the shared mesh grows tree by tree.
+pub fn build_forest_gltf_shared_with_ground_and_growth(
+    trees: &[ForestTree],
+    materials: &Materials,
+    ground: Option<&GroundLayer>,
+    growth: Option<(&GrowthBake, &GrowthAge, u64)>,
+) -> Result<(Value, Vec<u8>), String> {
     let ground_kinds = ground.map_or(&[][..], |layer| layer.kinds.as_slice());
     if trees.is_empty() {
         return Err("The forest holds no tree, so there is nothing to write.".to_owned());
@@ -217,6 +355,8 @@ pub fn build_forest_gltf_shared_with_ground(
     let mut meshes: Vec<Value> = Vec::new();
     let mut mesh_for_species: HashMap<String, usize> = HashMap::new();
     let mut nodes: Vec<Value> = Vec::with_capacity(trees.len());
+    let mut growth_trees: Vec<GrowthTree> = Vec::new();
+    let skinned = growth.is_some_and(|(bake, _, _)| bake.enabled);
     let (entries, slots) = forest_materials(trees, materials);
     let snow_material = trees
         .iter()
@@ -236,6 +376,7 @@ pub fn build_forest_gltf_shared_with_ground(
                 base,
                 tree.materials.snow,
                 snow_material,
+                skinned,
             );
             if primitives.is_empty() {
                 return Err("The tree holds no triangle, so there is nothing to write.".to_owned());
@@ -249,11 +390,13 @@ pub fn build_forest_gltf_shared_with_ground(
             mesh_for_species.insert(tree.species_name.clone(), slot);
             slot
         };
+        let node_index = nodes.len();
         nodes.push(tree_node(
             tree,
             &tree_name_for_age(index, &tree.species_name, tree.age),
             mesh_index,
         ));
+        plan_tree_growth(tree, index, node_index, growth, &mut growth_trees)?;
     }
     let mut roots: Vec<usize> = (0..nodes.len()).collect();
     let ground_base = entries.len() * 2 + usize::from(snow_material.is_some());
@@ -267,6 +410,14 @@ pub fn build_forest_gltf_shared_with_ground(
         ground_kinds,
         ground_base,
     );
+    let (skins, animations) = append_forest_growth(
+        &mut bin,
+        &mut buffer_views,
+        &mut accessors,
+        &mut nodes,
+        trees,
+        &growth_trees,
+    );
     Ok(finish_forest(
         nodes,
         roots,
@@ -277,7 +428,176 @@ pub fn build_forest_gltf_shared_with_ground(
         &entries,
         snow_material.is_some(),
         ground_kinds,
+        skins,
+        animations,
     ))
+}
+
+/// Add one joint set, one skin and one tree's channels per baked tree, and one
+/// `growth` animation that carries every tree's scale channels. The joint
+/// nodes hang under each tree node, so each tree keeps its place, turn and
+/// scale. Returns the skins and the animations for the glTF document.
+fn append_forest_growth(
+    bin: &mut Vec<u8>,
+    buffer_views: &mut Vec<Value>,
+    accessors: &mut Vec<Value>,
+    nodes: &mut Vec<Value>,
+    trees: &[ForestTree],
+    growth_trees: &[GrowthTree],
+) -> (Vec<Value>, Vec<Value>) {
+    let mut skins: Vec<Value> = Vec::new();
+    let mut animations: Vec<Value> = Vec::new();
+    if growth_trees.is_empty() {
+        return (skins, animations);
+    }
+    let joint_base = nodes.len();
+    let key_count = growth_trees[0].clip.times.len();
+
+    // One shared input accessor for time: every clip has the same keys.
+    let times = &growth_trees[0].clip.times;
+    let mut time_bytes = Vec::with_capacity(times.len() * 4);
+    for time in times {
+        time_bytes.extend_from_slice(&time.to_le_bytes());
+    }
+    let time_view = add_view(bin, buffer_views, &time_bytes, None);
+    accessors.push(json!({
+        "bufferView": time_view,
+        "componentType": COMPONENT_FLOAT,
+        "count": times.len(),
+        "type": "SCALAR",
+        "min": [times.first().copied().unwrap_or(0.0)],
+        "max": [times.last().copied().unwrap_or(0.0)],
+    }));
+    let time_accessor = accessors.len() - 1;
+
+    let mut joint_nodes: Vec<Value> = Vec::new();
+    let mut scale_bytes: Vec<u8> = Vec::new();
+    let mut extras_trees: Vec<Value> = Vec::new();
+    let mut bone_offset = 0usize;
+    for (skin_index, entry) in growth_trees.iter().enumerate() {
+        let tree = &trees[entry.tree_index];
+        let bones = &tree.mesh.skeleton.bones;
+        let root_base = joint_base + bone_offset;
+        let mut bone_children: Vec<Vec<usize>> = vec![Vec::new(); bones.len()];
+        for (index, bone) in bones.iter().enumerate() {
+            if let Some(parent) = bone.parent {
+                if parent < bones.len() {
+                    bone_children[parent].push(root_base + index);
+                }
+            }
+        }
+        for (index, bone) in bones.iter().enumerate() {
+            let head = Vec3::from_array(bone.head);
+            let local = bone
+                .parent
+                .and_then(|parent| bones.get(parent))
+                .map(|parent| head - Vec3::from_array(parent.head))
+                .unwrap_or(head);
+            let mut node = json!({
+                "name": format!("bone_{:03}", index),
+                "translation": local.to_array(),
+            });
+            if !bone_children[index].is_empty() {
+                node["children"] = json!(bone_children[index]);
+            }
+            joint_nodes.push(node);
+        }
+        // Inverse bind matrices: bind rotations are identity and each bone
+        // origin is its head, so the inverse is a translation by -head.
+        let mut bind_bytes = Vec::with_capacity(bones.len() * 64);
+        for bone in bones {
+            let head = Vec3::from_array(bone.head);
+            let matrix: [f32; 16] = [
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -head.x, -head.y,
+                -head.z, 1.0,
+            ];
+            for value in matrix {
+                bind_bytes.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let bind_view = add_view(bin, buffer_views, &bind_bytes, None);
+        accessors.push(json!({
+            "bufferView": bind_view,
+            "componentType": COMPONENT_FLOAT,
+            "count": bones.len(),
+            "type": "MAT4",
+        }));
+        let bind_accessor = accessors.len() - 1;
+        let joint_indices: Vec<usize> = (root_base..root_base + bones.len()).collect();
+        let root_joint = bones
+            .iter()
+            .position(|bone| bone.parent.is_none_or(|parent| parent >= bones.len()))
+            .unwrap_or(0);
+        skins.push(json!({
+            "name": format!("growth_{skin_index}"),
+            "joints": joint_indices,
+            "inverseBindMatrices": bind_accessor,
+            "skeleton": root_base + root_joint,
+        }));
+        // The joint nodes hang under the tree node, so the tree keeps its
+        // place, turn and scale; the node itself carries the skin.
+        if let Some(node) = nodes.get_mut(entry.node_index) {
+            node["skin"] = json!(skin_index);
+            node["children"] = json!([root_base + root_joint]);
+        }
+        for keys in &entry.clip.scales {
+            for scale in keys {
+                for value in scale {
+                    scale_bytes.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        extras_trees.push(json!({
+            "tree": tree_name_for_age(entry.tree_index, &tree.species_name, tree.age),
+            "lifespan": entry.lifespan,
+            "growth_rate": entry.growth_rate,
+            "start_year": entry.clip.years.first().copied().unwrap_or(0.0),
+            "end_year": entry.clip.end_age,
+            "years_per_second": entry.clip.years_per_second,
+        }));
+        bone_offset += bones.len();
+    }
+
+    let scale_view = add_view(bin, buffer_views, &scale_bytes, None);
+    let mut samplers: Vec<Value> = Vec::new();
+    let mut channels: Vec<Value> = Vec::new();
+    let mut flat_bone = 0usize;
+    for entry in growth_trees {
+        let bones = trees[entry.tree_index].mesh.skeleton.bones.len();
+        for _bone in 0..bones {
+            accessors.push(json!({
+                "bufferView": scale_view,
+                "byteOffset": flat_bone * key_count * 12,
+                "componentType": COMPONENT_FLOAT,
+                "count": key_count,
+                "type": "VEC3",
+            }));
+            samplers.push(json!({
+                "input": time_accessor,
+                "output": accessors.len() - 1,
+                "interpolation": "LINEAR",
+            }));
+            channels.push(json!({
+                "sampler": samplers.len() - 1,
+                "target": { "node": joint_base + flat_bone, "path": "scale" },
+            }));
+            flat_bone += 1;
+        }
+    }
+    animations.push(json!({
+        "name": growth_bake::ANIMATION_NAME,
+        "samplers": samplers,
+        "channels": channels,
+        "extras": {
+            "grove": {
+                "growth": {
+                    "trees": extras_trees,
+                }
+            }
+        },
+    }));
+    nodes.extend(joint_nodes);
+    (skins, animations)
 }
 
 /// One material key per species. An empty key is the implicit single species.
@@ -321,8 +641,10 @@ fn material_slug(name: &str) -> String {
     out.trim_matches('_').to_owned()
 }
 
-/// The two primitives of one tree: bark, then leaves. The wind channels and
-/// the indices go in the same buffer as the rest of the file.
+/// The primitives of one tree: bark, roots, then leaves. The wind channels
+/// and the indices go in the same buffer as the rest of the file. With
+/// `skinned` every part carries `JOINTS_0` and `WEIGHTS_0`, so the whole tree
+/// follows its own skin and grows with its joint set.
 pub(crate) fn tree_primitives(
     bin: &mut Vec<u8>,
     buffer_views: &mut Vec<Value>,
@@ -331,12 +653,17 @@ pub(crate) fn tree_primitives(
     material_base: usize,
     snow: f32,
     snow_material: Option<usize>,
+    skinned: bool,
 ) -> Vec<Value> {
     let mut primitives: Vec<Value> = Vec::new();
-    for (data, material_index) in [
-        (&mesh.bark, material_base),
-        (&mesh.roots, material_base),
-        (&mesh.leaves, material_base + 1),
+    for (data, material_index, joints) in [
+        (&mesh.bark, material_base, &mesh.skeleton.bark_joints),
+        (&mesh.roots, material_base, &mesh.skeleton.bark_joints),
+        (
+            &mesh.leaves,
+            material_base + 1,
+            &mesh.skeleton.leaves_joints,
+        ),
     ] {
         if data.is_empty() {
             continue;
@@ -350,7 +677,7 @@ pub(crate) fn tree_primitives(
         let wind3 = push_vec2_values(bin, buffer_views, accessors, &wind3);
         let wind4 = push_vec2_values(bin, buffer_views, accessors, &wind4);
         let indices = push_indices(bin, buffer_views, accessors, &data.indices);
-        let attributes = json!({
+        let mut attributes = json!({
             "POSITION": position,
             "NORMAL": normal,
             "TEXCOORD_0": texcoord,
@@ -359,6 +686,19 @@ pub(crate) fn tree_primitives(
             "TEXCOORD_3": wind3,
             "TEXCOORD_4": wind4,
         });
+        if skinned {
+            let joint_accessor = push_joints(
+                bin,
+                buffer_views,
+                accessors,
+                data.positions.len(),
+                joints,
+                mesh.skeleton.bones.len(),
+            );
+            let weight_accessor = push_weights(bin, buffer_views, accessors, data.positions.len());
+            attributes["JOINTS_0"] = json!(joint_accessor);
+            attributes["WEIGHTS_0"] = json!(weight_accessor);
+        }
         primitives.push(json!({
             "attributes": attributes.clone(),
             "indices": indices,
@@ -419,6 +759,8 @@ fn finish_forest(
     materials: &[(String, Materials)],
     snow: bool,
     ground: &[GroundKindMesh],
+    skins: Vec<Value>,
+    animations: Vec<Value>,
 ) -> (Value, Vec<u8>) {
     let names: Vec<String> = materials.iter().map(|(name, _)| name.clone()).collect();
     let single = materials.len() == 1 && names[0].is_empty();
@@ -497,7 +839,7 @@ fn finish_forest(
             "doubleSided": true,
         }));
     }
-    let document = json!({
+    let mut document = json!({
         "asset": {
             "version": "2.0",
             "generator": concat!("Grove ", env!("CARGO_PKG_VERSION")),
@@ -511,6 +853,12 @@ fn finish_forest(
         "bufferViews": buffer_views,
         "buffers": [{ "byteLength": bin.len() }],
     });
+    if !skins.is_empty() {
+        document["skins"] = json!(skins);
+    }
+    if !animations.is_empty() {
+        document["animations"] = json!(animations);
+    }
     (document, bin)
 }
 

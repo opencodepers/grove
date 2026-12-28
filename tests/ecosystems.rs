@@ -532,28 +532,52 @@ fn canopy_layers_follow_tree_height() {
         assert!(!colours[..index].contains(colour));
     }
 
-    // Build a real forest of four heights: a 16 m emergent, a 9 m canopy oak,
-    // a 3.6 m understory oak (scale 0.4) and a 1 m ground sapling.
+    // Build a real forest of four heights: a 16 m emergent, a 7 m canopy oak,
+    // a 2.4 m understory oak and a 0.8 m ground sapling, each at the middle of
+    // its band so the small scale jitter of the stand cannot cross a boundary.
     let params = tree_params();
     let mut giant_params = params.clone();
     giant_params.trunk_height = 16.0;
+    // The smallest species scale is 0.4, so the understory and ground trees
+    // need their own smaller plants rather than a shrunken oak.
+    let mut understory_params = params.clone();
+    understory_params.trunk_height = 3.2;
+    understory_params.branch_start = 0.5;
+    understory_params.branch_count = 4;
+    understory_params.levels = 1;
     let mut sapling_params = params.clone();
     sapling_params.trunk_height = 1.8;
     sapling_params.branch_start = 0.4;
     sapling_params.branch_count = 3;
     sapling_params.levels = 1;
+    // Scale every species to its layer's height band from its real mesh
+    // height, so the layers stay right whatever the look defaults are.
+    let height_of = |params: &TreeParams| -> f32 {
+        grove::generator::generate(params).bounds.size().y.max(0.1)
+    };
+    let base_height = height_of(&params);
+    let giant_height = height_of(&giant_params);
+    let understory_height = height_of(&understory_params);
+    let sapling_height = height_of(&sapling_params);
     let mut giant = ForestSpecies::from_definition(
         grove::species::SpeciesFile::from_plant("Giant oak", &giant_params, &Default::default()),
         1.0,
     );
-    giant.scale_min = 1.0;
-    giant.scale_max = 1.0;
+    giant.scale_min = 16.0 / giant_height;
+    giant.scale_max = giant.scale_min;
     let mut canopy = species("Canopy oak");
-    canopy.scale_min = 1.0;
-    canopy.scale_max = 1.0;
-    let mut understory = species("Understory oak");
-    understory.scale_min = 0.4;
-    understory.scale_max = 0.4;
+    canopy.scale_min = 7.0 / base_height;
+    canopy.scale_max = canopy.scale_min;
+    let mut understory = ForestSpecies::from_definition(
+        grove::species::SpeciesFile::from_plant(
+            "Understory oak",
+            &understory_params,
+            &Default::default(),
+        ),
+        1.0,
+    );
+    understory.scale_min = (2.4 / understory_height).clamp(0.4, 2.5);
+    understory.scale_max = understory.scale_min;
     let mut sapling = ForestSpecies::from_definition(
         grove::species::SpeciesFile::from_plant(
             "Sapling oak",
@@ -562,8 +586,8 @@ fn canopy_layers_follow_tree_height() {
         ),
         1.0,
     );
-    sapling.scale_min = 0.4;
-    sapling.scale_max = 0.4;
+    sapling.scale_min = 0.8 / sapling_height;
+    sapling.scale_max = sapling.scale_min;
     let mut forest = flat_forest(16.0, 8.0, 12);
     forest.seed = 3;
     forest.species = vec![giant, canopy, understory, sapling];

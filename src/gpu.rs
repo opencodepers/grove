@@ -143,36 +143,7 @@ pub fn render_stages(
     Ok(frames)
 }
 
-/// How many ages the Growth window age strip shows, from 0 to the lifespan.
-pub const AGE_PREVIEW_SAMPLES: usize = 6;
-
-/// The sampled ages of the Growth window strip, from 0 to the lifespan: birth,
-/// the middle of each stage band up to Mature, and the lifespan (Old). Old is
-/// one look, so the strip ends at the lifespan instead of repeating Old.
-/// Any other count falls back to evenly spaced ages.
-pub fn age_preview_ages(lifespan: f32, growth_rate: f32, count: usize) -> Vec<f32> {
-    use crate::tree::growth::{GrowthStage, clamp_growth_rate, clamp_lifespan, stage_age_range};
-    let lifespan = clamp_lifespan(lifespan);
-    let growth_rate = clamp_growth_rate(growth_rate);
-    if count == AGE_PREVIEW_SAMPLES {
-        let mut ages = vec![0.0];
-        for stage in [
-            GrowthStage::Seedling,
-            GrowthStage::Sapling,
-            GrowthStage::Young,
-            GrowthStage::Mature,
-        ] {
-            let (from, to) = stage_age_range(stage, lifespan, growth_rate);
-            ages.push((from + to) * 0.5);
-        }
-        ages.push(lifespan);
-        return ages;
-    }
-    let count = count.max(2);
-    (0..count)
-        .map(|index| lifespan * index as f32 / (count - 1) as f32)
-        .collect()
-}
+pub use crate::preview::{AGE_PREVIEW_SAMPLES, age_preview_ages};
 
 /// Render the same plant at ages from 0 to its lifespan with the real
 /// viewport pipeline. All frames share one camera frame built from the oldest

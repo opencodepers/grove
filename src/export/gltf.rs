@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
-const COMPONENT_FLOAT: u32 = 5126;
+pub(crate) const COMPONENT_FLOAT: u32 = 5126;
 const COMPONENT_UINT32: u32 = 5125;
 const TARGET_ARRAY: u32 = 34962;
 const TARGET_ELEMENT: u32 = 34963;
@@ -979,7 +979,7 @@ pub fn wind_channels(
 }
 
 /// JOINTS_0 as one bone index per vertex and zero for the other three slots.
-fn push_joints(
+pub(crate) fn push_joints(
     bin: &mut Vec<u8>,
     buffer_views: &mut Vec<Value>,
     accessors: &mut Vec<Value>,
@@ -1013,7 +1013,7 @@ fn push_joints(
 }
 
 /// WEIGHTS_0 as one full weight per vertex, on the vertex's single bone.
-fn push_weights(
+pub(crate) fn push_weights(
     bin: &mut Vec<u8>,
     buffer_views: &mut Vec<Value>,
     accessors: &mut Vec<Value>,

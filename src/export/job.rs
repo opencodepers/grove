@@ -215,9 +215,9 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         }
         ExportKind::Gltf => {
             if let Some(forest) = &input.forest {
-                if input.wind_bake.enabled || input.growth_bake.enabled {
+                if input.wind_bake.enabled {
                     return Err(
-                        "wind and growth bake work on the single tree glTF row, not the forest export"
+                        "wind bake works on the single tree glTF row, not the forest export"
                             .to_owned(),
                     );
                 }
@@ -233,18 +233,24 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 let path = input.folder.join("forest.glb");
                 let ground = crate::tree::ground::layer(forest);
                 let bytes = if input.forest_shared {
-                    export::export_forest_glb_shared_with_ground(
+                    export::export_forest_glb_shared_with_ground_and_growth(
                         &path,
                         &trees.trees,
                         &input.materials,
                         Some(&ground),
+                        &input.growth_bake,
+                        &input.growth_age,
+                        input.params.seed,
                     )?
                 } else {
-                    export::export_forest_glb_with_ground(
+                    export::export_forest_glb_with_ground_and_growth(
                         &path,
                         &trees.trees,
                         &input.materials,
                         Some(&ground),
+                        &input.growth_bake,
+                        &input.growth_age,
+                        input.params.seed,
                     )?
                 };
                 let json_path = input.folder.join("forest.json");

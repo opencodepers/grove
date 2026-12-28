@@ -1124,6 +1124,7 @@ pub fn build_baked_forest_gltf(atlas: &ForestAtlas) -> Result<(Value, Vec<u8>), 
             0,
             tree.materials.snow,
             snow_material,
+            false,
         );
         if primitives.is_empty() {
             continue;

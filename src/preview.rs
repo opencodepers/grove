@@ -879,6 +879,121 @@ fn line(
     }
 }
 
+/// How many ages the Growth window age strip shows, from 0 to the lifespan.
+pub const AGE_PREVIEW_SAMPLES: usize = 6;
+
+/// The sampled ages of the Growth window strip, from 0 to the lifespan: birth,
+/// the middle of each stage band up to Mature, and the lifespan (Old). Old is
+/// one look, so the strip ends at the lifespan instead of repeating Old.
+/// Any other count falls back to evenly spaced ages.
+pub fn age_preview_ages(lifespan: f32, growth_rate: f32, count: usize) -> Vec<f32> {
+    use crate::tree::growth::{GrowthStage, clamp_growth_rate, clamp_lifespan, stage_age_range};
+    let lifespan = clamp_lifespan(lifespan);
+    let growth_rate = clamp_growth_rate(growth_rate);
+    if count == AGE_PREVIEW_SAMPLES {
+        let mut ages = vec![0.0];
+        for stage in [
+            GrowthStage::Seedling,
+            GrowthStage::Sapling,
+            GrowthStage::Young,
+            GrowthStage::Mature,
+        ] {
+            let (from, to) = stage_age_range(stage, lifespan, growth_rate);
+            ages.push((from + to) * 0.5);
+        }
+        ages.push(lifespan);
+        return ages;
+    }
+    let count = count.max(2);
+    (0..count)
+        .map(|index| lifespan * index as f32 / (count - 1) as f32)
+        .collect()
+}
+
+/// One camera frame that holds every tree given, built from the oldest one.
+fn shared_frame<'a>(meshes: impl Iterator<Item = &'a TreeMesh>) -> Option<Bounds> {
+    let mut bounds: Option<Bounds> = None;
+    for mesh in meshes {
+        if mesh.bounds.is_valid() {
+            match &mut bounds {
+                Some(bounds) => {
+                    bounds.add(mesh.bounds.min);
+                    bounds.add(mesh.bounds.max);
+                }
+                None => bounds = Some(mesh.bounds),
+            }
+        }
+    }
+    bounds
+}
+
+/// Software render of the five growth stages, used by the browser build where
+/// the offscreen GPU preview is not available. All five frames share one
+/// camera built from the oldest tree, like `gpu::render_stages`.
+pub fn render_stages_software(
+    params: &crate::model::TreeParams,
+    materials: &crate::model::Materials,
+    growth: f32,
+    size: [u32; 2],
+) -> Result<Vec<(crate::tree::growth::GrowthStage, RgbaImage)>, String> {
+    use crate::tree::growth::{GrowthStage, stage_params};
+    let built: Vec<_> = GrowthStage::ALL
+        .iter()
+        .map(|&stage| {
+            let staged = stage_params(params, stage, 0.0);
+            (
+                stage,
+                crate::tree::generator::generate_level(&staged, 0, growth),
+            )
+        })
+        .collect();
+    let bounds = shared_frame(built.iter().map(|(_, mesh)| mesh))
+        .ok_or("The tree has no bounds, so it cannot be rendered.")?;
+    let mut frames = Vec::with_capacity(built.len());
+    for (stage, mesh) in built {
+        let rgb =
+            render_tree_materials(&mesh, materials, size[0] as usize, size[1] as usize, bounds);
+        frames.push((stage, image::DynamicImage::ImageRgb8(rgb).to_rgba8()));
+    }
+    Ok(frames)
+}
+
+/// Software render of the Growth window ages, used by the browser build. All
+/// frames share one camera built from the oldest tree, like `gpu::render_ages`.
+pub fn render_ages_software(
+    params: &crate::model::TreeParams,
+    materials: &crate::model::Materials,
+    lifespan: f32,
+    growth_rate: f32,
+    growth: f32,
+    size: [u32; 2],
+) -> Result<Vec<(f32, RgbaImage)>, String> {
+    use crate::tree::growth::{age_to_stage, clamp_growth_rate, clamp_lifespan, stage_params};
+    let lifespan = clamp_lifespan(lifespan);
+    let growth_rate = clamp_growth_rate(growth_rate);
+    let ages = age_preview_ages(lifespan, growth_rate, AGE_PREVIEW_SAMPLES);
+    let built: Vec<_> = ages
+        .iter()
+        .map(|&age| {
+            let (stage, blend) = age_to_stage(age, lifespan, growth_rate);
+            let staged = stage_params(params, stage, blend);
+            (
+                age,
+                crate::tree::generator::generate_level(&staged, 0, growth),
+            )
+        })
+        .collect();
+    let bounds = shared_frame(built.iter().map(|(_, mesh)| mesh))
+        .ok_or("The tree has no bounds, so it cannot be rendered.")?;
+    let mut frames = Vec::with_capacity(built.len());
+    for (age, mesh) in built {
+        let rgb =
+            render_tree_materials(&mesh, materials, size[0] as usize, size[1] as usize, bounds);
+        frames.push((age, image::DynamicImage::ImageRgb8(rgb).to_rgba8()));
+    }
+    Ok(frames)
+}
+
 /// The view-projection matrix of the software preview camera. The headless
 /// wgpu renderer uses it to draw the same view of the same tree.
 pub fn view_projection(bounds: Bounds, width: usize, height: usize, azimuth_degrees: f32) -> Mat4 {

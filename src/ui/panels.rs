@@ -1850,19 +1850,32 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     });
     if state.scene_mode().is_forest() {
         ui.add_space(2.0);
+        let lifespan = state.age_max();
+        let spread = state.age_spread();
+        let mut on = spread.is_some();
         ui.horizontal(|ui| {
             ui.add_space(9.0);
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let lifespan = state.age_max();
-            let spread = state.age_spread();
-            let mut on = spread.is_some();
-            let toggle = crate::ui::kit::checkbox(ui, &mut on, "Age spread").on_hover_text(
-                "Give each forest tree its own age in years from the forest seed inside the range. The same seed gives the same mix.",
-            );
-            if toggle.changed() {
+            if crate::ui::kit::checkbox(ui, &mut on, "Age spread")
+                .on_hover_text(
+                    "Give each forest tree its own age in years from the forest seed inside the range. The same seed gives the same mix.",
+                )
+                .changed()
+            {
                 let range = spread.unwrap_or([0.0, lifespan]);
                 state.set_age_spread(on.then_some(range));
-            } else if let Some([mut low, mut high]) = state.age_spread() {
+            }
+        });
+        // The two ages sit on their own row with roomy fields, so the oldest
+        // age reads in full at 1280x800 in Forest mode.
+        if let Some([mut low, mut high]) = state.age_spread() {
+            ui.horizontal(|ui| {
+                ui.add_space(9.0);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(
+                    egui::RichText::new("Ages")
+                        .font(theme::micro())
+                        .color(theme.palette.text_secondary),
+                );
                 let mut changed = false;
                 if ui
                     .add(
@@ -1871,7 +1884,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                             .range(0.0..=lifespan)
                             .fixed_decimals(0)
                             .suffix(" yr")
-                            .width(56.0)
+                            .width(74.0)
                             .label("Youngest age"),
                     )
                     .on_hover_text("Youngest age in years for the stand, from 0 to Max age.")
@@ -1891,7 +1904,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                             .range(0.0..=lifespan)
                             .fixed_decimals(0)
                             .suffix(" yr")
-                            .width(56.0)
+                            .width(74.0)
                             .label("Oldest age"),
                     )
                     .on_hover_text("Oldest age in years for the stand, from 0 to Max age.")
@@ -1902,8 +1915,8 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 if changed {
                     state.set_age_spread(Some([low.min(high), low.max(high)]));
                 }
-            }
-        });
+            });
+        }
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.add_space(9.0);
@@ -2546,6 +2559,32 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     env.surface = surface;
                     changed = true;
                 }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(9.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(
+                egui::RichText::new("Temperature")
+                    .font(theme::micro())
+                    .color(theme.palette.text_secondary),
+            );
+            if ui
+                .add(
+                    crate::ui::kit::Number::new(&mut env.temperature)
+                        .speed(0.5)
+                        .range(-30.0..=45.0)
+                        .fixed_decimals(0)
+                        .suffix(" °C")
+                        .width(66.0)
+                        .label("Temperature"),
+                )
+                .on_hover_text(
+                    "Air temperature at the site in degrees Celsius. 15 °C is neutral: cold and very hot sites grow slower. The soil type slows growth too: soil is best, then sand, rock and snow.",
+                )
+                .changed()
+            {
+                changed = true;
             }
         });
         changed |= ground_slider(

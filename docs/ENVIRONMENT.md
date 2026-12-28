@@ -119,14 +119,14 @@ CLI flags (`new`, `export`, `render`, `atlas`, `species save`, `preset save`):
 `--environment on|off`, `--env-terrain flat|procedural|image`, `--env-heightmap
 PATH`, `--env-height-scale`, `--env-map-size`, `--env-wavelength`,
 `--env-surface soil|rock|sand|snow`, `--env-rock-slope`, `--env-snow-line`,
-`--env-sand-level`, `--env-slope-limit`, `--env-snow-shorten`,
+`--env-sand-level`, `--env-slope-limit`, `--env-temperature`, `--env-snow-shorten`,
 `--env-light on|off`, `--env-light-strength`, `--env-sun-azimuth`,
 `--env-sun-elevation`, `--env-obstacle-bend on|off`.
 
 MCP (`new_tree`, `export`, `render_preview`, `preset_save`): `environment`,
 `env_terrain`, `env_heightmap`, `env_height_scale`, `env_map_size`,
 `env_wavelength`, `env_surface`, `env_rock_slope`, `env_snow_line`,
-`env_sand_level`, `env_slope_limit`, `env_snow_shorten`, `env_light`,
+`env_sand_level`, `env_slope_limit`, `env_temperature`, `env_snow_shorten`, `env_light`,
 `env_light_strength`, `env_sun_azimuth`, `env_sun_elevation`,
 `env_obstacle_bend` (camelCase spellings are accepted too).
 

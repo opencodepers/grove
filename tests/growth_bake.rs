@@ -394,7 +394,7 @@ fn animation_names(path: &Path) -> Vec<String> {
 }
 
 #[test]
-fn cli_bakes_growth_and_rejects_non_gltf_or_forest_exports() {
+fn cli_bakes_growth_and_rejects_non_gltf_exports() {
     let dir = tempfile::tempdir().expect("temp dir");
     let scene = dir.path().join("oak.json");
     let output = Command::new(env!("CARGO_BIN_EXE_grove"))
@@ -503,7 +503,8 @@ fn cli_bakes_growth_and_rejects_non_gltf_or_forest_exports() {
         "the error must name glTF, got: {stderr}"
     );
 
-    // The bake needs the single tree export, not the forest.
+    // The forest glTF bakes the growth clip too: three trees, three skins and
+    // one growth clip that scales every joint of every tree.
     let output = Command::new(env!("CARGO_BIN_EXE_grove"))
         .arg("export")
         .arg(&scene)
@@ -522,14 +523,182 @@ fn cli_bakes_growth_and_rejects_non_gltf_or_forest_exports() {
         .output()
         .expect("run grove export forest");
     assert!(
-        !output.status.success(),
-        "growth bake must reject the forest export"
+        output.status.success(),
+        "forest growth bake must work: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let forest_path = dir.path().join("forest.glb");
+    let (document, buffers, _images) = gltf::import(&forest_path).expect("load forest glb");
+    let growth = document
+        .animations()
+        .find(|clip| clip.name() == Some(ANIMATION_NAME))
+        .expect("forest growth clip");
+    let skinned: Vec<_> = document
+        .nodes()
+        .filter(|node| node.skin().is_some())
+        .collect();
+    assert_eq!(skinned.len(), 3, "every forest tree node has its own skin");
+    let joint_count: usize = document.skins().map(|skin| skin.joints().count()).sum();
+    assert!(joint_count > 0, "the forest skins have joints");
+    assert_eq!(
+        growth.channels().count(),
+        joint_count,
+        "one scale channel for every joint of every tree"
+    );
+    for channel in growth.channels() {
+        assert_eq!(
+            channel.target().property(),
+            gltf::animation::Property::Scale
+        );
+        let sampler = channel.sampler();
+        let scales = read_f32(&sampler.output(), &buffers);
+        assert!(
+            scales[0] < 0.5,
+            "each tree starts as a seedling: {}",
+            scales[0]
+        );
+        assert_eq!(scales[scales.len() - 1], 1.0, "each tree ends at full size");
+    }
+    for node in &skinned {
+        assert!(
+            node.children().count() > 0,
+            "each skinned tree node carries its joint set"
+        );
+    }
+}
+
+#[test]
+fn forest_growth_bake_bakes_each_tree_along_its_own_age() {
+    use grove::export::forest::{
+        build_forest_gltf_shared_with_ground_and_growth, build_forest_gltf_with_ground_and_growth,
+    };
+    use grove::tree::forest::{ForestParams, ForestScene, ForestVariation};
+    let params = TreeParams {
+        branch_count: 4,
+        children_per_split: 2,
+        levels: 2,
+        leaf_density: 0.4,
+        radial_segments: 4,
+        segments_per_branch: 2,
+        ..TreeParams::default()
+    };
+    let materials = Materials::default();
+    let forest = ForestParams {
+        count: 4,
+        width: 16.0,
+        depth: 16.0,
+        seed: 21,
+        spacing: 0.0,
+        lifespan: 200.0,
+        growth_rate: 1.0,
+        age: None,
+        age_spread: Some([20.0, 180.0]),
+        stage_spread: 0.0,
+        ..ForestParams::default()
+    };
+    let built = ForestScene::build_export_at_with_variation_and_materials(
+        &params,
+        &materials,
+        &forest,
+        &ForestVariation::default(),
+        1.0,
+        0,
+    );
+    assert_eq!(built.trees.len(), 4);
+    let ages: Vec<f32> = built
+        .trees
+        .iter()
+        .map(|tree| tree.age.expect("an age per tree"))
+        .collect();
     assert!(
-        stderr.contains("single tree"),
-        "the error must name the single tree export, got: {stderr}"
+        ages.iter().any(|age| *age < 80.0) && ages.iter().any(|age| *age > 120.0),
+        "the stand mixes young and old trees: {ages:?}"
     );
+    let total_bones: usize = built
+        .trees
+        .iter()
+        .map(|tree| tree.mesh.skeleton.bones.len())
+        .sum();
+    let bake = GrowthBake {
+        enabled: true,
+        seconds: 2.0,
+        years_per_second: None,
+    };
+    let age = GrowthAge {
+        lifespan: 200.0,
+        growth_rate: 1.0,
+        end_age: None,
+        years_per_second: None,
+    };
+    let growth = Some((&bake, &age, params.seed));
+    for shared in [false, true] {
+        let (document, bin) = if shared {
+            build_forest_gltf_shared_with_ground_and_growth(&built.trees, &materials, None, growth)
+                .expect("shared forest glb")
+        } else {
+            build_forest_gltf_with_ground_and_growth(&built.trees, &materials, None, growth)
+                .expect("forest glb")
+        };
+        if shared {
+            assert_eq!(
+                document["meshes"].as_array().expect("meshes").len(),
+                1,
+                "the shared route still writes one mesh"
+            );
+        }
+        let skins = document["skins"].as_array().expect("skins");
+        assert_eq!(skins.len(), 4, "one skin per tree (shared: {shared})");
+        let nodes = document["nodes"].as_array().expect("nodes");
+        let animations = document["animations"].as_array().expect("animations");
+        assert_eq!(animations.len(), 1, "one growth clip");
+        let clip = &animations[0];
+        assert_eq!(clip["name"], ANIMATION_NAME);
+        let channels = clip["channels"].as_array().expect("channels");
+        assert_eq!(
+            channels.len(),
+            total_bones,
+            "one scale channel per bone of every tree (shared: {shared})"
+        );
+        for channel in channels {
+            assert_eq!(channel["target"]["path"], "scale");
+            let node = channel["target"]["node"].as_u64().expect("node index") as usize;
+            assert!(node < nodes.len());
+        }
+        // Every tree node carries its own skin and a joint child.
+        let tree_nodes: Vec<&Value> = nodes
+            .iter()
+            .filter(|node| node.get("skin").is_some())
+            .collect();
+        assert_eq!(tree_nodes.len(), 4);
+        for node in tree_nodes {
+            let children = node["children"].as_array().expect("joint children");
+            assert_eq!(children.len(), 1, "the root joint hangs under the tree");
+        }
+        // The clip readout carries each tree's own end age.
+        let readouts = clip["extras"]["grove"]["growth"]["trees"]
+            .as_array()
+            .expect("per-tree readouts");
+        assert_eq!(readouts.len(), 4);
+        for (readout, tree_age) in readouts.iter().zip(&ages) {
+            let end = readout["end_year"].as_f64().expect("end year") as f32;
+            assert!(
+                (end - *tree_age).abs() < 1e-2,
+                "each tree clip ends at its own age: {end} vs {tree_age}"
+            );
+            assert_eq!(readout["lifespan"].as_f64(), Some(200.0));
+        }
+        // The buffer is self-consistent: every view is inside it.
+        let byte_length = document["buffers"][0]["byteLength"]
+            .as_u64()
+            .expect("length") as usize;
+        assert_eq!(byte_length, bin.len());
+    }
+    // Static forest export is unchanged: no skins and no animations.
+    let (document, _bin) =
+        grove::export::forest::build_forest_gltf_with_ground(&built.trees, &materials, None)
+            .expect("static forest glb");
+    assert!(document.get("skins").is_none());
+    assert!(document.get("animations").is_none());
 }
 
 struct McpClient {

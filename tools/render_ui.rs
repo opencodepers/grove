@@ -57,7 +57,8 @@ fn print_help() {
          \x20         [--preset-library] [--library-preset NAME]\n\
          \x20         [--atlas-preview] [--export-folder DIR]\n\
          \x20         [--season NAME] [--season-amount F] [--season-window]\n\
-         \x20         [--stage NAME] [--stage-blend F] [--stage-spread F] [--growth-window]\n\
+         \x20         [--stage NAME] [--stage-blend F] [--stage-spread F] [--age-spread LOW HIGH]\n\
+         \x20         [--growth-window] [--props-open]\n\
          Draws the real Grove interface with no window. Defaults: oak, 3 LODs, wind on,\n\
          a leaf texture and a scene path. Presets: oak, pine, birch, palm, bush, grass, fern, dead.\n\
          Pages: Materials, Material Sets, Meshes, Leaf, Masks, Displacements, Rules.\n\
@@ -157,6 +158,28 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
                     return Err(format!("--stage-spread {value} is outside 0 to 1"));
                 }
                 options.stage_spread = Some(amount);
+            }
+            "--age-spread" => {
+                index += 1;
+                let low = args
+                    .get(index)
+                    .ok_or("--age-spread needs two ages in years: LOW HIGH")?;
+                let high = args
+                    .get(index + 1)
+                    .ok_or("--age-spread needs two ages in years: LOW HIGH")?;
+                let low: f32 = low
+                    .parse()
+                    .map_err(|_| format!("Cannot read --age-spread {low}"))?;
+                let high: f32 = high
+                    .parse()
+                    .map_err(|_| format!("Cannot read --age-spread {high}"))?;
+                if !(0.0..=500.0).contains(&low) || !(0.0..=500.0).contains(&high) {
+                    return Err(format!(
+                        "--age-spread {low} {high} is outside 0 to 500 years"
+                    ));
+                }
+                options.age_spread = Some([low, high]);
+                index += 1;
             }
             "--props-open" => {
                 options.props_open = true;

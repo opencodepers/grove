@@ -293,18 +293,27 @@ fn single_tree_environment_changes_growth_for_the_same_age() {
     assert_eq!(look(&plain_good), look(&plain_dark));
     assert_eq!(single_site_growth_speed(&off, params.seed, worst.1), 1.0);
 
-    // Light off: the slope still slows the dark place, but without the sun
-    // shading it, it grows a little faster than before.
+    // Light off: the slope still slows the dark place, and without the sun
+    // shading a spot in the lee of a slope, that spot grows a little faster
+    // than before.
     let no_light = Environment {
         light_on: false,
         ..env.clone()
     };
     let slope_only = single_site_growth_speed(&no_light, params.seed, worst.1);
     assert!(
-        slope_only > worst.0 && slope_only < 0.7,
+        slope_only >= worst.0 && slope_only < 0.7,
         "without light the steep slope is still slow: {slope_only} vs {}",
         worst.0
     );
+    let unshaded = (-12..=12).any(|ix| {
+        (-12..=12).any(|iz| {
+            let place = [ix as f32 * 2.5, iz as f32 * 2.5];
+            single_site_growth_speed(&no_light, params.seed, place)
+                > single_site_growth_speed(&env, params.seed, place) + 0.02
+        })
+    });
+    assert!(unshaded, "turning the light off speeds up a shaded spot");
     // A flat terrain with the environment on leaves the slope test quiet; the
     // sun on flat ground is full, so the speed is 1.
     let flat = Environment {
@@ -536,4 +545,268 @@ fn forest_environment_and_crowding_scale_growth_speed_per_tree() {
         assert_eq!(tree.stage, expected.0);
         assert!(close(tree.stage_blend, expected.1));
     }
+}
+
+#[test]
+fn temperature_and_soil_slow_growth() {
+    use grove::tree::environment::{Environment, SurfaceKind};
+    let neutral = SiteClimate::default();
+    assert!(neutral.is_neutral());
+    assert!(
+        close(site_growth_speed(&neutral), 1.0),
+        "15 C on soil is the neutral site"
+    );
+    assert!(
+        SiteClimate {
+            temperature: 15.0,
+            soil: SurfaceKind::Soil,
+            ..neutral
+        }
+        .is_neutral()
+    );
+    assert!(
+        !(SiteClimate {
+            temperature: 0.0,
+            ..neutral
+        })
+        .is_neutral()
+    );
+    assert!(
+        !(SiteClimate {
+            soil: SurfaceKind::Sand,
+            ..neutral
+        })
+        .is_neutral()
+    );
+
+    // Temperature: cold slows faster than heat, and both have a floor.
+    let speed_at = |temperature: f32| {
+        site_growth_speed(&SiteClimate {
+            temperature,
+            ..neutral
+        })
+    };
+    let cold0 = speed_at(0.0);
+    let cold_minus10 = speed_at(-10.0);
+    let hot30 = speed_at(30.0);
+    let hot40 = speed_at(40.0);
+    assert!(
+        close(cold0, 1.0 - 0.024 * 15.0),
+        "0 C slows growth to about two thirds: {cold0}"
+    );
+    assert!(
+        close(cold_minus10, 0.40),
+        "-10 C slows growth to 40%: {cold_minus10}"
+    );
+    assert!(
+        close(hot30, 1.0 - 0.015 * 15.0),
+        "30 C slows growth to about three quarters: {hot30}"
+    );
+    assert!(
+        close(hot40, 1.0 - 0.015 * 25.0),
+        "40 C slows growth to about five eighths: {hot40}"
+    );
+    assert!(
+        cold0 < hot30 && cold_minus10 < hot40,
+        "cold slows more than mild heat: {cold0}/{hot30}, {cold_minus10}/{hot40}"
+    );
+    assert!(
+        cold0 < 1.0 && hot30 < 1.0 && hot30 > 0.6 && cold0 > 0.6,
+        "mild cold and mild heat stay slow but usable: {cold0}, {hot30}"
+    );
+    assert!(close(speed_at(-40.0), 0.25), "cold clamps at 25%");
+    assert!(close(speed_at(60.0), 0.55), "heat clamps at 55%");
+    assert!(speed_at(-40.0) > 0.0 && speed_at(60.0) > 0.0);
+
+    // Soil type: soil is best, then sand, rock and snow.
+    let soil_speed = |soil: SurfaceKind| site_growth_speed(&SiteClimate { soil, ..neutral });
+    let sand = soil_speed(SurfaceKind::Sand);
+    let rock = soil_speed(SurfaceKind::Rock);
+    let snow = soil_speed(SurfaceKind::Snow);
+    assert!(close(sand, 0.72), "sand holds less water: {sand}");
+    assert!(close(rock, 0.55), "rock is thin ground: {rock}");
+    assert!(close(snow, 0.45), "snow is frozen ground: {snow}");
+    assert!(
+        close(soil_speed(SurfaceKind::Soil), 1.0) && 1.0 > sand && sand > rock && rock > snow,
+        "soil > sand > rock > snow"
+    );
+
+    // Temperature and soil stack with the other factors but never reach zero.
+    let worst = SiteClimate {
+        slope_degrees: 90.0,
+        sun: 0.0,
+        shade: 1.0,
+        moisture: 0.0,
+        crowding: 1.0,
+        temperature: -30.0,
+        soil: SurfaceKind::Snow,
+        ..neutral
+    };
+    let worst_speed = site_growth_speed(&worst);
+    assert!(
+        (0.1..0.25).contains(&worst_speed),
+        "the poorest cold site stays slow but not zero: {worst_speed}"
+    );
+    // Non-finite values fall back to neutral, not NaN.
+    let nan = SiteClimate {
+        temperature: f32::NAN,
+        ..neutral
+    };
+    assert!(close(site_growth_speed(&nan), 1.0));
+
+    // Single tree: a cold site and a sand, rock or snow surface slow growth
+    // even on flat, sunny ground with no slope.
+    let params = base_params();
+    let flat = Environment {
+        on: true,
+        terrain: TerrainSource::Flat,
+        light_on: true,
+        light_strength: 1.0,
+        ..Environment::default()
+    };
+    assert!(
+        close(
+            single_site_growth_speed(&flat, params.seed, [0.0, 0.0]),
+            1.0
+        ),
+        "flat sunny ground at 15 C on soil is 1"
+    );
+    let cold_flat = Environment {
+        temperature: 0.0,
+        ..flat.clone()
+    };
+    assert!(close(
+        single_site_growth_speed(&cold_flat, params.seed, [0.0, 0.0]),
+        1.0 - 0.024 * 15.0
+    ));
+    let hot_flat = Environment {
+        temperature: 35.0,
+        ..flat.clone()
+    };
+    assert!(close(
+        single_site_growth_speed(&hot_flat, params.seed, [0.0, 0.0]),
+        1.0 - 0.015 * 20.0
+    ));
+    for (surface, factor) in [
+        (SurfaceKind::Sand, 0.72),
+        (SurfaceKind::Rock, 0.55),
+        (SurfaceKind::Snow, 0.45),
+    ] {
+        let typed = Environment {
+            surface,
+            ..flat.clone()
+        };
+        let speed = single_site_growth_speed(&typed, params.seed, [0.0, 0.0]);
+        assert!(
+            close(speed, factor),
+            "{surface:?} ground grows at {factor}: {speed}"
+        );
+    }
+    // Off, temperature and soil make no difference.
+    let off = Environment {
+        on: false,
+        temperature: -10.0,
+        surface: SurfaceKind::Snow,
+        ..flat.clone()
+    };
+    assert_eq!(single_site_growth_speed(&off, params.seed, [0.0, 0.0]), 1.0);
+
+    // Real generator: the same tree at the same age grows shorter in cold or
+    // on sand than on warm soil.
+    let look_height = |environment: &Environment| -> f32 {
+        let mut scene = SceneFile::new(params.clone(), base_materials(), Wind::default(), 2, 1.0);
+        scene.params.environment = environment.clone();
+        scene.lifespan = 400.0;
+        scene.growth_rate = 1.0;
+        scene.age = Some(150.0);
+        let (stage, blend) = scene.effective_stage();
+        let mesh = generator::generate_level(&stage_params(&scene.params, stage, blend), 0, 1.0);
+        mesh.bounds.size().y
+    };
+    let plain_height = look_height(&flat);
+    let cold_height = look_height(&cold_flat);
+    let sand_env = Environment {
+        surface: SurfaceKind::Sand,
+        ..flat.clone()
+    };
+    let sand_height = look_height(&sand_env);
+    assert!(
+        cold_height < plain_height && cold_height < sand_height,
+        "cold gives a shorter tree at the same age than mild soil or mild sand: {cold_height} vs {plain_height} / {sand_height}"
+    );
+
+    // Forest: cold air and poor soil slow every tree; with the environment off
+    // the speed stays 1 whatever the temperature and surface say.
+    let materials = base_materials();
+    let base_forest = ForestParams {
+        count: 1,
+        width: 20.0,
+        depth: 20.0,
+        seed: 5,
+        spacing: 0.0,
+        lifespan: 400.0,
+        growth_rate: 1.0,
+        age: Some(150.0),
+        age_spread: None,
+        stage_spread: 0.0,
+        environment: Environment::default(),
+        ..ForestParams::default()
+    };
+    let build = |settings: &ForestParams| {
+        ForestScene::build_export_at_with_variation_and_materials(
+            &params,
+            &materials,
+            settings,
+            &ForestVariation::default(),
+            1.0,
+            0,
+        )
+    };
+    let plain_forest = build(&base_forest);
+    assert!(
+        plain_forest
+            .trees
+            .iter()
+            .all(|tree| close(tree.growth_speed, 1.0))
+    );
+    let site = |temperature: f32, surface: SurfaceKind| {
+        build(&ForestParams {
+            environment: Environment {
+                on: true,
+                terrain: TerrainSource::Flat,
+                light_on: false,
+                surface,
+                temperature,
+                ..Environment::default()
+            },
+            ..base_forest.clone()
+        })
+        .trees[0]
+            .growth_speed
+    };
+    let cold_sand = site(0.0, SurfaceKind::Sand);
+    let expected = (1.0 - 0.024 * 15.0) * 0.72;
+    assert!(
+        close(cold_sand, expected),
+        "a cold flat sand site combines both factors: {cold_sand} vs {expected}"
+    );
+    assert!(close(
+        site(0.0, SurfaceKind::Snow),
+        (1.0 - 0.024 * 15.0) * 0.45
+    ));
+    assert!(close(site(35.0, SurfaceKind::Soil), 1.0 - 0.015 * 20.0));
+    assert!(
+        close(site(15.0, SurfaceKind::Soil), 1.0),
+        "a flat mild soil site is back to 1"
+    );
+    let off_forest = ForestParams {
+        environment: Environment {
+            on: false,
+            temperature: -10.0,
+            surface: SurfaceKind::Snow,
+            ..Environment::default()
+        },
+        ..base_forest.clone()
+    };
+    assert!(close(build(&off_forest).trees[0].growth_speed, 1.0));
 }

@@ -149,6 +149,9 @@ pub struct Environment {
     pub sand_level: f32,
     /// Slope where growth stops, in degrees. Below it growth slows smoothly.
     pub slope_limit: f32,
+    /// Air temperature at the site, in degrees Celsius. 15 is neutral; cold
+    /// and very hot sites slow growth.
+    pub temperature: f32,
     /// How much a snow surface shortens the season, 0 to 1.
     pub snow_shorten: f32,
     /// Light-aware growth on or off.
@@ -177,6 +180,7 @@ impl Default for Environment {
             snow_line: 0.72,
             sand_level: 0.0,
             slope_limit: 38.0,
+            temperature: 15.0,
             snow_shorten: 0.5,
             light_on: true,
             light_strength: 0.6,
@@ -205,6 +209,7 @@ impl Environment {
             snow_line: finite(self.snow_line, 0.72).clamp(0.0, 1.0),
             sand_level: finite(self.sand_level, 0.0).clamp(0.0, 1.0),
             slope_limit: finite(self.slope_limit, 38.0).clamp(2.0, 90.0),
+            temperature: finite(self.temperature, 15.0).clamp(-30.0, 45.0),
             snow_shorten: finite(self.snow_shorten, 0.5).clamp(0.0, 1.0),
             light_on: self.light_on,
             light_strength: finite(self.light_strength, 0.6).clamp(0.0, 1.0),

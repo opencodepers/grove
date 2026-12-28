@@ -613,6 +613,12 @@ pub struct SiteClimate {
     pub moisture: f32,
     /// Competition from crowding neighbours, 0 to 1.
     pub crowding: f32,
+    /// Air temperature at the site, in degrees Celsius. 15 C is neutral; cold
+    /// and very hot sites slow growth.
+    pub temperature: f32,
+    /// Soil or ground type at the site. Soil is best, then sand, rock and
+    /// snow.
+    pub soil: crate::tree::environment::SurfaceKind,
 }
 
 impl Default for SiteClimate {
@@ -624,6 +630,8 @@ impl Default for SiteClimate {
             shade: 0.0,
             moisture: 0.6,
             crowding: 0.0,
+            temperature: 15.0,
+            soil: crate::tree::environment::SurfaceKind::Soil,
         }
     }
 }
@@ -636,12 +644,15 @@ impl SiteClimate {
             && self.shade <= 0.0
             && (self.moisture - 0.6).abs() < 1e-6
             && self.crowding <= 0.0
+            && (self.temperature - 15.0).abs() < 1e-6
+            && self.soil == crate::tree::environment::SurfaceKind::Soil
     }
 }
 
 /// The growth speed of a site, from about 0.1 to 1: steep slopes, shade, dry
-/// or wet soil, weak sun and crowding each slow growth. A flat sunny site
-/// with good moisture and room to grow is 1. Never faster than 1.
+/// or wet soil, weak sun, crowding, cold or hot air and poor soil each slow
+/// growth. A flat sunny site at 15 C with good soil moisture and room to grow
+/// is 1. Never faster than 1.
 pub fn site_growth_speed(site: &SiteClimate) -> f32 {
     let finite = |value: f32, fallback: f32| {
         if value.is_finite() { value } else { fallback }
@@ -662,7 +673,31 @@ pub fn site_growth_speed(site: &SiteClimate) -> f32 {
     let moisture_factor = 1.0 - 0.45 * ((moisture - 0.6).abs() / 0.6).min(1.0);
     let crowding = finite(site.crowding, 0.0).clamp(0.0, 1.0);
     let crowding_factor = 1.0 - 0.40 * crowding;
-    (slope_factor * sun_factor * shade_factor * moisture_factor * crowding_factor).clamp(0.10, 1.0)
+    // Temperature: 15 C is the best growing air. Cold slows faster than heat:
+    // at 0 C growth is about two thirds, at -10 C about 40%, at 30 C about
+    // three quarters and at 40 C about five eighths.
+    let temperature = finite(site.temperature, 15.0);
+    let temperature_factor = if temperature >= 15.0 {
+        (1.0 - 0.015 * (temperature - 15.0)).max(0.55)
+    } else {
+        (1.0 - 0.024 * (15.0 - temperature)).max(0.25)
+    };
+    // Soil type: soil is the best ground, sand holds less water, rock is thin
+    // and snow is frozen.
+    let soil_factor = match site.soil {
+        crate::tree::environment::SurfaceKind::Soil => 1.0,
+        crate::tree::environment::SurfaceKind::Sand => 0.72,
+        crate::tree::environment::SurfaceKind::Rock => 0.55,
+        crate::tree::environment::SurfaceKind::Snow => 0.45,
+    };
+    (slope_factor
+        * sun_factor
+        * shade_factor
+        * moisture_factor
+        * crowding_factor
+        * temperature_factor
+        * soil_factor)
+        .clamp(0.10, 1.0)
 }
 
 /// The stage and blend at an age on a site with `speed`: the age is scaled by
@@ -682,9 +717,10 @@ pub fn adaptive_age_to_stage(
     age_to_stage(age * speed, lifespan, growth_rate)
 }
 
-/// The growth speed of a single tree at its place from its environment: slope
-/// and sun exposure scale it when the environment is on. Off, flat and sunny
-/// ground give 1. Shade, moisture and crowding need a forest.
+/// The growth speed of a single tree at its place from its environment: slope,
+/// sun exposure, air temperature and the soil type at the place scale it when
+/// the environment is on. Off, flat sunny ground at 15 C on soil gives 1.
+/// Shade, moisture and crowding need a forest.
 pub fn single_site_growth_speed(
     env: &crate::tree::environment::Environment,
     seed: u64,
@@ -706,6 +742,8 @@ pub fn single_site_growth_speed(
         slope_degrees: slope,
         slope_limit: env.slope_limit,
         sun,
+        temperature: env.temperature,
+        soil: terrain.surface(place[0], place[1]),
         ..SiteClimate::default()
     };
     site_growth_speed(&site)

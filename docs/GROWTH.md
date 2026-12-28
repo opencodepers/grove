@@ -182,9 +182,9 @@ growth speed** multiplies the age before the stage is chosen:
 `age_to_stage(age * speed.clamp(0.05, 1.0), lifespan, rate)`. The age itself
 is not changed; only the progress along the age curve.
 
-`site_growth_speed(&SiteClimate)` multiplies five factors and clamps the
-product to 0.10 through 1.0. A flat, sunny, open site with best moisture and
-no crowding is speed 1.0:
+`site_growth_speed(&SiteClimate)` multiplies seven factors and clamps the
+product to 0.10 through 1.0. A flat, sunny, open site at 15 °C on soil with
+best moisture and no crowding is speed 1.0:
 
 | Factor | Speed factor | Notes |
 | --- | --- | --- |
@@ -193,15 +193,21 @@ no crowding is speed 1.0:
 | Shade | `1 - 0.45 * shade` | `shade` runs 0 to 1 from larger neighbours. |
 | Moisture | `1 - 0.45 * min(abs(m - 0.6) / 0.6, 1)` | 0.6 is the best moisture; dry soil slows more than wet soil. No ecosystem gives 0.6. |
 | Crowding | `1 - 0.40 * crowding` | `crowding` runs 0 to 1 from neighbours within reach. |
+| Temperature | `1 - 0.015 * (T - 15)` above 15 °C, `1 - 0.024 * (15 - T)` below, floors 0.55 and 0.25 | Air temperature in °C, 15 °C is best (factor 1). Cold slows faster than heat: 0 °C is about two thirds, -10 °C is 40%, 30 °C is about three quarters, 40 °C is five eighths. |
+| Soil | Soil 1.0, Sand 0.72, Rock 0.55, Snow 0.45 | The ground type at the place: the Environment Surface setting, or, on hills, rock on steep ground, snow above the snow line and sand below the sand level. |
 
-- **Single tree.** With the Environment section on, the slope and sun
-  exposure at the plant's place (`params.place` and `params.seed`) feed the
-  speed; there are no neighbours. With the environment off the speed is 1.
+- **Single tree.** With the Environment section on, the slope, sun exposure,
+  air temperature (`environment.temperature`) and the soil type at the
+  plant's place (`params.place` and `params.seed`) feed the speed; there are
+  no neighbours. With the environment off the speed is 1.
   `SceneFile::effective_stage()`, `SpeciesFile::effective_stage()` and the
-  app all use the same rule.
-- **Forest.** Each tree reads the terrain slope and sun exposure of its own
-  position from its species' environment (the forest environment when the
-  forest Environment is on, or a species' own Environment). Neighbours
+  app all use the same rule. The Environment section has a **Temperature**
+  field from -30 to 45 °C (default 15) beside the Surface buttons; the CLI
+  flag is `--env-temperature` and the MCP argument is `env_temperature`.
+- **Forest.** Each tree reads the terrain slope, sun exposure, soil type and
+  air temperature of its own position from its species' environment (the
+  forest environment when the forest Environment is on, or a species' own
+  Environment). Neighbours
   within `(spacing * 3).clamp(5, 12)` metres shade and crowd it. Each
   neighbour adds `falloff = 1 - distance / radius` to crowding, and crowding
   is the sum divided by 5, clamped to 0 to 1. A neighbour larger than this
@@ -224,9 +230,10 @@ no crowding is speed 1.0:
   slider sets the blend to the next older stage and prints the value. The
   **Growth window** button opens the five-stage window. The **Age** field and
   slider, the stage and age range caption, **Max age** and **Rate** sit in the
-  same row. In **Forest** mode a line adds the **Age spread** checkbox and
-  **Youngest age** and **Oldest age** fields, and below it the **Stage
-  spread** slider. The row sits below the Season row at the top of the
+  same row. In **Forest** mode the **Age spread** checkbox sits on its own
+  line; when it is on, the **Ages** line under it holds the **Youngest age**
+  and **Oldest age** fields with year suffixes, wide enough to read in full
+  at 1280×800, and below it the **Stage spread** slider. The row sits below the Season row at the top of the
   Generation panel.
 - **Growth window.** The same species is shown at Seedling, Sapling, Young,
   Mature and Old side by side, with the age strip from 0 to max age under
@@ -234,7 +241,10 @@ no crowding is speed 1.0:
   the current tree parameters, materials, season and animation growth with
   one shared camera frame, so the height, girth, branch, leaf and flare
   changes show side by side. The selected stage has a highlight; clicking a
-  stage selects it and clicking an age preview sets that age.
+  stage selects it and clicking an age preview sets that age. In the browser
+  build, where there is no offscreen GPU path, the same five stage previews
+  and age strip are drawn with the software preview again, so the window
+  works there too.
 - **Viewport scratch bar.** The Age scrub bar at the bottom centre of the
   viewport scrubs the age directly; the breadcrumb readout shows the year and
   the stage.
@@ -396,8 +406,14 @@ exactly 1.0 on every bone. The growth animation carries
 `extras.grove.growth = { lifespan, growth_rate, start_year, end_year, years_per_second, years: [start, end] }`.
 When wind and growth are both on, the GLB has one skin, one joint set, a
 `wind` clip with rotation channels and a `growth` clip with scale channels.
-Forest exports reject the bake, and so do OBJ exports; the bake is for the
-single tree glTF row. The browser build downloads the same baked GLB.
+A forest glTF export bakes growth too: every tree node gets its own joint set
+and skin under the node, and one `growth` clip carries the scale channels of
+every tree, each along its own age (from Age spread or the stand age) and seed.
+`extras.grove.growth.trees` lists each tree's `lifespan`, `growth_rate`,
+`start_year`, `end_year` and `years_per_second`; the shared-mesh route writes
+the mesh once and still grows tree by tree. OBJ exports reject the bake, and
+wind bake stays on the single tree glTF row. The browser build downloads the
+same baked GLB.
 
 ## Proof and pictures
 
@@ -409,7 +425,8 @@ single tree glTF row. The browser build downloads the same baked GLB.
   spread and stage spread, per-species overrides, CLI and MCP flags, headless
   renders for all five stages, `gpu::render_stages`, the Growth window
   previews and age strip, and the app save/reopen state.
-- `tests/adaptive_growth.rs` checks each site factor and the neutral speed,
+- `tests/adaptive_growth.rs` checks each site factor (including air
+  temperature and soil type on a single tree and in a forest) and the neutral speed,
   the clamp and non-finite fallbacks, `adaptive_age_to_stage` matching the
   age curve at the scaled age, a single tree on a hill growing slower on a
   steep dark place than on a flat sunlit one (different stage and mesh at the

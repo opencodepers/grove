@@ -4186,8 +4186,55 @@ impl AppState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            self.growth_window_error =
-                Some("The five stage previews render on the desktop build; the viewport shows the selected stage.".to_owned());
+            // The browser build has no offscreen GPU path, so the five stage
+            // previews and the age strip are drawn with the software preview.
+            let params = self.params.clone();
+            let materials = self.materials.clone();
+            let key = format!(
+                "{}|{}|{}|{}|{}",
+                serde_json::to_string(&params).unwrap_or_default(),
+                serde_json::to_string(&materials).unwrap_or_default(),
+                self.growth,
+                self.lifespan,
+                self.growth_rate
+            );
+            if self.growth_thumb_key.as_deref() == Some(key.as_str())
+                && self.growth_thumbs.len() == GrowthStage::ALL.len()
+                && self.age_thumbs.len() == crate::preview::AGE_PREVIEW_SAMPLES
+            {
+                return;
+            }
+            let stages = crate::preview::render_stages_software(
+                &params,
+                &materials,
+                self.growth,
+                [176, 212],
+            );
+            let ages = crate::preview::render_ages_software(
+                &params,
+                &materials,
+                self.lifespan,
+                self.growth_rate,
+                self.growth,
+                [140, 156],
+            );
+            match (stages, ages) {
+                (Ok(frames), Ok(ages)) => {
+                    self.growth_thumbs = frames;
+                    self.growth_thumb_revision = self.growth_thumb_revision.wrapping_add(1);
+                    self.age_thumbs = ages;
+                    self.age_thumb_key = Some(key.clone());
+                    self.age_thumb_revision = self.age_thumb_revision.wrapping_add(1);
+                    self.growth_thumb_key = Some(key);
+                    self.growth_window_error = None;
+                }
+                (Err(error), _) | (_, Err(error)) => {
+                    self.growth_thumbs.clear();
+                    self.age_thumbs.clear();
+                    self.growth_thumb_key = Some(key);
+                    self.growth_window_error = Some(error);
+                }
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
