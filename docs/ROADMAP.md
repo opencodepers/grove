@@ -2,6 +2,8 @@
 
 Where Grove is, what comes next, and what it will not do.
 
+Root AGENTS.md defines how every roadmap item must be built and verified: real generation and export workflows, deterministic results, persistence, error/recovery paths, security, performance, accessibility and desktop/browser visual checks. This does not mark any Grove feature or audit item complete.
+
 Grove aims to be a powerful, free and open-source procedural vegetation creation tool. From individual plants to entire ecosystems, Grove should make it possible to create diverse, detailed and natural environments with complete control over how vegetation is generated, grows and interacts with its surroundings.
 
 ## Done
