@@ -118,6 +118,8 @@ pub struct RenderOptions {
     /// Age in years, 0 to the lifespan. Applied after the stage, so it wins
     /// when both are given.
     pub age: Option<f32>,
+    /// Forest Age spread: youngest and oldest tree age in years.
+    pub age_spread: Option<[f32; 2]>,
     /// Lifespan in years: the age at which the plant reaches Old.
     pub max_age: Option<f32>,
     /// Growth rate: 1 is the standard age curve.
@@ -249,6 +251,7 @@ impl Default for RenderOptions {
             stage_blend: None,
             stage_spread: None,
             age: None,
+            age_spread: None,
             max_age: None,
             growth_rate: None,
             growth_window: false,
@@ -630,6 +633,9 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if let Some(age) = options.age {
         state.set_age(age);
+    }
+    if let Some(spread) = options.age_spread {
+        state.set_age_spread(Some(spread));
     }
     state.growth_window = options.growth_window;
     state.ground_cover_window = options.ground_cover_window;

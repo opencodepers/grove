@@ -1142,6 +1142,17 @@ fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     if rect.width() < 300.0 || rect.height() < 150.0 {
         return;
     }
+    // Floating preview windows cover the viewport; the bar would sit on top
+    // of them, so hide it while one of them is open.
+    if state.growth_window
+        || state.season_window
+        || state.ground_cover_window
+        || state.shader_window
+        || state.variation_window
+        || state.atlas_window
+    {
+        return;
+    }
     let theme = state.theme;
     let bar_width = (rect.width() - 40.0).clamp(220.0, 460.0);
     let bottom = if state.show.stats {
