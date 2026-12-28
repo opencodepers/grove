@@ -489,9 +489,11 @@ fn the_gltf_export_writes_the_ground_props() {
 fn the_viewport_draws_the_ground_props_and_follows_their_settings() {
     use grove::ui_render::{self, RenderOptions};
     let render = |props: GroundProps| -> Option<image::RgbaImage> {
+        // A full-window render, so the viewport shows the tree base and the
+        // grass and rocks around it.
         let options = RenderOptions {
-            width: 720,
-            height: 520,
+            width: 1280,
+            height: 800,
             ground_props: Some(props),
             ..RenderOptions::default()
         };
