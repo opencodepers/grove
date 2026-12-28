@@ -1773,6 +1773,7 @@ impl AppState {
         self.forest.stage_blend = self.stage_blend;
         self.forest.stage_spread = self.stage_spread;
         self.forest.age = None;
+        self.forest.age_spread = None;
         self.forest.lifespan = self.lifespan;
         self.forest.growth_rate = self.growth_rate;
         self.season_density = self.params.leaf_density;
@@ -4223,12 +4224,14 @@ impl AppState {
     /// age moves the stage and blend along the age curve and regrows the tree.
     pub fn set_age(&mut self, years: f32) {
         let years = crate::tree::growth::clamp_age(years, self.lifespan);
-        if let Some(current) = self.age
+        let had_spread = self.forest.age_spread.is_some();
+        if !had_spread
+            && let Some(current) = self.age
             && (current - years).abs() < 1e-3
         {
             return;
         }
-        if self.age.is_none() {
+        if self.age.is_none() || had_spread {
             self.snapshot();
         }
         let (stage, blend) =
@@ -4237,6 +4240,7 @@ impl AppState {
         self.stage = stage;
         self.stage_blend = blend;
         self.forest.age = Some(years);
+        self.forest.age_spread = None;
         self.forest.stage = stage;
         self.forest.stage_blend = blend;
         self.built_params = None;
@@ -4257,6 +4261,11 @@ impl AppState {
         }
         self.lifespan = years;
         self.forest.lifespan = years;
+        if let Some(range) = self.forest.age_spread {
+            let low = crate::tree::growth::clamp_age(range[0], years);
+            let high = crate::tree::growth::clamp_age(range[1], years);
+            self.forest.age_spread = Some([low.min(high), low.max(high)]);
+        }
         if let Some(age) = self.age {
             let age = crate::tree::growth::clamp_age(age, years);
             let (stage, blend) =
@@ -4310,6 +4319,37 @@ impl AppState {
         self.forest.stage_spread = amount;
         self.built_forest = None;
         self.rebuild_if_changed();
+    }
+
+    /// The forest age spread range in years, when Age spread is on.
+    pub fn age_spread(&self) -> Option<[f32; 2]> {
+        self.forest.age_spread
+    }
+
+    /// Set the forest age spread: `Some([min, max])` gives each tree an age in
+    /// years from the forest seed inside the range, so a stand mixes saplings
+    /// next to old trees. None turns Age spread off.
+    pub fn set_age_spread(&mut self, spread: Option<[f32; 2]>) {
+        let lifespan = self.lifespan;
+        let spread = spread.map(|range| {
+            let low = crate::tree::growth::clamp_age(range[0].min(range[1]), lifespan);
+            let high = crate::tree::growth::clamp_age(range[0].max(range[1]), lifespan);
+            [low.min(high), low.max(high)]
+        });
+        if self.forest.age_spread == spread {
+            return;
+        }
+        self.snapshot();
+        self.forest.age_spread = spread;
+        self.built_forest = None;
+        self.rebuild_if_changed();
+        self.log(
+            LogLevel::Info,
+            match spread {
+                Some([low, high]) => format!("Age spread: {low:.0} to {high:.0} yr."),
+                None => "Age spread off.".to_owned(),
+            },
+        );
     }
 
     /// The procedural root settings of the current tree.

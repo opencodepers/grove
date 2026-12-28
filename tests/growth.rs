@@ -4,7 +4,10 @@
 
 use grove::agent;
 use grove::app::AppState;
-use grove::export::forest::forest_json_text;
+use grove::export::forest::{
+    build_forest_gltf, forest_json_text, forest_json_text_with, forest_obj_text, obj_object_names,
+    tree_name_for_age,
+};
 use grove::gpu;
 use grove::model::{Materials, TreeParams, Wind};
 use grove::reuse::{self, PresetKind, SetupPreset};
@@ -16,7 +19,7 @@ use grove::tree::generator;
 use grove::tree::growth::{
     GrowthLook, GrowthStage, age_progress, age_to_stage, clamp_age, clamp_growth_rate,
     clamp_lifespan, default_growth_rate, default_lifespan, progress_to_age, progress_to_stage,
-    spread_stage, stage_age_range, stage_params, stage_progress, stage_to_age,
+    spread_age, spread_stage, stage_age_range, stage_params, stage_progress, stage_to_age,
 };
 use image::RgbaImage;
 use serde_json::Value;
@@ -1894,4 +1897,354 @@ fn gpu_age_preview_strip_and_state() {
     for (age, image) in state.age_previews() {
         assert!(unique_pixels(image) > 40, "age {age} preview looks flat");
     }
+
+    // Age spread: forest trees get their own ages in years from the forest seed.
+    state.set_age(150.0);
+    state.set_lifespan(400.0);
+    state.set_scene_mode(SceneMode::Forest);
+    state.forest_mut().count = 16;
+    state.set_age_spread(Some([10.0, 350.0]));
+    assert_eq!(state.age_spread(), Some([10.0, 350.0]));
+    assert_eq!(state.forest_params().age_spread, Some([10.0, 350.0]));
+    let built = state
+        .forest_scene()
+        .expect("forest built by set_age_spread");
+    let ages: Vec<f32> = built
+        .trees
+        .iter()
+        .map(|tree| tree.age.expect("every forest tree has an age"))
+        .collect();
+    assert_eq!(ages.len(), 16);
+    assert!(ages.iter().all(|age| (10.0..=350.0).contains(age)));
+    assert!(ages.iter().any(|age| *age < 100.0));
+    assert!(ages.iter().any(|age| *age > 250.0));
+    for tree in &built.trees {
+        let age = tree.age.unwrap();
+        let (stage, blend) = age_to_stage(age, 400.0, 1.0);
+        assert_eq!(tree.stage, stage, "tree stage follows its age {age}");
+        assert!(close(tree.stage_blend, blend));
+    }
+    // The base Age field turns Age spread off again and sets one age for all.
+    state.set_age(150.0);
+    assert_eq!(state.age_spread(), None);
+    assert_eq!(state.forest_params().age, Some(150.0));
+    state.set_age_spread(None);
+    assert_eq!(state.age_spread(), None);
+}
+
+#[test]
+fn forest_age_spread_mixes_ages_from_the_seed() {
+    let base = params();
+    let materials = base_materials();
+    let forest = ForestParams {
+        count: 24,
+        width: 36.0,
+        depth: 36.0,
+        seed: 4242,
+        stage: GrowthStage::Mature,
+        stage_blend: 0.0,
+        stage_spread: 0.0,
+        age_spread: Some([10.0, 350.0]),
+        lifespan: 350.0,
+        growth_rate: 1.0,
+        ..ForestParams::default()
+    };
+    let build = |settings: &ForestParams| {
+        ForestScene::build_export_at_with_variation_and_materials(
+            &base,
+            &materials,
+            settings,
+            &ForestVariation::default(),
+            1.0,
+            0,
+        )
+    };
+    let left = build(&forest);
+    assert_eq!(left.trees.len(), 24);
+    let ages = |scene: &ForestScene| -> Vec<f32> {
+        scene
+            .trees
+            .iter()
+            .map(|tree| tree.age.expect("every tree has an age"))
+            .collect()
+    };
+    let left_ages = ages(&left);
+    let mut shortest = f32::INFINITY;
+    let mut tallest = 0.0f32;
+    for (index, tree) in left.trees.iter().enumerate() {
+        let age = tree.age.expect("aged tree");
+        assert!(
+            (10.0..=350.0).contains(&age),
+            "tree {index} age {age} is inside 10 to 350"
+        );
+        // Each tree's age comes from the forest seed inside the range.
+        assert!(
+            close(
+                age,
+                spread_age([10.0, 350.0], 350.0, 4242, tree.instance.index)
+            ),
+            "tree {index} age {age} follows the seed"
+        );
+        // Age drives the stage and blend; the old stage spread stays off.
+        let (stage, blend) = age_to_stage(age, 350.0, 1.0);
+        assert_eq!(tree.stage, stage, "tree {index} stage follows age {age}");
+        assert!(close(tree.stage_blend, blend));
+        assert_eq!(tree.stage_spread, 0.0);
+        let height = tree.mesh.bounds.size().y;
+        shortest = shortest.min(height);
+        tallest = tallest.max(height);
+    }
+    assert!(
+        left_ages.iter().any(|age| *age < 100.0),
+        "saplings are present: {left_ages:?}"
+    );
+    assert!(
+        left_ages.iter().any(|age| *age > 250.0),
+        "old trees are present: {left_ages:?}"
+    );
+    let stages: std::collections::BTreeSet<usize> =
+        left.trees.iter().map(|tree| tree.stage.index()).collect();
+    assert!(stages.len() >= 3, "the stand mixes stages: {stages:?}");
+    assert!(
+        tallest > shortest * 1.5,
+        "young and old trees differ in height: {shortest} vs {tallest}"
+    );
+
+    // Same seed gives the same ages and meshes; another seed gives another mix.
+    let right = build(&forest);
+    assert_eq!(left_ages, ages(&right));
+    for (a, b) in left.trees.iter().zip(&right.trees) {
+        assert_eq!(a.mesh, b.mesh, "same seed, same aged trees");
+    }
+    let other = build(&ForestParams {
+        seed: 99,
+        ..forest.clone()
+    });
+    assert_ne!(left_ages, ages(&other), "a new seed changes the age mix");
+
+    // The range is clamped to the lifespan and stays ordered.
+    let mut flipped = forest.clone();
+    flipped.age_spread = Some([350.0, 10.0]);
+    assert_eq!(
+        flipped.clamped().age_spread,
+        Some([10.0, 350.0]),
+        "min and max are ordered"
+    );
+    let mut tiny = forest.clone();
+    tiny.lifespan = 100.0;
+    tiny.age_spread = Some([20.0, 900.0]);
+    assert_eq!(
+        tiny.clamped().age_spread,
+        Some([20.0, 100.0]),
+        "the range stops at the lifespan"
+    );
+
+    // forest.json: top-level age spread and each tree's own age and name.
+    let text = forest_json_text_with(&forest, &left.trees).expect("forest json");
+    let value: Value = serde_json::from_str(&text).expect("json value");
+    assert_eq!(value["age_spread"], serde_json::json!([10.0, 350.0]));
+    assert_eq!(value["stage_spread"], 0.0);
+    assert!(close(value["lifespan"].as_f64().unwrap() as f32, 350.0));
+    for (index, tree) in left.trees.iter().enumerate() {
+        let entry = &value["trees"][index];
+        let age = tree.age.unwrap();
+        assert!(close(entry["age"].as_f64().unwrap() as f32, age));
+        let name = entry["name"].as_str().expect("tree name");
+        assert!(
+            name.ends_with(&format!("_age{:.0}", age.round())),
+            "name {name} carries age {age}"
+        );
+        assert_eq!(
+            name,
+            tree_name_for_age(index, &tree.species_name, Some(age))
+        );
+        assert!(name.chars().count() <= 63);
+    }
+    // Reloading the forest part of forest.json keeps the age spread.
+    let reloaded: ForestParams =
+        serde_json::from_value(value["forest"].clone()).expect("forest params");
+    assert_eq!(reloaded.age_spread, Some([10.0, 350.0]));
+
+    // GLB node names carry each tree's age.
+    let (doc, _bin) = build_forest_gltf(&left.trees, &materials).expect("glb");
+    let nodes = doc["nodes"].as_array().expect("nodes");
+    assert_eq!(nodes.len(), left.trees.len());
+    for (index, tree) in left.trees.iter().enumerate() {
+        let name = nodes[index]["name"].as_str().expect("node name");
+        let age = tree.age.unwrap();
+        assert!(
+            name.ends_with(&format!("_age{:.0}", age.round())),
+            "node {name} carries age {age}"
+        );
+    }
+    // OBJ object names carry the age too; a tree without an age keeps the old name.
+    let obj = forest_obj_text(&left.trees, "forest.mtl");
+    let names = obj_object_names(&obj);
+    assert_eq!(names.len(), left.trees.len());
+    assert!(names.iter().all(|name| name.contains("_age")));
+    assert_eq!(tree_name_for_age(3, "oak", None), "tree_0004_oak");
+    assert_eq!(
+        tree_name_for_age(3, "oak", Some(150.4)),
+        "tree_0004_oak_age150"
+    );
+
+    // CLI: --age-spread sets the range, turns Forest mode on and saves it.
+    let dir = tempfile::tempdir().expect("temp dir");
+    let out = dir.path().join("spread_cli.json");
+    let output = grove(&[
+        "new".to_owned(),
+        "--preset".to_owned(),
+        "oak".to_owned(),
+        "--forest-count".to_owned(),
+        "12".to_owned(),
+        "--age-spread".to_owned(),
+        "10,350".to_owned(),
+        "--out".to_owned(),
+        out.display().to_string(),
+    ]);
+    assert!(
+        output.status.success(),
+        "grove new --age-spread failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let scene =
+        SceneFile::from_json(&std::fs::read_to_string(&out).expect("scene text")).expect("scene");
+    assert!(scene.mode.is_forest());
+    assert_eq!(scene.forest.age_spread, Some([10.0, 350.0]));
+    assert_eq!(scene.forest.lifespan, 400.0, "oak lifespan");
+    // Exporting the aged stand to GLB writes aged node names and forest.json.
+    let glb = dir.path().join("aged_stand.glb");
+    let output = grove(&[
+        "export".to_owned(),
+        out.display().to_string(),
+        "--format".to_owned(),
+        "glb".to_owned(),
+        "--out".to_owned(),
+        glb.display().to_string(),
+    ]);
+    assert!(
+        output.status.success(),
+        "grove export aged stand failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let exported = std::fs::read(&glb).expect("glb bytes");
+    assert_eq!(&exported[..4], b"glTF");
+    let beside = glb.with_file_name("forest.json");
+    let beside_text = std::fs::read_to_string(&beside).expect("forest.json beside the glb");
+    let beside_value: Value = serde_json::from_str(&beside_text).expect("forest.json value");
+    assert_eq!(beside_value["age_spread"], serde_json::json!([10.0, 350.0]));
+    let beside_trees = beside_value["trees"].as_array().expect("trees");
+    assert_eq!(beside_trees.len(), 12);
+    assert!(beside_trees.iter().all(|entry| {
+        let age = entry["age"].as_f64().expect("tree age");
+        (10.0..=350.0).contains(&age) && entry["name"].as_str().unwrap().contains("_age")
+    }));
+    // A range with min above max is refused.
+    let bad = grove(&[
+        "new".to_owned(),
+        "--preset".to_owned(),
+        "oak".to_owned(),
+        "--age-spread".to_owned(),
+        "350,10".to_owned(),
+        "--out".to_owned(),
+        dir.path().join("bad.json").display().to_string(),
+    ]);
+    assert!(!bad.status.success(), "min above max must fail");
+
+    // MCP: age_spread is listed in the schema and sets the range on new_tree.
+    struct Client {
+        child: std::process::Child,
+        stdin: std::process::ChildStdin,
+        stdout: BufReader<std::process::ChildStdout>,
+    }
+    impl Client {
+        fn start() -> Self {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_grove"))
+                .arg("--mcp")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start grove --mcp");
+            let stdin = child.stdin.take().expect("stdin");
+            let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+            Self {
+                child,
+                stdin,
+                stdout,
+            }
+        }
+        fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
+            let line = serde_json::to_string(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": params
+            }))
+            .expect("json");
+            writeln!(self.stdin, "{line}").expect("write");
+            self.stdin.flush().expect("flush");
+            let mut reply = String::new();
+            self.stdout.read_line(&mut reply).expect("read");
+            serde_json::from_str(&reply).expect("response")
+        }
+        fn call(&mut self, id: u64, name: &str, arguments: Value) -> String {
+            let response = self.request(
+                id,
+                "tools/call",
+                serde_json::json!({ "name": name, "arguments": arguments }),
+            );
+            let result = &response["result"];
+            assert_eq!(result["isError"], false, "tool {name} failed: {result}");
+            result["content"][0]["text"]
+                .as_str()
+                .expect("text")
+                .to_owned()
+        }
+    }
+    impl Drop for Client {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    let mut client = Client::start();
+    client.request(
+        1,
+        "initialize",
+        serde_json::json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "grove-age-spread-test", "version": "1" }
+        }),
+    );
+    let list = client.request(2, "tools/list", serde_json::json!({}));
+    let new_tree = list["result"]["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .find(|tool| tool["name"] == "new_tree")
+        .expect("new_tree tool");
+    assert!(
+        new_tree["inputSchema"]["properties"]
+            .get("age_spread")
+            .is_some(),
+        "MCP schema lists age_spread"
+    );
+    let mcp_out = dir.path().join("mcp_spread.json");
+    client.call(
+        3,
+        "new_tree",
+        serde_json::json!({
+            "preset": "oak",
+            "forest": true,
+            "forest_count": 8,
+            "age_spread": [15, 250],
+            "out": mcp_out.display().to_string()
+        }),
+    );
+    let mcp_scene = SceneFile::from_json(&std::fs::read_to_string(&mcp_out).expect("mcp text"))
+        .expect("mcp scene");
+    assert!(mcp_scene.mode.is_forest());
+    assert_eq!(mcp_scene.forest.age_spread, Some([15.0, 250.0]));
 }

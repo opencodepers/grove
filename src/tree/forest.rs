@@ -334,6 +334,11 @@ pub struct ForestParams {
     /// seed; 0 keeps every tree at the base stage and blend.
     #[serde(default)]
     pub stage_spread: f32,
+    /// Age spread in years: `[min, max]`. When set, each tree gets an age from
+    /// the forest seed inside this range, so a stand mixes saplings next to
+    /// old trees. None keeps every tree at the base age or stage spread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age_spread: Option<[f32; 2]>,
     /// The forest age in years. When set, every tree's age drives its stage
     /// and blend along the age curve; when missing the stage and blend are
     /// used.
@@ -398,6 +403,7 @@ impl Default for ForestParams {
             stage: crate::tree::growth::GrowthStage::Mature,
             stage_blend: 0.0,
             stage_spread: 0.0,
+            age_spread: None,
             age: None,
             lifespan: crate::tree::growth::default_lifespan(),
             growth_rate: crate::tree::growth::default_growth_rate(),
@@ -533,6 +539,12 @@ impl ForestParams {
                     age,
                     crate::tree::growth::clamp_lifespan(self.lifespan),
                 )
+            }),
+            age_spread: self.age_spread.map(|range| {
+                let lifespan = crate::tree::growth::clamp_lifespan(self.lifespan);
+                let low = crate::tree::growth::clamp_age(range[0], lifespan);
+                let high = crate::tree::growth::clamp_age(range[1], lifespan);
+                [low.min(high), low.max(high)]
             }),
             paint: {
                 let mut paint = self.paint.clamped();
@@ -1456,6 +1468,12 @@ fn resolved_stage(
     forest: &ForestParams,
     index: u32,
 ) -> ((crate::tree::growth::GrowthStage, f32), Option<f32>) {
+    if let Some(range) = forest.age_spread {
+        let age = crate::tree::growth::spread_age(range, setup.lifespan, forest.seed, index);
+        let (stage, blend) =
+            crate::tree::growth::age_to_stage(age, setup.lifespan, setup.growth_rate);
+        return ((stage, blend), Some(age));
+    }
     if let Some(age) = setup.age {
         let age = crate::tree::growth::clamp_age(age, setup.lifespan);
         let (stage, blend) =

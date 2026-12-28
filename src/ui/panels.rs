@@ -1861,6 +1861,61 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.horizontal(|ui| {
             ui.add_space(9.0);
             ui.spacing_mut().item_spacing.x = 4.0;
+            let lifespan = state.age_max();
+            let spread = state.age_spread();
+            let mut on = spread.is_some();
+            let toggle = crate::ui::kit::checkbox(ui, &mut on, "Age spread").on_hover_text(
+                "Give each forest tree its own age in years from the forest seed inside the range. The same seed gives the same mix.",
+            );
+            if toggle.changed() {
+                let range = spread.unwrap_or([0.0, lifespan]);
+                state.set_age_spread(on.then_some(range));
+            } else if let Some([mut low, mut high]) = state.age_spread() {
+                let mut changed = false;
+                if ui
+                    .add(
+                        crate::ui::kit::Number::new(&mut low)
+                            .speed(1.0)
+                            .range(0.0..=lifespan)
+                            .fixed_decimals(0)
+                            .suffix(" yr")
+                            .width(56.0)
+                            .label("Youngest age"),
+                    )
+                    .on_hover_text("Youngest age in years for the stand, from 0 to Max age.")
+                    .changed()
+                {
+                    changed = true;
+                }
+                ui.label(
+                    egui::RichText::new("to")
+                        .font(theme::micro())
+                        .color(theme.palette.text_secondary),
+                );
+                if ui
+                    .add(
+                        crate::ui::kit::Number::new(&mut high)
+                            .speed(1.0)
+                            .range(0.0..=lifespan)
+                            .fixed_decimals(0)
+                            .suffix(" yr")
+                            .width(56.0)
+                            .label("Oldest age"),
+                    )
+                    .on_hover_text("Oldest age in years for the stand, from 0 to Max age.")
+                    .changed()
+                {
+                    changed = true;
+                }
+                if changed {
+                    state.set_age_spread(Some([low.min(high), low.max(high)]));
+                }
+            }
+        });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.add_space(9.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
             let label_width = text_width(ui, "Stage spread", 10.0);
             let value_width = text_width(ui, "0.00", 10.0);
             let fixed = label_width + value_width + 8.0;

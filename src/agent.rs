@@ -833,6 +833,9 @@ pub struct SceneOptions {
     pub stage_blend: Option<f32>,
     /// Forest stage spread, 0 to 1.
     pub stage_spread: Option<f32>,
+    /// Forest age spread range in years: `[min, max]`. Each tree gets an age
+    /// from the forest seed inside the range.
+    pub age_spread: Option<[f32; 2]>,
     /// Age override in years. Drives the stage and blend along the age curve.
     pub age: Option<f32>,
     /// Lifespan override in years: the age at which the plant reaches Old.
@@ -996,6 +999,24 @@ impl SceneOptions {
                 ));
             }
             options.stage_spread = Some(amount);
+        }
+        if let Some(value) = parsed.option("age-spread") {
+            let (low, high) = value.split_once(',').ok_or_else(|| {
+                format!("Cannot read --age-spread '{value}'. Use MIN,MAX years, for example 5,350.")
+            })?;
+            let low = parse_f32(low.trim(), "age-spread")?;
+            let high = parse_f32(high.trim(), "age-spread")?;
+            if !low.is_finite()
+                || !high.is_finite()
+                || low < 0.0
+                || high > crate::tree::growth::MAX_LIFESPAN
+                || low > high
+            {
+                return Err(format!(
+                    "Cannot read --age-spread '{value}'. Use two ages in years from 0 to 5000 with min <= max."
+                ));
+            }
+            options.age_spread = Some([low, high]);
         }
         if let Some(value) = parsed.option("age") {
             let age = parse_f32(value, "age")?;
@@ -1484,6 +1505,12 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
             scene.mode = SceneMode::Forest;
         }
     }
+    if let Some([low, high]) = options.age_spread {
+        scene.forest.age_spread = Some([low.min(high), low.max(high)]);
+        if options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
+    }
     // An explicit stage takes the tree off the age curve. The age, when
     // given, drives the stage and blend for both the tree and the forest.
     if options.stage.is_some() || options.stage_blend.is_some() {
@@ -1825,6 +1852,7 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "age-spread",
         "age",
         "max-age",
         "growth-rate",
@@ -1959,6 +1987,7 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "age-spread",
         "age",
         "max-age",
         "growth-rate",
@@ -2142,6 +2171,7 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "age-spread",
         "age",
         "max-age",
         "growth-rate",
@@ -2240,6 +2270,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "stage",
         "stage-blend",
         "stage-spread",
+        "age-spread",
         "age",
         "max-age",
         "growth-rate",

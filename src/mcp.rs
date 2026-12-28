@@ -506,6 +506,7 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         stage: None,
         stage_blend: None,
         stage_spread: None,
+        age_spread: None,
         age: None,
         max_age: None,
         growth_rate: None,
@@ -547,6 +548,8 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     options.stage_blend = optional_f32(args, "stage_blend")?.or(optional_f32(args, "stageBlend")?);
     options.stage_spread =
         optional_f32(args, "stage_spread")?.or(optional_f32(args, "stageSpread")?);
+    options.age_spread =
+        optional_f32_pair(args, "age_spread")?.or(optional_f32_pair(args, "ageSpread")?);
     options.age = optional_f32(args, "age")?;
     options.max_age = optional_f32(args, "max_age")?.or(optional_f32(args, "maxAge")?);
     options.growth_rate = optional_f32(args, "growth_rate")?.or(optional_f32(args, "growthRate")?);
@@ -1005,6 +1008,35 @@ fn bake_flag(args: &Value, key: &str) -> Result<Option<bool>, String> {
     }
 }
 
+fn optional_f32_pair(args: &Value, key: &str) -> Result<Option<[f32; 2]>, String> {
+    let bad = || format!("Argument {key} must be two numbers [min, max] in years.");
+    let pair = match args.get(key) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(_)) => args.get(key).cloned().unwrap_or(Value::Null),
+        Some(Value::String(text)) => {
+            let (low, high) = text.split_once(',').ok_or_else(bad)?;
+            let low = low.trim().parse::<f32>().map_err(|_| bad())?;
+            let high = high.trim().parse::<f32>().map_err(|_| bad())?;
+            Value::Array(vec![Value::from(low), Value::from(high)])
+        }
+        Some(_) => return Err(bad()),
+    };
+    let Value::Array(items) = pair else {
+        return Err(bad());
+    };
+    if items.len() != 2 {
+        return Err(bad());
+    }
+    let mut out = [0.0f32; 2];
+    for (index, item) in items.iter().enumerate() {
+        let Some(number) = item.as_f64().filter(|value| value.is_finite()) else {
+            return Err(bad());
+        };
+        out[index] = number as f32;
+    }
+    Ok(Some(out))
+}
+
 fn optional_f32(args: &Value, key: &str) -> Result<Option<f32>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -1291,6 +1323,7 @@ fn tool_list() -> Vec<Value> {
                     "max_age": { "type": "number", "description": "Lifespan in years, 1 to 5000: the age at which the plant reaches Old. Default 400." },
                     "growth_rate": { "type": "number", "description": "Growth rate from 0.05 to 10, default 1. Higher reaches every stage earlier in life." },
                     "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
+                    "age_spread": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Forest age spread [min, max] in years. Each tree gets an age from the forest seed inside the range, so a stand mixes ages; turns Forest mode on." },
                     "ground": { "type": "boolean", "description": "Grow the ground layer of grasses, flowers, moss, ferns and bushes under the forest." },
                     "ground_seed": { "type": "integer", "description": "Ground layer seed. The same seed and settings give the same ground." },
                     "ground_density": { "type": "number", "description": "Ground cover density from 0 to 1." },
@@ -1424,6 +1457,7 @@ fn tool_list() -> Vec<Value> {
                     "max_age": { "type": "number", "description": "Lifespan in years, 1 to 5000: the age at which the plant reaches Old. Default 400." },
                     "growth_rate": { "type": "number", "description": "Growth rate from 0.05 to 10, default 1. Higher reaches every stage earlier in life." },
                     "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
+                    "age_spread": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Forest age spread [min, max] in years. Each tree gets an age from the forest seed inside the range, so a stand mixes ages; turns Forest mode on." },
                     "ground": { "type": "boolean", "description": "Grow the ground layer of grasses, flowers, moss, ferns and bushes under the forest." },
                     "ground_seed": { "type": "integer", "description": "Ground layer seed. The same seed and settings give the same ground." },
                     "ground_density": { "type": "number", "description": "Ground cover density from 0 to 1." },
@@ -1534,6 +1568,7 @@ fn tool_list() -> Vec<Value> {
                     "max_age": { "type": "number", "description": "Lifespan in years, 1 to 5000: the age at which the plant reaches Old. Default 400." },
                     "growth_rate": { "type": "number", "description": "Growth rate from 0.05 to 10, default 1. Higher reaches every stage earlier in life." },
                     "stage_spread": { "type": "number", "description": "Forest stage spread from 0 to 1. Each tree gets a stage from the forest seed; 0 keeps one age." },
+                    "age_spread": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Forest age spread [min, max] in years. Each tree gets an age from the forest seed inside the range, so a stand mixes ages; turns Forest mode on." },
                     "ground": { "type": "boolean", "description": "Grow the ground layer of grasses, flowers, moss, ferns and bushes under the forest." },
                     "ground_seed": { "type": "integer", "description": "Ground layer seed. The same seed and settings give the same ground." },
                     "ground_density": { "type": "number", "description": "Ground cover density from 0 to 1." },

@@ -567,6 +567,18 @@ pub fn stage_to_age(stage: GrowthStage, blend: f32, lifespan: f32, growth_rate: 
     progress_to_age(stage_progress(stage, blend), lifespan, growth_rate)
 }
 
+/// The age in years for one forest tree from the age spread range and the
+/// forest seed. Each tree gets a deterministic age between `age_spread[0]`
+/// and `age_spread[1]`, so a stand mixes saplings next to old trees. The same
+/// seed and index always give the same age; another seed gives another mix.
+pub fn spread_age(age_spread: [f32; 2], lifespan: f32, seed: u64, index: u32) -> f32 {
+    let lifespan = clamp_lifespan(lifespan);
+    let low = clamp_age(age_spread[0].min(age_spread[1]), lifespan);
+    let high = clamp_age(age_spread[0].max(age_spread[1]), lifespan);
+    let unit = hash_unit(seed, index);
+    (low + (high - low) * unit).clamp(low, high)
+}
+
 /// The age band of one stage in years for a species: `[start, end]`. Old ends
 /// at the lifespan.
 pub fn stage_age_range(stage: GrowthStage, lifespan: f32, growth_rate: f32) -> (f32, f32) {

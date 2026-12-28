@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 211 controls work, 0 is disabled.
+Totals: 212 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -58,6 +58,7 @@ Totals: 211 controls work, 0 is disabled.
 | Generation | Rate | works | Growth rate of the species, 0.05 to 10: 1 is the standard curve, higher reaches every stage earlier in life. |
 | Growth window | Age preview | works | The six previews from birth to the lifespan (birth, the middle of the Seedling, Sapling, Young and Mature bands, and Old at the lifespan). Clicking a preview sets that age. |
 | Generation | Stage spread | works | Forest mode only: gives each tree a different stage from the forest seed (0 keeps one age, 1 spreads Seedling to Old). |
+| Generation | Age spread | works | Forest mode only: gives each forest tree its own age in years from the forest seed inside the Youngest to Oldest range, saved in `forest.json` and GLB node names. |
 | Generation | Ground On | works | Forest mode only: grows the ground layer of grasses, flowers, moss, ferns and bushes under the trees. |
 | Generation | Ground Off | works | Turns the ground layer off; the forest stays as it was. |
 | Generation | Ground seed | works | Ground layer seed field. The same seed and settings give the same ground every time. |

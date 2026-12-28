@@ -51,6 +51,21 @@ pub fn tree_name_for(index: usize, species: &str) -> String {
     format!("{base}_{slug}")
 }
 
+/// The node name of tree `index` with its species and, when the tree has an
+/// age in years, its age appended: `tree_0001_oak_age150`. The age is rounded
+/// to whole years. A tree without an age keeps the old name, so old exports
+/// stay the same.
+pub fn tree_name_for_age(index: usize, species: &str, age: Option<f32>) -> String {
+    let base = tree_name_for(index, species);
+    let Some(age) = age.filter(|age| age.is_finite()) else {
+        return base;
+    };
+    let suffix = format!("_age{:.0}", age.max(0.0).round());
+    let room = 63usize.saturating_sub(suffix.len());
+    let head: String = base.chars().take(room).collect();
+    format!("{head}{suffix}")
+}
+
 /// Write every tree as a node of one `.glb`. Returns the bytes written.
 pub fn export_forest_glb(
     path: &Path,
@@ -128,7 +143,7 @@ pub fn build_forest_gltf_with_ground(
         .any(|tree| tree.materials.effective_snow() > 0.0)
         .then_some(entries.len() * 2);
     for (index, tree) in trees.iter().enumerate() {
-        let name = tree_name_for(index, &tree.species_name);
+        let name = tree_name_for_age(index, &tree.species_name, tree.age);
         let base = slots.get(material_key(tree)).copied().unwrap_or(0) * 2;
         let primitives = tree_primitives(
             &mut bin,
@@ -236,7 +251,7 @@ pub fn build_forest_gltf_shared_with_ground(
         };
         nodes.push(tree_node(
             tree,
-            &tree_name_for(index, &tree.species_name),
+            &tree_name_for_age(index, &tree.species_name, tree.age),
             mesh_index,
         ));
     }
@@ -629,7 +644,11 @@ pub fn forest_obj_text(trees: &[ForestTree], mtl_name: &str) -> String {
         if world.bark.is_empty() && world.roots.is_empty() && world.leaves.is_empty() {
             continue;
         }
-        let _ = writeln!(out, "o {}", tree_name_for(index, &tree.species_name));
+        let _ = writeln!(
+            out,
+            "o {}",
+            tree_name_for_age(index, &tree.species_name, tree.age)
+        );
         let snow = tree.materials.snow;
         vertex_offset = write_obj_part(&mut out, "Bark", &world.bark, vertex_offset, snow);
         vertex_offset = write_obj_part(&mut out, "Bark", &world.roots, vertex_offset, snow);
@@ -718,7 +737,7 @@ pub fn forest_json_text_with(
                 tree.species_name.clone()
             };
             let mut entry = json!({
-                "name": tree_name_for(index, &tree.species_name),
+                "name": tree_name_for_age(index, &tree.species_name, tree.age),
                 "species": species,
                 "position": [
                     instance.position[0],
@@ -767,6 +786,9 @@ pub fn forest_json_text_with(
     });
     if let Some(age) = forest.age {
         document["age"] = json!(age);
+    }
+    if let Some(age_spread) = forest.age_spread {
+        document["age_spread"] = json!(age_spread);
     }
     let mut text = serde_json::to_string_pretty(&document)
         .map_err(|error| format!("Cannot write forest JSON: {error}"))?;
