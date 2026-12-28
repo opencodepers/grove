@@ -198,18 +198,103 @@ Checked on the final eight images and the tests named:
 - **Theme switching leaves the kit intact** — Light and Dark shots are the
   same layout with no leftover hard-coded colour.
 
+## Layout pass: Settings and Workbench (Unreleased)
+
+This pass restyled only the Settings screen and the Workbench, in the style of
+a project-settings window: crisp sections instead of boxes, one column of
+values, clear type hierarchy and generous spacing.
+
+### What changed and what was checked
+
+- **Settings screen.** Rebuilt as a slim "Grove Settings" title bar (storage
+  line, **Back to Grove**, **Workbench**, **Reset to defaults**), a fixed narrow
+  sidebar (Appearance, Colour, Shape, Spacing, Components; active item
+  highlighted) and a right pane with the search field, the active category as
+  a collapsible section header with a disclosure arrow, label-left /
+  control-right rows aligned on one control column edge with a one-line help
+  line under each label, and the live component preview in its own collapsible
+  section. The right pane alone scrolls; the frame never scrolls. Search
+  filters the sidebar and the rows ("height" leaves Spacing with Row height and
+  Control height), selects the first match and shows "No settings match" when
+  nothing fits. Every setting, key, default, store and reset rule is unchanged.
+- **Workbench.** Rebuilt on the same `screen_header` and `section_header`
+  helpers as the Settings screen. The specimens are grouped into sixteen
+  collapsible sections with one gallery grid per group, even gutters
+  (`2 * gap`) and one cell size derived from the tokens (the table and empty
+  state fit the tallest cell). Heavy card boxes and outlines are gone; spacing
+  and one thin hairline under each section header separate the groups. Colour
+  roles (surfaces, ink, accent, status) are wide palette tiles with the name
+  and hex values under the swatch; every other specimen is centred in the same
+  size cell. Every specimen is kept, including the table, split pane, empty and
+  loading states and the live overlays. All size, colour and radius values
+  still come only from the Full Spectrum tokens.
+- **Fixed: table rows drew over a scrolling pane's edge.** `kit::table` gave
+  its row scroll child `set_clip_rect(body)` without intersecting the caller's
+  clip, which replaces the parent clip in egui. Inside the scrolling Workbench
+  this allowed table rows to paint above the gallery viewport (over the header
+  when scrolled) and made off-screen rows show a clip rect outside the frame.
+  `table` now intersects `body` with `ui.clip_rect()` and uses `Rect::NOTHING`
+  when the result is empty; browser scroll shots confirm the rows clip at the
+  header line. `tests/spacing.rs` also caught the workbench cell clip overriding
+  the scroll viewport; cells now clip to the viewport clip.
+- **Fit and zoom.** Every Settings category fits without scrolling at dense
+  1280x800 and comfortable 1440x900, at 100 % and 125 % type (desktop egui zoom
+  `--type 125`; browser 125 % page zoom as a 1.25 device pixel ratio at a
+  viewport of W/1.25 by H/1.25). `tests/spacing.rs` drives the real UI at both
+  sizes, both densities, both zoom levels and all five categories, checks the
+  scroll flag and rejects any shape painted outside the frame; it also clicks a
+  category header and the first Workbench group header to prove collapse and
+  open.
+
+### Shots
+
+All in `docs/shots/settings-layout/`, 72 images: 36 desktop (`render_ui`) and 36
+browser (`?screen=settings` / `?screen=workbench`, preset from `grove.settings`
+in `localStorage`):
+
+- `{desktop,browser}-settings-{appearance,colour,shape,spacing,components}-{light,dark}-{1440x900,1280x800}.png`
+- `{desktop,browser}-settings-search-…` — `height` typed in the search field.
+- `{desktop,browser}-settings-collapsed-…` — Appearance section collapsed.
+- `{desktop,browser}-settings-type125-…` — Settings at 125 % type.
+- `{desktop,browser}-workbench-{light,dark}-{1440x900,1280x800}.png` — the
+  regrouped gallery; the browser run also scrolled the full gallery to check
+  every group and the table clip under the header.
+
+The Settings screen at 1440x900 and 1280x800 is comfortable at 1440x900 and
+dense at 1280x800. Browser clicks verified that selecting a category changes
+the sidebar highlight and pane, typing `height` filters both, collapsing a
+section hides its rows, choosing **Outline** for Button style updates the live
+preview and writes `"button_style": "outline"` to `localStorage` under
+`grove.settings`, the change survives a reload, and **Reset to defaults** writes
+the default document back. Refreshed `docs/shots/visual-system/workbench-*.png`
+shots come from `render_visual_system`.
+
+### Still uneven
+
+- **Airy Workbench rows.** Because all cells share one size and that size must
+  fit the empty state and the table, rows of small specimens (badges, buttons,
+  checkboxes) have clear vertical padding around each tile. Collapsing a
+  section keeps the page short; a compact cell size for small specimens would
+  break the one-cell-size rule.
+- **Browser 125 % canvas backing.** The browser build renders at 125 % logical
+  pixels (the layout matches the desktop 125 % shot for shot), and eframe sets
+  the canvas backing to the CSS viewport under the headless browser's device
+  pixel ratio emulation, so that one set of shots is slightly softer than the
+  desktop ones.
+- **Settings at 1280x800 at 125 % type** has no spare vertical room in the
+  Components category: the preview ends near the bottom edge, with no scrolling
+  needed.
+
 ## Rough or left for later
 
-- **Workbench is one scrolling page.** At 1440x900 and 1280x800 the frame
-  shows the first variant's groups down to the badges/loading card. The
-  Comfortable variants, the empty-state body, loading skeleton, tooltip and
-  the live overlay demos sit below the fold or behind a click. Splitting the
-  workbench into pages is not done.
+- **Workbench is one scrolling page.** The collapsible sections shorten it, but
+  the gallery still scrolls: at 1440x900 and 1280x800 the first screen shows
+  Surfaces and Typography, and the remaining groups, the live empty and loading
+  states and the overlay buttons sit below the fold. Splitting the workbench
+  into pages is not done.
 - **Toolbar density at 1280x800.** The toolbar wraps to three rows, which
   pushes the viewport and timeline down; nothing is clipped, but it is tight.
   At 1440x900 it is two rows.
-- **1280x800 Workbench token strip** wraps `status.info` onto its own second
-  line.
 - **A few raw egui controls remain outside the kit:** the studio row arrows
   (`Use`, `×`, `↑`) and the contents of the toolbar popups (`Season window…`,
   `Fit the tree (F)`, `1:1 (1)`). They pick up the theme but are not kit

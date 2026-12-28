@@ -67,7 +67,7 @@ fn main() -> Result<(), String> {
         },
         "fonts": "Source Sans 3 / Inter (tabular digits) / Source Code Pro",
         "files": files,
-        "notes": "The real Grove editor and the Window > Workbench specimen view rendered offscreen with wgpu. The workbench shows every primitive in every state for light and dark at dense and comfortable density, with token names printed beside each group.",
+        "notes": "The real Grove editor and the Window > Workbench specimen view rendered offscreen with wgpu. The workbench groups every specimen under collapsible section headers with one uniform gallery grid, one cell size, even gutters and palette tiles for the colour roles, in the active theme and dense density.",
     });
     let scene_path = output.join("scene.json");
     fs::write(

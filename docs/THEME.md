@@ -108,11 +108,16 @@ only, so light and dark give the same spacing:
   transport buttons are square `control_h` buttons on `gap`, and
   `panels::timeline_min_height` sizes the panel from the tokens so the three
   control rows never clip.
-- **Workbench fit.** The Workbench pane is padded by `pad`, its header row is
-  one `control_h` high, and every row and list in the four gallery columns
-  uses `gap`, `pad` and `row`. `tests/spacing.rs` checks that the gallery
-  content fits its viewport at 1440x900 and 1280x800 in both densities, and a
-  unit guard in `workbench.rs` rejects numeric spacing literals.
+- **Workbench grid and Settings fit.** The Workbench pane is padded by `pad`;
+  its specimens sit under collapsible section headers (`section_header`, the
+  same header as the Settings categories: disclosure arrow, one hairline, no
+  box) and one uniform gallery grid per group with `gutter = 2 * gap` and one
+  cell size shared by the whole gallery. The Settings screen uses the same
+  `screen_header` and `section_header` helpers; only its right pane scrolls,
+  and every category fits without scrolling at dense 1280x800 and comfortable
+  1440x900, at 100 % and 125 % type. `tests/spacing.rs` checks that fit, the
+  frame clip, search filtering and header collapse, and a unit guard in
+  `workbench.rs` rejects numeric spacing literals.
 
 ## Typography
 
@@ -173,20 +178,31 @@ values; the primitives themselves draw from Grove's tokens.
 ## Workbench
 
 Open **Window → Workbench** (or press Escape from it to return). The
-Workbench is one live specimen of the active theme and density in four
-columns: surfaces, typography and states; ink, accent, status and gradient;
-badges, pills, inputs, numbers, selection controls, slider, colour fields and
-tabs; buttons, property grid, table, split pane and overlays. The header holds
-the **Dense / Comfortable** switch, the **Theme: Light / Dark** button, the
-active control height and **Back to Grove**; the footer row names the spacing
-tokens in use. Dialog, drawer and toast buttons open the live overlays over
-the Workbench. At 1440x900 (and 1280x800) the gallery fits in both densities
-without scrolling. Screenshots at 1440x900 and 1280x800 in light and dark,
-dense and comfortable, for the desktop app and the browser build, are in
-`docs/shots/workbench-spacing/`; the audit of the earlier screens is in
-[`AUDIT.md`](AUDIT.md). The **Settings** button in the header (and
-**Window → Settings**) opens the live Settings screen, which uses the same
-gallery below its controls; see [`SETTINGS-UI.md`](SETTINGS-UI.md).
+Workbench is a live specimen of the active theme and density. Its slim header
+has the title and subtitle on the left and **Back to Grove**, the **Theme:
+Light / Dark** button, the **Dense / Comfortable** switch, **Settings** and the
+active control height on the right. The body is one scrolling gallery of
+sixteen collapsible sections in the same style as the Settings categories:
+**Surfaces**, **Typography**, **Ink and accent**, **Status**, **Gradient**,
+**Badges and pills**, **Text and code**, **Selection**, **Tabs**, **Buttons**,
+**Property grid**, **Table**, **Split pane**, **States**, **Empty and
+loading** and **Overlays**. Each section has one gallery grid with even
+gutters, one consistent cell width and height (four columns at 1440, three or
+fewer on narrow panes) and no boxes or outlines: spacing and one thin divider
+line under each header separate the groups. Surface, ink, accent and status
+cells are palette tiles (a wide token swatch with its name and hex values
+under it); the other specimens sit centred in the same size cell. Every
+specimen is kept, including the table, split pane, empty and loading states
+and the live dialog, drawer and toast buttons. A footer line names the spacing
+tokens in use. All sizes, colours and radii come from the Full Spectrum
+tokens; a unit test in `workbench.rs` keeps numeric spacing literals out of
+the file. Screenshots of the regrouped gallery at 1440x900 and 1280x800 in
+light and dark, for the desktop app and the browser build, are in
+`docs/shots/settings-layout/`, with refreshed visual-system shots in
+`docs/shots/visual-system/`; the earlier shots remain in
+`docs/shots/workbench-spacing/`, and the audit is in [`AUDIT.md`](AUDIT.md).
+The **Settings** button in the header (and **Window → Settings**) opens the
+live Settings screen; see [`SETTINGS-UI.md`](SETTINGS-UI.md).
 
 ## User settings and token overrides
 
@@ -230,7 +246,10 @@ drawer density switch and the Workbench header all commit through it.
   controls in the accessibility tree, and a slider drag changes a setting.
 - `tests/shell.rs` — the control audit in `docs/CONTROLS.md` and the
   no-`#[allow(dead_code)]` guard.
-- `tests/spacing.rs` — the Workbench fits without scrolling at 1440x900 and
-  1280x800 in both densities (shared with unit guards in `shell.rs`,
-  `panels.rs`, `workbench.rs` and `tokens.rs` for the icon cell pitch, the
-  top bar row height and the flush Timeline ruler).
+- `tests/spacing.rs` — the Settings screen fits without scrolling at dense
+  1280x800 and comfortable 1440x900 in every category at 100 % and 125 % type,
+  no shape paints outside the frame, search filters the categories and rows,
+  and Settings category headers and Workbench section headers collapse and
+  open on click (shared with unit guards in `shell.rs`, `panels.rs`,
+  `workbench.rs` and `tokens.rs` for the icon cell pitch, the top bar row
+  height and the flush Timeline ruler).

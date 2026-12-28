@@ -13,6 +13,7 @@ use grove::theme;
 use grove::ui;
 use grove::ui::settings_screen::{self, SettingsCategory};
 use grove::ui::tokens::Density;
+use grove::ui::workbench;
 
 static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -235,4 +236,55 @@ fn clicking_a_settings_category_header_collapses_and_opens_it() {
         !state.settings_collapsed[0],
         "clicking the collapsed section header again must open it"
     );
+}
+
+#[test]
+fn workbench_groups_stay_inside_the_frame_and_collapse() {
+    let _gpu = gpu_guard();
+    let Ok(render_state) = gpu::headless_render_state() else {
+        return;
+    };
+    for (width, height, density) in [
+        (1280.0f32, 800.0f32, Density::Dense),
+        (1440.0, 900.0, Density::Comfortable),
+    ] {
+        for zoom in [1.0f32, 1.25] {
+            let logical = egui::vec2(width / zoom, height / zoom);
+            let ctx = egui::Context::default();
+            let mut state =
+                AppState::new(render_state.clone(), UiOptions::showcase()).expect("app state");
+            configure_settings(&mut state, &ctx, density, zoom);
+            state.settings_open = false;
+            state.workbench_open = true;
+            run_frames(&ctx, &mut state, logical, 2).unwrap_or_else(|error| {
+                panic!(
+                    "Workbench at {width}x{height} {density:?} at {:.0}%: {error}",
+                    zoom * 100.0
+                )
+            });
+            let collapsed = ctx.data(|d| d.get_temp::<u32>(workbench::collapsed_id()));
+            assert_eq!(collapsed.unwrap_or(0), 0, "every group starts open");
+            if (zoom - 1.0).abs() < f32::EPSILON {
+                // Click the first group header: it collapses, then opens again.
+                let theme = state.current_theme().tokens;
+                let scale = theme.density_scale();
+                let tb = theme.components.toolbar;
+                let header_h = scale.control_h + 2.0 * tb.gap;
+                let sec_h = (16.0f32 + 2.0 * scale.pad_y).max(scale.section_h);
+                let y = header_h + tb.pad + sec_h * 0.5;
+                click(&ctx, &mut state, logical, egui::pos2(400.0, y))
+                    .expect("workbench collapse click");
+                let collapsed = ctx
+                    .data(|d| d.get_temp::<u32>(workbench::collapsed_id()))
+                    .unwrap_or(0);
+                assert_eq!(collapsed & 1, 1, "the Surfaces group collapses on click");
+                click(&ctx, &mut state, logical, egui::pos2(400.0, y))
+                    .expect("workbench open click");
+                let collapsed = ctx
+                    .data(|d| d.get_temp::<u32>(workbench::collapsed_id()))
+                    .unwrap_or(0);
+                assert_eq!(collapsed & 1, 0, "the Surfaces group opens again");
+            }
+        }
+    }
 }
