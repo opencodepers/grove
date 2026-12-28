@@ -4,6 +4,9 @@ Where Grove is, what comes next, and what it will not do.
 
 Grove aims to be a powerful, free and open-source procedural vegetation creation tool. From individual plants to entire ecosystems, Grove should make it possible to create diverse, detailed and natural environments with complete control over how vegetation is generated, grows and interacts with its surroundings.
 
+
+The root [design.md](../design.md) defines Grove's existing token-and-primitive visual standard, with explicit spacing, icon alignment and screenshot QA requirements. It does not replace the completed audit or mark any new audit work as done.
+
 ## Done
 
 - Procedural trees from zones and curves, with pruning, forces and knots.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Documentation
+
+- Added root `design.md` to formalise Grove's existing token system, precision requirements and screenshot-based visual QA for desktop and browser UI.
+
 ### Changed
 
 - **Workbench spacing polish.** One spacing block, `components.toolbar` (`gap`, `pad`, `row`), now drives the Workbench, the top bar, the tool shelf and the Timeline in both themes and densities. Shelf tool cells share one icon cell pitch (`gap + icon + 4 px + label + gap`) with equal gaps inside and between groups; the top bar, its File button, scene tab, Light/Dark switch and Window menu sit on one density row height (`theme::row_height`, 22 px dense, 28 px comfortable); the Workbench is a compact four-column live specimen whose header switches theme and density, and it fits at 1440x900 in comfortable density without scrolling; the Timeline has a labelled second ruler, clip track and gust curve inset by the panel pad and flush with the panel title, and its height comes from the tokens. Proof tests are in `tests/spacing.rs` with unit guards in `src/ui/{tokens,panels,workbench,shell}.rs`; screenshots for desktop and browser in `docs/shots/workbench-spacing/`.
