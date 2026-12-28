@@ -48,8 +48,21 @@ Everything paint-related now comes from Grove's own tokens:
   outside `src/ui/` changed behaviour for the visual-system work.
 
 No window, control, keyboard shortcut or feature was removed. The control
-audit (`tests/shell.rs`, [`CONTROLS.md`](CONTROLS.md)) reports 207 working
+audit (`tests/shell.rs`, [`CONTROLS.md`](CONTROLS.md)) reports 225 working
 controls and no disabled controls.
+
+## Spacing
+
+The Workbench and the workspace chrome share one spacing block,
+`components.toolbar` (`gap`, `pad`, `row`), derived from the active density.
+Every icon cell uses one pitch (4 px + icon + 4 px + label + 4 px), the top
+bar, its Light/Dark switch and panel headers use one row height
+(`theme::row_height`), the Timeline ruler, track and curve inset by the panel
+pad and line up with the panel title, and the Workbench gallery fits at
+1440x900 in comfortable density without scrolling. Details and the token
+table are in [`THEME.md`](THEME.md#workbench-and-workspace-spacing); shots for
+desktop and browser in light and dark, dense and comfortable, are in
+`docs/shots/workbench-spacing/`.
 
 ## Verification
 

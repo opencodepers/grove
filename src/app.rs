@@ -381,7 +381,7 @@ pub struct AppState {
     /// The density tier the shell uses.
     pub(crate) density: crate::ui::tokens::Density,
     /// The density the current theme was built with.
-    applied_density: crate::ui::tokens::Density,
+    pub(crate) applied_density: crate::ui::tokens::Density,
     /// The toast stack drawn over the shell.
     pub(crate) toasts: crate::ui::kit::ToastHost,
     /// Whether the panel drawer is open.
@@ -3490,6 +3490,11 @@ Variation seed {} · base seed {} · shape seed {}",
 }
 
 impl AppState {
+    /// Set the interface density. The theme rebuilds on the next frame.
+    pub fn set_density(&mut self, density: crate::ui::tokens::Density) {
+        self.density = density;
+    }
+
     /// Draw the whole interface into `ui`. This is the same code the window,
     /// the offscreen renderer and the tests use.
     pub fn show(&mut self, ui: &mut egui::Ui) {

@@ -46,6 +46,18 @@ pub fn button(ui: &mut Ui, text: &str, kind: ButtonKind) -> Response {
     button_with(ui, text, kind, None, enabled, "")
 }
 
+/// Natural width of a text button at the active density, so hand-placed top
+/// bar buttons use the same size as the kit buttons beside them.
+pub fn button_width(ui: &Ui, text: &str) -> f32 {
+    let t = theme(ui);
+    button_width_for(ui, text, &t.components.button)
+}
+
+fn button_width_for(ui: &Ui, text: &str, c: &tk::ButtonTokens) -> f32 {
+    let natural = typography::measure(ui.ctx(), text, TypeRole::BodyStrong) + 2.0 * c.pad_x;
+    (natural + 6.0).max(40.0)
+}
+
 /// A text button with a fixed width.
 pub fn button_sized(ui: &mut Ui, text: &str, kind: ButtonKind, width: f32) -> Response {
     let enabled = ui.is_enabled();
@@ -65,10 +77,8 @@ pub fn button_with(
     let c = &t.components.button;
     let v = kind.variant(c);
     let enabled = enabled && ui.is_enabled();
-    let natural = typography::measure(ui.ctx(), text, TypeRole::BodyStrong) + 2.0 * c.pad_x;
-    let w = width
-        .map(|w| w.max(24.0))
-        .unwrap_or_else(|| (natural + 6.0).max(40.0));
+    let natural = button_width_for(ui, text, c);
+    let w = width.map(|w| w.max(24.0)).unwrap_or(natural);
     let (rect, _) = ui.allocate_exact_size(vec2(w, c.height), Sense::hover());
     let id = ui.next_auto_id();
     ui.skip_ahead_auto_ids(1);
@@ -182,8 +192,11 @@ pub fn button_at(
         );
     }
     let inner = Rect::from_min_max(
-        pos2(rect.left() + 4.0, rect.top()),
-        pos2(rect.right() - 4.0, rect.bottom()),
+        pos2(rect.left() + c.pad_x.min(rect.width() * 0.25), rect.top()),
+        pos2(
+            rect.right() - c.pad_x.min(rect.width() * 0.25),
+            rect.bottom(),
+        ),
     );
     paint_in(
         ui.painter(),
@@ -267,8 +280,8 @@ pub fn toggle_at(
     draw_icon(ui.painter(), icon_rect, fg);
     if !label.is_empty() {
         let text_rect = Rect::from_min_max(
-            pos2(icon_rect.right() + 4.0, rect.top()),
-            pos2(rect.right() - 2.0, rect.bottom()),
+            pos2(icon_rect.right() + c.gap, rect.top()),
+            pos2(rect.right() - c.pad_x, rect.bottom()),
         );
         paint_in(
             ui.painter(),
@@ -1631,6 +1644,20 @@ impl<'a> Segment<'a> {
     }
 }
 
+/// Natural width of a segmented bar at the active density, so top bar
+/// switches line up with the kit segmented bars beside them.
+pub fn segmented_width(ui: &Ui, segments: &[Segment<'_>]) -> f32 {
+    let t = theme(ui);
+    let c = &t.components.segmented;
+    let n = segments.len().max(1);
+    // Equal cells, so every cell is as wide as the widest label.
+    let cell = segments
+        .iter()
+        .map(|s| typography::measure(ui.ctx(), s.accessible(), TypeRole::Caption) + 14.0)
+        .fold(0.0f32, f32::max);
+    cell * n as f32 + 2.0 * c.pad + c.gap * (n.saturating_sub(1)) as f32
+}
+
 /// A segmented control: one option selected, arrows move between options,
 /// Enter or Space selects the focused one. Returns true when the selection
 /// changed.
@@ -1644,12 +1671,7 @@ pub fn segmented(
     let c = &t.components.segmented;
     let d = t.density_scale();
     let n = segments.len().max(1);
-    let want: f32 = segments
-        .iter()
-        .map(|s| typography::measure(ui.ctx(), s.accessible(), TypeRole::Caption) + 14.0)
-        .sum::<f32>()
-        + 2.0 * c.pad
-        + c.gap * (n.saturating_sub(1)) as f32;
+    let want = segmented_width(ui, segments);
     let avail = ui.available_width();
     let w = width.unwrap_or_else(|| {
         if avail.is_finite() && avail < want {

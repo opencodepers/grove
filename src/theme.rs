@@ -692,6 +692,34 @@ pub fn tokens(ui: &egui::Ui) -> tokens::Theme {
     tokens::tokens(ui)
 }
 
+/// One row height for the top bar, its switches, a toolbar cell and a panel
+/// header: the density control height (22 px dense, 28 px comfortable).
+pub fn row_height(t: &tokens::Theme) -> f32 {
+    t.density_scale().control_h
+}
+
+/// A fixed bar (top bar, panel header, status strip) grows by the density's
+/// control delta so its controls keep the same inset on every edge.
+pub fn bar_height(t: &tokens::Theme, base: f32) -> f32 {
+    base + (row_height(t) - tokens::DensityScale::dense().control_h).max(0.0)
+}
+
+/// The spacing tokens shared by the workbench screen and the workspace chrome.
+pub fn toolbar(ui: &egui::Ui) -> tokens::ToolbarTokens {
+    tokens::tokens(ui).components.toolbar
+}
+
+/// Install a theme for an explicit mode and density, for offscreen tests and
+/// renders that draw one combination.
+pub fn apply_for(ctx: &egui::Context, mode: TokenMode, density: TokenDensity) {
+    let theme_mode = match mode {
+        TokenMode::Light => ThemeMode::Light,
+        TokenMode::Dark => ThemeMode::Dark,
+    };
+    let theme = Theme::from_tokens(tokens::Theme::with(mode, density, false), theme_mode);
+    apply(ctx, &theme);
+}
+
 // ---- saved theme choice ----------------------------------------------------
 
 /// The settings file in the user's config folder.

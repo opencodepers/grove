@@ -1,13 +1,17 @@
-//! The workbench: every primitive in every state, at both densities and in
-//! both themes, with the token names printed beside each group. Reach it
-//! from Window → Workbench; "Back to Grove" returns to the shell.
+//! The workbench: a live specimen of every Grove primitive and state in the
+//! active theme and density. Reach it from Window → Workbench; "Back to Grove"
+//! returns to the shell. All spacing reads `components.toolbar`: one gap in
+//! every control row, one pad around the pane, and the row token for lists.
+//! At 1440x900 the gallery fits without scrolling in both densities.
 
 use crate::app::AppState;
 use crate::theme::{self, ThemeMode};
 use crate::ui::kit::{self, ButtonKind, GradientStop, Segment, Tab, TableState, Tone};
 use crate::ui::tokens::{self, Density};
+use crate::ui::typography;
+use crate::ui::typography::TypeRole;
 use eframe::egui;
-use egui::{Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::{Align2, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 
 fn key(name: &str) -> egui::Id {
     egui::Id::unique(("grove_workbench", name))
@@ -74,19 +78,25 @@ fn demo_key() -> egui::Id {
     key("demo")
 }
 
+/// The id under which the workbench stores whether the gallery scrolled this
+/// frame. The fit test reads it after `draw`.
+pub fn scrolls_id() -> egui::Id {
+    key("scrolls")
+}
+
 /// Draw the workbench view into `ui`.
 pub fn draw(state: &mut AppState, ui: &mut Ui) {
-    let restore = tokens::tokens(ui);
-    let t = restore;
+    let t = tokens::tokens(ui);
     let full = ui.available_rect_before_wrap();
     ui.painter()
         .rect_filled(full, 0.0, t.semantic.surface.canvas);
-    let mut demos: Vec<Demo> = ui
-        .data(|d| d.get_temp::<Vec<Demo>>(demo_key()))
-        .unwrap_or_else(|| (0..4).map(|_| Demo::default()).collect());
-    if demos.len() != 4 {
-        demos = (0..4).map(|_| Demo::default()).collect();
-    }
+    let tb = t.components.toolbar;
+    let scale = t.density_scale();
+    let pane = full.shrink(tb.pad);
+
+    let mut demo = ui
+        .data(|d| d.get_temp::<Demo>(demo_key()))
+        .unwrap_or_default();
     let mut dialog_open = ui
         .data(|d| d.get_temp::<bool>(key("dialog_open")))
         .unwrap_or(false);
@@ -94,108 +104,91 @@ pub fn draw(state: &mut AppState, ui: &mut Ui) {
         .data(|d| d.get_temp::<bool>(key("drawer_open")))
         .unwrap_or(false);
 
-    // Header.
-    let header = Rect::from_min_size(full.min, vec2(full.width(), 46.0));
-    ui.painter()
-        .rect_filled(header, 0.0, t.semantic.surface.panel);
-    ui.painter().rect_filled(
-        Rect::from_min_size(
-            pos2(header.left(), header.bottom() - 1.0),
-            vec2(header.width(), 1.0),
-        ),
-        0.0,
-        t.semantic.border.subtle,
-    );
-    ui.scope_builder(
+    // Header: one row height (the density control height) for the title, the
+    // theme toggle, the density switch and the Back button.
+    let header_rect = Rect::from_min_size(pane.min, vec2(pane.width(), scale.control_h));
+    let mut header = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(header.shrink2(vec2(12.0, 8.0)))
+            .max_rect(header_rect)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            ui.label(
-                RichText::new("Workbench")
-                    .font(theme::display())
-                    .color(t.semantic.ink.primary),
-            );
-            ui.label(
-                RichText::new(
-                    "Light and dark · dense and comfortable · token names beside each group",
-                )
-                .font(theme::caption())
-                .color(t.semantic.ink.secondary),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if kit::button(ui, "Back to Grove", ButtonKind::Primary).clicked() {
-                    state.workbench_open = false;
-                }
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    state.workbench_open = false;
-                }
-            });
-        },
     );
+    header.spacing_mut().item_spacing.x = tb.gap;
+    header.label(
+        RichText::new("Workbench")
+            .font(theme::heading())
+            .color(t.semantic.ink.primary),
+    );
+    header.label(
+        RichText::new("Live specimen of every primitive and state")
+            .font(theme::caption())
+            .color(t.semantic.ink.secondary),
+    );
+    header.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = tb.gap;
+        if kit::button(ui, "Back to Grove", ButtonKind::Primary).clicked() {
+            state.workbench_open = false;
+        }
+        let theme_label = if state.theme_mode == ThemeMode::Dark {
+            "Theme: Dark"
+        } else {
+            "Theme: Light"
+        };
+        if kit::button(ui, theme_label, ButtonKind::Secondary)
+            .on_hover_text("Switch between the light and dark theme.")
+            .clicked()
+        {
+            state.theme_mode = if state.theme_mode == ThemeMode::Dark {
+                ThemeMode::Light
+            } else {
+                ThemeMode::Dark
+            };
+            ui.ctx().request_repaint();
+        }
+        let mut selected = usize::from(state.density == Density::Comfortable);
+        let segments = [Segment::new("Dense"), Segment::new("Comfortable")];
+        if kit::segmented(ui, &mut selected, &segments, None).changed() {
+            state.density = if selected == 1 {
+                Density::Comfortable
+            } else {
+                Density::Dense
+            };
+            ui.ctx().request_repaint();
+        }
+        ui.label(
+            RichText::new(format!("{:.0} px controls", scale.control_h))
+                .font(theme::micro())
+                .color(t.semantic.ink.muted),
+        );
+    });
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        state.workbench_open = false;
+    }
 
-    // Gallery.
-    let body = Rect::from_min_max(pos2(full.left(), header.bottom()), full.max);
-    let mut child = ui.new_child(
+    // A hairline rule under the header, then the gallery body on the same gap.
+    let rule = Rect::from_min_size(
+        pos2(pane.left(), header_rect.bottom() + tb.gap),
+        vec2(pane.width(), t.core.border.thin),
+    );
+    ui.painter()
+        .rect_filled(rule, 0.0, t.semantic.border.subtle);
+    let body = Rect::from_min_max(pos2(pane.left(), rule.bottom() + tb.gap), pane.max);
+    let mut body_ui = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(body.shrink2(vec2(12.0, 8.0)))
+            .max_rect(body)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    child.set_clip_rect(body);
-    egui::ScrollArea::vertical()
+    let output = egui::ScrollArea::vertical()
         .id_salt("grove_workbench_scroll")
         .auto_shrink([false, false])
-        .show(&mut child, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            let mut index = 0usize;
-            // The active app theme comes first, so a dark app opens on the
-            // dark specimens and a light app on the light ones.
-            let modes = if state.theme.mode.is_dark() {
-                [ThemeMode::Dark, ThemeMode::Light]
-            } else {
-                [ThemeMode::Light, ThemeMode::Dark]
-            };
-            for mode in modes {
-                for density in Density::ALL {
-                    let variant = tokens::Theme::with(mode.to_tokens(), density, false);
-                    let label = format!(
-                        "{} · {}",
-                        mode.label(),
-                        match density {
-                            Density::Dense => "Dense",
-                            Density::Comfortable => "Comfortable",
-                        }
-                    );
-                    let frame = egui::Frame::new()
-                        .fill(variant.semantic.surface.panel)
-                        .stroke(egui::Stroke::new(1.0, variant.semantic.border.default))
-                        .corner_radius(8)
-                        .inner_margin(egui::Margin::same(10));
-                    let inner = frame.show(ui, |ui| {
-                        tokens::set_current(ui.ctx(), variant);
-                        ui.set_width(ui.available_width());
-                        ui.label(
-                            RichText::new(&label)
-                                .font(theme::heading())
-                                .color(variant.semantic.ink.primary),
-                        );
-                        gallery(
-                            ui,
-                            &mut demos[index],
-                            &variant,
-                            &mut dialog_open,
-                            &mut drawer_open,
-                        );
-                    });
-                    tokens::set_current(ui.ctx(), restore);
-                    let _ = inner;
-                    index += 1;
-                }
-            }
+        .show_viewport(&mut body_ui, |ui, viewport| {
+            ui.spacing_mut().item_spacing = vec2(tb.gap, tb.gap);
+            ui.set_width(viewport.width());
+            display_gallery(ui, &mut demo, &t, &mut dialog_open, &mut drawer_open);
         });
+    let scrolls = output.content_size.y > output.inner_rect.height() + 0.5;
+    ui.data_mut(|d| d.insert_temp(scrolls_id(), scrolls));
 
-    ui.data_mut(|d| d.insert_temp(demo_key(), demos));
+    ui.data_mut(|d| d.insert_temp(demo_key(), demo));
     ui.data_mut(|d| d.insert_temp(key("dialog_open"), dialog_open));
     ui.data_mut(|d| d.insert_temp(key("drawer_open"), drawer_open));
 
@@ -213,7 +206,7 @@ pub fn draw(state: &mut AppState, ui: &mut Ui) {
                     RichText::new("Drawers slide in over the canvas and close with Escape.")
                         .font(theme::body()),
                 );
-                ui.add_space(6.0);
+                ui.add_space(tb.gap);
                 if kit::button(ui, "Close drawer", ButtonKind::Secondary).clicked() {
                     ui.close();
                 }
@@ -227,10 +220,13 @@ pub fn draw(state: &mut AppState, ui: &mut Ui) {
     if dialog_open {
         let id = key("dialog");
         let outcome = kit::dialog(&ctx, id, true, "Rename species", 380.0, |ui| {
-            ui.label(RichText::new("The dialog traps Tab inside while it is open and returns focus to the button that opened it.").font(theme::body()));
-            ui.add_space(6.0);
+            ui.label(
+                RichText::new("The dialog traps Tab inside while it is open and returns focus to the button that opened it.")
+                    .font(theme::body()),
+            );
+            ui.add_space(tb.gap);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.spacing_mut().item_spacing.x = tb.gap;
                 if kit::button_sized(ui, "Rename", ButtonKind::Primary, 84.0).clicked()
                     || ui.input(|i| i.key_pressed(egui::Key::Enter))
                 {
@@ -260,414 +256,638 @@ pub fn draw(state: &mut AppState, ui: &mut Ui) {
     state.toasts.show(&ctx, now);
 }
 
-fn card(ui: &mut Ui, title: &str, token_names: &str, add: impl FnOnce(&mut Ui)) {
+// ---- gallery ----------------------------------------------------------------
+
+fn display_gallery(
+    ui: &mut Ui,
+    demo: &mut Demo,
+    t: &tokens::Theme,
+    dialog_open: &mut bool,
+    drawer_open: &mut bool,
+) {
+    let tb = t.components.toolbar;
+    ui.spacing_mut().item_spacing = vec2(tb.gap, tb.gap);
+    ui.columns(4, |cols| {
+        column_surfaces(&mut cols[0], demo, t, dialog_open);
+        column_colour(&mut cols[1], demo, t);
+        column_controls(&mut cols[2], demo, t);
+        column_data(&mut cols[3], demo, t, dialog_open, drawer_open);
+    });
+}
+
+/// A column heading in the micro role, the way every specimen group starts.
+fn caption(ui: &mut Ui, title: &str) {
     let t = tokens::tokens(ui);
-    let frame = egui::Frame::new()
-        .fill(t.semantic.surface.raised)
-        .stroke(egui::Stroke::new(1.0, t.semantic.border.subtle))
-        .corner_radius(6)
-        .inner_margin(egui::Margin::same(6));
-    frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(title)
-                    .font(theme::body_strong())
-                    .color(t.semantic.ink.primary),
-            );
-            ui.label(
-                RichText::new(token_names)
-                    .font(theme::micro())
-                    .color(t.semantic.ink.muted),
-            );
-        });
-        ui.add_space(2.0);
+    ui.label(
+        RichText::new(title)
+            .font(theme::micro())
+            .color(t.semantic.ink.muted),
+    );
+}
+
+/// One row of controls on the shared gap token: the only horizontal spacing
+/// used in the gallery.
+fn controls_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let tb = theme::toolbar(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = vec2(tb.gap, tb.gap);
         add(ui);
     });
 }
 
-fn gallery(
-    ui: &mut Ui,
-    demo: &mut Demo,
-    variant: &tokens::Theme,
-    dialog_open: &mut bool,
-    drawer_open: &mut bool,
-) {
-    let t = variant;
-    ui.add_space(4.0);
-
-    // ---- tokens ------------------------------------------------------------
+fn wrapped_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let tb = theme::toolbar(ui);
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for (name, color) in [
-            ("surface.canvas", t.semantic.surface.canvas),
-            ("surface.panel", t.semantic.surface.panel),
-            ("surface.raised", t.semantic.surface.raised),
-            ("surface.sunken", t.semantic.surface.sunken),
-            ("surface.overlay", t.semantic.surface.overlay),
-            ("ink.primary", t.semantic.ink.primary),
-            ("ink.secondary", t.semantic.ink.secondary),
-            ("ink.muted", t.semantic.ink.muted),
-            ("border.default", t.semantic.border.default),
-            ("status.accent", t.semantic.status.accent.fill),
-            ("status.success", t.semantic.status.success.fill),
-            ("status.warning", t.semantic.status.warning.fill),
-            ("status.danger", t.semantic.status.danger.fill),
-            ("status.info", t.semantic.status.info.fill),
-        ] {
-            let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-            ui.painter().rect_filled(rect, 3.0, color);
-            ui.painter().rect_stroke(
-                rect,
-                3.0,
-                egui::Stroke::new(1.0, t.semantic.border.strong),
-                egui::StrokeKind::Inside,
+        ui.spacing_mut().item_spacing = vec2(tb.gap, tb.gap);
+        add(ui);
+    });
+}
+
+/// A row of a fixed height on the shared list row token.
+fn token_row(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
+    let tb = theme::toolbar(ui);
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(
+        vec2(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = tb.gap;
+            ui.set_max_width(width);
+            add(ui);
+        },
+    );
+}
+
+fn paint_swatch(ui: &mut Ui, color: Color32, size: egui::Vec2) {
+    let t = tokens::tokens(ui);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let radius = kit::corner(t.components.color.swatch_radius.min(size.y * 0.5));
+    ui.painter().rect_filled(rect, radius, color);
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(t.core.border.thin, t.semantic.border.strong),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn hex(color: Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b())
+}
+
+fn swatch_dot(t: &tokens::Theme) -> f32 {
+    (t.density_scale().row_h - t.components.toolbar.gap).max(t.components.toolbar.gap * 2.0)
+}
+
+fn colour_cell(ui: &mut Ui, width: f32, name: &str, color: Color32) {
+    let t = tokens::tokens(ui);
+    let tb = t.components.toolbar;
+    let height = tb.row;
+    let dot = swatch_dot(&t);
+    ui.allocate_ui_with_layout(
+        vec2(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = tb.gap;
+            ui.set_max_width(width);
+            paint_swatch(ui, color, vec2(dot, dot));
+            // The name truncates and the hex stays right-aligned, so the two
+            // never overlap when the column is narrow.
+            let hex_text = hex(color);
+            let hex_w = typography::measure(ui.ctx(), &hex_text, TypeRole::Micro);
+            let name_w = (width - dot - 2.0 * tb.gap - hex_w).max(12.0);
+            let (name_rect, _) = ui.allocate_exact_size(vec2(name_w, height), Sense::hover());
+            typography::paint_in(
+                ui.painter(),
+                ui.ctx(),
+                name_rect,
+                name,
+                TypeRole::Caption,
+                t.semantic.ink.secondary,
+                Align2::LEFT_CENTER,
+                true,
             );
-            ui.label(
-                RichText::new(name)
-                    .font(theme::micro())
-                    .color(t.semantic.ink.secondary),
+            let (hex_rect, _) = ui.allocate_exact_size(vec2(hex_w, height), Sense::hover());
+            typography::paint_in(
+                ui.painter(),
+                ui.ctx(),
+                hex_rect,
+                &hex_text,
+                TypeRole::Micro,
+                t.semantic.ink.muted,
+                Align2::RIGHT_CENTER,
+                true,
             );
+        },
+    );
+}
+
+fn column_surfaces(ui: &mut Ui, _demo: &mut Demo, t: &tokens::Theme, dialog_open: &mut bool) {
+    let tb = t.components.toolbar;
+    let scale = t.density_scale();
+
+    caption(ui, "SURFACES");
+    let chip = vec2(
+        (scale.icon * 2.0).max(20.0),
+        (scale.icon + tb.gap).max(14.0),
+    );
+    wrapped_row(ui, |ui| {
+        for (_, color) in t.semantic.surface.all() {
+            paint_swatch(ui, color, chip);
         }
     });
 
-    // ---- buttons -----------------------------------------------------------
-    card(
+    caption(ui, "TYPOGRAPHY");
+    for role in TypeRole::ALL {
+        let h = role.line_height().max(tb.row);
+        let info = format!(
+            "{} {:.0}/{:.0}",
+            role.name(),
+            role.size(),
+            role.line_height()
+        );
+        let info_w = typography::measure(ui.ctx(), &info, TypeRole::Micro);
+        token_row(ui, h, |ui| {
+            let sample_w = (ui.available_width() - info_w - tb.gap).max(20.0);
+            let (sample_rect, _) = ui.allocate_exact_size(vec2(sample_w, h), Sense::hover());
+            typography::paint_in(
+                ui.painter(),
+                ui.ctx(),
+                sample_rect,
+                "Pack my box 0123",
+                role,
+                t.semantic.ink.primary,
+                Align2::LEFT_CENTER,
+                true,
+            );
+            let (info_rect, _) = ui.allocate_exact_size(vec2(info_w, h), Sense::hover());
+            typography::paint_in(
+                ui.painter(),
+                ui.ctx(),
+                info_rect,
+                &info,
+                TypeRole::Micro,
+                t.semantic.ink.muted,
+                Align2::RIGHT_CENTER,
+                true,
+            );
+        });
+    }
+
+    caption(ui, "STATES");
+    controls_row(ui, |ui| {
+        let _ = kit::spinner(ui, "Loading");
+        let mut off = false;
+        let _ = kit::checkbox(ui, &mut off, "Unchecked");
+        let mut disabled = true;
+        let _ = kit::checkbox_with(
+            ui,
+            false,
+            &mut disabled,
+            "Disabled",
+            "Disabled controls use the disabled tokens.",
+        );
+    });
+    if kit::empty_state(
         ui,
-        "Buttons",
-        "components.button.{primary,secondary,subtle,ghost,danger}.{bg,hover,active,fg,border} · .disabled_* · .radius · .height · .pad_x",
-        |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                kit::button(ui, "Primary", ButtonKind::Primary);
-                kit::button(ui, "Secondary", ButtonKind::Secondary);
-                kit::button(ui, "Subtle", ButtonKind::Subtle);
-                kit::button(ui, "Ghost", ButtonKind::Ghost);
-                kit::button(ui, "Danger", ButtonKind::Danger);
-                kit::button_with(
-                    ui,
-                    "Disabled",
-                    ButtonKind::Primary,
-                    None,
-                    false,
-                    "Disabled buttons explain why on hover.",
-                );
-            });
-            ui.add_space(2.0);
+        "No output yet",
+        "Run an export to see its files here.",
+        Some("Export"),
+    ) {
+        *dialog_open = true;
+    }
+}
+
+fn column_colour(ui: &mut Ui, demo: &mut Demo, t: &tokens::Theme) {
+    let tb = t.components.toolbar;
+    let s = &t.semantic.status;
+
+    caption(ui, "INK AND ACCENT");
+    let list: [(&str, Color32); 12] = [
+        ("ink.primary", t.semantic.ink.primary),
+        ("ink.secondary", t.semantic.ink.secondary),
+        ("ink.muted", t.semantic.ink.muted),
+        ("ink.disabled", t.semantic.ink.disabled),
+        ("ink.on_accent", t.semantic.ink.on_accent),
+        ("ink.on_status", t.semantic.ink.on_status),
+        ("ink.link", t.semantic.ink.link),
+        ("accent.fill", s.accent.fill),
+        ("accent.hover", s.accent.hover),
+        ("accent.active", s.accent.active),
+        ("accent.soft", s.accent.soft),
+        ("accent.text", s.accent.text),
+    ];
+    let cell_w = ((ui.available_width() - tb.gap) * 0.5).floor().max(40.0);
+    for pair in list.chunks(2) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tb.gap;
+            for (name, color) in pair {
+                colour_cell(ui, cell_w, name, *color);
+            }
+        });
+    }
+
+    caption(ui, "STATUS");
+    let dot = swatch_dot(t);
+    for (name, family) in [
+        ("accent", &s.accent),
+        ("success", &s.success),
+        ("warning", &s.warning),
+        ("danger", &s.danger),
+        ("info", &s.info),
+    ] {
+        let family = *family;
+        token_row(ui, tb.row, |ui| {
+            paint_swatch(ui, family.fill, vec2(dot, dot));
             ui.label(
-                RichText::new("Hover, press and Tab to see the focus ring; disabled shows the disabled tokens.")
+                RichText::new(name)
+                    .font(theme::caption())
+                    .color(t.semantic.ink.secondary),
+            );
+            ui.label(
+                RichText::new(hex(family.fill))
                     .font(theme::micro())
                     .color(t.semantic.ink.muted),
             );
-        },
-    );
-
-    // ---- text and numeric inputs ------------------------------------------
-    card(
-        ui,
-        "Text and numeric inputs",
-        "components.input.{bg,bg_hover,bg_focus,bg_disabled,bg_error,fg,placeholder,border,border_focus,border_error,radius,height,pad_x,stepper_w,value_w}",
-        |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                let id = ui.next_auto_id();
-                ui.skip_ahead_auto_ids(1);
-                kit::text_input(
-                    ui,
-                    id,
-                    &mut demo.text,
-                    kit::TextInputOptions::new(140.0)
-                        .label("Species name")
-                        .hint("Species name"),
-                );
-                let id = ui.next_auto_id();
-                ui.skip_ahead_auto_ids(1);
-                kit::text_input(
-                    ui,
-                    id,
-                    &mut demo.text.clone(),
-                    kit::TextInputOptions::new(120.0)
-                        .label("Error field")
-                        .error(true),
-                );
-                let id = ui.next_auto_id();
-                ui.skip_ahead_auto_ids(1);
-                kit::text_input(
-                    ui,
-                    id,
-                    &mut demo.text.clone(),
-                    kit::TextInputOptions::new(120.0)
-                        .label("Disabled field")
-                        .enabled(false),
-                );
-                ui.add(
-                    kit::Number::new(&mut demo.number)
-                        .speed(1.0)
-                        .range(0.0..=100.0)
-                        .fixed_decimals(0)
-                        .suffix("%")
-                        .label("Strength"),
-                );
-                ui.add(
-                    kit::Number::new(&mut demo.count)
-                        .speed(0.2)
-                        .range(1..=16)
-                        .label("Levels"),
-                );
-                ui.add(
-                    kit::Number::new(&mut demo.number)
-                        .speed(0.1)
-                        .range(0.0..=100.0)
-                        .enabled(false)
-                        .label("Disabled number"),
-                );
-            });
             ui.label(
-                RichText::new(
-                    "Text: default · error · disabled placeholder. Number: percent · integer steps · decimals · disabled.",
-                )
-                .font(theme::micro())
-                .color(t.semantic.ink.muted),
+                RichText::new(hex(family.soft))
+                    .font(theme::micro())
+                    .color(t.semantic.ink.muted),
             );
-        },
-    );
-
-    // ---- select, combobox, checkbox, radio, switch -------------------------
-    card(
-        ui,
-        "Selection controls",
-        "components.select.* · components.checkbox.* · components.radio.* · components.switch.* · components.segmented.*",
-        |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                let options = [
-                    (0usize, "Summer"),
-                    (1, "Autumn"),
-                    (2, "Winter"),
-                    (3, "Spring"),
-                ];
-                let mut muted = 1usize;
-                kit::select(ui, &mut demo.select, &options, 110.0, true, "Season");
-                kit::select(ui, &mut muted, &options, 110.0, false, "Disabled select");
-                let species = ["Oak", "Birch", "Maple", "Pine", "Willow"].map(str::to_owned);
-                kit::combobox(
-                    ui,
-                    &mut demo.combo,
-                    &species,
-                    120.0,
-                    "Type to filter",
-                    "Species",
-                );
-                kit::checkbox(ui, &mut demo.check, "Checkbox");
-                let mut off = false;
-                kit::checkbox(ui, &mut off, "Unchecked");
-                let mut disabled = true;
-                kit::checkbox_with(
-                    ui,
-                    false,
-                    &mut disabled,
-                    "Disabled",
-                    "Disabled checkboxes use the disabled tokens.",
-                );
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(12.0, 6.0);
-                kit::radio_group(ui, &mut demo.radio, &["Dense", "Comfortable"], true);
-                kit::switch(ui, &mut demo.switch, "Switch on");
-                let mut off = false;
-                let _ = kit::switch(ui, &mut off, "Switch off");
-                let mut seg = demo.tab.min(1);
-                let segments = [Segment::new("Lit"), Segment::new("Shade")];
-                if kit::segmented(ui, &mut seg, &segments, Some(120.0)).changed() {
-                    demo.tab = seg;
-                }
-            });
-        },
-    );
-
-    // ---- slider, colour, gradient -----------------------------------------
-    card(
-        ui,
-        "Sliders, colour and gradient",
-        "components.slider.{track_bg,track_fill,thumb,thumb_fg,thumb_border,value_w} · components.color.*",
-        |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-                ui.scope(|ui| {
-                    ui.set_width(250.0);
-                    kit::slider_row(
-                        ui,
-                        &mut demo.slider,
-                        0.0..=1.0,
-                        "Strength",
-                        "",
-                        2,
-                        110.0,
-                        48.0,
-                    );
-                });
-                kit::color_field(ui, &mut demo.color, "Leaf tint", true, 56.0);
-                let mut disabled_color = [0.5, 0.5, 0.5];
-                kit::color_field(ui, &mut disabled_color, "Disabled colour", false, 56.0);
-                ui.scope(|ui| {
-                    ui.set_width(260.0);
-                    kit::gradient_field(
-                        ui,
-                        &mut demo.stops,
-                        &mut demo.stop_selected,
-                        "Gradient",
-                        240.0,
-                        true,
-                    );
-                });
-            });
             ui.label(
-                RichText::new(
-                    "Slider row: label · track · value box. Colour: enabled · disabled. Gradient: two stops, the selected stop ringed.",
-                )
-                .font(theme::micro())
-                .color(t.semantic.ink.muted),
+                RichText::new(hex(family.text))
+                    .font(theme::micro())
+                    .color(t.semantic.ink.secondary),
             );
-        },
+        });
+    }
+
+    caption(ui, "GRADIENT");
+    let width = ui.available_width();
+    ui.scope(|ui| {
+        ui.set_width(width);
+        let track_w = (width - 2.0 * t.components.color.swatch_w).max(80.0);
+        kit::gradient_field(
+            ui,
+            &mut demo.stops,
+            &mut demo.stop_selected,
+            "Gradient",
+            track_w,
+            true,
+        );
+    });
+}
+
+fn column_controls(ui: &mut Ui, demo: &mut Demo, t: &tokens::Theme) {
+    caption(ui, "BADGES, PILLS AND KEYS");
+    wrapped_row(ui, |ui| {
+        kit::badge(ui, "Neutral", Tone::Neutral);
+        kit::badge(ui, "Live", Tone::Success);
+        kit::badge(ui, "Draft", Tone::Warning);
+        kit::badge(ui, "Failed", Tone::Danger);
+        kit::badge(ui, "Note", Tone::Info);
+        kit::status_pill(ui, "Exporting", Tone::Info, true);
+        kit::status_pill(ui, "Ready", Tone::Success, true);
+    });
+
+    caption(ui, "TEXT AND CODE");
+    wrapped_row(ui, |ui| {
+        kit::text_input(
+            ui,
+            key("wb_text"),
+            &mut demo.text,
+            kit::TextInputOptions::new(104.0).label("Name"),
+        );
+        let mut invalid = "oak?".to_owned();
+        kit::text_input(
+            ui,
+            key("wb_error"),
+            &mut invalid,
+            kit::TextInputOptions::new(96.0)
+                .label("Invalid")
+                .error(true),
+        );
+        let mut locked = "Locked".to_owned();
+        let _ = kit::text_input(
+            ui,
+            key("wb_disabled"),
+            &mut locked,
+            kit::TextInputOptions::new(88.0)
+                .label("Disabled")
+                .enabled(false),
+        );
+    });
+    wrapped_row(ui, |ui| {
+        let mut strength = 0.75f64;
+        let _ = ui.add(
+            kit::Number::new(&mut strength)
+                .speed(0.01)
+                .range(0.0..=1.0)
+                .fixed_decimals(2)
+                .label("Strength"),
+        );
+        let _ = ui.add(
+            kit::Number::new(&mut demo.number)
+                .speed(1.0)
+                .range(0.0..=100.0)
+                .suffix("%")
+                .label("Amount"),
+        );
+        let _ = ui.add(
+            kit::Number::new(&mut demo.count)
+                .speed(1.0)
+                .range(0..=99)
+                .label("Levels"),
+        );
+        let mut locked = 12u32;
+        let _ = ui.add(
+            kit::Number::new(&mut locked)
+                .range(0..=99)
+                .enabled(false)
+                .label("Disabled number"),
+        );
+    });
+    ui.label(
+        RichText::new("let oak = Species::new(\"Oak\");")
+            .font(theme::code())
+            .color(t.semantic.ink.primary),
     );
 
-    // ---- tabs, table, split pane ------------------------------------------
-    card(
+    caption(ui, "SELECTION");
+    wrapped_row(ui, |ui| {
+        let options = [
+            (0usize, "Summer"),
+            (1, "Autumn"),
+            (2, "Winter"),
+            (3, "Spring"),
+        ];
+        kit::select(ui, &mut demo.select, &options, 104.0, true, "Season");
+        let species = ["Oak", "Birch", "Maple", "Pine", "Willow"].map(str::to_owned);
+        kit::combobox(
+            ui,
+            &mut demo.combo,
+            &species,
+            104.0,
+            "Type to filter",
+            "Species",
+        );
+    });
+    wrapped_row(ui, |ui| {
+        kit::checkbox(ui, &mut demo.check, "Checkbox");
+        let mut off = false;
+        kit::checkbox(ui, &mut off, "Unchecked");
+        let mut disabled = true;
+        kit::checkbox_with(
+            ui,
+            false,
+            &mut disabled,
+            "Disabled",
+            "Disabled checkboxes use the disabled tokens.",
+        );
+    });
+    wrapped_row(ui, |ui| {
+        kit::radio_group(ui, &mut demo.radio, &["Dense", "Comfortable"], true);
+    });
+    wrapped_row(ui, |ui| {
+        kit::switch(ui, &mut demo.switch, "Switch on");
+        let mut off = false;
+        let _ = kit::switch(ui, &mut off, "Switch off");
+    });
+    wrapped_row(ui, |ui| {
+        let mut seg = demo.tab.min(1);
+        let segments = [Segment::new("Lit"), Segment::new("Shade")];
+        if kit::segmented(ui, &mut seg, &segments, Some(112.0)).changed() {
+            demo.tab = seg;
+        }
+    });
+    ui.scope(|ui| {
+        let width = ui.available_width().min(260.0);
+        ui.set_width(width);
+        kit::slider_row(
+            ui,
+            &mut demo.slider,
+            0.0..=1.0,
+            "Strength",
+            "",
+            2,
+            110.0,
+            48.0,
+        );
+    });
+    wrapped_row(ui, |ui| {
+        kit::color_field(ui, &mut demo.color, "Leaf tint", true, 56.0);
+        let mut disabled = [0.5, 0.5, 0.5];
+        let _ = kit::color_field(ui, &mut disabled, "Disabled colour", false, 56.0);
+    });
+
+    caption(ui, "TABS");
+    let tabs = [
+        Tab::new("Leaf"),
+        Tab::new("Branch"),
+        Tab::new("Bark"),
+        Tab::new("Masks"),
+    ];
+    kit::tab_bar(ui, &tabs, &mut demo.tab, true);
+}
+
+fn column_data(
+    ui: &mut Ui,
+    demo: &mut Demo,
+    t: &tokens::Theme,
+    dialog_open: &mut bool,
+    drawer_open: &mut bool,
+) {
+    let tb = t.components.toolbar;
+    let scale = t.density_scale();
+
+    caption(ui, "BUTTONS");
+    wrapped_row(ui, |ui| {
+        kit::button(ui, "Primary", ButtonKind::Primary);
+        kit::button(ui, "Secondary", ButtonKind::Secondary);
+        kit::button(ui, "Subtle", ButtonKind::Subtle);
+        kit::button(ui, "Ghost", ButtonKind::Ghost);
+        kit::button(ui, "Danger", ButtonKind::Danger);
+    });
+    wrapped_row(ui, |ui| {
+        let _ = kit::button_with(
+            ui,
+            "Disabled",
+            ButtonKind::Secondary,
+            None,
+            false,
+            "Disabled buttons use the disabled tokens.",
+        );
+        kit::tooltip(
+            kit::button(ui, "Tooltip", ButtonKind::Subtle),
+            "Tooltips use the components.tooltip tokens.",
+        );
+    });
+
+    caption(ui, "PROPERTY GRID");
+    let label_col = kit::property_label_col(ui);
+    let row_h = theme::row_height(t);
+    kit::property_row(ui, "Species", label_col, row_h, |ui| {
+        ui.label(
+            RichText::new("Quercus robur")
+                .font(theme::body())
+                .color(t.semantic.ink.primary),
+        );
+    });
+    kit::property_row(ui, "Density", label_col, row_h, |ui| {
+        let _ = ui.add(
+            kit::Number::new(&mut demo.number)
+                .speed(1.0)
+                .range(0.0..=100.0)
+                .suffix("%")
+                .label("Wood density"),
+        );
+    });
+
+    caption(ui, "TABLE");
+    let columns = [
+        kit::Column::new("Species", 104.0),
+        kit::Column::new("Density", 72.0).numeric(),
+        kit::Column::new("Seed", 56.0).numeric(),
+    ];
+    if let Some((col, asc)) = demo.table.sort {
+        demo.rows.sort_by(|a, b| {
+            let order = if col == 0 {
+                a[0].cmp(&b[0])
+            } else {
+                let x: f64 = a[col].parse().unwrap_or(0.0);
+                let y: f64 = b[col].parse().unwrap_or(0.0);
+                x.total_cmp(&y)
+            };
+            if asc { order } else { order.reverse() }
+        });
+    }
+    let table_w = ui.available_width();
+    ui.scope(|ui| {
+        ui.set_width(table_w);
+        let _ = kit::table(
+            ui,
+            "workbench_table",
+            &columns,
+            &demo.rows,
+            &mut demo.table,
+            true,
+            demo.rows.len() as f32 * tb.row,
+        );
+    });
+
+    caption(ui, "SPLIT PANE");
+    let (area, _) = ui.allocate_exact_size(vec2(table_w, 3.0 * tb.row), Sense::hover());
+    let min_left = t.core.radius.md + 2.0 * tb.pad;
+    let left_w = demo.split.min((area.width() - min_left).max(min_left));
+    let left = Rect::from_min_size(area.min, vec2(left_w, area.height()));
+    let right = Rect::from_min_max(pos2(area.left() + left_w, area.top()), area.max);
+    let handle = Rect::from_center_size(
+        pos2(area.left() + left_w, area.center().y),
+        vec2(tb.gap * 2.0, area.height()),
+    );
+    let radius = kit::corner(t.components.button.radius);
+    ui.painter().rect_filled(
+        left.shrink(t.core.border.thin),
+        radius,
+        t.semantic.surface.sunken,
+    );
+    ui.painter().rect_filled(
+        right.shrink(t.core.border.thin),
+        radius,
+        t.semantic.surface.sunken,
+    );
+    ui.painter().line_segment(
+        [
+            pos2(handle.center().x, area.top()),
+            pos2(handle.center().x, area.bottom()),
+        ],
+        egui::Stroke::new(t.core.border.thin, t.semantic.border.subtle),
+    );
+    let _ = kit::split_pane(
         ui,
-        "Tabs, table and split pane",
-        "components.tabs.* · components.table.* · components.split.*",
-        |ui| {
-            let tabs = [
-                Tab::new("Leaf"),
-                Tab::new("Branch"),
-                Tab::new("Bark"),
-                Tab::new("Masks"),
-            ];
-            kit::tab_bar(ui, &tabs, &mut demo.tab, true);
-            let columns = [
-                kit::Column::new("Species", 110.0),
-                kit::Column::new("Density", 80.0).numeric(),
-                kit::Column::new("Seed", 70.0).numeric(),
-            ];
-            if let Some((col, asc)) = demo.table.sort {
-                demo.rows.sort_by(|a, b| {
-                    let order = if col == 0 {
-                        a[0].cmp(&b[0])
-                    } else {
-                        let x: f64 = a[col].parse().unwrap_or(0.0);
-                        let y: f64 = b[col].parse().unwrap_or(0.0);
-                        x.total_cmp(&y)
-                    };
-                    if asc { order } else { order.reverse() }
-                });
+        handle,
+        true,
+        "Workbench split",
+        &mut demo.split,
+        min_left,
+        area.width() - min_left,
+        area.width() * 0.5,
+        false,
+    );
+
+    caption(ui, "OVERLAYS AND TOASTS");
+    wrapped_row(ui, |ui| {
+        if kit::button(ui, "Open dialog", ButtonKind::Secondary).clicked() {
+            *dialog_open = true;
+        }
+        if kit::button(ui, "Open drawer", ButtonKind::Secondary).clicked() {
+            *drawer_open = true;
+        }
+        if kit::button(ui, "Show toast", ButtonKind::Subtle).clicked() {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(key("want_toast"), true));
+        }
+    });
+    let _ = kit::loading_state(ui, "Loading preview…");
+
+    // A small scale note closes the gallery: the control height is the row
+    // height, so the panel says which tokens it is drawn from.
+    caption(ui, "TOKENS");
+    wrapped_row(ui, |ui| {
+        ui.label(
+            RichText::new(format!(
+                "gap {:.0} · pad {:.0} · row {:.0} · control {:.0} · icon {:.0}",
+                tb.gap, tb.pad, tb.row, scale.control_h, scale.icon
+            ))
+            .font(theme::code())
+            .color(t.semantic.ink.secondary),
+        );
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn workbench_spacing_has_no_one_off_numbers() {
+        let source = include_str!("workbench.rs");
+        for (index, line) in source.lines().enumerate() {
+            let code = line.trim();
+            if code.starts_with("//") {
+                continue;
             }
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 16.0;
-                ui.vertical(|ui| {
-                    ui.scope(|ui| {
-                        ui.set_width(300.0);
-                        kit::table(
-                            ui,
-                            "workbench_table",
-                            &columns,
-                            &demo.rows,
-                            &mut demo.table,
-                            true,
-                            110.0,
-                        );
-                    });
-                    ui.label(
-                        RichText::new(
-                            "Table: sortable header, resizable columns, striped rows, selected row, tabular numerals.",
-                        )
-                        .font(theme::micro())
-                        .color(t.semantic.ink.muted),
-                    );
-                });
-                ui.vertical(|ui| {
-                    ui.add_space(2.0);
-                    let (area, _) = ui.allocate_exact_size(vec2(300.0, 76.0), Sense::hover());
-                    let left = Rect::from_min_size(area.min, vec2(demo.split.min(280.0), area.height()));
-                    let right = Rect::from_min_max(
-                        pos2(area.left() + demo.split.min(280.0), area.top()),
-                        area.max,
-                    );
-                    let handle = Rect::from_center_size(
-                        pos2(area.left() + demo.split.min(280.0), area.center().y),
-                        vec2(8.0, area.height()),
-                    );
-                    ui.painter()
-                        .rect_filled(left.shrink(1.0), 4.0, t.semantic.surface.sunken);
-                    ui.painter()
-                        .rect_filled(right.shrink(1.0), 4.0, t.semantic.surface.sunken);
-                    let _ = kit::split_pane(
-                        ui,
-                        handle,
-                        true,
-                        "Workbench split",
-                        &mut demo.split,
-                        60.0,
-                        260.0,
-                        180.0,
-                        false,
-                    );
-                    ui.label(
-                        RichText::new(
-                            "Split pane: drag, double-click to reset, or Tab to the handle and use the arrows.",
-                        )
-                        .font(theme::micro())
-                        .color(t.semantic.ink.muted),
-                    );
-                });
-            });
-        },
-    );
+            let spacing_call = code.contains("add_space(")
+                || code.contains("item_spacing")
+                || code.contains("Margin::same(")
+                || code.contains("Margin::symmetric(");
+            if !spacing_call {
+                continue;
+            }
+            assert!(
+                !has_number_literal(code),
+                "line {} uses a numeric spacing literal: {code}",
+                index + 1
+            );
+        }
+    }
 
-    // ---- feedback and overlays ---------------------------------------------
-    card(
-        ui,
-        "Badges, loading, empty, tooltips, overlays",
-        "components.badge.* · components.tooltip.* · components.toast.* · components.dialog.* · components.drawer.* · components.empty.* · components.loading.*",
-        |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                kit::badge(ui, "Neutral", Tone::Neutral);
-                kit::badge(ui, "Live", Tone::Success);
-                kit::badge(ui, "Draft", Tone::Warning);
-                kit::status_pill(ui, "Exporting", Tone::Info, true);
-                kit::status_pill(ui, "Ready", Tone::Success, true);
-                kit::spinner(ui, "Working");
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                kit::tooltip(
-                    kit::button(ui, "Hover for a tooltip", ButtonKind::Subtle),
-                    "Tooltips use the components.tooltip tokens.",
-                );
-                if kit::button(ui, "Open dialog", ButtonKind::Secondary).clicked() {
-                    *dialog_open = true;
-                }
-                if kit::button(ui, "Open drawer", ButtonKind::Secondary).clicked() {
-                    *drawer_open = true;
-                }
-                if kit::button(ui, "Show toast", ButtonKind::Subtle).clicked() {
-                    ui.ctx()
-                        .data_mut(|d| d.insert_temp(key("want_toast"), true));
-                }
-                let _ = kit::loading_state(ui, "Loading preview…");
-            });
-            ui.add_space(4.0);
-            ui.scope(|ui| {
-                ui.set_width(260.0);
-                if kit::empty_state(
-                    ui,
-                    "No output yet",
-                    "Run an export to see its files here.",
-                    Some("Export"),
-                ) {
-                    *dialog_open = true;
-                }
-            });
-        },
-    );
+    /// True for `4`, `4.0`, `0.5` and false for `vec2(...)` and `tb.gap`.
+    fn has_number_literal(code: &str) -> bool {
+        let bytes = code.as_bytes();
+        for (i, byte) in bytes.iter().enumerate() {
+            if !byte.is_ascii_digit() {
+                continue;
+            }
+            let prev_ident =
+                i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            if prev_ident {
+                continue;
+            }
+            let next = bytes.get(i + 1).copied().unwrap_or(b' ');
+            let next_ident = next.is_ascii_alphanumeric() || next == b'_';
+            if next == b'.' || next.is_ascii_digit() || !next_ident {
+                return true;
+            }
+        }
+        false
+    }
 }

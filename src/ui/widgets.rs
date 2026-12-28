@@ -12,7 +12,6 @@ use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2}
 pub(super) const SPLIT: f32 = 8.0;
 pub(super) const HEADER_H: f32 = 36.0;
 pub(super) const TAB_H: f32 = 42.0;
-pub(super) const TOOL_ROW: f32 = 48.0;
 pub(super) const STATUS_H: f32 = 46.0;
 
 pub(super) const LEFT_MIN: f32 = 240.0;
@@ -33,12 +32,13 @@ pub(super) fn panel(ui: &mut egui::Ui, rect: Rect, theme: &Theme, add: impl FnOn
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return;
     }
+    let t = crate::ui::tokens::tokens(ui);
     ui.painter()
         .rect_filled(rect, 0.0, theme.palette.bg_surface);
     ui.painter().rect_stroke(
         rect,
         0.0,
-        Stroke::new(1.0, theme.palette.border_subtle),
+        Stroke::new(t.core.border.thin, theme.palette.border_subtle),
         StrokeKind::Inside,
     );
     let mut child = ui.new_child(
@@ -71,6 +71,8 @@ pub(super) fn splitter(
 }
 
 /// A panel header: title on the left, a gear and a close button on the right.
+/// Its height follows the density, its inset is the shared toolbar pad and
+/// its buttons use the density control height and icon size.
 pub(super) fn header(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -78,18 +80,27 @@ pub(super) fn header(
     gear: Option<&str>,
     close: Option<Panel>,
 ) -> (bool, bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::hover());
+    let t = crate::ui::tokens::tokens(ui);
+    let tb = t.components.toolbar;
+    let scale = t.density_scale();
+    let height = crate::theme::bar_height(&t, HEADER_H);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, theme.palette.bg_raised);
     let mut gear_clicked = false;
     let mut close_clicked = false;
-    let mut x = rect.right() - 7.0;
+    let hit_size = scale.control_h.max(22.0);
+    let button_radius = egui::CornerRadius::same(t.components.button.radius.max(0.0) as u8);
+    let mut x = rect.right() - tb.pad;
     if let Some(panel) = close {
-        x -= 26.0;
-        let hit = Rect::from_min_size(pos2(x, rect.center().y - 13.0), vec2(26.0, 26.0));
+        x -= hit_size;
+        let hit = Rect::from_min_size(
+            pos2(x, rect.center().y - hit_size * 0.5),
+            vec2(hit_size, hit_size),
+        );
         let response = ui.interact(hit, egui::Id::unique(("close", panel)), Sense::click());
         if response.hovered() {
             ui.painter()
-                .rect_filled(hit, egui::CornerRadius::same(4), theme.palette.bg_hover);
+                .rect_filled(hit, button_radius, theme.palette.bg_hover);
         }
         let color = if response.hovered() {
             theme.palette.text_primary
@@ -98,21 +109,25 @@ pub(super) fn header(
         };
         icon(
             ui.painter(),
-            Rect::from_center_size(hit.center(), vec2(11.0, 11.0)),
+            Rect::from_center_size(hit.center(), vec2(scale.icon, scale.icon)),
             Icon::Close,
             color,
         );
         let label = format!("Close {}", panel.label());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
         close_clicked = response.clicked();
+        x -= tb.gap;
     }
     if let Some(label) = gear {
-        x -= 26.0;
-        let hit = Rect::from_min_size(pos2(x, rect.center().y - 13.0), vec2(26.0, 26.0));
+        x -= hit_size;
+        let hit = Rect::from_min_size(
+            pos2(x, rect.center().y - hit_size * 0.5),
+            vec2(hit_size, hit_size),
+        );
         let response = ui.interact(hit, egui::Id::unique(("gear", title)), Sense::click());
         if response.hovered() {
             ui.painter()
-                .rect_filled(hit, egui::CornerRadius::same(4), theme.palette.bg_hover);
+                .rect_filled(hit, button_radius, theme.palette.bg_hover);
         }
         let color = if response.hovered() {
             theme.palette.text_primary
@@ -121,7 +136,7 @@ pub(super) fn header(
         };
         icon(
             ui.painter(),
-            Rect::from_center_size(hit.center(), vec2(12.0, 12.0)),
+            Rect::from_center_size(hit.center(), vec2(scale.icon, scale.icon)),
             Icon::Gear,
             color,
         );
@@ -129,17 +144,15 @@ pub(super) fn header(
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
         gear_clicked = response.clicked();
         response.on_hover_text(label);
+        x -= tb.gap;
     }
     // The title uses the Title role and truncates with an ellipsis before the
     // buttons on the right, so it never wraps and never covers a control.
-    let title_right = if x < rect.right() - 8.0 {
-        x - 6.0
-    } else {
-        rect.right() - 8.0
-    };
+    let title_left = rect.left() + tb.pad;
+    let title_right = (x - tb.gap).max(title_left);
     let title_rect = Rect::from_min_max(
-        pos2(rect.left() + 12.0, rect.top()),
-        pos2(title_right.max(rect.left() + 12.0), rect.bottom()),
+        pos2(title_left, rect.top()),
+        pos2(title_right, rect.bottom()),
     );
     crate::ui::typography::paint_in(
         ui.painter(),
@@ -153,8 +166,8 @@ pub(super) fn header(
     );
     ui.painter().rect_filled(
         Rect::from_min_size(
-            pos2(rect.left(), rect.bottom() - 1.0),
-            vec2(rect.width(), 1.0),
+            pos2(rect.left(), rect.bottom() - t.core.border.thin),
+            vec2(rect.width(), t.core.border.thin),
         ),
         0.0,
         theme.palette.border_subtle,

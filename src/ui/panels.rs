@@ -4375,18 +4375,60 @@ fn number_row(
     changed
 }
 
+/// Horizontal inset of every Timeline band, from the shared toolbar pad. The
+/// ruler, the clip track and the gust curve all share it, so they line up
+/// with the panel edge and the header title.
+pub(super) fn timeline_band(outer: Rect, t: &crate::ui::tokens::Theme) -> Rect {
+    let inner = outer.shrink(t.core.border.thin);
+    let pad = t.components.toolbar.pad;
+    Rect::from_min_max(
+        pos2(inner.left() + pad, inner.top()),
+        pos2(inner.right() - pad, inner.bottom()),
+    )
+}
+
+/// Minimum Timeline height at the active density: the header, the transport,
+/// the ruler, the track, the gust curve and the three control rows, all on the
+/// shared gap token.
+pub(crate) fn timeline_min_height(t: &crate::ui::tokens::Theme) -> f32 {
+    let tb = t.components.toolbar;
+    let scale = t.density_scale();
+    let track_h = scale.row_h.max(14.0);
+    let curve_h = scale.row_h.max(20.0);
+    2.0 * t.core.border.thin
+        + theme::bar_height(t, HEADER_H)
+        + 7.0 * tb.gap
+        + scale.control_h
+        + tb.row
+        + track_h
+        + curve_h
+        + 3.0 * scale.control_h
+}
+
 pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
     panel(ui, rect, &theme, |ui| {
+        let t = crate::ui::tokens::tokens(ui);
+        let tb = t.components.toolbar;
+        let scale = t.density_scale();
+        let thin = t.core.border.thin;
         let (_, close) = header(ui, &theme, "Timeline", None, Some(Panel::Timeline));
         if close {
             state.layout.set_visible(Panel::Timeline, false);
         }
 
-        ui.spacing_mut().item_spacing.y = 2.0;
-        // Transport row.
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-        let mut x = row.left() + 12.0;
+        // One gap token between bands, one row height for the transport, and
+        // one inset on both sides of every band.
+        ui.spacing_mut().item_spacing.y = tb.gap;
+        let band = timeline_band(rect, &t);
+        let end = state.timeline.end.max(0.01);
+        let fraction = (state.timeline.time / end).clamp(0.0, 1.0);
+
+        // Transport row: square icon buttons at the density control size with
+        // the toolbar gap between them.
+        let control = scale.control_h;
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), control), Sense::hover());
+        let mut x = band.left();
         let transport: [(&str, Icon, bool, &str); 6] = [
             ("Go to start", Icon::SkipStart, true, ""),
             ("Previous frame", Icon::StepBack, true, ""),
@@ -4409,7 +4451,7 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             ("Loop", Icon::Loop, true, ""),
         ];
         for (label, icon_kind, enabled, reason) in transport {
-            let hit = Rect::from_min_size(pos2(x, row.center().y - 12.0), vec2(26.0, 24.0));
+            let hit = Rect::from_min_size(pos2(x, row.top()), vec2(control, control));
             let on = label == "Loop" && state.timeline.looping;
             if icon_button(ui, &theme, hit, icon_kind, label, on, enabled, reason) {
                 match label {
@@ -4427,50 +4469,108 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                     _ => {}
                 }
             }
-            x += 30.0;
+            x += control + tb.gap;
         }
 
-        // The clip track: the wind clip runs from 0 to End. Drag to scrub.
-        ui.add_space(2.0);
+        // The ruler: ticks and second labels across the exact width of the
+        // clip track below, flush with the panel padding.
+        let (ruler_row, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), tb.row), Sense::hover());
+        let ruler = Rect::from_min_size(
+            pos2(band.left(), ruler_row.top()),
+            vec2(band.width().max(20.0), tb.row),
+        );
+        let px_per_second = ruler.width() / end;
+        let stride = [1u32, 2, 5, 10, 15, 30, 60, 120, 300, 600]
+            .into_iter()
+            .find(|step| *step as f32 * px_per_second >= 34.0)
+            .unwrap_or(600);
+        let minor_ms = if px_per_second >= 4.0 {
+            1000u32
+        } else {
+            stride * 1000
+        };
+        ui.painter().line_segment(
+            [
+                pos2(ruler.left(), ruler.bottom() - thin * 0.5),
+                pos2(ruler.right(), ruler.bottom() - thin * 0.5),
+            ],
+            Stroke::new(thin, theme.palette.border_subtle),
+        );
+        let end_ms = (end * 1000.0).round().max(1.0) as u32;
+        let mut ms = 0u32;
+        loop {
+            let fx = ruler.left() + ruler.width() * (ms as f32 / end_ms as f32);
+            let labelled = ms % (stride * 1000) == 0;
+            let h = if labelled { tb.gap * 2.0 } else { tb.gap };
+            ui.painter().line_segment(
+                [pos2(fx, ruler.bottom() - h), pos2(fx, ruler.bottom())],
+                Stroke::new(
+                    thin,
+                    if labelled {
+                        theme.palette.border_strong
+                    } else {
+                        theme.palette.border_subtle
+                    },
+                ),
+            );
+            if labelled {
+                let seconds = ms as f32 / 1000.0;
+                let text = if (seconds - seconds.round()).abs() < 0.001 {
+                    format!("{seconds:.0}")
+                } else {
+                    format!("{seconds:.1}")
+                };
+                let align = if ms == 0 {
+                    Align2::LEFT_BOTTOM
+                } else if fx > ruler.right() - 18.0 {
+                    Align2::RIGHT_BOTTOM
+                } else {
+                    Align2::CENTER_BOTTOM
+                };
+                ui.painter().text(
+                    pos2(fx, ruler.bottom() - tb.gap * 2.0),
+                    align,
+                    text,
+                    theme::micro(),
+                    theme.palette.text_muted,
+                );
+            }
+            if ms >= end_ms {
+                break;
+            }
+            ms = (ms + minor_ms).min(end_ms);
+        }
+
+        // The clip track: the wind clip runs from 0 to End. Drag to scrub. Its
+        // ends sit exactly under the ruler ends.
+        let track_h = scale.row_h.max(14.0);
         let (track_row, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
+            ui.allocate_exact_size(vec2(ui.available_width(), track_h), Sense::hover());
         let track = Rect::from_min_size(
-            pos2(track_row.left() + 12.0, track_row.top() + 2.0),
-            vec2((track_row.width() - 24.0).max(20.0), 14.0),
+            pos2(band.left(), track_row.top()),
+            vec2(band.width().max(20.0), track_h),
         );
         let response = ui.interact(
             track,
             egui::Id::unique("timeline_track"),
             Sense::click_and_drag(),
         );
-        let end = state.timeline.end.max(0.01);
-        let fraction = (state.timeline.time / end).clamp(0.0, 1.0);
+        let track_radius = crate::ui::kit::corner(t.components.button.radius);
         ui.painter()
-            .rect_filled(track, 3.0, theme.palette.bg_sunken);
+            .rect_filled(track, track_radius, theme.palette.bg_sunken);
         ui.painter().rect_filled(
             Rect::from_min_size(
                 track.left_top(),
                 vec2(track.width() * fraction, track.height()),
             ),
-            3.0,
+            track_radius,
             theme.palette.accent_faint,
         );
-        let mut second = 0.0;
-        while second <= end {
-            let x = track.left() + track.width() * (second / end);
-            ui.painter().line_segment(
-                [pos2(x, track.top() + 2.0), pos2(x, track.bottom() - 2.0)],
-                Stroke::new(1.0, theme.palette.border_subtle),
-            );
-            second += 1.0;
-        }
         let head_x = track.left() + track.width() * fraction;
         ui.painter().line_segment(
-            [
-                pos2(head_x, track.top() - 2.0),
-                pos2(head_x, track.bottom() + 2.0),
-            ],
-            Stroke::new(2.0, theme.palette.accent_default),
+            [pos2(head_x, track.top()), pos2(head_x, track.bottom())],
+            Stroke::new(t.core.border.focus, theme.palette.accent_default),
         );
         if (response.dragged() || response.clicked())
             && let Some(pointer) = response.interact_pointer_pos()
@@ -4481,14 +4581,15 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
         response.on_hover_text("Drag to scrub the wind clip.");
 
         // The gust curve over the loop, so the shape of the wind is visible.
+        let curve_h = scale.row_h.max(20.0);
         let (curve_row, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+            ui.allocate_exact_size(vec2(ui.available_width(), curve_h), Sense::hover());
         let curve = Rect::from_min_size(
-            pos2(curve_row.left() + 12.0, curve_row.top()),
-            vec2((curve_row.width() - 24.0).max(20.0), 20.0),
+            pos2(band.left(), curve_row.top()),
+            vec2(band.width().max(20.0), curve_h),
         );
         ui.painter()
-            .rect_filled(curve, 3.0, theme.palette.bg_sunken);
+            .rect_filled(curve, track_radius, theme.palette.bg_sunken);
         let steps = 96;
         let mut peak = 1e-4f32;
         let mut values = Vec::with_capacity(steps + 1);
@@ -4503,13 +4604,13 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             .map(|(t, value)| {
                 pos2(
                     curve.left() + curve.width() * (t / end),
-                    curve.bottom() - 2.0 - (value / peak) * (curve.height() - 4.0),
+                    curve.bottom() - tb.gap * 0.5 - (value / peak) * (curve.height() - tb.gap),
                 )
             })
             .collect();
         ui.painter().add(egui::Shape::line(
             points,
-            Stroke::new(1.2, theme.palette.accent_default),
+            Stroke::new(tb.gap * 0.3, theme.palette.accent_default),
         ));
         let curve_head = curve.left() + curve.width() * fraction;
         ui.painter().line_segment(
@@ -4517,13 +4618,13 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                 pos2(curve_head, curve.top()),
                 pos2(curve_head, curve.bottom()),
             ],
-            Stroke::new(1.0, theme.palette.text_secondary),
+            Stroke::new(thin, theme.palette.text_secondary),
         );
 
-        // Current, End and FPS.
-        ui.add_space(4.0);
+        // Current, End and FPS on one row with the shared gap token.
         ui.horizontal(|ui| {
-            ui.add_space(12.0);
+            ui.add_space(tb.pad);
+            ui.spacing_mut().item_spacing.x = tb.gap;
             ui.label(
                 egui::RichText::new("Current")
                     .font(theme::caption())
@@ -4543,7 +4644,6 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                 .font(theme::caption())
                 .color(theme.palette.text_secondary),
             );
-            ui.add_space(10.0);
             ui.label(
                 egui::RichText::new("End")
                     .font(theme::caption())
@@ -4554,7 +4654,6 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                     .speed(0.1)
                     .range(0.1..=600.0),
             );
-            ui.add_space(10.0);
             ui.label(
                 egui::RichText::new("Playback FPS")
                     .font(theme::caption())
@@ -4567,9 +4666,9 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             );
         });
 
-        ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.add_space(12.0);
+            ui.add_space(tb.pad);
+            ui.spacing_mut().item_spacing.x = tb.gap;
             theme::slider_f32(
                 ui,
                 &mut state.wind.strength,
@@ -4580,7 +4679,8 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
             );
         });
         ui.horizontal(|ui| {
-            ui.add_space(12.0);
+            ui.add_space(tb.pad);
+            ui.spacing_mut().item_spacing.x = tb.gap;
             theme::slider_f32(
                 ui,
                 &mut state.timeline.growth_speed,
@@ -4589,7 +4689,6 @@ pub(super) fn timeline_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect
                 "",
                 2,
             );
-            ui.add_space(8.0);
             if theme::button(ui, "Wind panel…", 100.0)
                 .on_hover_text(
                     "Strength, direction, speed, gusts, trunk sway, leaf flutter and pause.",
@@ -5010,4 +5109,35 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                     });
             });
     });
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::*;
+    use crate::ui::tokens::{Density, Theme};
+
+    #[test]
+    fn timeline_ruler_band_is_flush_with_the_panel_pad() {
+        for density in Density::ALL {
+            let t = Theme::with(crate::theme::ThemeMode::Dark.to_tokens(), density, false);
+            let outer = Rect::from_min_size(pos2(10.0, 20.0), vec2(400.0, 300.0));
+            let band = timeline_band(outer, &t);
+            let tb = t.components.toolbar;
+            let inked = outer.shrink(t.core.border.thin);
+            // The ruler, the track and the curve start at the same inset as
+            // the header title: the panel border plus the toolbar pad.
+            assert_eq!(band.left(), inked.left() + tb.pad);
+            assert_eq!(band.right(), inked.right() - tb.pad);
+            let scale = t.density_scale();
+            let expected = 2.0 * t.core.border.thin
+                + theme::bar_height(&t, HEADER_H)
+                + 7.0 * tb.gap
+                + scale.control_h
+                + tb.row
+                + scale.row_h.max(14.0)
+                + scale.row_h.max(20.0)
+                + 3.0 * scale.control_h;
+            assert_eq!(timeline_min_height(&t), expected);
+        }
+    }
 }

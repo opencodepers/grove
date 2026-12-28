@@ -285,6 +285,14 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
                 index += 1;
                 options.theme = parse_theme(args.get(index).ok_or("--theme needs light or dark")?)?;
             }
+            "--density" => {
+                index += 1;
+                options.density = Some(parse_density(
+                    args.get(index)
+                        .ok_or("--density needs dense or comfortable")?,
+                )?);
+            }
+            "--workbench" => options.workbench = true,
             "--size" => {
                 index += 1;
                 let value = args
@@ -404,6 +412,14 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
         output = second.clone();
     }
     Ok((options, output))
+}
+
+fn parse_density(value: &str) -> Result<grove::ui::tokens::Density, String> {
+    match value.to_ascii_lowercase().as_str() {
+        "dense" => Ok(grove::ui::tokens::Density::Dense),
+        "comfortable" => Ok(grove::ui::tokens::Density::Comfortable),
+        other => Err(format!("{other} is not dense or comfortable")),
+    }
 }
 
 fn parse_theme(value: &str) -> Result<ThemeMode, String> {

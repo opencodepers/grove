@@ -1681,6 +1681,17 @@ pub struct ViewportTokens {
     pub highlight: Color32,
 }
 
+/// Spacing shared by the workspace chrome and the workbench screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToolbarTokens {
+    /// Gap between icon cells and controls in a toolbar, a top bar or a row.
+    pub gap: f32,
+    /// Equal padding on all sides of a pane, its header and a control group.
+    pub pad: f32,
+    /// Height of one list row; the table row uses the same density height.
+    pub row: f32,
+}
+
 /// **Tier 3.** Component-scoped tokens, derived from [`Semantic`] only.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Components {
@@ -1710,6 +1721,7 @@ pub struct Components {
     pub loading: LoadingTokens,
     pub scrollbar: ScrollbarTokens,
     pub viewport: ViewportTokens,
+    pub toolbar: ToolbarTokens,
 }
 
 impl Components {
@@ -1804,8 +1816,10 @@ impl Components {
             radius: r.md,
             height: d.control_h,
             icon: d.icon,
-            pad_x: d.pad_x,
-            gap: d.gap,
+            // A toggle cell is an icon cell: one 4 px step on each side and
+            // one between the icon and its label.
+            pad_x: space::S2,
+            gap: space::S2,
         };
 
         let input = InputTokens {
@@ -2170,6 +2184,14 @@ impl Components {
             highlight: st.warning.text,
         };
 
+        // One spacing scale for every toolbar, top bar, pane pad and list
+        // row: the density scale's gap, pane pad and row height.
+        let toolbar = ToolbarTokens {
+            gap: d.gap,
+            pad: d.panel_pad,
+            row: d.row_h,
+        };
+
         Self {
             button,
             icon_button,
@@ -2197,6 +2219,7 @@ impl Components {
             loading,
             scrollbar,
             viewport,
+            toolbar,
         }
     }
 }
@@ -2363,6 +2386,46 @@ mod tests {
         // The accent identity is Grove in both.
         assert_eq!(dark.core.accent.step(R600), light.core.accent.step(R600));
         assert_eq!(dark.core.accent.step(R600), rgb(0x12805C));
+    }
+
+    /// The workbench screen and the workspace chrome keep one gap token for
+    /// every toolbar and button row, equal padding on all sides of a pane and
+    /// one list row height that matches the table rows.
+    #[test]
+    fn toolbar_spacing_matches_the_density_and_the_theme_does_not_change_it() {
+        for density in Density::ALL {
+            let dark = Theme::dark().with_density(density).components.toolbar;
+            let light = Theme::light().with_density(density).components.toolbar;
+            let scale = Theme::dark().with_density(density).density_scale();
+            assert_eq!(dark, light, "spacing never differs by theme");
+            assert_eq!(dark.gap, scale.gap);
+            assert_eq!(dark.pad, scale.panel_pad);
+            assert_eq!(dark.row, scale.row_h);
+            assert!(
+                space::TOKENS.iter().any(|(_, value)| *value == dark.gap),
+                "the toolbar gap is a spacing token"
+            );
+            assert!(
+                space::TOKENS.iter().any(|(_, value)| *value == dark.pad),
+                "the toolbar pad is a spacing token"
+            );
+            // The pad holds at least one gap on each side.
+            assert!(dark.pad >= dark.gap);
+        }
+        let dense = Theme::dark().with_density(Density::Dense);
+        let comfortable = Theme::dark().with_density(Density::Comfortable);
+        assert!(dense.components.toolbar.gap < comfortable.components.toolbar.gap);
+        assert!(dense.components.toolbar.pad < comfortable.components.toolbar.pad);
+        assert!(dense.components.toolbar.row < comfortable.components.toolbar.row);
+        // The table row uses the same density height as the list row token.
+        assert_eq!(
+            dense.components.table.row_h, dense.components.toolbar.row,
+            "table row height equals the toolbar row token"
+        );
+        assert_eq!(
+            comfortable.components.table.row_h,
+            comfortable.components.toolbar.row
+        );
     }
 
     #[test]

@@ -134,21 +134,23 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
-    // Centre column.
-    let tab_rect = Rect::from_min_size(centre_rect.min, vec2(centre_rect.width(), TAB_H));
-    let toolbar_h = measure_toolbar(ui, centre_rect.width());
+    // Centre column. The top bar and the toolbar read the shared toolbar
+    // tokens, so their rows grow together with the density.
+    let tab_h = theme::bar_height(&theme.tokens, TAB_H);
+    let tab_rect = Rect::from_min_size(centre_rect.min, vec2(centre_rect.width(), tab_h));
+    let toolbar_h = measure_toolbar(ui, centre_rect);
     let tool_rect = Rect::from_min_size(
         pos2(centre_rect.left(), tab_rect.bottom()),
         vec2(centre_rect.width(), toolbar_h),
     );
     let timeline_open = state.layout.visible(Panel::Timeline);
+    let timeline_min = timeline_min_height(&theme.tokens);
     let timeline_h = if timeline_open {
-        let max = (centre_rect.height() - TAB_H - toolbar_h - 120.0 - SPLIT).max(TL_MIN);
-        state
-            .layout
-            .timeline_height
-            .clamp(TL_MIN, max.min(TL_MAX))
-            .min(centre_rect.height() * 0.28)
+        let max = (centre_rect.height() - tab_h - toolbar_h - 120.0 - SPLIT).max(TL_MIN);
+        let cap = (centre_rect.height() * 0.34).max(timeline_min);
+        (state.layout.timeline_height.max(timeline_min))
+            .clamp(TL_MIN, max.min(TL_MAX).max(timeline_min))
+            .min(cap)
     } else {
         0.0
     };
@@ -346,20 +348,51 @@ fn panel_drawer(state: &mut AppState, ui: &mut egui::Ui) {
 
 fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
+    let t = crate::ui::tokens::tokens(ui);
+    let tb = t.components.toolbar;
+    let scale = t.density_scale();
+    let control = theme::row_height(&t);
+    let button = &t.components.button;
+    let thin = t.core.border.thin;
     ui.painter()
         .rect_filled(rect, 0.0, theme.palette.bg_surface);
     ui.painter().rect_filled(
         Rect::from_min_size(
-            pos2(rect.left(), rect.bottom() - 1.0),
-            vec2(rect.width(), 1.0),
+            pos2(rect.left(), rect.bottom() - thin),
+            vec2(rect.width(), thin),
         ),
         0.0,
         theme.palette.border_subtle,
     );
 
+    // One row height for every control in the top bar: the File button, the
+    // scene tab, the Light/Dark switch and the Window menu share the density
+    // control height and the same centre line.
+    let row_top = rect.top() + ((rect.height() - control) * 0.5).floor();
+    let pad = tb.pad;
+    let gap = tb.gap;
+
+    // The Window menu sits at the right edge.
+    let window_w = crate::ui::kit::button_width(ui, "Window");
+    let menu_rect = Rect::from_min_size(
+        pos2(rect.right() - pad - window_w, row_top),
+        vec2(window_w, control),
+    );
+    // The light/dark switch sits in the top bar, left of the Window menu.
+    let segments = [
+        crate::ui::kit::Segment::new("Light").label("Light theme"),
+        crate::ui::kit::Segment::new("Dark").label("Dark theme"),
+    ];
+    let switch_w = crate::ui::kit::segmented_width(ui, &segments);
+    let switch_rect = Rect::from_min_size(
+        pos2(menu_rect.left() - gap * 2.0 - switch_w, row_top),
+        vec2(switch_w, control),
+    );
+    theme_switch(ui, state, switch_rect, &theme);
+
     // The File menu sits at the left of the strip, before the scene tab.
-    let file_rect =
-        Rect::from_min_size(pos2(rect.left() + 10.0, rect.top() + 7.0), vec2(52.0, 28.0));
+    let file_w = crate::ui::kit::button_width(ui, "File");
+    let file_rect = Rect::from_min_size(pos2(rect.left() + pad, row_top), vec2(file_w, control));
     let file_response = crate::ui::kit::button_at(
         ui,
         file_rect,
@@ -376,58 +409,66 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         file_menu(ui, state, file_rect);
     }
 
-    // The light/dark switch sits in the top bar, left of the Window menu.
-    let menu_rect = Rect::from_min_size(
-        pos2(rect.right() - 100.0, rect.top() + 7.0),
-        vec2(90.0, 28.0),
-    );
-    let switch_rect = Rect::from_min_size(
-        pos2(menu_rect.left() - 10.0 - 118.0, rect.top() + 7.0),
-        vec2(118.0, 28.0),
-    );
-    theme_switch(ui, state, switch_rect, &theme);
-
     let name = state.scene_name();
-    let tab_left = file_rect.right() + 10.0;
-    let max_tab = (switch_rect.left() - 10.0 - tab_left).max(96.0);
-    let tab_width = (text_width(ui, &name, 12.0) + 62.0)
-        .clamp(132.0, 272.0)
+    let tab_left = file_rect.right() + gap * 2.0;
+    let max_tab = (switch_rect.left() - gap * 2.0 - tab_left).max(96.0);
+    let close_size = control.max(20.0);
+    let tab_width = (text_width(ui, &name, 12.0) + 2.0 * button.pad_x + gap * 2.0 + close_size)
+        .clamp(112.0, 272.0)
         .min(max_tab);
-    let tab = Rect::from_min_size(pos2(tab_left, rect.top() + 6.0), vec2(tab_width, 30.0));
-    ui.painter().rect_filled(tab, 6.0, theme.palette.bg_overlay);
+    let tab = Rect::from_min_size(pos2(tab_left, row_top), vec2(tab_width, control));
+    let tab_radius = crate::ui::kit::corner(button.radius);
+    ui.painter()
+        .rect_filled(tab, tab_radius, theme.palette.bg_overlay);
     ui.painter().rect_stroke(
         tab,
-        6.0,
-        Stroke::new(1.0, theme.palette.border_strong),
+        tab_radius,
+        Stroke::new(thin, theme.palette.border_strong),
         StrokeKind::Inside,
     );
     ui.painter().rect_filled(
         Rect::from_min_size(
-            pos2(tab.left() + 8.0, tab.bottom() - 3.0),
-            vec2((tab.width() - 16.0).max(0.0), 2.0),
+            pos2(
+                tab.left() + button.pad_x,
+                tab.bottom() - t.core.border.focus.max(2.0),
+            ),
+            vec2((tab.width() - 2.0 * button.pad_x).max(0.0), 2.0),
         ),
-        1.0,
+        egui::CornerRadius::same(1),
         theme.palette.accent_default,
     );
-    ui.painter().text(
-        pos2(tab.left() + 12.0, tab.center().y - 1.0),
-        Align2::LEFT_CENTER,
+    let name_rect = Rect::from_min_max(
+        pos2(tab.left() + button.pad_x, tab.top()),
+        pos2(
+            (tab.right() - button.pad_x - close_size - gap).max(tab.left() + button.pad_x),
+            tab.bottom(),
+        ),
+    );
+    crate::ui::typography::paint_in(
+        ui.painter(),
+        ui.ctx(),
+        name_rect,
         &name,
-        theme::body_strong(),
+        crate::ui::typography::TypeRole::BodyStrong,
         theme.palette.text_primary,
+        Align2::LEFT_CENTER,
+        true,
     );
     let close = Rect::from_center_size(
-        pos2(tab.right() - 15.0, tab.center().y - 1.0),
-        vec2(22.0, 22.0),
+        pos2(
+            tab.right() - button.pad_x - close_size * 0.5,
+            tab.center().y,
+        ),
+        vec2(close_size, close_size),
     );
     let response = ui.interact(close, egui::Id::unique("close_scene"), Sense::click());
     if response.hovered() {
         ui.painter()
-            .rect_filled(close, egui::CornerRadius::same(4), theme.palette.bg_hover);
+            .rect_filled(close, tab_radius, theme.palette.bg_hover);
     }
     icon(
         ui.painter(),
-        Rect::from_center_size(close.center(), vec2(9.0, 9.0)),
+        Rect::from_center_size(close.center(), vec2(scale.icon, scale.icon)),
         Icon::Close,
         if response.hovered() {
             theme.palette.text_primary
@@ -790,77 +831,138 @@ fn run_tool(state: &mut AppState, action: ToolAction) {
     }
 }
 
-fn item_width(ui: &egui::Ui, item: &ToolItem) -> f32 {
-    // The toggle paints its label in BodyStrong (12 px SemiBold); measure the
-    // same role so the label never truncates, plus padding, icon and gap.
-    super::typography::measure(
-        ui.ctx(),
-        item.label,
-        super::typography::TypeRole::BodyStrong,
-    ) + 40.0
+/// Width of one icon cell: one 4 px step on each side, the density icon, one
+/// 4 px step between the icon and its label, and the label. Every icon cell
+/// in the app uses this measure (the toggle tokens derive the same values),
+/// so the icon pitch is the same row to row and column to column.
+pub(crate) fn icon_cell_width(t: &crate::ui::tokens::Theme, label_w: f32) -> f32 {
+    let scale = t.density_scale();
+    crate::ui::tokens::space::S2 * 3.0 + scale.icon + label_w
 }
 
-fn cell_width(ui: &egui::Ui, cell: &ToolCell) -> f32 {
-    let items: f32 = cell
-        .items
-        .iter()
-        .map(|item| item_width(ui, item) + 4.0)
-        .sum();
-    items.max(text_width(ui, cell.label, 11.0)) + 2.0
+/// One toolbar cell grid, from the shared tokens.
+#[derive(Clone, Debug)]
+struct ToolbarGrid {
+    widths: Vec<Vec<f32>>,
+    gap: f32,
+    caption_h: f32,
+    item_h: f32,
+    pad: f32,
 }
 
-fn measure_toolbar(ui: &egui::Ui, width: f32) -> f32 {
-    let mut rows = 1;
-    let mut x = 0.0;
-    for cell in TOOL_CELLS {
-        let w = cell_width(ui, cell);
-        if x + w > width - 20.0 && x > 0.0 {
-            rows += 1;
-            x = 0.0;
-        }
-        x += w + 14.0;
+impl ToolbarGrid {
+    /// One caption band and one control row, with a token gap above.
+    fn row_pitch(&self) -> f32 {
+        self.gap + self.caption_h + self.item_h
     }
-    rows as f32 * TOOL_ROW + 8.0
+
+    fn bar_height(&self, rows: usize) -> f32 {
+        rows as f32 * self.row_pitch() + self.gap
+    }
+
+    fn block_width(&self, cell: usize) -> f32 {
+        let widths = &self.widths[cell];
+        widths.iter().sum::<f32>() + widths.len().saturating_sub(1) as f32 * self.gap
+    }
+}
+
+fn toolbar_grid_for(ui: &egui::Ui) -> ToolbarGrid {
+    let t = crate::ui::tokens::tokens(ui);
+    let tb = t.components.toolbar;
+    let scale = t.density_scale();
+    // The toggle paints its label in BodyStrong; measure the same role.
+    let widths = TOOL_CELLS
+        .iter()
+        .map(|cell| {
+            cell.items
+                .iter()
+                .map(|item| {
+                    let w = super::typography::measure(
+                        ui.ctx(),
+                        item.label,
+                        super::typography::TypeRole::BodyStrong,
+                    );
+                    icon_cell_width(&t, w)
+                })
+                .collect()
+        })
+        .collect();
+    ToolbarGrid {
+        widths,
+        gap: tb.gap,
+        caption_h: tb.row,
+        item_h: scale.control_h,
+        pad: tb.pad,
+    }
+}
+
+fn toolbar_rows(grid: &ToolbarGrid, left: f32, right: f32) -> usize {
+    let mut rows = 1usize;
+    let mut x = left;
+    for cell in 0..TOOL_CELLS.len() {
+        let w = grid.block_width(cell);
+        if x + w > right && x > left {
+            rows += 1;
+            x = left;
+        }
+        x += w + grid.gap * 2.0;
+    }
+    rows
+}
+
+fn measure_toolbar(ui: &egui::Ui, centre: Rect) -> f32 {
+    let grid = toolbar_grid_for(ui);
+    let rows = toolbar_rows(&grid, centre.left() + grid.pad, centre.right() - grid.pad);
+    grid.bar_height(rows)
 }
 
 fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
+    let t = crate::ui::tokens::tokens(ui);
+    let thin = t.core.border.thin;
+    let grid = toolbar_grid_for(ui);
     ui.painter()
         .rect_filled(rect, 0.0, theme.palette.bg_surface);
     ui.painter().rect_filled(
         Rect::from_min_size(
-            pos2(rect.left(), rect.bottom() - 1.0),
-            vec2(rect.width(), 1.0),
+            pos2(rect.left(), rect.bottom() - thin),
+            vec2(rect.width(), thin),
         ),
         0.0,
         theme.palette.border_subtle,
     );
-    let mut x = rect.left() + 10.0;
-    let mut y = rect.top() + 4.0;
+    let left = rect.left() + grid.pad;
+    let right = rect.right() - grid.pad;
+    let mut x = left;
+    let mut y = rect.top() + grid.gap;
     let mut clicked = None;
-    for cell in TOOL_CELLS {
-        let width = cell_width(ui, cell);
-        if x + width > rect.right() - 10.0 && x > rect.left() + 10.0 {
-            x = rect.left() + 10.0;
-            y += TOOL_ROW;
+    for (cell_index, cell) in TOOL_CELLS.iter().enumerate() {
+        let block_w = grid.block_width(cell_index);
+        if x + block_w > right && x > left {
+            x = left;
+            y += grid.row_pitch();
         }
-        if x > rect.left() + 10.5 {
+        if x > left {
+            let divider = x - grid.gap;
             ui.painter().line_segment(
-                [pos2(x - 7.0, y + 4.0), pos2(x - 7.0, y + TOOL_ROW - 12.0)],
-                Stroke::new(1.0, theme.palette.border_subtle),
+                [
+                    pos2(divider, y),
+                    pos2(divider, y + grid.caption_h + grid.item_h),
+                ],
+                Stroke::new(thin, theme.palette.border_subtle),
             );
         }
         ui.painter().text(
-            pos2(x + 2.0, y + 2.0),
-            Align2::LEFT_TOP,
+            pos2(x, y + grid.caption_h * 0.5),
+            Align2::LEFT_CENTER,
             cell.label,
             theme::caption_strong(),
             theme.palette.text_muted,
         );
         let mut bx = x;
-        for item in cell.items {
-            let w = item_width(ui, item);
-            let hit = Rect::from_min_size(pos2(bx, y + 17.0), vec2(w, 24.0));
+        for (item_index, item) in cell.items.iter().enumerate() {
+            let w = grid.widths[cell_index][item_index];
+            let hit = Rect::from_min_size(pos2(bx, y + grid.caption_h), vec2(w, grid.item_h));
             let (on, enabled, reason) = tool_state(state, item.action);
             if item.action == ToolAction::Shade {
                 // The shading button opens the display modes.
@@ -942,9 +1044,9 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             } else if toggle(ui, &theme, hit, item.icon, item.label, on, enabled, reason) {
                 clicked = Some(item.action);
             }
-            bx += w + 4.0;
+            bx += w + grid.gap;
         }
-        x += width + 14.0;
+        x += block_w + grid.gap * 2.0;
     }
     if let Some(action) = clicked {
         run_tool(state, action);
@@ -3844,4 +3946,114 @@ fn thousands(value: usize) -> String {
         out.push(ch);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tokens::{Density, Theme};
+
+    fn tokens(density: Density) -> Theme {
+        Theme::with(crate::theme::ThemeMode::Dark.to_tokens(), density, false)
+    }
+
+    #[test]
+    fn icon_cells_share_one_pitch_in_both_densities() {
+        for density in Density::ALL {
+            let t = tokens(density);
+            let tb = t.components.toolbar;
+            let scale = t.density_scale();
+            let _ = tb;
+            for label_w in [24.0f32, 52.0, 78.0] {
+                assert_eq!(
+                    icon_cell_width(&t, label_w),
+                    crate::ui::tokens::space::S2 * 3.0 + scale.icon + label_w
+                );
+            }
+            let grid = ToolbarGrid {
+                widths: vec![vec![40.0, 52.0, 64.0], vec![48.0, 48.0]],
+                gap: tb.gap,
+                caption_h: tb.row,
+                item_h: scale.control_h,
+                pad: tb.pad,
+            };
+            assert_eq!(grid.block_width(0), 40.0 + 52.0 + 64.0 + 2.0 * tb.gap);
+            assert_eq!(grid.block_width(1), 48.0 + 48.0 + tb.gap);
+            assert_eq!(grid.row_pitch(), tb.gap + tb.row + scale.control_h);
+            assert_eq!(grid.bar_height(2), 2.0 * grid.row_pitch() + tb.gap);
+            // The toggle cell draws the same pitch: pad_x + icon + gap + label + pad_x.
+            let toggle = t.components.toggle;
+            assert_eq!(toggle.pad_x, crate::ui::tokens::space::S2);
+            assert_eq!(toggle.icon, scale.icon);
+            assert_eq!(toggle.gap, crate::ui::tokens::space::S2);
+        }
+    }
+
+    #[test]
+    fn shelf_toolbar_packs_three_rows_at_1280_comfortable() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::ui::typography::install(&ctx);
+        let rows_at = |density: Density, centre_w: f32| {
+            let t = tokens(density);
+            let tb = t.components.toolbar;
+            let scale = t.density_scale();
+            let grid = ToolbarGrid {
+                widths: TOOL_CELLS
+                    .iter()
+                    .map(|cell| {
+                        cell.items
+                            .iter()
+                            .map(|item| {
+                                let w = crate::ui::typography::measure(
+                                    &ctx,
+                                    item.label,
+                                    crate::ui::typography::TypeRole::BodyStrong,
+                                );
+                                icon_cell_width(&t, w)
+                            })
+                            .collect()
+                    })
+                    .collect(),
+                gap: tb.gap,
+                caption_h: tb.row,
+                item_h: scale.control_h,
+                pad: tb.pad,
+            };
+            let rows = toolbar_rows(&grid, tb.pad, centre_w - tb.pad);
+            let heights: Vec<f32> = (0..TOOL_CELLS.len()).map(|i| grid.block_width(i)).collect();
+            (rows, heights, grid.bar_height(rows))
+        };
+        // The centre column is 548 px at 1280 wide and 712 px at 1440 wide.
+        let (rows, widths, _) = rows_at(Density::Comfortable, 548.0);
+        assert!(
+            rows <= 3,
+            "1280 comfortable rows = {rows}, widths = {widths:?}"
+        );
+        let (rows, widths, _) = rows_at(Density::Dense, 548.0);
+        assert!(rows <= 3, "1280 dense rows = {rows}, widths = {widths:?}");
+        let (rows, widths, height) = rows_at(Density::Dense, 712.0);
+        assert!(rows <= 2, "1440 dense rows = {rows}, widths = {widths:?}");
+        assert_eq!(height, 2.0 * (4.0 + 20.0 + 22.0) + 4.0);
+    }
+
+    #[test]
+    fn top_bar_and_theme_switch_share_one_row_height() {
+        for density in Density::ALL {
+            let t = tokens(density);
+            let control = crate::theme::row_height(&t);
+            let tab_h = crate::theme::bar_height(&t, TAB_H);
+            assert!(tab_h >= control, "the top bar must hold the control row");
+            assert_eq!(
+                crate::theme::bar_height(&t, HEADER_H),
+                HEADER_H + (control - crate::ui::tokens::DensityScale::dense().control_h)
+            );
+            assert_eq!(
+                crate::theme::bar_height(&t, TAB_H),
+                TAB_H + (control - 22.0)
+            );
+            assert_eq!(t.components.toolbar.row, t.density_scale().row_h);
+            assert_eq!(t.components.toolbar.row, t.components.table.row_h);
+        }
+    }
 }
