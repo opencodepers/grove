@@ -757,6 +757,9 @@ pub fn forest_json_text_with(
             if let Some(age) = tree.age {
                 entry["age"] = json!(age);
             }
+            if (tree.growth_speed - 1.0).abs() > 1e-3 {
+                entry["growth_speed"] = json!(tree.growth_speed);
+            }
             entry
         })
         .collect();

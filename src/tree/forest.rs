@@ -1235,6 +1235,10 @@ pub struct ForestTree {
     pub stage_spread: f32,
     /// The tree's age in years when the forest or species sets one.
     pub age: Option<f32>,
+    /// Growth speed from the forest site (slope, sun, shade, moisture and
+    /// crowding): 1 on a flat, open site with no environment on, down to about
+    /// 0.1 on the poorest site. Scales the tree's age along the age curve.
+    pub growth_speed: f32,
 }
 
 impl ForestTree {
@@ -1460,24 +1464,134 @@ pub fn species_materials(
         .collect()
 }
 
+/// The growth speed of every forest tree from its site. The terrain slope and
+/// the sun exposure of its place come from the environment (the forest's, or
+/// a species' own); larger nearby trees shade it, neighbours within reach
+/// crowd it, and the ecosystem ground moisture feeds it. Every speed is 1
+/// when no environment and no ecosystem is on, so old forests stay the same.
+fn forest_site_speeds(
+    forest: &ForestParams,
+    species: &[SpeciesSetup],
+    instances: &[TreeInstance],
+) -> HashMap<u32, f32> {
+    let neutral: HashMap<u32, f32> = instances
+        .iter()
+        .map(|instance| (instance.index, 1.0))
+        .collect();
+    let fields: Vec<
+        Option<(
+            crate::tree::environment::TerrainField,
+            crate::tree::environment::Environment,
+        )>,
+    > = species
+        .iter()
+        .map(|setup| {
+            let env = setup.params.environment.clamped();
+            env.on.then(|| {
+                (
+                    crate::tree::environment::TerrainField::from_environment(
+                        &env,
+                        setup.params.seed,
+                    ),
+                    env,
+                )
+            })
+        })
+        .collect();
+    let any_site = fields.iter().any(Option::is_some);
+    let env_on = forest.environment.on;
+    let eco_on = forest.ecosystem.on;
+    if !env_on && !eco_on && !any_site {
+        return neutral;
+    }
+    let eco = crate::tree::ecosystem::EcosystemField::from_forest(forest);
+    // Neighbours within this radius shade and crowd the tree.
+    let radius = (forest.spacing * 3.0).clamp(5.0, 12.0);
+    let radius_sq = radius * radius;
+    let mut speeds = HashMap::with_capacity(instances.len());
+    for instance in instances {
+        let [x, z] = instance.position;
+        let setup_index = (instance.species as usize).min(fields.len().saturating_sub(1));
+        let (slope, slope_limit, sun) = match fields.get(setup_index).and_then(Option::as_ref) {
+            Some((terrain, env)) => {
+                let slope = terrain.slope_degrees(x, z);
+                let sun = if env.light_on && env.light_strength > 0.0 {
+                    let exposure = terrain.sun_exposure(x, z, env.sun_direction());
+                    1.0 - env.light_strength * (1.0 - exposure)
+                } else {
+                    1.0
+                };
+                (slope, env.slope_limit, sun)
+            }
+            None => (0.0, 38.0, 1.0),
+        };
+        let mut shade = 0.0f32;
+        let mut crowding = 0.0f32;
+        for other in instances {
+            if other.index == instance.index {
+                continue;
+            }
+            let dx = other.position[0] - x;
+            let dz = other.position[1] - z;
+            let d2 = dx * dx + dz * dz;
+            if d2 >= radius_sq || d2 < 1e-6 {
+                continue;
+            }
+            let falloff = 1.0 - d2.sqrt() / radius;
+            crowding += falloff;
+            if other.scale > instance.scale * 1.02 {
+                let ratio = (other.scale / instance.scale.max(0.01) - 1.0).clamp(0.0, 1.0);
+                shade += falloff * ratio.max(0.25);
+            }
+        }
+        let site = crate::tree::growth::SiteClimate {
+            slope_degrees: slope,
+            slope_limit,
+            sun,
+            shade: shade.clamp(0.0, 1.0),
+            moisture: if eco_on { eco.moisture(x, z) } else { 0.6 },
+            crowding: (crowding / 5.0).clamp(0.0, 1.0),
+        };
+        speeds.insert(
+            instance.index,
+            crate::tree::growth::site_growth_speed(&site),
+        );
+    }
+    speeds
+}
+
+/// The site speed of one tree, or 1 when it has none.
+fn site_speed(speeds: &HashMap<u32, f32>, index: u32) -> f32 {
+    speeds.get(&index).copied().unwrap_or(1.0)
+}
+
 /// The stage, blend and optional age for one forest tree: its age along the
-/// age curve when the forest or species sets one, else the old stage spread
-/// from the forest seed.
+/// age curve (scaled by the site growth speed) when the forest or species
+/// sets one, else the old stage spread from the forest seed.
 fn resolved_stage(
     setup: &SpeciesSetup,
     forest: &ForestParams,
     index: u32,
+    speed: f32,
 ) -> ((crate::tree::growth::GrowthStage, f32), Option<f32>) {
     if let Some(range) = forest.age_spread {
         let age = crate::tree::growth::spread_age(range, setup.lifespan, forest.seed, index);
-        let (stage, blend) =
-            crate::tree::growth::age_to_stage(age, setup.lifespan, setup.growth_rate);
+        let (stage, blend) = crate::tree::growth::adaptive_age_to_stage(
+            age,
+            setup.lifespan,
+            setup.growth_rate,
+            speed,
+        );
         return ((stage, blend), Some(age));
     }
     if let Some(age) = setup.age {
         let age = crate::tree::growth::clamp_age(age, setup.lifespan);
-        let (stage, blend) =
-            crate::tree::growth::age_to_stage(age, setup.lifespan, setup.growth_rate);
+        let (stage, blend) = crate::tree::growth::adaptive_age_to_stage(
+            age,
+            setup.lifespan,
+            setup.growth_rate,
+            speed,
+        );
         return ((stage, blend), Some(age));
     }
     let (stage, blend) = crate::tree::growth::spread_stage(
@@ -1705,6 +1819,7 @@ impl ForestScene {
             .y
             .max(0.5);
         let species = resolve_species(params, materials, &forest, variation, apply_global_to_base);
+        let speeds = forest_site_speeds(&forest, &species, &instances);
         let mut trees = Vec::with_capacity(instances.len());
         for instance in instances {
             let raw_level = camera.level_for(
@@ -1714,7 +1829,8 @@ impl ForestScene {
             let index = (instance.species as usize).min(species.len() - 1);
             let setup = &species[index];
             let billboard = billboard_for(billboards, index);
-            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index);
+            let speed = site_speed(&speeds, instance.index);
+            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index, speed);
             let (level, mesh) = choose_tree(
                 setup,
                 forest.seed,
@@ -1739,6 +1855,7 @@ impl ForestScene {
                 stage_blend,
                 stage_spread: forest.stage_spread,
                 age,
+                growth_speed: speed,
             });
         }
         Self::from_trees(
@@ -1806,14 +1923,18 @@ impl ForestScene {
         let level = level.min(LOD_COUNT as usize - 1);
         let forest = forest.clamped();
         let species = resolve_species(params, materials, &forest, Some(variation), true);
-        let trees = instances(&forest)
+        let instance_list = instances(&forest);
+        let speeds = forest_site_speeds(&forest, &species, &instance_list);
+        let trees = instance_list
             .into_iter()
             .map(|instance| {
                 let setup = species
                     .get(instance.species as usize)
                     .unwrap_or(&species[0]);
                 let tree_level = level.min(setup.lod as usize);
-                let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index);
+                let speed = site_speed(&speeds, instance.index);
+                let ((stage, stage_blend), age) =
+                    resolved_stage(setup, &forest, instance.index, speed);
                 ForestTree {
                     instance,
                     level: tree_level,
@@ -1835,6 +1956,7 @@ impl ForestScene {
                     stage_blend,
                     stage_spread: forest.stage_spread,
                     age,
+                    growth_speed: speed,
                 }
             })
             .collect();
@@ -1867,14 +1989,18 @@ impl ForestScene {
         let level = level.min(LOD_COUNT as usize - 1);
         let forest = forest.clamped();
         let species = resolve_species(params, &Materials::default(), &forest, None, false);
-        let trees = instances(&forest)
+        let instance_list = instances(&forest);
+        let speeds = forest_site_speeds(&forest, &species, &instance_list);
+        let trees = instance_list
             .into_iter()
             .map(|instance| {
                 let setup = species
                     .get(instance.species as usize)
                     .unwrap_or(&species[0]);
                 let tree_level = level.min(setup.lod as usize);
-                let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index);
+                let speed = site_speed(&speeds, instance.index);
+                let ((stage, stage_blend), age) =
+                    resolved_stage(setup, &forest, instance.index, speed);
                 ForestTree {
                     instance,
                     level: tree_level,
@@ -1896,6 +2022,7 @@ impl ForestScene {
                     stage_blend,
                     stage_spread: forest.stage_spread,
                     age,
+                    growth_speed: speed,
                 }
             })
             .collect();
@@ -2050,6 +2177,7 @@ impl ForestScene {
     ) -> usize {
         let forest = forest.clamped();
         let species = resolve_species(params, materials, &forest, variation, true);
+        let speeds = forest_site_speeds(&forest, &species, &instances);
         let mut old: HashMap<(u32, u64), ForestTree> = std::mem::take(&mut self.trees)
             .into_iter()
             .map(|tree| ((tree.instance.index, tree.instance.seed_offset), tree))
@@ -2077,6 +2205,7 @@ impl ForestScene {
                 let old_slot = tree.instance.index as usize;
                 tree.instance = instance;
                 tree.stage_spread = forest.stage_spread;
+                tree.growth_speed = site_speed(&speeds, instance.index);
                 let pose = old_posed
                     .get_mut(old_slot)
                     .and_then(Option::take)
@@ -2107,7 +2236,8 @@ impl ForestScene {
                 camera.distance_to(&instance, local_height),
                 local_height * instance.scale,
             );
-            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index);
+            let speed = site_speed(&speeds, instance.index);
+            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index, speed);
             let (level, mesh) = choose_tree(
                 setup,
                 forest.seed,
@@ -2141,6 +2271,7 @@ impl ForestScene {
                 stage_blend,
                 stage_spread: forest.stage_spread,
                 age,
+                growth_speed: speed,
             });
             built += 1;
         }
@@ -2512,6 +2643,9 @@ impl ForestScene {
         let started = Instant::now();
         let forest = forest.clamped();
         let species_list = resolve_species(params, materials, &forest, variation, true);
+        let all_instances: Vec<TreeInstance> =
+            self.trees.iter().map(|tree| tree.instance).collect();
+        let speeds = forest_site_speeds(&forest, &species_list, &all_instances);
         let height = self.tallest().max(0.5);
         let mut trees_rebuilt = 0usize;
         let mut touched: BTreeSet<(i32, i32)> = BTreeSet::new();
@@ -2532,7 +2666,8 @@ impl ForestScene {
             let billboard = billboard_for(&self.billboards, species_index);
             let distance = camera.distance_to(&instance, height);
             let raw_level = camera.level_for_stable(self.trees[index].level, distance, height);
-            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index);
+            let speed = site_speed(&speeds, instance.index);
+            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index, speed);
             let (level, mesh) = choose_tree(
                 setup,
                 forest.seed,
@@ -2553,6 +2688,7 @@ impl ForestScene {
             tree.stage_blend = stage_blend;
             tree.stage_spread = forest.stage_spread;
             tree.age = age;
+            tree.growth_speed = speed;
             tree.mesh = mesh.clone();
             self.posed[index] = mesh.clone();
             self.caches[index] = PoseCache::default();

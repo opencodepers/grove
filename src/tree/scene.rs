@@ -155,7 +155,21 @@ impl SceneFile {
     /// age when there is one, else the stored stage and blend.
     pub fn effective_stage(&self) -> (crate::tree::growth::GrowthStage, f32) {
         match self.age {
-            Some(age) => crate::tree::growth::age_to_stage(age, self.lifespan, self.growth_rate),
+            Some(age) => {
+                // The environment scales how fast this tree grows for its age:
+                // a steep, dark slope gives a younger look at the same age.
+                let speed = crate::tree::growth::single_site_growth_speed(
+                    &self.params.environment,
+                    self.params.seed,
+                    self.params.place,
+                );
+                crate::tree::growth::adaptive_age_to_stage(
+                    age,
+                    self.lifespan,
+                    self.growth_rate,
+                    speed,
+                )
+            }
             None => (self.stage, self.stage_blend),
         }
     }

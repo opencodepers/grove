@@ -473,7 +473,20 @@ impl SpeciesFile {
     /// age when there is one, else the stored stage and blend.
     pub fn effective_stage(&self) -> (crate::tree::growth::GrowthStage, f32) {
         match self.age {
-            Some(age) => crate::tree::growth::age_to_stage(age, self.lifespan, self.growth_rate),
+            Some(age) => {
+                let params = self.params();
+                let speed = crate::tree::growth::single_site_growth_speed(
+                    &params.environment,
+                    params.seed,
+                    params.place,
+                );
+                crate::tree::growth::adaptive_age_to_stage(
+                    age,
+                    self.lifespan,
+                    self.growth_rate,
+                    speed,
+                )
+            }
             None => (self.stage, self.stage_blend),
         }
     }

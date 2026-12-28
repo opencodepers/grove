@@ -1136,6 +1136,7 @@ impl AppState {
                 stage_blend: self.stage_blend,
                 stage_spread: 0.0,
                 age: None,
+                growth_speed: 1.0,
             })
             .collect();
         let mut out = TreeMesh::default();
@@ -4172,7 +4173,20 @@ impl AppState {
     /// there is one, else the selected stage and blend.
     pub fn effective_stage(&self) -> (GrowthStage, f32) {
         match self.age {
-            Some(age) => crate::tree::growth::age_to_stage(age, self.lifespan, self.growth_rate),
+            Some(age) => {
+                // Environment scales how fast the tree grows for its age.
+                let speed = crate::tree::growth::single_site_growth_speed(
+                    &self.params.environment,
+                    self.params.seed,
+                    self.params.place,
+                );
+                crate::tree::growth::adaptive_age_to_stage(
+                    age,
+                    self.lifespan,
+                    self.growth_rate,
+                    speed,
+                )
+            }
             None => (self.stage, self.stage_blend),
         }
     }

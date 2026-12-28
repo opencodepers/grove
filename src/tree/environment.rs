@@ -465,6 +465,31 @@ impl TerrainField {
         dx.hypot(dz).atan().to_degrees()
     }
 
+    /// Unit normal of the ground at `x`, `z`, pointing up.
+    pub fn normal(&self, x: f32, z: f32) -> Vec3 {
+        if self.is_flat() {
+            return Vec3::Y;
+        }
+        let scale = match self.source {
+            TerrainSource::Image => self.map_size,
+            _ => self.wavelength,
+        };
+        let eps = (scale * 0.01).clamp(0.02, 0.5);
+        let dx = (self.height(x + eps, z) - self.height(x - eps, z)) / (2.0 * eps);
+        let dz = (self.height(x, z + eps) - self.height(x, z - eps)) / (2.0 * eps);
+        Vec3::new(-dx, 1.0, -dz).normalize_or_zero()
+    }
+
+    /// How much sun the ground at `x`, `z` gets, from 0 (facing away from the
+    /// sun, or the sun below the horizon) to 1 (flat ground in full sun). A
+    /// slope that faces the sun clamps to 1.
+    pub fn sun_exposure(&self, x: f32, z: f32, sun: Vec3) -> f32 {
+        if sun.y <= 0.02 {
+            return 0.0;
+        }
+        (self.normal(x, z).dot(sun) / sun.y).clamp(0.0, 1.0)
+    }
+
     /// Surface type at `x`, `z`: steep ground is rock, high soil is snow and
     /// low soil can be sand; everything else is the plain surface setting.
     pub fn surface(&self, x: f32, z: f32) -> SurfaceKind {

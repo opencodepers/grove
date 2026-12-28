@@ -592,3 +592,119 @@ pub fn stage_age_range(stage: GrowthStage, lifespan: f32, growth_rate: f32) -> (
     };
     (start, end.max(start))
 }
+
+/// Site conditions that scale how fast a tree grows for its age. A tree on a
+/// steep, dark slope with dry or wet soil and many neighbours grows slower,
+/// so two trees of the same age can look different.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SiteClimate {
+    /// Ground slope in degrees.
+    pub slope_degrees: f32,
+    /// Slope in degrees where growth is already less than half. 0 or less
+    /// turns the slope test off.
+    pub slope_limit: f32,
+    /// Sun the site gets, 0 (deep shade, no sun) to 1 (flat ground in full sun).
+    pub sun: f32,
+    /// Canopy shade from larger neighbours, 0 to 1.
+    pub shade: f32,
+    /// Ground moisture, 0 (dry) to 1 (wet); 0.6 is best.
+    pub moisture: f32,
+    /// Competition from crowding neighbours, 0 to 1.
+    pub crowding: f32,
+}
+
+impl Default for SiteClimate {
+    fn default() -> Self {
+        Self {
+            slope_degrees: 0.0,
+            slope_limit: 38.0,
+            sun: 1.0,
+            shade: 0.0,
+            moisture: 0.6,
+            crowding: 0.0,
+        }
+    }
+}
+
+impl SiteClimate {
+    /// True when the site leaves growth speed at 1.
+    pub fn is_neutral(&self) -> bool {
+        self.slope_degrees <= 0.0
+            && self.sun >= 1.0
+            && self.shade <= 0.0
+            && (self.moisture - 0.6).abs() < 1e-6
+            && self.crowding <= 0.0
+    }
+}
+
+/// The growth speed of a site, from about 0.1 to 1: steep slopes, shade, dry
+/// or wet soil, weak sun and crowding each slow growth. A flat sunny site
+/// with good moisture and room to grow is 1. Never faster than 1.
+pub fn site_growth_speed(site: &SiteClimate) -> f32 {
+    let finite = |value: f32, fallback: f32| {
+        if value.is_finite() { value } else { fallback }
+    };
+    let slope = finite(site.slope_degrees, 0.0).max(0.0);
+    let limit = finite(site.slope_limit, 38.0);
+    let slope_factor = if limit > 0.0 {
+        let ratio = slope / limit;
+        (1.0 - 0.55 * ratio * ratio).max(0.15)
+    } else {
+        1.0
+    };
+    let sun = finite(site.sun, 1.0).clamp(0.0, 1.0);
+    let sun_factor = 0.65 + 0.35 * sun;
+    let shade = finite(site.shade, 0.0).clamp(0.0, 1.0);
+    let shade_factor = 1.0 - 0.45 * shade;
+    let moisture = finite(site.moisture, 0.6).clamp(0.0, 1.0);
+    let moisture_factor = 1.0 - 0.45 * ((moisture - 0.6).abs() / 0.6).min(1.0);
+    let crowding = finite(site.crowding, 0.0).clamp(0.0, 1.0);
+    let crowding_factor = 1.0 - 0.40 * crowding;
+    (slope_factor * sun_factor * shade_factor * moisture_factor * crowding_factor).clamp(0.10, 1.0)
+}
+
+/// The stage and blend at an age on a site with `speed`: the age is scaled by
+/// the speed first, so a 150 year old tree on a poor slope looks like a
+/// younger tree on a good one.
+pub fn adaptive_age_to_stage(
+    age: f32,
+    lifespan: f32,
+    growth_rate: f32,
+    speed: f32,
+) -> (GrowthStage, f32) {
+    let speed = if speed.is_finite() {
+        speed.clamp(0.05, 1.0)
+    } else {
+        1.0
+    };
+    age_to_stage(age * speed, lifespan, growth_rate)
+}
+
+/// The growth speed of a single tree at its place from its environment: slope
+/// and sun exposure scale it when the environment is on. Off, flat and sunny
+/// ground give 1. Shade, moisture and crowding need a forest.
+pub fn single_site_growth_speed(
+    env: &crate::tree::environment::Environment,
+    seed: u64,
+    place: [f32; 2],
+) -> f32 {
+    let env = env.clamped();
+    if !env.on {
+        return 1.0;
+    }
+    let terrain = crate::tree::environment::TerrainField::from_environment(&env, seed);
+    let slope = terrain.slope_degrees(place[0], place[1]);
+    let sun = if env.light_on && env.light_strength > 0.0 {
+        let exposure = terrain.sun_exposure(place[0], place[1], env.sun_direction());
+        1.0 - env.light_strength * (1.0 - exposure)
+    } else {
+        1.0
+    };
+    let site = SiteClimate {
+        slope_degrees: slope,
+        slope_limit: env.slope_limit,
+        sun,
+        ..SiteClimate::default()
+    };
+    site_growth_speed(&site)
+}
