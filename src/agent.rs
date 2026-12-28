@@ -2491,10 +2491,10 @@ pub fn new_scene(preset_id: &str, seed: Option<u64>) -> Result<SceneFile, String
     if let Some(seed) = seed {
         params.seed = seed;
     }
-    params = params.clamped();
+    // The preset brings its shape, its colours and its natural surface look
+    // (leaf translucency, bark relief and the small plant colour shift).
     let mut materials = Materials::default();
-    materials.bark_color = preset.bark_color;
-    materials.leaf_color = preset.leaf_color;
+    preset.apply(&mut params, &mut materials);
     let mut scene = SceneFile::new(params, materials, Wind::default(), LOD_COUNT, 1.0);
     // The preset brings its species lifespan and growth rate.
     scene.lifespan = crate::tree::growth::clamp_lifespan(preset.lifespan);
@@ -2638,9 +2638,10 @@ pub fn set_param(params: &mut TreeParams, key: &str, value: &str) -> Result<Stri
                 "maple" => LeafShapeKind::Maple,
                 "needle" => LeafShapeKind::Needle,
                 "fan" => LeafShapeKind::Fan,
+                "oak" => LeafShapeKind::Oak,
                 _ => {
                     return Err(format!(
-                        "Cannot set {key}: use oval, heart, maple, needle or fan."
+                        "Cannot set {key}: use oval, heart, maple, needle, fan or oak."
                     ));
                 }
             };
@@ -2965,9 +2966,11 @@ pub fn export_scene_with_bakes(
                     .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
             }
             let tree = tree_for(scene);
-            export::export_gltf_with_animations_and_age(
+            let props = crate::tree::props::scene_props(&scene.ground_props, &scene.params, &tree);
+            export::export_gltf_scene_with_animations_and_age(
                 out,
                 &tree,
+                props.as_ref(),
                 &scene.materials,
                 &scene.wind,
                 bake,
@@ -2990,7 +2993,8 @@ pub fn export_scene_with_bakes(
                     .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
             }
             let tree = tree_for(scene);
-            export::export_obj(out, &tree, &scene.materials)?;
+            let props = crate::tree::props::scene_props(&scene.ground_props, &scene.params, &tree);
+            export::export_obj_scene(out, &tree, props.as_ref(), &scene.materials)?;
             let bytes = file_size(out);
             Ok(format!(
                 "Exported {} as OBJ ({} triangles, {} bytes).{}",
@@ -3151,8 +3155,10 @@ pub fn render_scene(
         return Err("The tree has no bounds, so it cannot be rendered.".to_owned());
     }
     let materials = scene.seasonal_materials();
-    let image = preview::render_tree_materials(
+    let props = crate::tree::props::scene_props(&scene.ground_props, &scene.params, &tree);
+    let image = preview::render_scene_materials(
         &tree,
+        props.as_ref(),
         &materials,
         width as usize,
         height as usize,

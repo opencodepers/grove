@@ -84,7 +84,7 @@ struct TreeStructure {
     prune: Prune,
     knots: Knots,
     /// The LOD levels each branch level keeps. Index 0 is the trunk.
-    level_lods: [u32; 5],
+    level_lods: [u32; 6],
     /// The LOD levels that keep the leaf cards.
     leaf_lods: u32,
     /// Wind response of the trunk zone: (sway, flutter, phase offset radians).
@@ -92,7 +92,7 @@ struct TreeStructure {
     /// Wind response of the leaves zone.
     leaf_wind: (f32, f32, f32),
     /// Wind response of each branch level zone. Index 0 is unused.
-    branch_wind: [(f32, f32, f32); 5],
+    branch_wind: [(f32, f32, f32); 6],
 }
 
 impl TreeStructure {
@@ -101,17 +101,17 @@ impl TreeStructure {
         if level == 0 {
             self.leaf_lods
         } else {
-            self.level_lods[(level as usize).min(4)]
+            self.level_lods[(level as usize).min(5)]
         }
     }
 
     /// The wind response of a bark tube: (sway, flutter, phase offset radians).
-    /// Level 0 is the trunk, 1 to 4 are the branch levels.
+    /// Level 0 is the trunk, 1 to 5 are the branch levels.
     fn tube_wind(&self, level: u32) -> (f32, f32, f32) {
         if level == 0 {
             self.trunk_wind
         } else {
-            self.branch_wind[(level as usize).min(4)]
+            self.branch_wind[(level as usize).min(5)]
         }
     }
 
@@ -389,6 +389,9 @@ impl TreeStructure {
             if !keep_card(self.seed, card, index, keep) {
                 continue;
             }
+            // Soft self-shadowing: leaves deep inside the crown and away from
+            // the sun get less direct light than the sunlit crown edge.
+            let canopy = canopy_shade(card.center, &reference, (card.keep_key - 0.5) * 0.16);
             let start = leaves.positions.len();
             // The leaves zone sets the sway, the flutter and the phase shift
             // of every card.
@@ -441,6 +444,8 @@ impl TreeStructure {
                 stats.leaf_tris += self.leaf_shape.triangles();
             }
             if leaves.positions.len() > start {
+                leaves.shade.resize(leaves.positions.len(), 1.0);
+                leaves.shade[start..].fill(canopy);
                 leaves.sway_response[start..].fill(leaf_wind.0);
                 leaves.flutter_response[start..].fill(leaf_wind.1);
             }
@@ -501,6 +506,19 @@ impl TreeStructure {
             transform_skeleton(&mut skeleton, &bounds, &self.bakes, &self.forces, height);
             bounds = Bounds::from_meshes(&[&bark, &leaves]);
         }
+        // Canopy shade for the bark: the trunk and the limbs under the crown
+        // sit in its shadow, so the viewport can soften the light there.
+        if leaves.shade.len() != leaves.positions.len() {
+            leaves.shade.resize(leaves.positions.len(), 1.0);
+        }
+        bark.shade.clear();
+        bark.shade.reserve(bark.positions.len());
+        for position in &bark.positions {
+            bark.shade
+                .push(bark_shade(Vec3::from_array(*position), &bounds));
+        }
+        roots.shade.clear();
+        roots.shade.resize(roots.positions.len(), 0.45);
         // Roots take part in the bounds only when they are on, so the camera
         // and the previews keep the root system in view. With roots off the
         // bounds are exactly the bark and leaf bounds of the classic tree.
@@ -693,6 +711,44 @@ impl TreeStructure {
         }
         bounds
     }
+}
+
+/// The light direction the viewport uses, kept here so the baked canopy
+/// shade follows the same sun as the shader.
+const LOOK_LIGHT: Vec3 = Vec3::new(0.45, 0.82, 0.36);
+
+/// How much sun and sky reaches a point in the crown, from 0.32 (deep shade
+/// inside the canopy) to 1.0 (the sunlit crown edge). `jitter` breaks up the
+/// leaf clumps so the shade does not read as one smooth blob.
+pub(crate) fn canopy_shade(point: Vec3, bounds: &Bounds, jitter: f32) -> f32 {
+    if !bounds.is_valid() {
+        return 1.0;
+    }
+    let light = safe_normalize(LOOK_LIGHT, Vec3::Y);
+    let height = (bounds.max.y - bounds.min.y).max(0.01);
+    let cx = (bounds.min.x + bounds.max.x) * 0.5;
+    let cz = (bounds.min.z + bounds.max.z) * 0.5;
+    let radius = ((bounds.max.x - bounds.min.x).max(bounds.max.z - bounds.min.z) * 0.5).max(0.05);
+    let crown_low = bounds.min.y + height * 0.22;
+    let crown_mid = bounds.min.y + height * 0.62;
+    let radial =
+        (((point.x - cx).powi(2) + (point.z - cz).powi(2)).sqrt() / radius).clamp(0.0, 1.0);
+    let vertical = ((point.y - crown_low) / (height * 0.74).max(0.01)).clamp(0.0, 1.0);
+    // The side of the crown that faces the sun is brighter than the far side.
+    let rel = Vec3::new(point.x - cx, (point.y - crown_mid) * 0.7, point.z - cz);
+    let sun = safe_normalize(rel, Vec3::Y).dot(light) * 0.5 + 0.5;
+    let edge = (radial * 0.62 + vertical * 0.48).clamp(0.0, 1.0);
+    let openness = (0.42 * edge + 0.58 * sun).clamp(0.0, 1.0);
+    (0.30 + 0.70 * openness + jitter).clamp(0.26, 1.0)
+}
+
+/// The shade of a bark vertex: the limbs under the crown are darker, the foot
+/// of the trunk catches a little more light.
+fn bark_shade(point: Vec3, bounds: &Bounds) -> f32 {
+    let leaf = canopy_shade(point, bounds, 0.0);
+    let height = (bounds.max.y - bounds.min.y).max(0.01);
+    let foot = ((point.y - bounds.min.y) / (height * 0.18).max(0.01)).clamp(0.0, 1.0);
+    (0.58 + 0.42 * leaf) * (0.86 + 0.14 * (1.0 - foot))
 }
 
 /// One point under the three forces. `bend` is a distance in metres, `twist`
@@ -1028,7 +1084,7 @@ pub fn node_graph(params: &TreeParams, growth: f32) -> NodeGraph {
 
     let mut previous = 0usize;
     let mut row = 0usize;
-    for level in 1..=4u32 {
+    for level in 1..=crate::model::MAX_BRANCH_LEVELS {
         let count = structure
             .tubes
             .iter()
@@ -1260,6 +1316,7 @@ impl<'a> Builder<'a> {
                 self.params.zone_lods(ZoneKind::Branches, 2),
                 self.params.zone_lods(ZoneKind::Branches, 3),
                 self.params.zone_lods(ZoneKind::Branches, 4),
+                self.params.zone_lods(ZoneKind::Branches, 5),
             ],
             leaf_lods: self.params.zone_lods(ZoneKind::Leaves, 0),
             trunk_wind: self.params.zone_wind(ZoneKind::Trunk, 0),
@@ -1270,6 +1327,7 @@ impl<'a> Builder<'a> {
                 self.params.zone_wind(ZoneKind::Branches, 2),
                 self.params.zone_wind(ZoneKind::Branches, 3),
                 self.params.zone_wind(ZoneKind::Branches, 4),
+                self.params.zone_wind(ZoneKind::Branches, 5),
             ],
         }
     }
@@ -1670,16 +1728,32 @@ impl<'a> Builder<'a> {
             );
             return;
         }
-        // The level just inside the tips also carries some leaves, which fills
-        // the crown without changing the branch structure.
+        // The two levels just inside the tips also carry leaves, which fills
+        // the crown without changing the branch structure: first the level
+        // that ends in twigs, then a lighter spray one level further in.
         if level + 1 == p.levels {
             self.add_leaves(
                 &spine,
                 &radii,
                 length,
-                0.45,
+                0.50,
                 0.25,
                 1.0,
+                level,
+                base_sway,
+                tip_sway,
+                base_phase,
+                own_phase,
+                branch_tube,
+            );
+        } else if level + 2 == p.levels {
+            self.add_leaves(
+                &spine,
+                &radii,
+                length,
+                0.26,
+                0.30,
+                0.95,
                 level,
                 base_sway,
                 tip_sway,
@@ -1794,7 +1868,7 @@ impl<'a> Builder<'a> {
             .unwrap_or(Vec3::ZERO);
         let count = (p.leaf_density * scale * length * p.leaf_count_per_meter)
             .round()
-            .clamp(0.0, 72.0) as u32;
+            .clamp(0.0, 96.0) as u32;
         let mesh_triangles = p.leaf_spec().triangles();
         let card_triangles = p.leaf_shape().triangles();
         for _ in 0..count {

@@ -344,10 +344,11 @@ pub fn stage_params(params: &TreeParams, stage: GrowthStage, amount: f32) -> Tre
     p.spread = (p.spread * look.crown_spread_scale).clamp(0.0, 1.0);
     p.length_ratio = (p.length_ratio * look.branch_length_scale).clamp(0.08, 0.95);
     p.crown_taper = (p.crown_taper * look.crown_taper_scale).clamp(0.0, 1.0);
-    let original_levels = p.levels.clamp(0, 4);
+    let max_levels = crate::model::MAX_BRANCH_LEVELS;
+    let original_levels = p.levels.clamp(0, max_levels);
     let minimum_levels = if original_levels > 0 { 1 } else { 0 };
-    p.levels = ((original_levels as i32 + look.level_offset).max(minimum_levels as i32)).clamp(0, 4)
-        as u32;
+    p.levels = ((original_levels as i32 + look.level_offset).max(minimum_levels as i32))
+        .clamp(0, max_levels as i32) as u32 as u32;
     for level in p.level_overrides.iter_mut().flatten() {
         level.count = scale_count(level.count, look.branch_count_scale).min(3);
         level.angle = (level.angle * look.angle_scale).clamp(5.0, 85.0);
@@ -357,7 +358,8 @@ pub fn stage_params(params: &TreeParams, stage: GrowthStage, amount: f32) -> Tre
     // Keep per-level override slots in a shape the generator reads. Filling a
     // missing level is not needed: the shared values already carry the stage.
     if p.level_overrides.len() > p.levels as usize {
-        p.level_overrides.truncate(p.levels.min(4) as usize);
+        p.level_overrides
+            .truncate(p.levels.min(max_levels) as usize);
     }
     p.leaf_size = (p.leaf_size * look.leaf_size_scale).clamp(0.03, 3.0);
     p.leaf_density = (p.leaf_density * look.leaf_density_factor).clamp(0.0, 1.0);

@@ -1075,6 +1075,9 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         (rect.width() * ui.ctx().pixels_per_point()).round() as u32,
         (rect.height() * ui.ctx().pixels_per_point()).round() as u32,
     ];
+    // Keep the ground props (grass, rocks) in step with the tree and their
+    // settings before the frame is drawn.
+    state.refresh_ground_props();
     let started = crate::time::Instant::now();
     let texture = state.viewport.render(
         &state.render_state,

@@ -1718,6 +1718,17 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(40.0, 190.0);
         let max_age = state.age_max();
         let mut age = state.age();
+        // The stage band the age falls in travels in the hover text, so the
+        // row costs no height and the node graph keeps its room at 720.
+        let (band_stage, _) = state.effective_stage();
+        let (band_from, band_to) = state.age_stage_range();
+        let caption = format!(
+            "{} · ages {:.0}–{:.0} yr · max {:.0} yr",
+            band_stage.label(),
+            band_from,
+            band_to,
+            max_age
+        );
         ui.label(
             egui::RichText::new("Age")
                 .font(theme::micro())
@@ -1725,8 +1736,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         );
         let slider = crate::ui::kit::slider_inline(ui, &mut age, 0.0..=max_age, ui.spacing().slider_width)
             .on_hover_text(format!(
-                "Age in years, 0 to the lifespan of {:.0} yr. A tree grows fast when young and slow when old.",
-                max_age
+                "Age in years, 0 to the lifespan of {max_age:.0} yr. A tree grows fast when young and slow when old. {caption}. Max age is the lifespan: the age the tree reaches Old."
             ));
         let mut typed = if slider.changed() { age } else { state.age() };
         let field = ui
@@ -1739,32 +1749,14 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     .width(field_width)
                     .label("Age"),
             )
-            .on_hover_text("Type an age in years, for example 150.");
+            .on_hover_text(format!(
+                "Type an age in years, for example 150. {caption}."
+            ));
         if slider.changed() {
             state.set_age(age);
         } else if field.changed() {
             state.set_age(typed);
         }
-    });
-    ui.horizontal(|ui| {
-        ui.add_space(9.0);
-        let (stage, _) = state.effective_stage();
-        let (from, to) = state.age_stage_range();
-        let caption = format!(
-            "{} · ages {:.0}–{:.0} yr · max {:.0} yr",
-            stage.label(),
-            from,
-            to,
-            state.age_max()
-        );
-        ui.label(
-            egui::RichText::new(caption)
-                .font(theme::micro())
-                .color(theme.palette.text_secondary),
-        )
-        .on_hover_text(
-            "The stage the age falls in and the ages it covers. Max age is the lifespan: the age the tree reaches Old.",
-        );
     });
     ui.add_space(2.0);
     ui.horizontal(|ui| {
@@ -2192,6 +2184,14 @@ fn roots_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         {
             state.set_environment(env);
         }
+        // The Ground props settings sit behind this tick, which shares the
+        // Roots row, so a closed Ground props section adds no height and the
+        // node graph keeps its room. The On/Off switch is the first row of
+        // the controls it opens.
+        crate::ui::kit::checkbox(ui, &mut state.props_open, "Props")
+            .on_hover_text(
+                "Ground props: grass tufts and rocks around the base. Ticking opens their On/Off switch and their species, seed and shape controls below.",
+            );
     });
     if roots.on {
         // System controls: branching levels, reach, depth and the ground.
@@ -2620,6 +2620,178 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.add_space(3.0);
 }
 
+/// The Ground props settings rows: On/Off and Settings, then the species,
+/// seed, count, radius and height controls. Drawn inside the shared scroll
+/// area of the Generation panel when the Props tick is on.
+fn ground_props_controls(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    use crate::tree::props::{GrassSpecies, MAX_GRASS_TUFTS, MAX_ROCKS, RockSpecies};
+    let mut props = state.ground_props.clamped();
+    if !state.props_open {
+        return;
+    }
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.label(
+            egui::RichText::new("Ground props")
+                .font(theme::micro())
+                .color(theme.palette.text_muted),
+        );
+        ui.add_space(1.0);
+        for (label, on) in [("On", true), ("Off", false)] {
+            let hint = if on {
+                "Grass tufts and rocks around the tree base. They show in the viewport and the browser, and go out with the OBJ and glTF exports."
+            } else {
+                "Turn the grass tufts and rocks off. The tree stays as it was."
+            };
+            if theme::compact_button(ui, label, props.on == on, 34.0)
+                .on_hover_text(hint)
+                .clicked()
+                && props.on != on
+            {
+                props.on = on;
+                changed = true;
+            }
+        }
+        ui.add_space(3.0);
+        crate::ui::kit::checkbox(ui, &mut state.props_open, "Settings")
+            .on_hover_text("Show or hide these Ground props controls. The props stay on.");
+    });
+    if !props.on {
+        if changed {
+            state.set_ground_props(props);
+        }
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.label(
+            egui::RichText::new("Grass species")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        for species in GrassSpecies::ALL {
+            if theme::compact_button(ui, species.label(), props.grass == species, 92.0)
+                .on_hover_text("The grass that grows around the base.")
+                .clicked()
+                && props.grass != species
+            {
+                props.grass = species;
+                changed = true;
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.label(
+            egui::RichText::new("Rock species")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        for species in RockSpecies::ALL {
+            if theme::compact_button(ui, species.label(), props.rock == species, 72.0)
+                .on_hover_text("The stone of the rocks and stones on the ground.")
+                .clicked()
+                && props.rock != species
+            {
+                props.rock = species;
+                changed = true;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(
+            egui::RichText::new("Seed")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        if ui
+            .add(
+                crate::ui::kit::Number::new(&mut props.seed)
+                    .speed(1.0)
+                    .range(0..=999_999u64),
+            )
+            .on_hover_text(
+                "Ground props seed. The same seed and settings give the same ground every time.",
+            )
+            .changed()
+        {
+            changed = true;
+        }
+    });
+    let mut grass_count = props.grass_count as f32;
+    if ground_slider(
+        ui,
+        theme,
+        "Grass tufts",
+        &mut grass_count,
+        0.0..=MAX_GRASS_TUFTS as f32,
+        0,
+        "Number of grass tufts around the base.",
+    ) {
+        props.grass_count = grass_count.round().clamp(0.0, MAX_GRASS_TUFTS as f32) as u32;
+        changed = true;
+    }
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Grass radius",
+        &mut props.grass_radius,
+        0.5..=16.0,
+        1,
+        "Radius of the grassy patch around the trunk, in metres.",
+    );
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Grass height",
+        &mut props.grass_height,
+        0.05..=1.2,
+        2,
+        "Height of one grass tuft, in metres.",
+    );
+    let mut rock_count = props.rock_count as f32;
+    if ground_slider(
+        ui,
+        theme,
+        "Rocks",
+        &mut rock_count,
+        0.0..=MAX_ROCKS as f32,
+        0,
+        "Number of rocks and stones on the ground.",
+    ) {
+        props.rock_count = rock_count.round().clamp(0.0, MAX_ROCKS as f32) as u32;
+        changed = true;
+    }
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Rock radius",
+        &mut props.rock_radius,
+        0.5..=16.0,
+        1,
+        "Radius of the rock scatter around the trunk, in metres.",
+    );
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Rock size",
+        &mut props.rock_size,
+        0.08..=1.5,
+        2,
+        "Base size of a rock, in metres.",
+    );
+    if changed {
+        let clamped = props.clamped();
+        state.set_ground_props(clamped);
+    }
+}
+
 pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let theme = state.theme;
     let forest_mode = state.scene_mode().is_forest();
@@ -2648,32 +2820,37 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         ui.add_space(2.0);
         growth_row(ui, &theme, state);
         ui.add_space(2.0);
+        let props_open = state.props_open;
         if state.scene_mode().is_forest() {
             ground_row(ui, &theme, state);
             ui.add_space(2.0);
-        } else if !state.environment_settings().on && !state.roots_settings().on {
-            // Both sections are at rest: keep the exact old layout so the
-            // node graph below keeps every pixel of room.
-            roots_section(ui, &theme, state);
-            ui.add_space(2.0);
         } else {
-            // Roots and Environment together are taller than the panel on a
-            // laptop screen, so they scroll in their own area and stay
-            // reachable without dragging the splitter.
-            let max_height = (ui.available_height() - 60.0).clamp(96.0, 420.0);
-            let mut area = egui::ScrollArea::vertical()
-                .id_salt("generation_controls")
-                .max_height(max_height)
-                .auto_shrink([false, true]);
-            if let Some(offset) = state.generation_scroll.take() {
-                area = area.vertical_scroll_offset(offset);
-            }
-            area.show(ui, |ui| {
+            if !state.environment_settings().on && !state.roots_settings().on && !props_open {
+                // Every section is at rest: keep the layout as it was so the
+                // node graph below keeps its room.
                 roots_section(ui, &theme, state);
                 ui.add_space(2.0);
-                environment_section(ui, &theme, state);
-                ui.add_space(2.0);
-            });
+            } else {
+                // Roots, Environment and the Ground props together are taller
+                // than the panel on a laptop screen, so they scroll in their
+                // own area and stay reachable without dragging the splitter.
+                let max_height = (ui.available_height() - 60.0).clamp(96.0, 420.0);
+                let mut area = egui::ScrollArea::vertical()
+                    .id_salt("generation_controls")
+                    .max_height(max_height)
+                    .auto_shrink([false, true]);
+                if let Some(offset) = state.generation_scroll.take() {
+                    area = area.vertical_scroll_offset(offset);
+                }
+                area.show(ui, |ui| {
+                    roots_section(ui, &theme, state);
+                    ui.add_space(2.0);
+                    ground_props_controls(ui, &theme, state);
+                    ui.add_space(2.0);
+                    environment_section(ui, &theme, state);
+                    ui.add_space(2.0);
+                });
+            }
         }
         // Reusable presets sit at the top of the panel, never over Materials.
         state.preset_library_section(ui);
@@ -2884,7 +3061,9 @@ fn tile_layout(state: &AppState, zoom: f32) -> (egui::Vec2, egui::Vec2) {
 /// Fit the tiles to the canvas the first time and after an Add, then keep the
 /// pan inside the tile bounds.
 fn fit_graph_canvas(state: &mut AppState, rect: Rect) {
-    let margin = 14.0;
+    // A short canvas (1280x720) gets a smaller margin, so every tile centre
+    // still lands inside it.
+    let margin = (rect.height() * 0.05).clamp(2.0, 14.0);
     let (mut low, mut span) = tile_layout(state, state.node_view.zoom);
     if span.x <= 0.0 {
         return;
@@ -2895,7 +3074,7 @@ fn fit_graph_canvas(state: &mut AppState, rect: Rect) {
         // at 1280x720 where the canvas is about a hundred pixels tall.
         let fit = ((rect.width() - margin * 2.0) / span.x)
             .min((rect.height() - margin * 2.0) / span.y)
-            .clamp(0.12, 1.2);
+            .clamp(0.06, 1.2);
         if fit < state.node_view.zoom {
             state.node_view.zoom = fit;
             let layout = tile_layout(state, state.node_view.zoom);

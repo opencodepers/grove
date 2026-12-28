@@ -119,6 +119,9 @@ struct MaterialUniform {
     shader_tint: [f32; 4],
     /// rgb is the snow colour, w the snow cover multiplier.
     snow_tint: [f32; 4],
+    /// x is the procedural surface detail: 1 for bark and rock, 0 for leaves
+    /// and cards. y and z are spare.
+    detail: [f32; 4],
 }
 
 #[repr(C)]
@@ -134,6 +137,9 @@ struct GpuVertex {
     wind_b: [f32; 4],
     /// 1 for a leaf card or billboard card, 0 for bark and roots.
     leaf: f32,
+    /// Sun and sky reaching this vertex, 0 to 1. 1 is fully lit; lower values
+    /// sit inside the crown shade.
+    shade: f32,
 }
 
 /// One tree's instance data in a GPU instance buffer: the transform rows with
@@ -344,8 +350,10 @@ pub struct SceneRenderer {
     leaf_instanced_pipeline: wgpu::RenderPipeline,
     line_instanced_pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
-    /// The ground shadow fan. Written each frame when the shadow is on.
+    /// The soft ground shadow mesh. Written each frame when the shadow is on.
     shadow: wgpu::Buffer,
+    /// Triangle pipeline for the soft shadow: alpha blended, no depth write.
+    shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     /// The depth-based ambient occlusion pass, and its uniform buffer.
     ao_pipeline: wgpu::RenderPipeline,
@@ -367,11 +375,17 @@ pub struct SceneRenderer {
     /// get a material and a mesh of their own.
     cards: MaterialGpu,
     wire: MaterialGpu,
+    /// White materials for the ground props: the grass and rock colours live
+    /// in the vertex colours of their meshes.
+    prop_rocks: MaterialGpu,
+    prop_grass: MaterialGpu,
 
     bark_mesh: Option<GpuMesh>,
     root_mesh: Option<GpuMesh>,
     leaf_mesh: Option<GpuMesh>,
     card_mesh: Option<GpuMesh>,
+    prop_rock_mesh: Option<GpuMesh>,
+    prop_grass_mesh: Option<GpuMesh>,
     /// One instanced group per species and LOD of the current forest. Empty
     /// draws the single tree.
     forest_groups: Vec<GpuForestGroup>,
@@ -582,6 +596,11 @@ impl SceneRenderer {
                     offset: 76,
                     shader_location: 6,
                 },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32,
+                    offset: 80,
+                    shader_location: 14,
+                },
             ],
         };
         let instance_layout = wgpu::VertexBufferLayout {
@@ -780,7 +799,7 @@ impl SceneRenderer {
                 module: &shader,
                 entry_point: Some("grid_vs"),
                 compilation_options: Default::default(),
-                buffers: &[Some(grid_layout)],
+                buffers: &[Some(grid_layout.clone())],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -833,6 +852,40 @@ impl SceneRenderer {
                 depth_compare: Some(wgpu::CompareFunction::Always),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("soft shadow pipeline"),
+            layout: Some(&camera_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("grid_vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(grid_layout.clone())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("grid_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            // The shadow lies on the ground: it tests depth but writes none.
+            depth_stencil: Some(wgpu::DepthStencilState {
+                depth_write_enabled: Some(false),
+                ..depth_state.clone()
             }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
@@ -894,7 +947,7 @@ impl SceneRenderer {
                     position: [0.0, 0.0, 0.0],
                     color: [0.0, 0.0, 0.0, 0.0],
                 };
-                256
+                1536
             ]),
             wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         );
@@ -917,6 +970,8 @@ impl SceneRenderer {
         let leaves = MaterialGpu::new(device, queue, &material_layout, &sampler);
         let cards = MaterialGpu::new(device, queue, &material_layout, &sampler);
         let wire = MaterialGpu::new(device, queue, &material_layout, &sampler);
+        let prop_rocks = MaterialGpu::new(device, queue, &material_layout, &sampler);
+        let prop_grass = MaterialGpu::new(device, queue, &material_layout, &sampler);
 
         Self {
             bark_pipeline,
@@ -927,6 +982,7 @@ impl SceneRenderer {
             line_instanced_pipeline,
             grid_pipeline,
             shadow,
+            shadow_pipeline,
             sky_pipeline,
             ao_pipeline,
             ao_layout,
@@ -941,10 +997,14 @@ impl SceneRenderer {
             leaves,
             cards,
             wire,
+            prop_rocks,
+            prop_grass,
             bark_mesh: None,
             root_mesh: None,
             leaf_mesh: None,
             card_mesh: None,
+            prop_rock_mesh: None,
+            prop_grass_mesh: None,
             forest_groups: Vec::new(),
             single_group: None,
             material_pipeline_layout,
@@ -961,6 +1021,28 @@ impl SceneRenderer {
         self.bark_mesh = GpuMesh::new(device, queue, "bark", &tree.bark, false);
         self.root_mesh = GpuMesh::new(device, queue, "roots", &tree.roots, false);
         self.leaf_mesh = GpuMesh::new(device, queue, "leaves", &tree.leaves, true);
+    }
+
+    /// Replace the GPU buffers for the ground props of the single-tree scene.
+    /// The prop colours are sRGB vertex colours, so they are converted to
+    /// linear light on the way to the GPU. An empty mesh clears the props.
+    pub fn upload_props(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        props: &crate::tree::props::GroundPropsMesh,
+    ) {
+        let linear = |mesh: &MeshData| -> MeshData {
+            let mut out = mesh.clone();
+            for colour in &mut out.colors {
+                *colour = colour.map(crate::model::srgb_to_linear);
+            }
+            out
+        };
+        let rocks = linear(&props.rocks);
+        let grass = linear(&props.grass);
+        self.prop_rock_mesh = GpuMesh::new(device, queue, "ground rocks", &rocks, false);
+        self.prop_grass_mesh = GpuMesh::new(device, queue, "ground grass", &grass, true);
     }
 
     /// Upload the single tree for the instanced GPU wind path: identity
@@ -1103,6 +1185,11 @@ impl SceneRenderer {
                     format: wgpu::VertexFormat::Float32,
                     offset: 76,
                     shader_location: 6,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32,
+                    offset: 80,
+                    shader_location: 14,
                 },
             ],
         };
@@ -1508,6 +1595,16 @@ impl SceneRenderer {
             0,
             bytemuck::bytes_of(&cards_uniform(mode)),
         );
+        queue.write_buffer(
+            &self.prop_rocks.uniform,
+            0,
+            bytemuck::bytes_of(&prop_rock_uniform(mode)),
+        );
+        queue.write_buffer(
+            &self.prop_grass.uniform,
+            0,
+            bytemuck::bytes_of(&prop_grass_uniform(mode)),
+        );
 
         for group in &self.forest_groups {
             queue.write_buffer(
@@ -1612,41 +1709,54 @@ impl SceneRenderer {
                 pass.draw(0..clipped.len() as u32, 0..1);
             }
 
-            // A simple ground shadow: a dark fan of lines under the crown. It
-            // is not a shadow map and it does not follow the light.
+            // A soft ground shadow under the crown: a triangle fan with an
+            // alpha falloff to zero at the rim, shifted a little away from the
+            // light. It is not a shadow map, but it reads as dappled shade.
             if let Some([x, z, radius]) = shadow {
-                let mut vertices = Vec::with_capacity(192);
-                let center = [x, 0.012, z];
-                let segments = 48;
-                let mut previous = [0.0f32; 3];
-                for index in 0..=segments {
+                let radius = radius.max(0.05);
+                // The sun sits toward +x/+z, so the shadow falls back from it.
+                let cx = x - radius * 0.22;
+                let cz = z - radius * 0.16;
+                // Ring radius as a fraction of the shadow reach and its alpha.
+                let rings: [(f32, f32); 6] = [
+                    (0.0, 0.52),
+                    (0.24, 0.50),
+                    (0.48, 0.44),
+                    (0.70, 0.33),
+                    (0.88, 0.17),
+                    (1.06, 0.0),
+                ];
+                // An ellipse a little wider across than along the light.
+                let squash = 0.88;
+                let segments = 44usize;
+                let mut vertices = Vec::with_capacity((rings.len() - 1) * segments * 6);
+                let point = |ring: usize, index: usize| -> GridVertex {
+                    let (reach, alpha) = rings[ring];
                     let angle = index as f32 / segments as f32 * std::f32::consts::TAU;
-                    let point = [x + angle.cos() * radius, 0.012, z + angle.sin() * radius];
-                    vertices.push(GridVertex {
-                        position: center,
-                        color: [0.0, 0.0, 0.0, 0.55],
-                    });
-                    vertices.push(GridVertex {
-                        position: point,
-                        color: [0.0, 0.0, 0.0, 0.55],
-                    });
-                    if index > 0 {
-                        vertices.push(GridVertex {
-                            position: previous,
-                            color: [0.0, 0.0, 0.0, 0.55],
-                        });
-                        vertices.push(GridVertex {
-                            position: point,
-                            color: [0.0, 0.0, 0.0, 0.55],
-                        });
+                    let px = cx + angle.cos() * radius * reach;
+                    let pz = cz + angle.sin() * radius * reach * squash;
+                    GridVertex {
+                        position: [px, 0.014, pz],
+                        color: [0.0, 0.0, 0.0, alpha],
                     }
-                    previous = point;
+                };
+                for ring in 0..rings.len() - 1 {
+                    for index in 0..segments {
+                        let next = (index + 1) % segments;
+                        let inner0 = point(ring, index);
+                        let inner1 = point(ring, next);
+                        let outer0 = point(ring + 1, index);
+                        let outer1 = point(ring + 1, next);
+                        vertices
+                            .extend_from_slice(&[inner0, inner1, outer0, inner1, outer1, outer0]);
+                    }
                 }
+                let count = vertices.len() as u32;
                 queue.write_buffer(&self.shadow, 0, bytemuck::cast_slice(&vertices));
-                pass.set_pipeline(&self.grid_pipeline);
+                pass.set_pipeline(&self.shadow_pipeline);
                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
                 pass.set_vertex_buffer(0, self.shadow.slice(..));
-                pass.draw(0..vertices.len() as u32, 0..1);
+                pass.draw(0..count, 0..1);
             }
 
             let single_draw = self.forest_groups.is_empty() && self.single_group.is_some();
@@ -1771,6 +1881,28 @@ impl SceneRenderer {
             } else {
                 self.draw_calls.set(0);
             }
+            // Ground props of the single-tree scene: grass through the leaf
+            // shader, rocks through the bark shader with its stone detail.
+            if tree_visible && !matches!(mode, DisplayMode::Wireframe) {
+                let mut extra = 0u32;
+                if let Some(mesh) = &self.prop_rock_mesh {
+                    pass.set_pipeline(&self.bark_pipeline);
+                    pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    pass.set_bind_group(1, &self.prop_rocks.bind_group, &[]);
+                    mesh.draw(&mut pass);
+                    extra += 1;
+                }
+                if let Some(mesh) = &self.prop_grass_mesh {
+                    pass.set_pipeline(&self.leaf_pipeline);
+                    pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    pass.set_bind_group(1, &self.prop_grass.bind_group, &[]);
+                    mesh.draw(&mut pass);
+                    extra += 1;
+                }
+                if extra > 0 {
+                    self.draw_calls.set(self.draw_calls.get() + extra);
+                }
+            }
         }
 
         // Ambient occlusion: one extra full-screen pass over the depth the
@@ -1869,6 +2001,12 @@ impl Viewport {
     /// Replace the GPU buffers for the billboard cards of a forest.
     pub fn upload_cards(&mut self, rs: &RenderState, cards: &TreeMesh) {
         self.renderer.upload_cards(&rs.device, &rs.queue, cards);
+    }
+
+    /// Upload the ground props of the single-tree scene. An empty mesh clears
+    /// them.
+    pub fn upload_props(&mut self, rs: &RenderState, props: &crate::tree::props::GroundPropsMesh) {
+        self.renderer.upload_props(&rs.device, &rs.queue, props);
     }
 
     /// Move the billboard cards to their new wind pose.
@@ -2240,6 +2378,7 @@ fn gpu_vertices(data: &MeshData, leaf: bool) -> Vec<GpuVertex> {
                 data.trunk.get(index).copied().unwrap_or(0.0),
             ],
             leaf: if leaf { 1.0 } else { 0.0 },
+            shade: data.shade.get(index).copied().unwrap_or(1.0),
         })
         .collect()
 }
@@ -2410,6 +2549,7 @@ fn bark_uniform(materials: &Materials, mode: DisplayMode) -> MaterialUniform {
         shader_b,
         shader_tint,
         snow_tint,
+        detail: [1.0, 0.0, 0.0, 0.0],
     }
 }
 
@@ -2470,6 +2610,46 @@ fn leaf_uniform(materials: &Materials, mode: DisplayMode) -> MaterialUniform {
         shader_b,
         shader_tint,
         snow_tint,
+        detail: [0.0; 4],
+    }
+}
+
+/// White bark material for the rock props. The stone colour sits in the vertex
+/// colours; `detail.y` turns on the stone mottling in the fragment shader.
+fn prop_rock_uniform(mode: DisplayMode) -> MaterialUniform {
+    MaterialUniform {
+        color: [1.0, 1.0, 1.0, 1.0],
+        params: [1.0, -1.0, mode.code(), 0.12],
+        extra: [0.0, 0.0, 1.0, 0.0],
+        back: [1.0, 1.0, 1.0, 0.0],
+        uv_rect: [0.0, 0.0, 0.0, 0.0],
+        maps: [0.0, 0.0, 0.0, 0.0],
+        shader_a: [0.0; 4],
+        shader_b: [0.0; 4],
+        shader_tint: [1.0, 1.0, 1.0, 0.0],
+        snow_tint: [0.787, 0.848, 0.955, 1.0],
+        detail: [0.0, 1.0, 0.0, 0.0],
+    }
+}
+
+/// White leaf material for the grass props: the blade colours sit in the vertex
+/// colours, and the leaf shader adds translucency and the baked ground shade.
+fn prop_grass_uniform(mode: DisplayMode) -> MaterialUniform {
+    MaterialUniform {
+        color: [1.0, 1.0, 1.0, 1.0],
+        params: [1.0, -1.0, mode.code(), 0.6],
+        // x is subsurface scatter, z is two-sided; w 0 keeps the normal leaf
+        // lighting rather than the pre-lit card path.
+        extra: [0.55, 0.0, 1.0, 0.0],
+        back: [1.0, 1.0, 1.0, 0.0],
+        uv_rect: [0.0, 0.0, 0.0, 0.0],
+        // y is leaf gloss, w is leaf translucency.
+        maps: [0.0, 0.35, 0.0, 0.5],
+        shader_a: [0.0; 4],
+        shader_b: [0.0; 4],
+        shader_tint: [1.0, 1.0, 1.0, 0.0],
+        snow_tint: [0.787, 0.848, 0.955, 1.0],
+        detail: [0.0; 4],
     }
 }
 
@@ -2486,6 +2666,7 @@ fn cards_uniform(mode: DisplayMode) -> MaterialUniform {
         shader_b: [0.0; 4],
         shader_tint: [1.0, 1.0, 1.0, 0.0],
         snow_tint: [0.787, 0.848, 0.955, 1.0],
+        detail: [0.0; 4],
     }
 }
 
@@ -2887,6 +3068,8 @@ struct Material {
     shader_tint: vec4<f32>,
     // rgb: snow colour, w: snow cover multiplier.
     snow_tint: vec4<f32>,
+    // x: procedural surface detail (1 for bark and rock, 0 for leaves).
+    detail: vec4<f32>,
 };
 
 struct ForestWind {
@@ -2908,6 +3091,7 @@ struct MeshIn {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) color: vec3<f32>,
+    @location(14) shade: f32,
 };
 
 struct MeshOut {
@@ -2917,6 +3101,7 @@ struct MeshOut {
     @location(2) height: f32,
     @location(3) color: vec3<f32>,
     @location(4) world: vec3<f32>,
+    @location(5) shade: f32,
 };
 
 // The wind constants, the gust and the bend formula follow `src/wind.rs`:
@@ -2978,6 +3163,7 @@ struct InstancedIn {
     @location(11) place: vec4<f32>,
     @location(12) shape: vec4<f32>,
     @location(13) shape2: vec4<f32>,
+    @location(14) shade: f32,
 };
 
 @vertex
@@ -2989,6 +3175,7 @@ fn mesh_vs(in: MeshIn) -> MeshOut {
     out.height = in.position.y;
     out.color = in.color;
     out.world = in.position;
+    out.shade = in.shade;
     return out;
 }
 
@@ -3113,6 +3300,7 @@ fn mesh_instanced_vs(in: InstancedIn) -> MeshOut {
     out.height = pose.world_rest.y;
     out.color = in.color * in.tint_seed.rgb;
     out.world = world;
+    out.shade = in.shade;
     return out;
 }
 
@@ -3239,6 +3427,46 @@ fn surface_uv(uv: vec2<f32>) -> vec2<f32> {
     return (index + fract(tiled)) / columns;
 }
 
+// A smooth value noise in 3D, used for the bark grain and stone mottling.
+fn surface_hash(p: vec3<f32>) -> f32 {
+    return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
+}
+
+fn surface_noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = surface_hash(i);
+    let b = surface_hash(i + vec3<f32>(1.0, 0.0, 0.0));
+    let c = surface_hash(i + vec3<f32>(0.0, 1.0, 0.0));
+    let d = surface_hash(i + vec3<f32>(1.0, 1.0, 0.0));
+    let e = surface_hash(i + vec3<f32>(0.0, 0.0, 1.0));
+    let g = surface_hash(i + vec3<f32>(1.0, 0.0, 1.0));
+    let h = surface_hash(i + vec3<f32>(0.0, 1.0, 1.0));
+    let k = surface_hash(i + vec3<f32>(1.0, 1.0, 1.0));
+    return mix(
+        mix(mix(a, b, u.x), mix(c, d, u.x), u.y),
+        mix(mix(e, g, u.x), mix(h, k, u.x), u.y),
+        u.z,
+    );
+}
+
+fn surface_fbm(p: vec3<f32>) -> f32 {
+    return 0.55 * surface_noise(p)
+        + 0.30 * surface_noise(p * 2.03 + vec3<f32>(1.7, 4.3, 2.9))
+        + 0.15 * surface_noise(p * 4.11 + vec3<f32>(8.1, 2.2, 5.4));
+}
+
+// Bark furrows: the ridges run along the tube, so the grain follows uv.x
+// around the bark and the world height up the trunk.
+fn bark_ridge(world: vec3<f32>, around: f32) -> f32 {
+    let cx = cos(around) * 2.4 + world.x * 0.5;
+    let cz = sin(around) * 2.4 + world.z * 0.5;
+    let coarse = surface_fbm(vec3<f32>(cx * 1.7, world.y * 1.05 + cz * 0.3, cz * 1.7 + 3.1));
+    let fine = surface_noise(vec3<f32>(cx * 6.0, world.y * 2.2, cz * 6.0));
+    return smoothstep(0.34, 0.66, coarse * 0.82 + fine * 0.18);
+}
+
 @fragment
 fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let mode = material.params.z;
@@ -3246,26 +3474,99 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         return vec4<f32>(normalize(in.normal) * 0.5 + vec3<f32>(0.5), 1.0);
     }
     let texel = textureSample(material_texture, material_sampler, surface_uv(in.uv));
-    let raw = graph_layer(
+    var raw = graph_layer(
         material.color.rgb * texel.rgb * in.color,
         in.uv,
         clamp(in.height * 0.25, 0.0, 1.0),
         in.normal,
     );
+    // Natural bark: plates and furrows, colour mottling, pale lichen flecks and
+    // a little moss creeping up from the foot. Ground rocks share this path
+    // with their own colour, so the same noise reads as stone.
+    let detail = material.detail.x;
+    let stone = material.detail.y;
+    let around = in.uv.x * 6.28318;
+    var ridge = 0.5;
+    if (stone > 0.0) {
+        // Ground rocks: mottled stone plates with a fine grain, so a boulder
+        // reads as stone and not as bark.
+        let mottle = surface_fbm(in.world * 3.1 + vec3<f32>(1.3, 4.7, 2.1));
+        let grain = surface_noise(in.world * 11.0);
+        ridge = smoothstep(0.30, 0.70, mottle * 0.72 + grain * 0.28);
+        raw = raw * mix(vec3<f32>(0.70, 0.70, 0.72), vec3<f32>(1.08, 1.06, 1.02), ridge);
+    } else if (detail > 0.0) {
+        ridge = bark_ridge(in.world, around);
+        let mottle = surface_fbm(in.world * 0.9 + vec3<f32>(2.3, 0.7, 5.1));
+        let streak = surface_fbm(
+            vec3<f32>(cos(around) * 3.4, in.world.y * 1.9, sin(around) * 3.4) + in.world * 0.25
+        );
+        var tint = mix(vec3<f32>(0.58, 0.56, 0.54), vec3<f32>(1.18, 1.10, 1.00), ridge);
+        tint *= mix(
+            vec3<f32>(0.84, 0.82, 0.80),
+            vec3<f32>(1.14, 1.08, 0.98),
+            clamp(mottle * 0.65 + streak * 0.35, 0.0, 1.0),
+        );
+        raw = raw * tint;
+        // Small pale lichen flecks, mostly on the plates between furrows.
+        let fleck = smoothstep(0.74, 0.90, surface_noise(in.world * 5.5 + vec3<f32>(4.0, 1.0, 7.0)));
+        raw = mix(raw, vec3<f32>(0.40, 0.44, 0.35), fleck * ridge * 0.30);
+        // Soft green moss creeping up from the damp foot of the trunk.
+        let foot = clamp(1.0 - in.height / 2.2, 0.0, 1.0);
+        let moss = foot * foot * smoothstep(
+            0.2,
+            0.7,
+            surface_fbm(in.world * 1.9 + vec3<f32>(7.0, 3.0, 1.0)),
+        );
+        raw = mix(raw, raw * vec3<f32>(0.66, 1.06, 0.36) + vec3<f32>(0.015, 0.045, 0.0), moss * 0.75);
+    }
     let base = snow_layer(raw, in.normal, front, material.maps.z);
     if (mode > 0.5 && mode < 1.5) {
         return vec4<f32>(encode(base), 1.0);
     }
-    // The gloss lifts the lit side a little, so the Gloss slot does something.
+    // Soft daylight: direct sun and sky fill, reduced under the canopy by the
+    // baked shade so the crown shadows the trunk and lower limbs.
     let gloss = material.params.w;
-    var lit = shade(base, in.normal, front) * (1.0 + gloss * 0.25);
+    let light = normalize(camera.light_dir.xyz);
+    var n = normalize(in.normal);
+    if (!front) {
+        n = -n;
+    }
+    if (detail > 0.0) {
+        let tangent = vec3<f32>(-sin(around), 0.0, cos(around));
+        n = normalize(n + tangent * (ridge - 0.5) * (0.55 + material.maps.x * 0.9));
+    }
+    let shade_factor = clamp(in.shade, 0.0, 1.0);
+    let diffuse = max(dot(n, light), 0.0) * camera.light_dir.w;
+    let sky = 0.55 + 0.35 * clamp(n.y, -1.0, 1.0);
+    var lit = base
+        * (
+            diffuse * 0.95 * mix(0.38, 1.0, shade_factor)
+                + sky * 0.46 * mix(0.58, 1.0, shade_factor)
+        )
+        * (1.0 + gloss * 0.25);
+    // Roughness varies across the bark: the furrows are matte and the plates a
+    // little smoother, so the sun leaves a soft broken sheen.
+    if (stone > 0.0) {
+        lit = lit * mix(0.88, 1.08, ridge);
+    }
+    if (detail > 0.0) {
+        lit = lit * mix(0.86, 1.10, ridge);
+        let rough = clamp(0.62 + 0.26 * (1.0 - ridge) - gloss * 0.30, 0.08, 0.95);
+        let half_dir = normalize(light + vec3<f32>(0.0, 0.25, 0.55));
+        let spec = pow(max(dot(n, half_dir), 0.0), 14.0)
+            * (1.0 - rough)
+            * 0.55
+            * camera.light_dir.w
+            * mix(0.3, 1.0, shade_factor);
+        lit = lit + vec3<f32>(1.0, 0.93, 0.82) * spec;
+    }
     // Bark bump adds a ridge pattern that catches the light.
     let bump = material.maps.x;
-    let ridge = 0.5 + 0.5 * sin(in.uv.y * 42.0 + in.height * 6.0) * sin(in.uv.x * 18.0);
-    lit = lit * (1.0 + bump * 0.45 * (ridge - 0.5));
+    let ridge_pattern = 0.5 + 0.5 * sin(in.uv.y * 42.0 + in.height * 6.0) * sin(in.uv.x * 18.0);
+    lit = lit * (1.0 + bump * 0.45 * (ridge_pattern - 0.5));
     // Bark wetness darkens the bark and adds a cool sheen on the ridges.
     let wet = material.maps.y;
-    lit = lit * (1.0 - wet * 0.22) + vec3<f32>(0.07, 0.09, 0.11) * wet * (0.35 + 0.65 * ridge);
+    lit = lit * (1.0 - wet * 0.22) + vec3<f32>(0.07, 0.09, 0.11) * wet * (0.35 + 0.65 * ridge_pattern);
     // The Height slot lifts the upper bark a little, so it reaches the image.
     let lift = clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.12;
     lit = lit * (1.0 + lift);
@@ -3373,25 +3674,53 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (material.extra.w > 0.5) {
         return vec4<f32>(encode(base), 1.0);
     }
-    // The leaf normal and roughness maps shape the Lit leaf.
-    let normal_sample = textureSample(normal_map, material_sampler, uv).rgb;
-    let rough = textureSample(roughness_map, material_sampler, uv).r;
-    let lit_normal = perturbed_normal(in.normal, in.world, uv, normal_sample, material.maps.x);
-    var lit = shade(base, lit_normal, face);
-    // Leaves let a little light through, so the shaded side is not black. The
-    // Subsurface slot sets how much, and a back face lets more through.
-    let through = material.extra.x * select(0.45, 0.25, front)
-        + material.maps.w * select(0.70, 0.40, front);
-    // Translucent leaves pass a warmer light through to the shaded side.
-    let warmth = vec3<f32>(1.0 + material.maps.w * 0.18, 1.0 + material.maps.w * 0.22, 1.0 - material.maps.w * 0.10);
-    lit = lit + base * through * warmth;
-    // A lit leaf face lets subsurface light through toward the camera.
-    let facing = max(dot(normalize(lit_normal), normalize(camera.light_dir.xyz)), 0.0);
-    lit = lit + base * material.extra.x * material.maps.w * facing * 0.25;
-    // Smooth leaf pixels pick up a little more light; rough pixels stay matte.
+    // The leaf normal and roughness maps shape the Lit leaf. Without a map
+    // the vertex normal and a smooth leaf are used, which keeps the common
+    // case (no maps) free of the extra samples.
+    var lit_normal = in.normal;
+    if (material.maps.x > 0.0) {
+        let normal_sample = textureSample(normal_map, material_sampler, uv).rgb;
+        lit_normal = perturbed_normal(in.normal, in.world, uv, normal_sample, material.maps.x);
+    }
+    var rough = 0.0;
+    if (material.maps.y > 0.0) {
+        rough = textureSample(roughness_map, material_sampler, uv).r;
+    }
+    let light = normalize(camera.light_dir.xyz);
+    let light_on = camera.light_dir.w;
+    var n = normalize(lit_normal);
+    if (!face) {
+        n = -n;
+    }
+    // Soft self-shadowing baked per leaf: inner and lower leaves sit in the
+    // shade of the leaves above them, and the crown edge catches the sun.
+    let canopy = clamp(in.shade, 0.0, 1.0);
+    // Wrap lighting: a leaf keeps colour a little past the terminator, so the
+    // crown reads soft instead of faceted.
+    let ndl = dot(n, light);
+    let wrap = clamp((ndl + 0.42) / 1.42, 0.0, 1.0);
+    let soft = wrap * wrap * (3.0 - 2.0 * wrap);
+    let sun = soft * light_on * mix(0.22, 1.0, canopy) * 1.3;
+    let sky = 0.50 + 0.30 * clamp(n.y, -1.0, 1.0);
+    let ambient = sky * 0.46 * mix(0.46, 1.0, canopy);
+    // Cool light from the sky above and a little warm bounce from below.
+    let fill = vec3<f32>(0.90, 0.96, 1.0) * ambient
+        + vec3<f32>(0.30, 0.27, 0.15) * max(-n.y, 0.0) * 0.16;
+    let sunlight = vec3<f32>(1.04, 0.98, 0.80);
+    var lit = base * (fill + sunlight * sun);
+    // Subsurface scatter and translucency: soft light keeps the shaded side of
+    // a leaf green instead of black, and thin back-lit leaves glow warm.
+    let through = material.maps.w;
+    let subsurface = material.extra.x;
+    let back_light = max(-ndl, 0.0);
+    let glow = through * (0.26 + 0.92 * back_light) + subsurface * (0.16 + 0.34 * max(ndl, 0.0));
+    let warmth = vec3<f32>(1.0 + through * 0.22, 1.0 + through * 0.28, 1.0 - through * 0.16);
+    lit = lit + base * glow * warmth * mix(0.55, 1.0, canopy) * light_on * 0.62;
+    // A soft waxy sheen on leaves that face the sun.
     let graph_rough = select(material.maps.y, material.maps.y * (1.0 - material.shader_b.x) * 1.6, material.shader_a.x > 0.5);
     let gloss = (1.0 - rough) * graph_rough;
-    lit = lit * (1.0 + gloss * 0.3);
+    let sheen = pow(clamp(ndl * 0.5 + 0.5, 0.0, 1.0), 5.0) * gloss * 0.20 * light_on * canopy;
+    lit = lit + vec3<f32>(0.95, 0.98, 0.80) * sheen;
     // The Height slot lifts the upper leaves a little.
     lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);
     return vec4<f32>(encode(lit), 1.0);

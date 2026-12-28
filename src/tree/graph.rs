@@ -160,7 +160,7 @@ impl GraphDoc {
                 GraphKind::Trunk => {}
             }
         }
-        params.levels = levels.min(4);
+        params.levels = levels.min(crate::model::MAX_BRANCH_LEVELS);
         params.level_overrides = overrides;
         params.level_bend_curves = self
             .chain()
@@ -236,8 +236,8 @@ impl GraphDoc {
                     .iter()
                     .filter(|node| node.kind == GraphKind::Branch)
                     .count();
-                if branches >= 4 {
-                    return Err("The tree already has four branch levels.");
+                if branches >= crate::model::MAX_BRANCH_LEVELS as usize {
+                    return Err("The tree already has five branch levels.");
                 }
             }
             GraphKind::Fronds => {

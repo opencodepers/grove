@@ -128,6 +128,11 @@ pub struct RenderOptions {
     pub growth_window: bool,
     /// Ground layer settings applied before the image is drawn.
     pub ground: Option<crate::tree::ground::GroundParams>,
+    /// Ground props of the single-tree scene (grass tufts, rocks) applied
+    /// before the image is drawn.
+    pub ground_props: Option<crate::tree::props::GroundProps>,
+    /// Open the Ground props settings rows in the Generation panel.
+    pub props_open: bool,
     /// Turn the Paint tool on in a forest image.
     pub paint_active: bool,
     /// Brush settings shown in the Paint section of the Forest panel.
@@ -256,6 +261,8 @@ impl Default for RenderOptions {
             growth_rate: None,
             growth_window: false,
             ground: None,
+            ground_props: None,
+            props_open: false,
             paint_active: false,
             paint_brush: None,
             paint_strokes: Vec::new(),
@@ -661,6 +668,10 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     if let Some(ground) = &options.ground {
         state.set_ground(ground.clone());
     }
+    if let Some(props) = &options.ground_props {
+        state.set_ground_props(props.clone());
+    }
+    state.props_open = options.props_open;
     if let Some(roots) = &options.roots {
         state.set_roots(roots.clone());
         // Keep the whole root system in view: frame the bounds, which include

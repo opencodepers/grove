@@ -8,6 +8,21 @@ use std::path::Path;
 /// Version written into every `.preset.json` file.
 pub const PRESET_VERSION: u32 = 1;
 
+/// Surface material values a built-in preset brings for a natural look. A
+/// preset without one leaves the live surface settings alone, so a preset the
+/// user saved keeps whatever the materials already had.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PresetSurface {
+    /// How much light passes through the leaves, 0 to 1.
+    pub leaf_translucency: f32,
+    /// Soft scatter on the shaded side of a leaf, 0 to 1.
+    pub subsurface: f32,
+    /// Bark ridge relief, 0 to 1.
+    pub bark_bump: f32,
+    /// Per-plant colour shift, 0 to 1.
+    pub material_variation: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Preset {
     pub id: &'static str,
@@ -20,6 +35,9 @@ pub struct Preset {
     pub lifespan: f32,
     /// Growth rate: 1 is the standard age curve.
     pub growth_rate: f32,
+    /// Surface material values for the preset's natural look, when it has
+    /// some.
+    pub surface: Option<PresetSurface>,
 }
 
 impl Preset {
@@ -29,6 +47,13 @@ impl Preset {
         *params = self.params.clamped();
         materials.bark_color = self.bark_color;
         materials.leaf_color = self.leaf_color;
+        if let Some(surface) = self.surface {
+            materials.leaf_translucency = surface.leaf_translucency.clamp(0.0, 1.0);
+            materials.subsurface = surface.subsurface.clamp(0.0, 1.0);
+            materials.bark_bump = surface.bark_bump.clamp(0.0, 1.0);
+            materials.material_variation = surface.material_variation.clamp(0.0, 1.0);
+            materials.material_seed = params.seed.max(1);
+        }
     }
 }
 
@@ -70,46 +95,94 @@ fn preset(
         leaf_color,
         lifespan,
         growth_rate,
+        surface: None,
     }
 }
 
 fn oak() -> Preset {
-    preset(
+    // The English oak: a short, thick trunk that breaks into heavy limbs, five
+    // branch levels down to fine twigs, and a wide round crown of small,
+    // dense leaves right out to the edge.
+    let mut preset = preset(
         "oak",
-        "Oak",
-        "Short thick trunk and a wide, heavy round crown.",
+        "English Oak",
+        "Short thick trunk and a wide, heavy round crown of dense leaves.",
         TreeParams {
-            seed: 11_204,
-            trunk_height: 6.8,
-            base_radius: 0.46,
-            taper: 0.12,
-            curve: 0.12,
-            lean_degrees: 1.5,
+            seed: 11_212,
+            trunk_height: 8.6,
+            base_radius: 0.84,
+            taper: 0.16,
+            curve: 0.1,
+            lean_degrees: 1.2,
             stems: 1,
-            branch_count: 11,
-            branch_start: 0.25,
-            split_angle: 58.0,
-            spread: 0.55,
-            children_per_split: 2,
-            length_ratio: 0.72,
-            levels: 4,
-            crown_taper: 0.35,
-            branch_droop: 0.25,
-            gnarl: 0.35,
+            branch_count: 16,
+            branch_start: 0.42,
+            split_angle: 52.0,
+            spread: 0.34,
+            children_per_split: 3,
+            length_ratio: 0.82,
+            levels: 5,
+            crown_taper: 0.18,
+            branch_droop: 0.05,
+            gnarl: 0.28,
             leaf_density: 1.0,
-            leaf_size: 0.2,
-            leaf_aspect: 0.9,
-            radial_segments: 9,
-            segments_per_branch: 6,
-            level_overrides: Vec::new(),
+            leaf_size: 0.18,
+            leaf_aspect: 0.78,
+            leaf_shape_kind: crate::model::LeafShapeKind::Oak,
+            leaf_fold_degrees: 16.0,
+            leaf_stem: 0.0,
+            leaf_roll_degrees: 40.0,
+            leaf_pitch_degrees: 24.0,
+            leaf_scale_variation: 0.3,
+            leaf_tint_amount: 0.28,
+            leaf_placement: crate::model::LeafPlacement::Mesh,
+            leaf_count_per_meter: 21.0,
+            leaf_offset: 0.03,
+            leaf_spread: 0.5,
+            radial_segments: 8,
+            segments_per_branch: 4,
+            level_overrides: vec![
+                None,
+                Some(crate::model::LevelParams {
+                    count: 3,
+                    angle: 52.0,
+                    length: 0.82,
+                    taper: 0.24,
+                }),
+                Some(crate::model::LevelParams {
+                    count: 3,
+                    angle: 50.0,
+                    length: 0.78,
+                    taper: 0.22,
+                }),
+                Some(crate::model::LevelParams {
+                    count: 3,
+                    angle: 46.0,
+                    length: 0.7,
+                    taper: 0.2,
+                }),
+                Some(crate::model::LevelParams {
+                    count: 2,
+                    angle: 42.0,
+                    length: 0.62,
+                    taper: 0.18,
+                }),
+            ],
             leaf_mesh: true,
             ..TreeParams::default()
         },
-        [0.30, 0.22, 0.16],
-        [0.28, 0.49, 0.20],
+        [0.33, 0.27, 0.21],
+        [0.17, 0.31, 0.07],
         400.0,
         1.0,
-    )
+    );
+    preset.surface = Some(PresetSurface {
+        leaf_translucency: 0.45,
+        subsurface: 0.55,
+        bark_bump: 0.45,
+        material_variation: 0.25,
+    });
+    preset
 }
 
 fn pine() -> Preset {

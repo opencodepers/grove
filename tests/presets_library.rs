@@ -173,7 +173,8 @@ fn two_species_forest_uses_its_own_materials_and_billboard_textures() {
         "different species baked the same billboard image"
     );
 
-    let far = ForestCamera::new(glam::Vec3::new(0.0, 20.0, 140.0), 45.0, &base, 4);
+    // The oak is about 14 m tall, so 230 m is far enough for billboards.
+    let far = ForestCamera::new(glam::Vec3::new(0.0, 20.0, 230.0), 45.0, &base, 4);
     let variation = ForestVariation::default();
     let scene = ForestScene::build_with_variation_and_materials(
         &base,

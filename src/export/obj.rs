@@ -11,6 +11,19 @@ use std::path::Path;
 
 /// Write `path` plus a material library and any texture images next to it.
 pub fn export_obj(path: &Path, mesh: &TreeMesh, materials: &Materials) -> Result<(), String> {
+    export_obj_scene(path, mesh, None, materials)
+}
+
+/// Write the single-tree scene to OBJ: the tree plus the ground props (grass
+/// tufts, rocks and stones) when they are given. The props go out as two extra
+/// objects with vertex colours and their own flat materials.
+pub fn export_obj_scene(
+    path: &Path,
+    mesh: &TreeMesh,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
+    materials: &Materials,
+) -> Result<(), String> {
+    let props = props.filter(|props| !props.is_empty());
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -35,19 +48,37 @@ pub fn export_obj(path: &Path, mesh: &TreeMesh, materials: &Materials) -> Result
         Some(name)
     };
 
-    let obj = obj_text_with_snow(mesh, &mtl_name, materials.snow);
+    let obj = obj_text_scene_with_snow(mesh, props, &mtl_name, materials.snow);
     fs::write(path, obj).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
-    fs::write(
-        &mtl_path,
-        mtl_text_with_snow(
-            materials,
-            bark_map.as_deref(),
-            leaf_map.as_deref(),
-            materials.snow,
-        ),
-    )
-    .map_err(|e| format!("Cannot write {}: {e}", mtl_path.display()))?;
+    let mut mtl = mtl_text_with_snow(
+        materials,
+        bark_map.as_deref(),
+        leaf_map.as_deref(),
+        materials.snow,
+    );
+    if let Some(props) = props {
+        if !props.grass.is_empty() {
+            push_prop_mtl(&mut mtl, "GroundGrass", [0.31, 0.48, 0.14], 0.7);
+        }
+        if !props.rocks.is_empty() {
+            push_prop_mtl(&mut mtl, "GroundRocks", [0.56, 0.54, 0.50], 0.86);
+        }
+    }
+    fs::write(&mtl_path, mtl).map_err(|e| format!("Cannot write {}: {e}", mtl_path.display()))?;
     Ok(())
+}
+
+/// One flat MTL material for a prop object. The real colour is in the vertex
+/// colours that ride along with the `v` lines.
+pub(crate) fn push_prop_mtl(out: &mut String, name: &str, kd: [f32; 3], roughness: f32) {
+    let ns = (1.0 - roughness).clamp(0.0, 1.0) * 200.0;
+    let _ = writeln!(out, "\nnewmtl {name}");
+    let _ = writeln!(out, "Ka 0.000000 0.000000 0.000000");
+    let _ = write_color(out, kd);
+    let _ = writeln!(out, "Ks 0.020000 0.020000 0.020000");
+    let _ = writeln!(out, "Ns {ns:.1}");
+    let _ = writeln!(out, "d 1.000000");
+    let _ = writeln!(out, "illum 1");
 }
 
 fn copy_texture(source: &str, directory: &Path, base: &str) -> Result<Option<String>, String> {
@@ -78,6 +109,17 @@ pub fn obj_text(mesh: &TreeMesh, mtl_name: &str) -> String {
 /// The OBJ text with a snow amount: upward-facing bark and leaf triangles use
 /// the `Snow` material when the amount is above zero.
 pub fn obj_text_with_snow(mesh: &TreeMesh, mtl_name: &str, snow: f32) -> String {
+    obj_text_scene_with_snow(mesh, None, mtl_name, snow)
+}
+
+/// The OBJ text of the single-tree scene: the tree plus the ground props when
+/// they are given.
+pub fn obj_text_scene_with_snow(
+    mesh: &TreeMesh,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
+    mtl_name: &str,
+    snow: f32,
+) -> String {
     let mut out = String::with_capacity(mesh.vertex_count() * 64);
     let _ = writeln!(out, "# Grove tree export");
     let _ = writeln!(out, "# units: meters, Y up");
@@ -95,7 +137,49 @@ pub fn obj_text_with_snow(mesh: &TreeMesh, mtl_name: &str, snow: f32) -> String 
         write_mesh(&mut out, object, material, data, offset, snow);
         offset += data.vertex_count() as u32;
     }
+    if let Some(props) = props {
+        for (object, data) in [("GroundGrass", &props.grass), ("GroundRocks", &props.rocks)] {
+            if data.is_empty() {
+                continue;
+            }
+            write_prop_mesh(&mut out, object, data, offset);
+            offset += data.vertex_count() as u32;
+        }
+    }
     out
+}
+
+/// Write one prop object. Positions carry the sRGB vertex colour (`v x y z r
+/// g b`), which Blender and other OBJ readers keep as a colour layer.
+fn write_prop_mesh(out: &mut String, object: &str, data: &MeshData, offset: u32) {
+    let _ = writeln!(out, "o {object}");
+    for (index, p) in data.positions.iter().enumerate() {
+        let c = data.colors.get(index).copied().unwrap_or([1.0, 1.0, 1.0]);
+        let _ = writeln!(
+            out,
+            "v {:.6} {:.6} {:.6} {:.6} {:.6} {:.6}",
+            p[0], p[1], p[2], c[0], c[1], c[2]
+        );
+    }
+    for uv in &data.uvs {
+        let _ = writeln!(out, "vt {:.6} {:.6}", uv[0], 1.0 - uv[1]);
+    }
+    for n in &data.normals {
+        let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", n[0], n[1], n[2]);
+    }
+    let _ = writeln!(out, "usemtl {object}");
+    let _ = writeln!(out, "s 1");
+    let has_uv = !data.uvs.is_empty();
+    for tri in data.indices.chunks_exact(3) {
+        let a = tri[0] + offset + 1;
+        let b = tri[1] + offset + 1;
+        let c = tri[2] + offset + 1;
+        if has_uv {
+            let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
+        } else {
+            let _ = writeln!(out, "f {a}//{a} {b}//{b} {c}//{c}");
+        }
+    }
 }
 
 fn write_mesh(

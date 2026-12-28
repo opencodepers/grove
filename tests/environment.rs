@@ -24,9 +24,27 @@ fn close(a: f32, b: f32) -> bool {
 
 fn test_params() -> TreeParams {
     let mut params = presets::find_builtin("oak").expect("oak preset").params;
+    // A small, flat-crowned two-level tree with classic oval leaves. The
+    // shape is pinned here, so this test does not depend on how the built-in
+    // oak preset looks in the viewport.
+    params.trunk_height = 6.8;
+    params.base_radius = 0.46;
+    params.taper = 0.12;
+    params.curve = 0.12;
+    params.lean_degrees = 1.5;
     params.branch_count = 6;
+    params.branch_start = 0.25;
+    params.split_angle = 58.0;
+    params.spread = 0.55;
     params.levels = 2;
     params.children_per_split = 2;
+    params.length_ratio = 0.72;
+    params.crown_taper = 0.35;
+    params.branch_droop = 0.25;
+    params.gnarl = 0.35;
+    params.leaf_size = 0.2;
+    params.leaf_aspect = 0.9;
+    params.level_overrides = Vec::new();
     params.segments_per_branch = 3;
     params.radial_segments = 5;
     params.leaf_density = 0.25;

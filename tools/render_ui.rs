@@ -158,6 +158,9 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
                 }
                 options.stage_spread = Some(amount);
             }
+            "--props-open" => {
+                options.props_open = true;
+            }
             "--growth-window" => {
                 options.growth_window = true;
             }

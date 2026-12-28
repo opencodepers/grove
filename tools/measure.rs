@@ -31,6 +31,14 @@ fn main() {
     println!("build_ms {build_ms:.1}");
     println!("triangles {}", tree.triangle_count());
     println!("vertices {}", tree.vertex_count());
+    let stats = generator::mesh_stats(&params, 1.0, 0);
+    let grown = generator::growth_stats(&params, 1.0);
+    println!("branches {} leaves {}", grown.branches, grown.leaves);
+    println!(
+        "triangles_bark {} triangles_caps {} triangles_leaves {} bones {}",
+        stats.branch_tris, stats.cap_tris, stats.leaf_tris, stats.bones
+    );
+    println!("height {:.1} crown {:.1}", grown.height, grown.crown);
 
     let directory = std::env::temp_dir().join("grove_measure");
     let _ = std::fs::remove_dir_all(&directory);

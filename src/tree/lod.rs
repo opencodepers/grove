@@ -27,7 +27,7 @@ impl LodSettings {
     pub fn full(params: &TreeParams) -> Self {
         Self {
             sides: params.radial_segments.clamp(3, 12),
-            max_level: params.levels.clamp(1, 4),
+            max_level: params.levels.clamp(1, crate::model::MAX_BRANCH_LEVELS),
             branch_keep: 1.0,
             leaf_keep: 1.0,
             orphan_leaf_keep: 1.0,

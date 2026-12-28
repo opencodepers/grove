@@ -23,10 +23,11 @@ pub use forest::{
     export_forest_json_beside_with, export_forest_json_with, export_forest_obj,
 };
 pub use gltf::{
-    export_gltf, export_gltf_with, export_gltf_with_animations, export_gltf_with_animations_and_age,
+    export_gltf, export_gltf_scene_with_animations_and_age, export_gltf_with,
+    export_gltf_with_animations, export_gltf_with_animations_and_age,
 };
 pub use lods::{LodManifest, export_lod_set};
-pub use obj::export_obj;
+pub use obj::{export_obj, export_obj_scene};
 
 /// The advanced surface values an export carries in `extras.grove` or as MTL
 /// comments. The viewport, the previews and the billboards read the same

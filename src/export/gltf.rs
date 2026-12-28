@@ -32,7 +32,7 @@ pub fn export_gltf_named(
     materials: &Materials,
     node_name: &str,
 ) -> Result<(), String> {
-    export_gltf_named_with(path, mesh, materials, node_name, None, None)
+    export_gltf_named_with(path, mesh, materials, None, node_name, None, None)
 }
 
 /// Write glTF with the wind clip baked in. With `bake.enabled` false this is
@@ -47,7 +47,15 @@ pub fn export_gltf_with(
     if !bake.enabled {
         return export_gltf(path, mesh, materials);
     }
-    export_gltf_named_with(path, mesh, materials, "LOD0", Some((wind, bake)), None)
+    export_gltf_named_with(
+        path,
+        mesh,
+        materials,
+        None,
+        "LOD0",
+        Some((wind, bake)),
+        None,
+    )
 }
 
 /// Write glTF with the wind and growth clips, each baked when its settings
@@ -93,7 +101,28 @@ pub fn export_gltf_with_animations_and_age(
     if wind.is_none() && growth.is_none() {
         return export_gltf(path, mesh, materials);
     }
-    export_gltf_named_with(path, mesh, materials, "LOD0", wind, growth)
+    export_gltf_named_with(path, mesh, materials, None, "LOD0", wind, growth)
+}
+
+/// Write glTF for the single-tree scene: the tree with its wind and growth
+/// clips, plus the ground props (grass tufts, rocks and stones) when given.
+#[allow(clippy::too_many_arguments)]
+pub fn export_gltf_scene_with_animations_and_age(
+    path: &Path,
+    mesh: &TreeMesh,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
+    materials: &Materials,
+    wind: &Wind,
+    wind_bake: &WindBake,
+    seed: u64,
+    growth_bake: &GrowthBake,
+    growth_age: &GrowthAge,
+) -> Result<(), String> {
+    let wind = wind_bake.enabled.then_some((wind, wind_bake));
+    let growth = growth_bake
+        .enabled
+        .then_some((growth_bake, growth_age, seed));
+    export_gltf_named_with(path, mesh, materials, props, "LOD0", wind, growth)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -101,6 +130,7 @@ fn export_gltf_named_with(
     path: &Path,
     mesh: &TreeMesh,
     materials: &Materials,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
     node_name: &str,
     wind: Option<(&Wind, &WindBake)>,
     growth: Option<(&GrowthBake, &GrowthAge, u64)>,
@@ -117,8 +147,15 @@ fn export_gltf_named_with(
             .filter(|s| !s.is_empty())
             .unwrap_or("grove");
         let bin_name = format!("{stem}.bin");
-        let (document, bin) =
-            build_gltf_impl(mesh, materials, Some(&bin_name), node_name, wind, growth)?;
+        let (document, bin) = build_gltf_impl(
+            mesh,
+            props,
+            materials,
+            Some(&bin_name),
+            node_name,
+            wind,
+            growth,
+        )?;
         let text = serde_json::to_string_pretty(&document)
             .map_err(|e| format!("Cannot write glTF JSON: {e}"))?;
         let bin_path = path.with_file_name(&bin_name);
@@ -126,7 +163,8 @@ fn export_gltf_named_with(
             .map_err(|e| format!("Cannot write {}: {e}", bin_path.display()))?;
         fs::write(path, text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     } else {
-        let (document, bin) = build_gltf_impl(mesh, materials, None, node_name, wind, growth)?;
+        let (document, bin) =
+            build_gltf_impl(mesh, props, materials, None, node_name, wind, growth)?;
         let bytes = to_glb(&document, &bin)?;
         fs::write(path, bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     }
@@ -140,7 +178,7 @@ pub fn build_gltf(
     buffer_uri: Option<&str>,
     node_name: &str,
 ) -> Result<(Value, Vec<u8>), String> {
-    build_gltf_impl(mesh, materials, buffer_uri, node_name, None, None)
+    build_gltf_impl(mesh, None, materials, buffer_uri, node_name, None, None)
 }
 
 /// Build the glTF document with the wind clip baked in.
@@ -157,7 +195,7 @@ pub fn build_gltf_baked(
     } else {
         None
     };
-    build_gltf_impl(mesh, materials, buffer_uri, node_name, wind, None)
+    build_gltf_impl(mesh, None, materials, buffer_uri, node_name, wind, None)
 }
 
 /// Build the glTF document with the wind and growth clips baked in when their
@@ -204,11 +242,34 @@ pub fn build_gltf_with_animations_and_age(
     let growth = growth_bake
         .enabled
         .then_some((growth_bake, growth_age, seed));
-    build_gltf_impl(mesh, materials, buffer_uri, node_name, wind, growth)
+    build_gltf_impl(mesh, None, materials, buffer_uri, node_name, wind, growth)
+}
+
+/// Build the glTF document of the single-tree scene: the tree with its wind
+/// and growth clips plus the ground props when given.
+#[allow(clippy::too_many_arguments)]
+pub fn build_gltf_scene_with_animations_and_age(
+    mesh: &TreeMesh,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
+    materials: &Materials,
+    buffer_uri: Option<&str>,
+    node_name: &str,
+    wind: &Wind,
+    wind_bake: &WindBake,
+    seed: u64,
+    growth_bake: &GrowthBake,
+    growth_age: &GrowthAge,
+) -> Result<(Value, Vec<u8>), String> {
+    let wind = wind_bake.enabled.then_some((wind, wind_bake));
+    let growth = growth_bake
+        .enabled
+        .then_some((growth_bake, growth_age, seed));
+    build_gltf_impl(mesh, props, materials, buffer_uri, node_name, wind, growth)
 }
 
 fn build_gltf_impl(
     mesh: &TreeMesh,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
     materials: &Materials,
     buffer_uri: Option<&str>,
     node_name: &str,
@@ -326,6 +387,53 @@ fn build_gltf_impl(
             node["skin"] = json!(0);
         }
         child_nodes.push(node);
+    }
+
+    // Ground props of the single-tree scene: grass and rocks as two extra
+    // nodes. Their colours live in linear vertex colours (COLOR_0), so both
+    // draw with a plain white material.
+    if let Some(props) = props {
+        let first = 2 + usize::from(snow_used);
+        let grass_material = (!props.grass.is_empty()).then_some(first);
+        let rocks_material =
+            (!props.rocks.is_empty()).then_some(first + usize::from(!props.grass.is_empty()));
+        for (name, data, material) in [
+            ("ground_grass", &props.grass, grass_material),
+            ("ground_rocks", &props.rocks, rocks_material),
+        ] {
+            let Some(material_index) = material else {
+                continue;
+            };
+            let position = push_vec3(&mut bin, &mut buffer_views, &mut accessors, data, true);
+            let normal = push_vec3(&mut bin, &mut buffer_views, &mut accessors, data, false);
+            let texcoord = push_vec2(&mut bin, &mut buffer_views, &mut accessors, data);
+            let colours: Vec<[f32; 3]> = data
+                .colors
+                .iter()
+                .map(|colour| colour.map(crate::model::srgb_to_linear))
+                .collect();
+            let colours = push_vec3_values(&mut bin, &mut buffer_views, &mut accessors, &colours);
+            let indices = push_indices(&mut bin, &mut buffer_views, &mut accessors, &data.indices);
+            let attributes = json!({
+                "POSITION": position,
+                "NORMAL": normal,
+                "TEXCOORD_0": texcoord,
+                "COLOR_0": colours,
+            });
+            let mesh_index = meshes.len();
+            meshes.push(json!({
+                "name": name,
+                "primitives": [{
+                    "attributes": attributes,
+                    "indices": indices,
+                    "material": material_index,
+                    "mode": 4,
+                }],
+            }));
+            let node_index = 1 + child_nodes.len();
+            children.push(node_index);
+            child_nodes.push(json!({ "name": name, "mesh": mesh_index }));
+        }
     }
 
     // Embed the two optional images in the same buffer.
@@ -633,6 +741,31 @@ fn build_gltf_impl(
     let mut material_json = vec![bark_material, leaf_material];
     if snow_used {
         material_json.push(crate::export::snow::snow_material_json_for(materials));
+    }
+    // The ground prop materials are plain white: the colour is in COLOR_0.
+    if let Some(props) = props {
+        if !props.grass.is_empty() {
+            material_json.push(json!({
+                "name": "ground_grass",
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": 0.7,
+                },
+                "doubleSided": true,
+            }));
+        }
+        if !props.rocks.is_empty() {
+            material_json.push(json!({
+                "name": "ground_rocks",
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": 0.86,
+                },
+                "doubleSided": false,
+            }));
+        }
     }
     let mut root = json!({
         "asset": {

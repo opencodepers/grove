@@ -48,13 +48,14 @@ fn shapes() -> Result<(), String> {
             thickness: 0.006,
             stem: 0.28,
         };
-        let x = (index as f32 - 2.0) * 0.48;
+        let x = (index as f32 - (kinds.len() as f32 - 1.0) * 0.5) * 0.48;
         let tint = match kind {
             LeafShapeKind::Oval => [0.78, 1.05, 0.72],
             LeafShapeKind::Heart => [0.92, 1.02, 0.70],
             LeafShapeKind::Maple => [1.05, 0.92, 0.62],
             LeafShapeKind::Needle => [0.70, 1.00, 0.82],
             LeafShapeKind::Fan => [0.86, 1.08, 0.68],
+            LeafShapeKind::Oak => [0.82, 1.02, 0.66],
         };
         append_leaf(
             &mut leaves,

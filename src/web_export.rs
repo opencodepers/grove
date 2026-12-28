@@ -26,6 +26,17 @@ fn download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
 /// Download `<name>.obj`, its `.mtl` and the textures it names. Returns the
 /// list of downloaded files.
 pub fn export_obj(name: &str, tree: &TreeMesh, materials: &Materials) -> Result<String, String> {
+    export_obj_scene(name, tree, None, materials)
+}
+
+/// The same, with the ground props of the single-tree scene when they are on.
+pub fn export_obj_scene(
+    name: &str,
+    tree: &TreeMesh,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
+    materials: &Materials,
+) -> Result<String, String> {
+    let props = props.filter(|props| !props.is_empty());
     let mtl_name = format!("{name}.mtl");
     let mut files: Vec<String> = Vec::new();
 
@@ -64,15 +75,23 @@ pub fn export_obj(name: &str, tree: &TreeMesh, materials: &Materials) -> Result<
         Some(file)
     };
 
-    let obj = export::obj::obj_text_with_snow(tree, &mtl_name, materials.snow);
+    let obj = export::obj::obj_text_scene_with_snow(tree, props, &mtl_name, materials.snow);
     download(&format!("{name}.obj"), "text/plain", obj.as_bytes())?;
     files.push(format!("{name}.obj"));
-    let mtl = export::obj::mtl_text_with_snow(
+    let mut mtl = export::obj::mtl_text_with_snow(
         materials,
         bark_map.as_deref(),
         leaf_map.as_deref(),
         materials.snow,
     );
+    if let Some(props) = props {
+        if !props.grass.is_empty() {
+            export::obj::push_prop_mtl(&mut mtl, "GroundGrass", [0.31, 0.48, 0.14], 0.7);
+        }
+        if !props.rocks.is_empty() {
+            export::obj::push_prop_mtl(&mut mtl, "GroundRocks", [0.56, 0.54, 0.50], 0.86);
+        }
+    }
     download(&mtl_name, "text/plain", mtl.as_bytes())?;
     files.push(mtl_name);
     Ok(files.join(", "))
@@ -110,10 +129,39 @@ pub fn export_gltf_with(
     growth_bake: &crate::export::growth_bake::GrowthBake,
     growth_age: &crate::export::growth_bake::GrowthAge,
 ) -> Result<String, String> {
+    export_gltf_scene_with(
+        name,
+        extension,
+        tree,
+        None,
+        materials,
+        wind,
+        bake,
+        seed,
+        growth_bake,
+        growth_age,
+    )
+}
+
+/// The same, with the ground props of the single-tree scene when they are on.
+#[allow(clippy::too_many_arguments)]
+pub fn export_gltf_scene_with(
+    name: &str,
+    extension: &str,
+    tree: &TreeMesh,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
+    materials: &Materials,
+    wind: &crate::model::Wind,
+    bake: &crate::export::wind_bake::WindBake,
+    seed: u64,
+    growth_bake: &crate::export::growth_bake::GrowthBake,
+    growth_age: &crate::export::growth_bake::GrowthAge,
+) -> Result<String, String> {
     let (document, bin) = if extension.eq_ignore_ascii_case("gltf") {
         let bin_name = format!("{name}.bin");
-        let (document, bin) = export::gltf::build_gltf_with_animations_and_age(
+        let (document, bin) = export::gltf::build_gltf_scene_with_animations_and_age(
             tree,
+            props,
             materials,
             Some(&bin_name),
             "LOD0",
@@ -129,8 +177,9 @@ pub fn export_gltf_with(
         download(&bin_name, "application/octet-stream", &bin)?;
         return Ok(format!("{name}.gltf, {bin_name}"));
     } else {
-        export::gltf::build_gltf_with_animations_and_age(
+        export::gltf::build_gltf_scene_with_animations_and_age(
             tree,
+            props,
             materials,
             None,
             "LOD0",
@@ -212,7 +261,9 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     ],
                 ));
             }
-            let files = export_obj(name, &input.tree, &single_materials)?;
+            let props =
+                crate::tree::props::scene_props(&input.ground_props, &input.params, &input.tree);
+            let files = export_obj_scene(name, &input.tree, props.as_ref(), &single_materials)?;
             Ok(format!("OBJ: downloaded {files}."))
         }
         ExportKind::Gltf => {
@@ -255,10 +306,13 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     &["forest.glb".to_owned(), "forest.json".to_owned()],
                 ));
             }
-            let file = export_gltf_with(
+            let props =
+                crate::tree::props::scene_props(&input.ground_props, &input.params, &input.tree);
+            let file = export_gltf_scene_with(
                 name,
                 "glb",
                 &input.tree,
+                props.as_ref(),
                 &input.materials,
                 &input.wind,
                 &input.wind_bake,

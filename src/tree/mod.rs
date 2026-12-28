@@ -18,6 +18,7 @@ pub mod mesh;
 pub mod model;
 pub mod paint;
 pub mod presets;
+pub mod props;
 pub mod reuse;
 pub mod roots;
 pub mod scene;

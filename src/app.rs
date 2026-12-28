@@ -42,10 +42,11 @@ pub struct UiOptions {
 }
 
 impl UiOptions {
-    /// The normal window: no preset selected, all LODs, no texture.
+    /// The normal window: the English oak preset, all LODs, no texture. A
+    /// mature oak is the default scene in the desktop app and the browser.
     pub fn app() -> Self {
         Self {
-            preset: None,
+            preset: Some("oak".to_owned()),
             lod_count: LOD_COUNT,
             theme: ThemeMode::Dark,
             leaf_texture: None,
@@ -659,6 +660,21 @@ pub struct AppState {
     pub(crate) last_rebuilt_trees: usize,
     /// Whether the viewport holds the LOD preview mesh.
     pub(crate) built_lod_preview: bool,
+    /// Ground props of the single-tree scene: grass tufts around the base,
+    /// plus rocks and stones. Saved in the scene file.
+    pub ground_props: crate::tree::props::GroundProps,
+    /// Whether the Ground props settings rows are open in the panel.
+    pub props_open: bool,
+    /// The built ground prop meshes the viewport draws.
+    pub(crate) ground_props_mesh: crate::tree::props::GroundPropsMesh,
+    /// What the prop mesh was built from: the props, the tree settings, the
+    /// crown bounds and whether the props are shown at all.
+    pub(crate) built_ground_props: Option<(
+        crate::tree::props::GroundProps,
+        TreeParams,
+        crate::mesh::Bounds,
+        bool,
+    )>,
     /// Single tree or Forest. The single tree path does not change when this
     /// is Forest; each mode keeps its own viewport mesh.
     pub(crate) scene_mode: SceneMode,
@@ -1051,6 +1067,10 @@ impl AppState {
             last_paint_built: 0,
             last_rebuilt_trees: 0,
             built_lod_preview: false,
+            ground_props: crate::tree::props::GroundProps::default(),
+            props_open: false,
+            ground_props_mesh: crate::tree::props::GroundPropsMesh::default(),
+            built_ground_props: None,
             scene_mode: SceneMode::SingleTree,
             built_forest_eye: [0.0; 3],
             built_forest_fov: 0.0,
@@ -2619,9 +2639,51 @@ Variation seed {} · base seed {} · shape seed {}",
         scene.variation = self.variation.clamped();
         scene.seed_mode = self.seed_mode;
         scene.variation_index = self.variation_index;
+        scene.ground_props = self.ground_props.clamped();
         self.studio.store_active(&base_materials);
         scene.studio = self.studio.clone();
         scene
+    }
+
+    /// The built ground prop meshes the viewport draws: grass tufts and rocks.
+    pub fn ground_props_mesh(&self) -> &crate::tree::props::GroundPropsMesh {
+        &self.ground_props_mesh
+    }
+
+    /// Replace the ground props of the single-tree scene. The viewport, the
+    /// scene file and the exports follow on the next frame or call.
+    pub fn set_ground_props(&mut self, props: crate::tree::props::GroundProps) {
+        let props = props.clamped();
+        if self.ground_props == props {
+            return;
+        }
+        self.ground_props = props;
+        self.built_ground_props = None;
+    }
+
+    /// Rebuild and upload the ground props when the tree, its crown bounds,
+    /// the mode or the prop settings changed. The build is cheap: a few
+    /// thousand triangles, so this can run on every frame without a stall.
+    pub(crate) fn refresh_ground_props(&mut self) {
+        let props = self.ground_props.clamped();
+        let visible = !self.scene_mode.is_forest() && props.on;
+        let key = Some((
+            props.clone(),
+            self.params.clone(),
+            self.still_tree.bounds,
+            visible,
+        ));
+        if self.built_ground_props == key {
+            return;
+        }
+        self.ground_props_mesh = if visible {
+            crate::tree::props::build(&props, &self.params, self.still_tree.bounds)
+        } else {
+            crate::tree::props::GroundPropsMesh::default()
+        };
+        self.viewport
+            .upload_props(&self.render_state, &self.ground_props_mesh);
+        self.built_ground_props = key;
     }
 
     /// Read the scene at `path` and show it. The file dialog is the caller's
@@ -2664,6 +2726,7 @@ Variation seed {} · base seed {} · shape seed {}",
         self.growth = scene.growth;
         self.show.ao = scene.ao;
         self.studio = scene.studio;
+        self.ground_props = scene.ground_props;
         self.scene_mode = scene.mode;
         let (scene_season, scene_amount) = if scene.mode.is_forest() {
             (scene.forest.season, scene.forest.season_amount)
@@ -3077,10 +3140,13 @@ Variation seed {} · base seed {} · shape seed {}",
     }
 
     pub(crate) fn export_obj(&mut self) {
+        let props =
+            crate::tree::props::scene_props(&self.ground_props, &self.params, &self.still_tree);
         #[cfg(not(target_arch = "wasm32"))]
         {
             let path = self.export_path("obj");
-            match export::export_obj(&path, &self.still_tree, &self.materials) {
+            match export::export_obj_scene(&path, &self.still_tree, props.as_ref(), &self.materials)
+            {
                 Ok(()) => self.status.ok(format!("Exported {}", path.display())),
                 Err(error) => self.status.error(error),
             }
@@ -3093,7 +3159,12 @@ Variation seed {} · base seed {} · shape seed {}",
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("grove_tree")
                 .to_owned();
-            match crate::web_export::export_obj(&name, &self.still_tree, &self.materials) {
+            match crate::web_export::export_obj_scene(
+                &name,
+                &self.still_tree,
+                props.as_ref(),
+                &self.materials,
+            ) {
                 Ok(files) => {
                     let line = format!("OBJ: downloaded {files}.");
                     self.status.ok(line.clone());
@@ -3132,12 +3203,15 @@ Variation seed {} · base seed {} · shape seed {}",
             end_age: self.age,
             years_per_second: growth_bake.years_per_second,
         };
+        let props =
+            crate::tree::props::scene_props(&self.ground_props, &self.params, &self.still_tree);
         #[cfg(not(target_arch = "wasm32"))]
         {
             let path = self.export_path(extension);
-            match export::export_gltf_with_animations_and_age(
+            match export::export_gltf_scene_with_animations_and_age(
                 &path,
                 &self.still_tree,
+                props.as_ref(),
                 &self.materials,
                 &self.wind,
                 &bake,
@@ -3157,10 +3231,11 @@ Variation seed {} · base seed {} · shape seed {}",
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("grove_tree")
                 .to_owned();
-            match crate::web_export::export_gltf_with(
+            match crate::web_export::export_gltf_scene_with(
                 &name,
                 extension,
                 &self.still_tree,
+                props.as_ref(),
                 &self.materials,
                 &self.wind,
                 &bake,
@@ -5184,6 +5259,11 @@ impl AppState {
                 individual_offset: self.variation_index,
             },
             params: export_params,
+            ground_props: if forest_mode {
+                crate::tree::props::GroundProps::default()
+            } else {
+                self.ground_props.clamped()
+            },
         };
         #[cfg(target_arch = "wasm32")]
         {

@@ -431,10 +431,13 @@ impl TreeParams {
             .map(|zone| zone.level)
             .max()
             .unwrap_or(0);
-        self.levels = levels.min(4);
-        self.level_overrides.truncate(4);
-        self.level_curves.truncate(4);
-        self.level_bend_curves.truncate(4);
+        self.levels = levels.min(crate::model::MAX_BRANCH_LEVELS);
+        self.level_overrides
+            .truncate(crate::model::MAX_BRANCH_LEVELS as usize);
+        self.level_curves
+            .truncate(crate::model::MAX_BRANCH_LEVELS as usize);
+        self.level_bend_curves
+            .truncate(crate::model::MAX_BRANCH_LEVELS as usize);
     }
 
     /// The zone that shapes a part, if it exists.

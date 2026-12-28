@@ -28,6 +28,10 @@ pub struct MeshData {
     /// Flutter response of the zone that owns this vertex, 0 to 1. Baked in
     /// UV4.y. A missing value means 1.
     pub flutter_response: Vec<f32>,
+    /// How much sun and sky reaches this vertex, 0 to 1. Leaves inside the
+    /// crown and the limbs under it are darker than the sunlit crown edge, so
+    /// the viewport can draw soft self-shadowing. A missing value means 1.
+    pub shade: Vec<f32>,
 }
 
 /// Wind weights at both ends of a tube, with a phase and a trunk weight at
@@ -129,6 +133,7 @@ impl MeshData {
         self.trunk.push(0.0);
         self.sway_response.push(1.0);
         self.flutter_response.push(1.0);
+        self.shade.push(1.0);
         index
     }
 

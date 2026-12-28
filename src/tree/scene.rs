@@ -81,6 +81,10 @@ pub struct SceneFile {
     /// forest individual offset.
     #[serde(default)]
     pub variation_index: u64,
+    /// Ground props under the single tree: grass tufts around the base, plus
+    /// rocks and stones. Older scenes load the default ground.
+    #[serde(default)]
+    pub ground_props: crate::tree::props::GroundProps,
 }
 
 fn default_lod_count() -> u32 {
@@ -122,6 +126,7 @@ impl SceneFile {
             variation: Variation::none(),
             seed_mode: SeedMode::Fixed,
             variation_index: 0,
+            ground_props: crate::tree::props::GroundProps::default(),
         }
     }
 
@@ -340,6 +345,7 @@ impl SceneFile {
             }),
             ao: scene.ao,
             studio: scene.studio,
+            ground_props: scene.ground_props.clamped(),
             mode: scene.mode,
             forest: scene.forest.clamped(),
             variation: scene.variation.clamped(),

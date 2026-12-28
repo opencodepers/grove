@@ -101,6 +101,9 @@ pub struct ExportInput {
     /// Species variation applied per tree in Forest mode.
     pub forest_variation: crate::tree::forest::ForestVariation,
     pub params: crate::model::TreeParams,
+    /// Ground props of the single-tree scene: grass tufts, rocks and stones.
+    /// The OBJ and glTF rows write them beside the tree.
+    pub ground_props: crate::tree::props::GroundProps,
 }
 
 /// A running export: the lines it has sent, and whether it is still working.
@@ -205,7 +208,9 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 ));
             }
             let path = input.folder.join(format!("{}.obj", input.name));
-            export::export_obj(&path, &input.tree, &single_materials)?;
+            let props =
+                crate::tree::props::scene_props(&input.ground_props, &input.params, &input.tree);
+            export::export_obj_scene(&path, &input.tree, props.as_ref(), &single_materials)?;
             Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))
         }
         ExportKind::Gltf => {
@@ -256,9 +261,12 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 ));
             }
             let path = input.folder.join(format!("{}.glb", input.name));
-            export::export_gltf_with_animations_and_age(
+            let props =
+                crate::tree::props::scene_props(&input.ground_props, &input.params, &input.tree);
+            export::export_gltf_scene_with_animations_and_age(
                 &path,
                 &input.tree,
+                props.as_ref(),
                 &single_materials,
                 &input.wind,
                 &input.wind_bake,

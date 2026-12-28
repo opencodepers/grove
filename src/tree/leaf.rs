@@ -7,6 +7,45 @@
 use crate::mesh::{MeshData, rotate_axis, safe_normalize};
 use crate::model::{LeafForm, LeafShapeKind};
 use glam::Vec3;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+thread_local! {
+    /// One unit-sized leaf mesh per shape and finish. Every leaf of a crown is
+    /// the same shape at a different size, so the outline, triangulation and
+    /// normals are built once and only scaled per leaf. This keeps a crown of
+    /// many thousand leaves quick to rebuild while a slider moves.
+    static LEAF_MESH_CACHE: RefCell<HashMap<(u8, u8, u32, u32, u32, u32), MeshData>> =
+        RefCell::new(HashMap::new());
+}
+
+/// The leaf mesh at unit length, cached by shape and finish. Scale the result
+/// by the leaf length to get the real mesh.
+fn unit_leaf_mesh(spec: LeafSpec) -> MeshData {
+    let length = spec.length.max(1e-6);
+    let aspect = (spec.width / length).clamp(0.01, 1.0);
+    let key = (
+        spec.kind as u8,
+        spec.form as u8,
+        spec.fold_degrees.to_bits(),
+        spec.thickness.to_bits(),
+        spec.stem.to_bits(),
+        aspect.to_bits(),
+    );
+    LEAF_MESH_CACHE.with(|cache| {
+        if let Some(mesh) = cache.borrow().get(&key) {
+            return mesh.clone();
+        }
+        let unit = LeafSpec {
+            length: 1.0,
+            width: aspect,
+            ..spec
+        };
+        let mesh = leaf_mesh(unit);
+        cache.borrow_mut().insert(key, mesh.clone());
+        mesh
+    })
+}
 
 /// Everything one leaf mesh needs, in metres and degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,6 +201,18 @@ pub fn outline(kind: LeafShapeKind) -> Vec<[f32; 2]> {
             [0.08, 0.36],
             [0.0, 0.5],
         ],
+        // A compact lobed oak blade: base, lower lobe, sinus, broad middle
+        // lobe, sinus, upper lobe, tip. The mirror makes 12 outline points, so
+        // each flat leaf is 10 triangles.
+        LeafShapeKind::Oak => vec![
+            [0.0, -0.5],
+            [0.28, -0.40],
+            [0.13, -0.23],
+            [0.50, -0.02],
+            [0.14, 0.18],
+            [0.31, 0.34],
+            [0.0, 0.5],
+        ],
     };
     let mut points = right.clone();
     for point in right
@@ -263,10 +314,11 @@ pub fn append_leaf(
     phase: f32,
     pivot: Vec3,
 ) {
-    let local = leaf_mesh(spec);
+    let local = unit_leaf_mesh(spec);
+    let scale = spec.length.max(0.0);
     let base = target.positions.len() as u32;
     for index in 0..local.positions.len() {
-        let point = Vec3::from_array(local.positions[index]);
+        let point = Vec3::from_array(local.positions[index]) * scale;
         let position = center + short * point.x + long * point.y + normal * point.z;
         let local_normal = Vec3::from_array(local.normals[index]);
         let world_normal = short * local_normal.x + long * local_normal.y + normal * local_normal.z;
@@ -285,6 +337,7 @@ pub fn append_leaf(
         target.trunk.push(0.0);
         target.sway_response.push(1.0);
         target.flutter_response.push(1.0);
+        target.shade.push(1.0);
     }
     for index in local.indices {
         target.indices.push(base + index);
@@ -332,6 +385,7 @@ fn push_raw(mesh: &mut MeshData, position: Vec3, uv: [f32; 2]) -> u32 {
     mesh.trunk.push(0.0);
     mesh.sway_response.push(1.0);
     mesh.flutter_response.push(1.0);
+    mesh.shade.push(1.0);
     index
 }
 

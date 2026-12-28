@@ -80,6 +80,21 @@ pub fn render_tree_materials(
     height: usize,
     framing: Bounds,
 ) -> RgbImage {
+    render_scene_materials(tree, None, materials, width, height, framing)
+}
+
+/// Render the single-tree scene: the tree with its full materials, plus the
+/// ground props (grass tufts, rocks and stones) when they are given. The props
+/// carry their colour in their vertex colours, so they draw without a
+/// material.
+pub fn render_scene_materials(
+    tree: &TreeMesh,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
+    materials: &crate::model::Materials,
+    width: usize,
+    height: usize,
+    framing: Bounds,
+) -> RgbImage {
     let mut triangles = Vec::with_capacity(tree.triangle_count());
     let snow = materials.effective_snow();
     let snow_color = materials.snow_colour();
@@ -110,6 +125,9 @@ pub fn render_tree_materials(
                     .unwrap_or(Vec3::ZERO)
             };
             let tint = triangle_tint(mesh, triangle);
+            // Soft canopy shade baked per vertex: the crown edge is brighter
+            // than the leaves inside it. A mesh without shade stays at 1.
+            let canopy = triangle_shade(mesh, triangle);
             let mut base_colour = base;
             let mut graph_translucency = translucency;
             if let Some(graph) = graph {
@@ -143,18 +161,22 @@ pub fn render_tree_materials(
                     1.0 + graph_translucency * 0.20,
                     1.0 - graph_translucency * 0.08,
                 ];
+                let shade = 0.56 + 0.44 * canopy;
                 for channel in 0..3 {
-                    color[channel] = (color[channel] * gain * warmth[channel]).clamp(0.0, 1.0);
+                    color[channel] =
+                        (color[channel] * gain * warmth[channel] * shade).clamp(0.0, 1.0);
                 }
             } else {
                 // Bump adds a ridge pattern; wetness darkens and adds sheen.
                 let ridge = ((triangle_index * 37 + 11) % 17) as f32 / 16.0;
+                let shade = 0.66 + 0.34 * canopy;
                 for channel in 0..3 {
                     let sheen = [0.07, 0.09, 0.11][channel] * wet * (0.35 + 0.65 * ridge);
                     color[channel] =
                         (color[channel] * (1.0 - wet * 0.22) * (1.0 + bump * 0.45 * (ridge - 0.5))
                             + sheen)
-                            .clamp(0.0, 1.0);
+                            * shade;
+                    color[channel] = color[channel].clamp(0.0, 1.0);
                 }
             }
             let normal_y = triangle
@@ -179,6 +201,38 @@ pub fn render_tree_materials(
                 color,
                 lit: true,
             });
+        }
+    }
+    // Ground props: vertex colours are sRGB, and the software preview lights
+    // in sRGB too. The baked ground shade darkens the grass under the crown.
+    if let Some(props) = props {
+        for (mesh, leaf) in [(&props.grass, true), (&props.rocks, false)] {
+            for triangle in mesh.indices.chunks_exact(3) {
+                let point = |slot: u32| {
+                    mesh.positions
+                        .get(slot as usize)
+                        .map(|p| Vec3::from_array(*p))
+                        .unwrap_or(Vec3::ZERO)
+                };
+                let tint = triangle_tint(mesh, triangle);
+                let canopy = triangle_shade(mesh, triangle);
+                let gain = if leaf {
+                    0.86 + 0.46 * canopy
+                } else {
+                    0.92 + 0.32 * canopy
+                };
+                let colour = [
+                    (tint[0] * gain).clamp(0.0, 1.0),
+                    (tint[1] * gain).clamp(0.0, 1.0),
+                    (tint[2] * gain).clamp(0.0, 1.0),
+                ];
+                triangles.push(Triangle {
+                    points: [point(triangle[0]), point(triangle[1]), point(triangle[2])],
+                    uvs: None,
+                    color: colour,
+                    lit: true,
+                });
+            }
         }
     }
     rasterize(
@@ -252,6 +306,15 @@ fn triangle_tint(mesh: &MeshData, triangle: &[u32]) -> [f32; 3] {
         }
     }
     tint
+}
+
+/// The average canopy shade of one triangle. A mesh without shade is 1.
+fn triangle_shade(mesh: &MeshData, triangle: &[u32]) -> f32 {
+    let mut shade = 0.0;
+    for index in triangle {
+        shade += mesh.shade.get(*index as usize).copied().unwrap_or(1.0) / 3.0;
+    }
+    shade.clamp(0.0, 1.0)
 }
 
 /// Render a textured, alpha-tested mesh from the same camera as `render_tree`.

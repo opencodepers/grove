@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 /// Version written into every `.grove.json` scene file.
 pub const SCENE_VERSION: u32 = 2;
 
+/// Most branch levels above the trunk: limb, branch, bough, twig and fine
+/// twig. A mature oak uses all five levels.
+pub const MAX_BRANCH_LEVELS: u32 = 5;
+
 /// How the leaves are built.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LeafKind {
@@ -47,15 +51,19 @@ pub enum LeafShapeKind {
     Maple,
     Needle,
     Fan,
+    /// A rounded, lobed oak blade: fewer outline points, so a crown of oak
+    /// leaves stays light at high leaf counts.
+    Oak,
 }
 
 impl LeafShapeKind {
-    pub const ALL: [LeafShapeKind; 5] = [
+    pub const ALL: [LeafShapeKind; 6] = [
         LeafShapeKind::Oval,
         LeafShapeKind::Heart,
         LeafShapeKind::Maple,
         LeafShapeKind::Needle,
         LeafShapeKind::Fan,
+        LeafShapeKind::Oak,
     ];
 
     pub fn label(self) -> &'static str {
@@ -65,6 +73,7 @@ impl LeafShapeKind {
             LeafShapeKind::Maple => "Maple",
             LeafShapeKind::Needle => "Needle",
             LeafShapeKind::Fan => "Fan",
+            LeafShapeKind::Oak => "Oak",
         }
     }
 
@@ -75,6 +84,7 @@ impl LeafShapeKind {
             LeafShapeKind::Maple => "a lobed maple blade",
             LeafShapeKind::Needle => "a long narrow needle",
             LeafShapeKind::Fan => "a broad fan blade",
+            LeafShapeKind::Oak => "a rounded lobed oak blade",
         }
     }
 }
@@ -502,7 +512,8 @@ pub struct TreeParams {
     pub children_per_split: u32,
     /// Length of a child branch as a fraction of its parent.
     pub length_ratio: f32,
-    /// Number of branch levels above the trunk.
+    /// Number of branch levels above the trunk. Level 1 are the main limbs;
+    /// the last level are the twigs that carry the leaves.
     pub levels: u32,
     /// Shorten branches near the top of the crown. 0 keeps all lengths equal.
     pub crown_taper: f32,
@@ -835,7 +846,7 @@ impl TreeParams {
         p.spread = p.spread.clamp(0.0, 1.0);
         p.children_per_split = p.children_per_split.min(3);
         p.length_ratio = p.length_ratio.clamp(0.3, 0.9);
-        p.levels = p.levels.clamp(0, 4);
+        p.levels = p.levels.clamp(0, MAX_BRANCH_LEVELS);
         p.crown_taper = p.crown_taper.clamp(0.0, 1.0);
         p.branch_droop = p.branch_droop.clamp(0.0, 1.0);
         p.gnarl = p.gnarl.clamp(0.0, 1.0);
@@ -902,9 +913,9 @@ impl TreeParams {
         p.leaf_spread = p.leaf_spread.clamp(0.0, 1.0);
         p.radial_segments = p.radial_segments.clamp(3, 12);
         p.segments_per_branch = p.segments_per_branch.clamp(2, 8);
-        p.level_overrides.truncate(4);
-        p.level_bend_curves.truncate(4);
-        p.level_curves.truncate(4);
+        p.level_overrides.truncate(MAX_BRANCH_LEVELS as usize);
+        p.level_bend_curves.truncate(MAX_BRANCH_LEVELS as usize);
+        p.level_curves.truncate(MAX_BRANCH_LEVELS as usize);
         for level in p.level_overrides.iter_mut().flatten() {
             level.count = level.count.min(3);
             level.angle = level.angle.clamp(5.0, 85.0);
