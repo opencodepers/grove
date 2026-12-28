@@ -188,6 +188,9 @@ pub struct RenderOptions {
     pub export_growth_bake: bool,
     /// Growth clip seconds shown in the Output panel.
     pub export_growth_seconds: Option<f32>,
+    /// Years of life per second of growth clip shown in the Output panel;
+    /// 0 spreads the whole life over the clip length.
+    pub export_growth_years_per_second: Option<f32>,
 }
 
 impl Default for RenderOptions {
@@ -281,6 +284,7 @@ impl Default for RenderOptions {
             export_wind_fps: None,
             export_growth_bake: false,
             export_growth_seconds: None,
+            export_growth_years_per_second: None,
         }
     }
 }
@@ -531,6 +535,9 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     state.export_growth_bake = options.export_growth_bake;
     if let Some(seconds) = options.export_growth_seconds {
         state.export_growth_seconds = seconds;
+    }
+    if let Some(rate) = options.export_growth_years_per_second {
+        state.export_growth_years_per_second = rate;
     }
     state.wind_window = options.wind_panel;
     if options.gust {

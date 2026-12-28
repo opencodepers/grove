@@ -75,6 +75,7 @@ fn main() -> Result<(), String> {
     let bake = GrowthBake {
         enabled: true,
         seconds: GROWTH_SECONDS,
+        years_per_second: None,
     }
     .clamped();
     let clip = growth_bake::bake_clip(&tree, params.seed, &bake)?;

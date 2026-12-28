@@ -364,6 +364,15 @@ impl Server {
                 if let Some(value) = optional_f32(args, "growth_seconds")? {
                     growth_bake.seconds = value;
                 }
+                if let Some(value) = optional_f32(args, "growth_years_per_second")? {
+                    if value <= 0.0 {
+                        return Err(
+                            "growth_years_per_second must be more than 0 years per second."
+                                .to_owned(),
+                        );
+                    }
+                    growth_bake.years_per_second = Some(value);
+                }
                 let scene = self.scene_for(args)?;
                 agent::export_scene_with_bakes(
                     scene,
@@ -1434,6 +1443,7 @@ fn tool_list() -> Vec<Value> {
                     "wind_fps": { "type": "integer", "description": "Wind clip keys per second, 5 to 60." },
                     "growth_bake": { "type": "boolean", "description": "Bake the seedling-to-full-size growth clip into a glb or gltf export." },
                     "growth_seconds": { "type": "number", "description": "Growth clip length in seconds, 0.5 to 10." },
+                    "growth_years_per_second": { "type": "number", "description": "Years of life each second of the growth clip covers, 0.05 to 5000. Omit to spread the whole life over the clip." },
                     "path": string_arg("Optional scene file to export instead of the tree in memory."),
                     "species": string_arg("Optional species file to export instead of the tree in memory."),
                     "variation_seed": { "type": "integer", "description": "Optional variation seed override." },

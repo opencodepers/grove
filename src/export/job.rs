@@ -81,6 +81,8 @@ pub struct ExportInput {
     pub wind_bake: crate::export::wind_bake::WindBake,
     /// The glTF growth bake settings. Off writes no growth clip.
     pub growth_bake: crate::export::growth_bake::GrowthBake,
+    /// The age curve the growth clip follows: lifespan, rate and end age.
+    pub growth_age: crate::export::growth_bake::GrowthAge,
     pub cast_shadow: bool,
     pub billboard_planes: u32,
     /// Billboard export settings: 1, 4 or 8 views and the total atlas height.
@@ -254,7 +256,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 ));
             }
             let path = input.folder.join(format!("{}.glb", input.name));
-            export::export_gltf_with_animations(
+            export::export_gltf_with_animations_and_age(
                 &path,
                 &input.tree,
                 &single_materials,
@@ -262,6 +264,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 &input.wind_bake,
                 input.params.seed,
                 &input.growth_bake,
+                &input.growth_age,
             )?;
             Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))
         }

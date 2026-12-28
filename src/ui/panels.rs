@@ -4572,7 +4572,39 @@ pub(super) fn output_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) 
                             .fixed_decimals(1)
                             .suffix(" s"),
                     )
-                    .on_hover_text("Length of the growth clip in seconds.");
+                    .on_hover_text(
+                        "Length of the growth clip in seconds. The clip follows the age curve over the clip.",
+                    );
+                    ui.add_enabled(
+                        state.export_growth_bake,
+                        crate::ui::kit::Number::new(&mut state.export_growth_years_per_second)
+                            .speed(1.0)
+                            .range(0.0..=500.0)
+                            .fixed_decimals(0)
+                            .suffix(" yr/s"),
+                    )
+                    .on_hover_text(
+                        "Years of life each second of clip time covers. 0 spreads the whole life over the clip length.",
+                    );
+                    if state.export_growth_bake {
+                        // Year readout: the clip starts at birth (0 yr) and ends
+                        // at the scene age, or at the lifespan without one.
+                        let end = state.age().clamp(1.0, state.age_max());
+                        let rate = if state.export_growth_years_per_second > 0.0 {
+                            state.export_growth_years_per_second
+                        } else {
+                            end / state.export_growth_seconds.max(0.1)
+                        };
+                        let last = (rate * state.export_growth_seconds).min(end);
+                        ui.label(
+                            egui::RichText::new(format!("Year 0 → {last:.0} yr"))
+                                .font(theme::caption())
+                                .color(theme.palette.text_secondary),
+                        )
+                        .on_hover_text(format!(
+                            "The growth clip runs from year 0 to year {last:.0}, {rate:.1} years per second."
+                        ));
+                    }
                 });
 
                 // Billboard export format: views around the tree and the total

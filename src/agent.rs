@@ -108,7 +108,7 @@ pub fn usage() -> String {
         "         ecosystem options: --eco on|off, --eco-elevation-min M, --eco-elevation-max M, --eco-slope-limit DEG,",
         "         --eco-moisture-min 0..1, --eco-moisture-max 0..1, --eco-moisture-map FILE, --eco-mask FILE,",
         "         --eco-exclude-circle X,Z,R (repeat), --eco-exclude-rect X,Z,W,D (repeat), --eco-spacing M (competition)",
-        "         growth bake options: --growth-bake on|off, --growth-seconds S",
+        "         growth bake options: --growth-bake on|off, --growth-seconds S, --growth-years-per-second N",
     ]
     .join("\n")
 }
@@ -1957,6 +1957,7 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "wind-fps",
         "growth-bake",
         "growth-seconds",
+        "growth-years-per-second",
         "atlas",
         "atlas-size",
         "atlas-padding",
@@ -2084,6 +2085,22 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
             .trim()
             .parse::<f32>()
             .map_err(|_| format!("Cannot read --growth-seconds '{value}' as a number."))?;
+    }
+    if let Some(value) = parsed.option("growth-years-per-second") {
+        let rate = value
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| format!("Cannot read --growth-years-per-second '{value}' as a number."))?;
+        if !rate.is_finite()
+            || !(crate::export::growth_bake::MIN_YEARS_PER_SECOND
+                ..=crate::export::growth_bake::MAX_YEARS_PER_SECOND)
+                .contains(&rate)
+        {
+            return Err(format!(
+                "Cannot read --growth-years-per-second '{value}'. Use a pace from 0.05 to 5000 years per second."
+            ));
+        }
+        growth.years_per_second = Some(rate);
     }
     let scene = species_scene(&parsed, "export")?;
     let atlas = if let Some(value) = parsed.option("atlas") {
@@ -2931,6 +2948,14 @@ pub fn export_scene_with_bakes(
     // From here on every export of a single tree sees the season and growth
     // stage applied, so the model, the LODs and the billboard all match the
     // app viewport.
+    // The growth clip follows the scene's own age curve; staging clears the
+    // scene age, so read the lifespan, rate and end age first.
+    let growth_age = crate::export::growth_bake::GrowthAge {
+        lifespan: scene.lifespan,
+        growth_rate: scene.growth_rate,
+        end_age: scene.age,
+        years_per_second: growth.years_per_second,
+    };
     let staged_scene = scene.stage_applied();
     let scene = &staged_scene;
     match format.as_str() {
@@ -2940,7 +2965,7 @@ pub fn export_scene_with_bakes(
                     .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
             }
             let tree = tree_for(scene);
-            export::export_gltf_with_animations(
+            export::export_gltf_with_animations_and_age(
                 out,
                 &tree,
                 &scene.materials,
@@ -2948,6 +2973,7 @@ pub fn export_scene_with_bakes(
                 bake,
                 scene.params.seed,
                 growth,
+                &growth_age,
             )?;
             let bytes = file_size(out);
             Ok(format!(

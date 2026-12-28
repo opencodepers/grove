@@ -208,6 +208,63 @@ fn the_wind_strength_slider_changes_the_setting() {
 }
 
 #[test]
+fn the_viewport_growth_scrub_bar_scrubs_by_age() {
+    for size in SIZES {
+        let Some(mut harness) = harness(size) else {
+            return;
+        };
+        harness.state_mut().set_age(0.0);
+        harness.run();
+        let scrub = harness.root().get_by_label("Age scrub").rect();
+        assert!(
+            scrub.bottom() < size.1 * 0.85,
+            "{size:?}: the growth scrub bar sits in the viewport: {scrub:?}"
+        );
+        // Drag from birth to the middle of the track: half the lifespan.
+        let start = egui::pos2(scrub.left() + 2.0, scrub.center().y);
+        let mid = egui::pos2(scrub.left() + scrub.width() * 0.5, scrub.center().y);
+        drag(&mut harness, start, mid);
+        let age = harness.state().age();
+        assert!(
+            (age - 200.0).abs() < 12.0,
+            "{size:?}: scrubbing to the middle sets about 200 years, got {age}"
+        );
+        let stage = harness.state().effective_stage();
+        let expected = grove::tree::growth::age_to_stage(age, 400.0, 1.0);
+        assert_eq!(
+            (stage.0, (stage.1 * 1000.0).round()),
+            (expected.0, (expected.1 * 1000.0).round()),
+            "{size:?}: the scrubbed age drives the stage"
+        );
+        // Drag to the right end: the tree reaches Old.
+        let end = egui::pos2(scrub.right() - 2.0, scrub.center().y);
+        drag(&mut harness, mid, end);
+        let age = harness.state().age();
+        assert!(
+            age > 370.0,
+            "{size:?}: scrubbing to the end gives an old tree, got {age} years"
+        );
+        assert_eq!(
+            harness.state().stage(),
+            grove::tree::growth::GrowthStage::Old
+        );
+        assert_eq!(harness.state().forest_params().age, Some(age));
+        // Click near the left: the tree is a seedling again.
+        let left = egui::pos2(scrub.left() + scrub.width() * 0.01, scrub.center().y);
+        harness.hover_at(left);
+        harness.drag_at(left);
+        harness.run_steps(2);
+        harness.drop_at(left);
+        harness.run_steps(2);
+        let age = harness.state().age();
+        assert!(
+            age < 15.0,
+            "{size:?}: a click near the start gives a seedling, got {age} years"
+        );
+    }
+}
+
+#[test]
 fn the_growth_speed_slider_changes_the_setting() {
     for size in SIZES {
         let Some(mut harness) = harness(size) else {

@@ -94,6 +94,7 @@ pub fn export_gltf(
         &Default::default(),
         0,
         &Default::default(),
+        &Default::default(),
     )
 }
 
@@ -107,10 +108,11 @@ pub fn export_gltf_with(
     bake: &crate::export::wind_bake::WindBake,
     seed: u64,
     growth_bake: &crate::export::growth_bake::GrowthBake,
+    growth_age: &crate::export::growth_bake::GrowthAge,
 ) -> Result<String, String> {
     let (document, bin) = if extension.eq_ignore_ascii_case("gltf") {
         let bin_name = format!("{name}.bin");
-        let (document, bin) = export::gltf::build_gltf_with_animations(
+        let (document, bin) = export::gltf::build_gltf_with_animations_and_age(
             tree,
             materials,
             Some(&bin_name),
@@ -119,6 +121,7 @@ pub fn export_gltf_with(
             bake,
             seed,
             growth_bake,
+            growth_age,
         )?;
         let text = serde_json::to_string_pretty(&document)
             .map_err(|e| format!("Cannot write glTF JSON: {e}"))?;
@@ -126,7 +129,7 @@ pub fn export_gltf_with(
         download(&bin_name, "application/octet-stream", &bin)?;
         return Ok(format!("{name}.gltf, {bin_name}"));
     } else {
-        export::gltf::build_gltf_with_animations(
+        export::gltf::build_gltf_with_animations_and_age(
             tree,
             materials,
             None,
@@ -135,6 +138,7 @@ pub fn export_gltf_with(
             bake,
             seed,
             growth_bake,
+            growth_age,
         )?
     };
     if extension.eq_ignore_ascii_case("gltf") {
@@ -260,6 +264,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 &input.wind_bake,
                 input.params.seed,
                 &input.growth_bake,
+                &input.growth_age,
             )?;
             Ok(downloaded("glTF", &[file]))
         }

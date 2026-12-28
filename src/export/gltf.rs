@@ -5,7 +5,7 @@
 //! cards are double sided. The bark and leaf images are embedded in the same
 //! buffer as the mesh data, so the file needs no external textures.
 
-use crate::export::growth_bake::{self, GrowthBake};
+use crate::export::growth_bake::{self, GrowthAge, GrowthBake};
 use crate::export::wind_bake::{self, ANIMATION_NAME, WindBake};
 use crate::mesh::{MeshData, TreeMesh};
 use crate::model::{Materials, Wind};
@@ -61,21 +61,49 @@ pub fn export_gltf_with_animations(
     seed: u64,
     growth_bake: &GrowthBake,
 ) -> Result<(), String> {
+    export_gltf_with_animations_and_age(
+        path,
+        mesh,
+        materials,
+        wind,
+        wind_bake,
+        seed,
+        growth_bake,
+        &GrowthAge::default(),
+    )
+}
+
+/// Write glTF with the wind clip and the growth clip, the growth clip running
+/// along the age curve of `growth_age` over the clip seconds.
+#[allow(clippy::too_many_arguments)]
+pub fn export_gltf_with_animations_and_age(
+    path: &Path,
+    mesh: &TreeMesh,
+    materials: &Materials,
+    wind: &Wind,
+    wind_bake: &WindBake,
+    seed: u64,
+    growth_bake: &GrowthBake,
+    growth_age: &GrowthAge,
+) -> Result<(), String> {
     let wind = wind_bake.enabled.then_some((wind, wind_bake));
-    let growth = growth_bake.enabled.then_some((growth_bake, seed));
+    let growth = growth_bake
+        .enabled
+        .then_some((growth_bake, growth_age, seed));
     if wind.is_none() && growth.is_none() {
         return export_gltf(path, mesh, materials);
     }
     export_gltf_named_with(path, mesh, materials, "LOD0", wind, growth)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn export_gltf_named_with(
     path: &Path,
     mesh: &TreeMesh,
     materials: &Materials,
     node_name: &str,
     wind: Option<(&Wind, &WindBake)>,
-    growth: Option<(&GrowthBake, u64)>,
+    growth: Option<(&GrowthBake, &GrowthAge, u64)>,
 ) -> Result<(), String> {
     let is_gltf = path
         .extension()
@@ -145,8 +173,37 @@ pub fn build_gltf_with_animations(
     seed: u64,
     growth_bake: &GrowthBake,
 ) -> Result<(Value, Vec<u8>), String> {
+    build_gltf_with_animations_and_age(
+        mesh,
+        materials,
+        buffer_uri,
+        node_name,
+        wind,
+        wind_bake,
+        seed,
+        growth_bake,
+        &GrowthAge::default(),
+    )
+}
+
+/// Build the glTF document with the growth clip running along the age curve
+/// of `growth_age`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_gltf_with_animations_and_age(
+    mesh: &TreeMesh,
+    materials: &Materials,
+    buffer_uri: Option<&str>,
+    node_name: &str,
+    wind: &Wind,
+    wind_bake: &WindBake,
+    seed: u64,
+    growth_bake: &GrowthBake,
+    growth_age: &GrowthAge,
+) -> Result<(Value, Vec<u8>), String> {
     let wind = wind_bake.enabled.then_some((wind, wind_bake));
-    let growth = growth_bake.enabled.then_some((growth_bake, seed));
+    let growth = growth_bake
+        .enabled
+        .then_some((growth_bake, growth_age, seed));
     build_gltf_impl(mesh, materials, buffer_uri, node_name, wind, growth)
 }
 
@@ -156,14 +213,15 @@ fn build_gltf_impl(
     buffer_uri: Option<&str>,
     node_name: &str,
     wind: Option<(&Wind, &WindBake)>,
-    growth: Option<(&GrowthBake, u64)>,
+    growth: Option<(&GrowthBake, &GrowthAge, u64)>,
 ) -> Result<(Value, Vec<u8>), String> {
     let clip = match wind {
         Some((wind, bake)) => Some(wind_bake::bake_clip(mesh, wind, bake)?),
         None => None,
     };
+    let growth_age = growth.map(|(_, age, _)| age.clamped());
     let growth_clip = match growth {
-        Some((bake, seed)) => Some(growth_bake::bake_clip(mesh, seed, bake)?),
+        Some((bake, age, seed)) => Some(growth_bake::bake_clip_with_age(mesh, seed, bake, age)?),
         None => None,
     };
     let is_baked = clip.is_some() || growth_clip.is_some();
@@ -518,11 +576,27 @@ fn build_gltf_impl(
                     })
                 })
                 .collect();
-            animations.push(json!({
+            // The clip's year readout: the lifespan, rate, the age in years
+            // at each end of the clip and the pace in years per second.
+            let start_year = clip.years.first().copied().unwrap_or(0.0);
+            let growth = json!({
                 "name": growth_bake::ANIMATION_NAME,
                 "samplers": samplers,
                 "channels": channels,
-            }));
+                "extras": {
+                    "grove": {
+                        "growth": {
+                            "lifespan": growth_age.map_or(0.0, |age| age.lifespan),
+                            "growth_rate": growth_age.map_or(1.0, |age| age.growth_rate),
+                            "start_year": start_year,
+                            "end_year": clip.end_age,
+                            "years_per_second": clip.years_per_second,
+                            "years": [start_year, clip.end_age],
+                        }
+                    }
+                },
+            });
+            animations.push(growth);
         }
     }
 

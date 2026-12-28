@@ -1132,7 +1132,123 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     if state.show.stats {
         status_strip(ui, state, rect);
     }
+    growth_scrub_bar(ui, state, rect);
     node_menu(ui, state, rect);
+}
+
+/// The growth scrub bar over the viewport: a track in years from birth to
+/// the lifespan. Drag it to set the age, and the tree follows the age curve.
+fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
+    if rect.width() < 300.0 || rect.height() < 150.0 {
+        return;
+    }
+    let theme = state.theme;
+    let bar_width = (rect.width() - 40.0).clamp(220.0, 460.0);
+    let bottom = if state.show.stats {
+        STATUS_H + 12.0
+    } else {
+        12.0
+    };
+    let origin = pos2(
+        rect.center().x - bar_width * 0.5,
+        rect.bottom() - bottom - 34.0,
+    );
+    let overlay = theme::with_alpha(theme.palette.bg_overlay, 236);
+    egui::Area::new(egui::Id::unique("growth_scrub"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(origin)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(overlay)
+                .stroke(Stroke::new(1.0, theme.palette.border_subtle))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    let inner = bar_width - 22.0;
+                    ui.set_width(inner);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let max_age = state.age_max().max(1.0);
+                        let age = state.age();
+                        let readout = format!("{age:.0} yr · {}", state.stage().label());
+                        ui.label(
+                            egui::RichText::new("Age")
+                                .font(theme::micro())
+                                .color(theme.palette.text_secondary),
+                        );
+                        let track_width = (inner - 24.0 - 24.0 - 112.0).max(60.0);
+                        let (track, response) = ui.allocate_exact_size(
+                            vec2(track_width, 18.0),
+                            egui::Sense::click_and_drag(),
+                        );
+                        let track_rect = Rect::from_min_size(
+                            pos2(track.left(), track.center().y - 4.0),
+                            vec2(track.width(), 8.0),
+                        );
+                        let fraction = (age / max_age).clamp(0.0, 1.0);
+                        let painter = ui.painter();
+                        painter.rect_filled(track_rect, 4.0, theme.palette.bg_sunken);
+                        painter.rect_filled(
+                            Rect::from_min_size(
+                                track_rect.min,
+                                vec2(track_rect.width() * fraction, track_rect.height()),
+                            ),
+                            4.0,
+                            theme.palette.accent_faint,
+                        );
+                        // Stage boundaries along the track, in years.
+                        for stage in [
+                            crate::tree::growth::GrowthStage::Sapling,
+                            crate::tree::growth::GrowthStage::Young,
+                            crate::tree::growth::GrowthStage::Mature,
+                            crate::tree::growth::GrowthStage::Old,
+                        ] {
+                            let (start, _) = crate::tree::growth::stage_age_range(
+                                stage,
+                                state.age_max(),
+                                state.growth_rate,
+                            );
+                            let x = track_rect.left() + track_rect.width() * (start / max_age);
+                            painter.line_segment(
+                                [
+                                    pos2(x, track_rect.top() + 1.0),
+                                    pos2(x, track_rect.bottom() - 1.0),
+                                ],
+                                Stroke::new(1.0, theme.palette.border_subtle),
+                            );
+                        }
+                        let head_x = track_rect.left() + track_rect.width() * fraction;
+                        painter.line_segment(
+                            [
+                                pos2(head_x, track.top() + 2.0),
+                                pos2(head_x, track.bottom() - 2.0),
+                            ],
+                            Stroke::new(2.0, theme.palette.accent_default),
+                        );
+                        if (response.dragged() || response.clicked())
+                            && let Some(pointer) = response.interact_pointer_pos()
+                        {
+                            let f = ((pointer.x - track_rect.left()) / track_rect.width())
+                                .clamp(0.0, 1.0);
+                            let target = f * max_age;
+                            if (target - age).abs() > 1e-3 {
+                                state.set_age(target);
+                            }
+                        }
+                        response.widget_info(|| {
+                            egui::WidgetInfo::slider(true, fraction as f64, "Age scrub")
+                        });
+                        response.on_hover_text(
+                            "Drag to scrub the age in years. The tree follows the age curve from Seedling to Old.",
+                        );
+                        ui.label(
+                            egui::RichText::new(readout)
+                                .font(theme::micro())
+                                .color(theme.palette.text_primary),
+                        );
+                    });
+                });
+        });
 }
 
 /// The brush ring on the ground: the outer rim and a softer inner ring that

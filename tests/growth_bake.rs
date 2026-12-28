@@ -3,11 +3,16 @@
 //! the timing, and the growth clip can sit beside the wind clip on one skin.
 //! Covers the library API, the CLI and MCP.
 
-use grove::export::gltf::{export_gltf, export_gltf_with_animations};
-use grove::export::growth_bake::{ANIMATION_NAME, GrowthBake, MAX_SECONDS, MIN_SECONDS, bake_clip};
+use grove::export::gltf::{
+    export_gltf, export_gltf_with_animations, export_gltf_with_animations_and_age,
+};
+use grove::export::growth_bake::{
+    ANIMATION_NAME, GrowthAge, GrowthBake, MAX_SECONDS, MIN_SECONDS, bake_clip, bake_clip_with_age,
+};
 use grove::export::wind_bake::WindBake;
 use grove::generator::generate;
 use grove::model::{Materials, TreeParams, Wind};
+use grove::tree::growth::age_progress;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
@@ -79,6 +84,7 @@ fn growth_clip_grows_trunk_first_and_every_bone_reaches_full_size() {
     let bake = GrowthBake {
         enabled: true,
         seconds: 3.0,
+        years_per_second: None,
     };
     let clip = bake_clip(&tree, 11, &bake).expect("bake growth");
     assert_eq!(clip.times.len(), 91, "3 s at 30 fps plus the final key");
@@ -183,6 +189,7 @@ fn growth_timing_follows_the_seed_and_clamps_the_clip() {
     let bake = GrowthBake {
         enabled: true,
         seconds: 2.0,
+        years_per_second: None,
     };
     let first = bake_clip(&tree, 1, &bake).expect("seed 1");
     let again = bake_clip(&tree, 1, &bake).expect("seed 1 again");
@@ -210,18 +217,21 @@ fn growth_timing_follows_the_seed_and_clamps_the_clip() {
     let shortest = GrowthBake {
         enabled: true,
         seconds: 0.01,
+        years_per_second: None,
     }
     .clamped();
     assert_eq!(shortest.seconds, MIN_SECONDS);
     let longest = GrowthBake {
         enabled: true,
         seconds: 99.0,
+        years_per_second: None,
     }
     .clamped();
     assert_eq!(longest.seconds, MAX_SECONDS);
     let nan = GrowthBake {
         enabled: true,
         seconds: f32::NAN,
+        years_per_second: None,
     }
     .clamped();
     assert!(nan.seconds > MIN_SECONDS && nan.seconds < MAX_SECONDS);
@@ -231,6 +241,7 @@ fn growth_timing_follows_the_seed_and_clamps_the_clip() {
         &GrowthBake {
             enabled: true,
             seconds: 0.5,
+            years_per_second: None,
         },
     )
     .expect("short clip");
@@ -257,6 +268,7 @@ fn glb_carries_the_growth_clip_with_scale_channels() {
         &GrowthBake {
             enabled: true,
             seconds: 2.0,
+            years_per_second: None,
         },
     )
     .expect("export growth glb");
@@ -326,6 +338,7 @@ fn wind_and_growth_clips_share_one_glb_skin() {
         &GrowthBake {
             enabled: true,
             seconds: 1.5,
+            years_per_second: None,
         },
     )
     .expect("export both clips");
@@ -669,4 +682,392 @@ fn mcp_bakes_growth_and_wind_together_and_advertises_both() {
         "MCP growth export failed: {result}"
     );
     assert_eq!(animation_names(&growth_only), vec!["growth".to_owned()]);
+}
+
+/// The JSON chunk of a `.glb` file.
+fn glb_json(path: &Path) -> Value {
+    let bytes = std::fs::read(path).expect("glb bytes");
+    assert_eq!(&bytes[..4], b"glTF", "a glb starts with the glTF magic");
+    let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+    serde_json::from_slice(&bytes[20..20 + len]).expect("glb json")
+}
+
+#[test]
+fn growth_bake_follows_the_age_curve_and_writes_the_year_readout() {
+    let tree = generate(&TreeParams::default());
+    // Default: the whole life 0 to 400 years over a 4 second clip.
+    let bake = GrowthBake {
+        enabled: true,
+        seconds: 4.0,
+        years_per_second: None,
+    };
+    let default_clip =
+        bake_clip_with_age(&tree, 3, &bake, &GrowthAge::default()).expect("whole life clip");
+    assert_eq!(default_clip.times.len(), 121);
+    assert_eq!(default_clip.years.len(), 121);
+    assert_eq!(default_clip.years.first().copied(), Some(0.0));
+    assert!(
+        (default_clip.years.last().copied().unwrap() - 400.0).abs() < 1e-3,
+        "the clip ends at the lifespan"
+    );
+    assert!((default_clip.end_age - 400.0).abs() < 1e-3);
+    assert!(
+        (default_clip.years_per_second - 100.0).abs() < 1e-3,
+        "400 years over 4 seconds is 100 years per second"
+    );
+    let plain = bake_clip(&tree, 3, &bake).expect("plain clip");
+    assert_eq!(plain, default_clip, "bake_clip is the whole-life clip");
+    assert_eq!(plain.times.len(), 121);
+
+    // A fixed pace: 50 years per second, so a 2 second clip reaches 100 years.
+    let pace = 50.0;
+    let paced_bake = GrowthBake {
+        enabled: true,
+        seconds: 2.0,
+        years_per_second: Some(pace),
+    };
+    let young_age = GrowthAge {
+        lifespan: 400.0,
+        growth_rate: 1.0,
+        end_age: Some(150.0),
+        years_per_second: Some(pace),
+    };
+    let young = bake_clip_with_age(&tree, 3, &paced_bake, &young_age).expect("paced clip");
+    assert_eq!(young.times.len(), 61);
+    assert!(
+        (young.years[30] - 50.0).abs() < 1e-3,
+        "one second is 50 years, got {}",
+        young.years[30]
+    );
+    assert!(
+        (young.years[60] - 100.0).abs() < 1e-3,
+        "two seconds stop at 100 years, got {}",
+        young.years[60]
+    );
+    assert!((young.end_age - 100.0).abs() < 1e-3);
+    assert!((young.years_per_second - 50.0).abs() < 1e-3);
+    // A clip that stops at age 100 does not show a full-grown tree yet.
+    assert!(
+        young
+            .scales
+            .iter()
+            .any(|keys| keys.last().expect("last key")[0] < 0.99),
+        "the clip ends at the age it reaches, not at full size"
+    );
+    // The same reach as a clip that ends at 100 years with no fixed pace.
+    let same = bake_clip_with_age(
+        &tree,
+        3,
+        &GrowthBake {
+            enabled: true,
+            seconds: 2.0,
+            years_per_second: None,
+        },
+        &GrowthAge {
+            lifespan: 400.0,
+            growth_rate: 1.0,
+            end_age: Some(100.0),
+            years_per_second: None,
+        },
+    )
+    .expect("same reach clip");
+    assert_eq!(same.years, young.years, "the same years at every key");
+    assert_eq!(same.scales, young.scales, "the same curve, the same scales");
+
+    // The clip follows the age curve, not raw clip time. A 2 s clip that ends
+    // at 50 years is at age 25 after 1 s: age 25 of 400 on the curve is 0.0625.
+    let slow_age = GrowthAge {
+        lifespan: 400.0,
+        growth_rate: 1.0,
+        end_age: Some(50.0),
+        years_per_second: None,
+    };
+    let slow_bake = GrowthBake {
+        enabled: true,
+        seconds: 2.0,
+        years_per_second: None,
+    };
+    let curve_clip = bake_clip_with_age(&tree, 3, &slow_bake, &slow_age).expect("curve clip");
+    let mid = curve_clip
+        .times
+        .iter()
+        .position(|time| (*time - 1.0).abs() < 1e-4)
+        .expect("a key at 1 s");
+    assert!((curve_clip.years[mid] - 25.0).abs() < 1e-3);
+    let curve_mid = age_progress(curve_clip.years[mid], 400.0, 1.0);
+    assert!(
+        (curve_mid - 0.0625).abs() < 1e-4,
+        "age 25 of 400 on the curve is 0.0625, got {curve_mid}"
+    );
+    // A slower curve (rate 0.2) puts age 25 at progress 0.0128, below every
+    // bone's birth, so every bone is still at its smallest at half the clip,
+    // even though half the clip time has passed.
+    let slower_clip = bake_clip_with_age(
+        &tree,
+        3,
+        &slow_bake,
+        &GrowthAge {
+            growth_rate: 0.2,
+            ..slow_age
+        },
+    )
+    .expect("slower curve clip");
+    assert_eq!(slower_clip.years, curve_clip.years);
+    for (bone, keys) in slower_clip.scales.iter().enumerate() {
+        assert!(
+            keys[mid][0] <= 0.01,
+            "bone {bone} is still a seedling at age 50 on the slow curve, got {}",
+            keys[mid][0]
+        );
+    }
+    // A faster curve (rate 4) reaches progress 0.228 at age 25, so bones have
+    // started grown at the same age where the slow curve left them seedlings.
+    let fast_clip = bake_clip_with_age(
+        &tree,
+        3,
+        &slow_bake,
+        &GrowthAge {
+            growth_rate: 4.0,
+            ..slow_age
+        },
+    )
+    .expect("fast curve clip");
+    assert_eq!(fast_clip.years, curve_clip.years, "the same years");
+    assert!(
+        fast_clip.scales.iter().any(|keys| keys[mid][0] > 0.05),
+        "rate 4 has started the earliest bones at age 25"
+    );
+    let grown = |clip: &grove::export::growth_bake::GrowthClip| {
+        clip.scales.iter().filter(|keys| keys[mid][0] > 0.2).count()
+    };
+    assert!(
+        grown(&fast_clip) > grown(&curve_clip),
+        "rate 4 grows more bones by age 50 than rate 1: {} vs {}",
+        grown(&fast_clip),
+        grown(&curve_clip)
+    );
+    // The whole-life clip ends at full size on every bone, and every clip is
+    // monotone: no bone ever shrinks as the years pass.
+    for (bone, keys) in default_clip.scales.iter().enumerate() {
+        assert_eq!(
+            keys.last().copied().expect("last key"),
+            [1.0, 1.0, 1.0],
+            "default clip bone {bone} ends at full size"
+        );
+    }
+    for (label, clip) in [("curve", &curve_clip), ("fast", &fast_clip)] {
+        for (bone, keys) in clip.scales.iter().enumerate() {
+            for pair in keys.windows(2) {
+                assert!(
+                    pair[1][0] >= pair[0][0] - 1e-5,
+                    "{label} bone {bone} must not shrink"
+                );
+            }
+        }
+    }
+    // A clip that ends at age 50 of 400 stops at progress 0.125, part grown.
+    assert!(
+        curve_clip
+            .scales
+            .iter()
+            .any(|keys| keys.last().expect("last key")[0] < 0.5),
+        "the 50 year clip ends with young bones"
+    );
+}
+
+#[test]
+fn glb_growth_clip_writes_the_year_readout_and_cli_mcp_set_the_pace() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let tree = generate(&TreeParams::default());
+    // Library: a fixed pace of 50 years per second over a 2 second clip.
+    let path = dir.path().join("aged.glb");
+    let bake = GrowthBake {
+        enabled: true,
+        seconds: 2.0,
+        years_per_second: Some(50.0),
+    };
+    let age = GrowthAge {
+        lifespan: 400.0,
+        growth_rate: 1.0,
+        end_age: Some(150.0),
+        years_per_second: Some(50.0),
+    };
+    export_gltf_with_animations_and_age(
+        &path,
+        &tree,
+        &Materials::default(),
+        &Wind::default(),
+        &WindBake::default(),
+        5,
+        &bake,
+        &age,
+    )
+    .expect("export aged glb");
+    let doc = glb_json(&path);
+    let growth = doc["animations"]
+        .as_array()
+        .expect("animations")
+        .iter()
+        .find(|clip| clip["name"] == "growth")
+        .expect("growth clip");
+    let meta = &growth["extras"]["grove"]["growth"];
+    assert_eq!(meta["lifespan"], json!(400.0));
+    assert_eq!(meta["growth_rate"], json!(1.0));
+    assert_eq!(meta["start_year"], json!(0.0));
+    assert_eq!(meta["end_year"], json!(100.0));
+    assert_eq!(meta["years_per_second"], json!(50.0));
+    assert_eq!(meta["years"], json!([0.0, 100.0]));
+    assert_eq!(
+        growth["channels"].as_array().expect("channels").len(),
+        tree.skeleton.bones.len(),
+        "every bone has a scale channel"
+    );
+    // Without an age the readout covers the whole life: 0 to 400 years.
+    let life_path = dir.path().join("life.glb");
+    export_gltf_with_animations_and_age(
+        &life_path,
+        &tree,
+        &Materials::default(),
+        &Wind::default(),
+        &WindBake::default(),
+        5,
+        &GrowthBake {
+            enabled: true,
+            seconds: 4.0,
+            years_per_second: None,
+        },
+        &GrowthAge::default(),
+    )
+    .expect("export life glb");
+    let life = glb_json(&life_path);
+    let meta = &life["animations"][0]["extras"]["grove"]["growth"];
+    assert_eq!(meta["start_year"], json!(0.0));
+    assert_eq!(meta["end_year"], json!(400.0));
+    assert_eq!(meta["years_per_second"], json!(100.0));
+    assert_eq!(meta["years"], json!([0.0, 400.0]));
+
+    // CLI: --age 150 with --growth-years-per-second 50 over 2 seconds.
+    let scene = dir.path().join("aged_scene.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+        .args(["new", "--preset", "oak", "--age", "150", "--out"])
+        .arg(&scene)
+        .output()
+        .expect("run grove new");
+    assert!(output.status.success(), "grove new --age failed");
+    let cli_glb = dir.path().join("cli_aged.glb");
+    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+        .arg("export")
+        .arg(&scene)
+        .args([
+            "--format",
+            "glb",
+            "--out",
+            "cli_aged.glb",
+            "--growth-bake",
+            "on",
+            "--growth-seconds",
+            "2",
+            "--growth-years-per-second",
+            "50",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .expect("run grove export aged");
+    assert!(
+        output.status.success(),
+        "grove export --growth-years-per-second failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cli_doc = glb_json(&cli_glb);
+    let meta = &cli_doc["animations"][0]["extras"]["grove"]["growth"];
+    assert_eq!(meta["lifespan"], json!(400.0));
+    assert_eq!(meta["start_year"], json!(0.0));
+    assert_eq!(
+        meta["end_year"],
+        json!(100.0),
+        "50 years per second over 2 seconds"
+    );
+    assert_eq!(meta["years_per_second"], json!(50.0));
+    // The default pace spreads the scene age (150 years) over the clip.
+    let cli_default = dir.path().join("cli_default.glb");
+    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+        .arg("export")
+        .arg(&scene)
+        .args([
+            "--format",
+            "glb",
+            "--out",
+            "cli_default.glb",
+            "--growth-bake",
+            "on",
+            "--growth-seconds",
+            "2",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .expect("run grove export default pace");
+    assert!(output.status.success());
+    let default_doc = glb_json(&cli_default);
+    let meta = &default_doc["animations"][0]["extras"]["grove"]["growth"];
+    assert_eq!(
+        meta["end_year"],
+        json!(150.0),
+        "the clip ends at the scene age"
+    );
+    assert_eq!(meta["years_per_second"], json!(75.0));
+    // A zero pace is refused.
+    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+        .arg("export")
+        .arg(&scene)
+        .args([
+            "--format",
+            "glb",
+            "--out",
+            "bad.glb",
+            "--growth-bake",
+            "on",
+            "--growth-years-per-second",
+            "0",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .expect("run grove export bad pace");
+    assert!(!output.status.success(), "a zero pace must fail");
+
+    // MCP: schema lists growth_years_per_second and the pace shapes the clip.
+    let mut client = McpClient::start();
+    let list = client.request(1, "tools/list", json!({}));
+    let tools = list["result"]["tools"].as_array().expect("tools list");
+    let export = tools
+        .iter()
+        .find(|tool| tool["name"] == "export")
+        .expect("export tool");
+    assert!(
+        export["inputSchema"]["properties"]
+            .get("growth_years_per_second")
+            .is_some(),
+        "the export tool schema must list growth_years_per_second"
+    );
+    let mcp_glb = dir.path().join("mcp_aged.glb");
+    let result = client.call_tool(
+        2,
+        "export",
+        json!({
+            "format": "glb",
+            "out": mcp_glb.to_str().expect("path"),
+            "path": scene.to_str().expect("path"),
+            "growth_bake": true,
+            "growth_seconds": 1.0,
+            "growth_years_per_second": 200,
+        }),
+    );
+    assert_eq!(result["isError"], false, "MCP export failed: {result}");
+    let mcp_doc = glb_json(&mcp_glb);
+    let meta = &mcp_doc["animations"][0]["extras"]["grove"]["growth"];
+    assert_eq!(
+        meta["end_year"],
+        json!(150.0),
+        "200 yr/s reaches the 150 year scene age within 1 s"
+    );
+    assert_eq!(meta["years_per_second"], json!(150.0));
 }

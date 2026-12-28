@@ -407,6 +407,9 @@ pub struct AppState {
     pub export_wind_fps: u32,
     pub export_growth_bake: bool,
     pub export_growth_seconds: f32,
+    /// Years of life each second of the growth clip covers; 0 spreads the
+    /// whole life over the clip length.
+    pub export_growth_years_per_second: f32,
     /// Billboard export settings: 1, 4 or 8 views and the total atlas height.
     pub export_billboard_views: u32,
     pub export_billboard_atlas: u32,
@@ -885,6 +888,7 @@ impl AppState {
             export_wind_fps: crate::export::wind_bake::WindBake::default().fps,
             export_growth_bake: false,
             export_growth_seconds: crate::export::growth_bake::GrowthBake::default().seconds,
+            export_growth_years_per_second: 0.0,
             export_billboard_views: crate::billboard::DEFAULT_VIEWS,
             export_billboard_atlas: crate::billboard::DEFAULT_ATLAS_SIZE,
             export_progress: String::new(),
@@ -3117,12 +3121,20 @@ Variation seed {} · base seed {} · shape seed {}",
         let growth_bake = crate::export::growth_bake::GrowthBake {
             enabled: self.export_growth_bake,
             seconds: self.export_growth_seconds,
+            years_per_second: (self.export_growth_years_per_second > 0.0)
+                .then_some(self.export_growth_years_per_second),
         }
         .clamped();
+        let growth_age = crate::export::growth_bake::GrowthAge {
+            lifespan: self.lifespan,
+            growth_rate: self.growth_rate,
+            end_age: self.age,
+            years_per_second: growth_bake.years_per_second,
+        };
         #[cfg(not(target_arch = "wasm32"))]
         {
             let path = self.export_path(extension);
-            match export::export_gltf_with_animations(
+            match export::export_gltf_with_animations_and_age(
                 &path,
                 &self.still_tree,
                 &self.materials,
@@ -3130,6 +3142,7 @@ Variation seed {} · base seed {} · shape seed {}",
                 &bake,
                 self.params.seed,
                 &growth_bake,
+                &growth_age,
             ) {
                 Ok(()) => self.status.ok(format!("Exported {}", path.display())),
                 Err(error) => self.status.error(error),
@@ -3152,6 +3165,7 @@ Variation seed {} · base seed {} · shape seed {}",
                 &bake,
                 self.params.seed,
                 &growth_bake,
+                &growth_age,
             ) {
                 Ok(file) => {
                     let line = format!("glTF: downloaded {file}.");
@@ -5127,8 +5141,17 @@ impl AppState {
             growth_bake: crate::export::growth_bake::GrowthBake {
                 enabled: self.export_growth_bake,
                 seconds: self.export_growth_seconds,
+                years_per_second: (self.export_growth_years_per_second > 0.0)
+                    .then_some(self.export_growth_years_per_second),
             }
             .clamped(),
+            growth_age: crate::export::growth_bake::GrowthAge {
+                lifespan: self.lifespan,
+                growth_rate: self.growth_rate,
+                end_age: self.age,
+                years_per_second: (self.export_growth_years_per_second > 0.0)
+                    .then_some(self.export_growth_years_per_second),
+            },
             cast_shadow: self.params.cast_shadow,
             billboard_planes: self.params.billboard_planes,
             billboard_views: billboard_settings.views,

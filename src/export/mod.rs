@@ -22,7 +22,9 @@ pub use forest::{
     export_forest_glb_with_ground, export_forest_json, export_forest_json_beside,
     export_forest_json_beside_with, export_forest_json_with, export_forest_obj,
 };
-pub use gltf::{export_gltf, export_gltf_with, export_gltf_with_animations};
+pub use gltf::{
+    export_gltf, export_gltf_with, export_gltf_with_animations, export_gltf_with_animations_and_age,
+};
 pub use lods::{LodManifest, export_lod_set};
 pub use obj::export_obj;
 
