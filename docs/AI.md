@@ -167,6 +167,25 @@ before `set_param`, `get_params`, `export`, `render_preview` and `save_scene`
 when they have no `path` argument. Tool failures return `isError: true` with
 one plain line of text.
 
+## Competition over time flags
+
+Forest competition over time is off by default. The flags work on `new`,
+`export`, `render`, `atlas` and MCP `new_tree`, `export`, `render_preview`, and
+any of them switches the scene to Forest mode.
+
+| Flag | MCP (snake_case) | Range | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `--competition on|off` | `competition` | on / off | off | Turn the stand simulation on. |
+| `--competition-strength F` | `competition_strength` | 0..1 | 0.60 | How strongly shade slows the smaller tree. |
+| `--competition-shading F` | `competition_shading` | 0..1 | 0.60 | How strongly close same-layer neighbours shade each other. |
+| `--competition-die-out F` | `competition_die_out` | 0..1 | 0.55 | Shade a tree can take before it dies. 1 turns die-out off. |
+| `--competition-tolerance F` | `competition_tolerance` | 0..1 | 0.50 | Default species shade tolerance. |
+
+Species files carry `competition_tolerance` per species. `forest.json` gains
+root `survivors` and `competition`, and every scatter tree carries `survival`
+and `shade` (dead trees keep `survival: false`). Review URL:
+`?mode=forest&competition=1&competition-strength=0.85&competition-shading=0.9&competition-die-out=0.2&forest-count=24&forest-width=26&forest-depth=26&forest-spacing=0.55&forest-age=45&forest-seed=41`.
+
 ## Worked example: an oak from seed 42
 
 Make the oak, change its height and spread, export a GLB and render a preview:

@@ -1152,6 +1152,8 @@ pub fn forest_json_text_with(
                 "season_amount": tree.season_amount,
                 "stage": tree.stage.id(),
                 "stage_blend": tree.stage_blend,
+                "survival": true,
+                "shade": tree.shade,
             });
             if let Some(layer) = layer {
                 entry["layer"] = json!(layer);
@@ -1167,7 +1169,40 @@ pub fn forest_json_text_with(
             }
             entry
         })
+        .collect::<Vec<Value>>();
+    // Competition over time also writes the trees it thinned out, so every
+    // scatter tree carries its own survival and the shade value it got.
+    let all_instances = crate::tree::forest::instances(&forest);
+    let alive: std::collections::HashSet<(u32, u64)> = trees
+        .iter()
+        .map(|tree| (tree.instance.index, tree.instance.seed_offset))
         .collect();
+    let mut entries = entries;
+    for instance in &all_instances {
+        if alive.contains(&(instance.index, instance.seed_offset)) {
+            continue;
+        }
+        let quaternion = Quat::from_rotation_y(instance.rotation_degrees.to_radians())
+            * Quat::from_rotation_x(instance.tilt_degrees[0].to_radians())
+            * Quat::from_rotation_z(instance.tilt_degrees[1].to_radians());
+        let species = forest
+            .species
+            .get(instance.species as usize)
+            .map(|entry| entry.label("Current tree"))
+            .unwrap_or_else(|| "current".to_owned());
+        entries.push(json!({
+            "name": tree_name_for_age(instance.index as usize, &species, None),
+            "species": species,
+            "position": [instance.position[0], instance.ground_height, instance.position[1]],
+            "rotation": [quaternion.x, quaternion.y, quaternion.z, quaternion.w],
+            "rotation_degrees": instance.rotation_degrees,
+            "tilt_degrees": instance.tilt_degrees,
+            "scale": instance.scale,
+            "seed_offset": instance.seed_offset,
+            "survival": false,
+            "shade": instance.shade,
+        }));
+    }
     let first = trees.first();
     let season = first.map(|tree| tree.season).unwrap_or_default();
     let season_amount = first.map(|tree| tree.season_amount).unwrap_or(1.0);
@@ -1190,6 +1225,8 @@ pub fn forest_json_text_with(
         "paint": forest.paint,
         "paint_strokes": forest.paint_strokes,
         "ecosystem": forest.ecosystem,
+        "competition": forest.competition,
+        "survivors": trees.len(),
         "forest": forest,
         "trees": entries,
     });

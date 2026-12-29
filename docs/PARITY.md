@@ -423,6 +423,26 @@ responses extend it and no copy replaces it.
 - **Hard count reduction.** A failed candidate retries elsewhere, so a partial mask or exclusion band moves trees rather than lowering the requested count unless the allowed area is too small for the 64 attempts.
 - **Browser runtime.** The browser build compiles the same scatter; it was not driven interactively by an automated browser test here.
 
+## Competition over time (unreleased)
+
+| Capability | Desktop app | CLI, headless and MCP | Exports and files | Browser build |
+| --- | --- | --- | --- | --- |
+| Stand competition | Forest panel **COMPETITION**: **On**, **Strength** 0..1, **Shading** 0..1, **Die-out** 0..1; species editor **Shade tol.** 0..1 | `--competition on|off`, `--competition-strength`, `--competition-shading`, `--competition-die-out`, `--competition-tolerance`; MCP `competition`, `competition_strength`, `competition_shading`, `competition_die_out`, `competition_tolerance` | Saved in `ForestParams.competition`, skipped when default; `ForestSpecies.competition_tolerance` clamped 0..1 | Same controls and shared Rust simulation; review URL `?mode=forest&competition=1&...`; wasm export `grove_competition_smoke_test()` |
+| Stand result | Close same-layer trees shade each other from the seed, ages and canopy layers; smaller grows slower, can die out, survivors get more room; deterministic; 8 m tile reuse on one age or delete edit | `grove render` previews the thinned forest; `grove new` saves the competition block | Viewport, software preview, billboards and glTF/GLB show only survivors; `forest.json` carries `survivors`, `competition`, and per-tree `survival` and `shade` (dead trees written too) | `tests/browser_competition_smoke.mjs` calls the wasm smoke report and opens review URLs; `grove_competition_smoke_test()` proves thinning, JSON, software pixels, GLB and tile reuse |
+
+- `tests/competition.rs` covers 8 proving tests; `docs/COMPETITION.md` records controls, the yearly model, files, flags and proofs.
+
+### What is not verified here
+
+- **Browser low-memory stand.** A default 50-tree mature oak stand exhausts the
+  wasm memory in a headless software WebGL session; review URLs use smaller
+  counts (10 to 24 trees) and the browser smoke export runs the 36-tree stand
+  through the shared Rust code.
+- **Not a full light model.** Reach, layer and height rules are simple and
+  deterministic, not a radiative or biomass simulation.
+- **Final dead-tree data.** `forest.json` writes each dead tree's final shade and
+  survival, not the year it died.
+
 ## Large-forest performance
 
 | Feature | App path | CLI and MCP | Exports and engine | Parity |
@@ -488,6 +508,7 @@ responses extend it and no copy replaces it.
 - [`ENVIRONMENT.md`](ENVIRONMENT.md) — terrain, surface, light and obstacle growth controls, files, flags and proofs.
 - [`INDIVIDUALS.md`](INDIVIDUALS.md) — captured individuals library, thumbnails, files, CLI, MCP and proofs.
 - [`SELECTION.md`](SELECTION.md) — forest tree picking, regrow, swap, age, delete, undo/redo, files and proofs.
+- [`COMPETITION.md`](COMPETITION.md) — competition over time, stand simulation, tile reuse, files, flags and proofs.
 - [`DYNAMIC_ENVIRONMENT.md`](DYNAMIC_ENVIRONMENT.md) — incremental environment, obstacle, terrain and ecosystem refresh.
 - [`INCREMENTAL.md`](INCREMENTAL.md) — incremental growth updates, readouts and full-rebuild cases.
 - [`ECOSYSTEMS.md`](ECOSYSTEMS.md) — ecosystem density map, species preferences, competition, canopy layers, Ground cover window, flags and proofs.

@@ -1077,6 +1077,9 @@ impl SceneRenderer {
                 species: 0,
                 tint: [1.0; 3],
                 tilt_degrees: [0.0; 2],
+                shade: 0.0,
+                survival: 1.0,
+                competition_speed: 1.0,
             }],
         };
         self.single_group = Some(GpuForestGroup::new(

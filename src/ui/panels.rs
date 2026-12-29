@@ -898,6 +898,26 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                     }
                                 }
                             });
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Shade tol.")
+                                        .font(theme::micro())
+                                        .color(theme.palette.text_secondary),
+                                );
+                                changed |= ui
+                                    .add(
+                                        crate::ui::kit::Number::new(&mut entry.competition_tolerance)
+                                            .speed(0.01)
+                                            .range(0.0..=1.0)
+                                            .fixed_decimals(2)
+                                            .width(62.0)
+                                            .label("Shade tolerance"),
+                                    )
+                                    .on_hover_text(
+                                        "Shade tolerance for competition over time: 0 dies in deep shade, 1 stands almost any shade.",
+                                    )
+                                    .changed();
+                            });
                         });
                     }
                 }
@@ -1604,6 +1624,66 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                         changed = true;
                     }
                 });
+            }
+            forest_heading(ui, &theme, "COMPETITION");
+            {
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    if crate::ui::kit::checkbox(ui, &mut forest.competition.on, "On")
+                        .on_hover_text(
+                            "Let trees compete as they grow: close trees in the same canopy layer shade each other, the smaller one grows slower and can die out, and survivors get more space. Off keeps the old scatter.",
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    ui.label(
+                        egui::RichText::new("Competition over time")
+                            .font(theme::caption())
+                            .color(theme.palette.text_secondary),
+                    );
+                });
+                changed |= ground_slider(
+                    ui,
+                    &theme,
+                    "Strength",
+                    &mut forest.competition.strength,
+                    0.0..=1.0,
+                    2,
+                    "How strongly shade slows the smaller tree.",
+                );
+                changed |= ground_slider(
+                    ui,
+                    &theme,
+                    "Shading",
+                    &mut forest.competition.shading,
+                    0.0..=1.0,
+                    2,
+                    "How strongly close neighbours in the same canopy layer shade each other.",
+                );
+                changed |= ground_slider(
+                    ui,
+                    &theme,
+                    "Die-out",
+                    &mut forest.competition.die_out,
+                    0.0..=1.0,
+                    2,
+                    "Shade a tree can take before it dies out. 1 turns die-out off.",
+                );
+                if forest.competition.on && forest.resolved_count() <= 800 {
+                    let list = crate::tree::forest::instances(&forest);
+                    let alive = list.iter().filter(|tree| tree.survival > 0.5).count();
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Stand: {alive} of {} trees survive · {:.2} mean shade",
+                            list.len(),
+                            list.iter().map(|tree| tree.shade).sum::<f32>()
+                                / list.len().max(1) as f32
+                        ))
+                        .font(theme::micro())
+                        .color(theme.palette.text_secondary),
+                    );
+                }
             }
             forest_heading(ui, &theme, "EXPORT");
             ui.horizontal(|ui| {

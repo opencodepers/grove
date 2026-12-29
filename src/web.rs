@@ -78,6 +78,61 @@ pub fn run() -> Result<(), JsValue> {
                                             .then(|| value.replace('+', " "))
                                     })
                             };
+                            // Forest competition review state: ?mode=forest or
+                            // ?competition=1 opens Forest with competition on,
+                            // with the stand and sliders set from the query.
+                            let query_number = |key: &str| -> Option<f32> {
+                                param(key).and_then(|value| value.trim().parse::<f32>().ok())
+                            };
+                            let forest_mode = param("mode").as_deref() == Some("forest")
+                                || param("forest").as_deref() == Some("1")
+                                || param("competition").is_some();
+                            if let Some(value) = query_number("forest-count") {
+                                app.state.forest.count = value.round().max(1.0) as u32;
+                            }
+                            if let Some(value) = query_number("forest-width") {
+                                app.state.forest.width = value;
+                            }
+                            if let Some(value) = query_number("forest-depth") {
+                                app.state.forest.depth = value;
+                            }
+                            if let Some(value) = query_number("forest-seed") {
+                                app.state.forest.seed = value.max(0.0).round() as u64;
+                            }
+                            if let Some(value) = query_number("forest-age") {
+                                app.state.forest.age = Some(value);
+                                app.state.age = Some(value);
+                            }
+                            if let Some(value) = query_number("forest-spacing") {
+                                app.state.forest.spacing = value;
+                            }
+                            if let Some(value) = query_number("forest-jitter") {
+                                app.state.forest.jitter = value;
+                            }
+                            if let Some(value) = param("competition") {
+                                app.state.forest.competition.on =
+                                    !matches!(value.trim(), "0" | "off" | "false");
+                            }
+                            if let Some(value) = query_number("competition-strength") {
+                                app.state.forest.competition.strength = value;
+                            }
+                            if let Some(value) = query_number("competition-shading") {
+                                app.state.forest.competition.shading = value;
+                            }
+                            if let Some(value) = query_number("competition-die-out") {
+                                app.state.forest.competition.die_out = value;
+                            }
+                            if let Some(value) = query_number("competition-tolerance") {
+                                app.state.forest.competition.tolerance = value;
+                            }
+                            app.state.forest = app.state.forest.clamped();
+                            // Switch after the stand values are in place: switching
+                            // rebuilds the forest right away, so it must not build
+                            // the default stand first.
+                            if forest_mode {
+                                app.state
+                                    .set_scene_mode(crate::tree::forest::SceneMode::Forest);
+                            }
                             if param("window").as_deref() == Some("species-browser") {
                                 app.state.species_browser_window = true;
                             }
@@ -692,6 +747,15 @@ pub fn leaf_mesh_smoke_test() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_habit_smoke_test")]
 pub fn habit_smoke_test() -> String {
     crate::tree::habit::smoke_report()
+}
+
+/// Browser smoke check for competition over time: deterministic thinning,
+/// survivor space, forest.json survival and shade, GLB and software preview
+/// differences, and 8 m tile reuse when one tree age changes. The browser
+/// test calls `grove_competition_smoke_test()` on the wasm module.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_competition_smoke_test")]
+pub fn competition_smoke_test() -> String {
+    crate::tree::competition::smoke_report()
 }
 
 // ---------------------------------------------------------------------------

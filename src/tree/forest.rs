@@ -139,6 +139,14 @@ pub struct ForestSpecies {
     /// Optional canopy layer assignment. None derives the layer from height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<crate::tree::ecosystem_preset::EcosystemLayer>,
+    /// Shade tolerance for competition over time, 0 (shade-intolerant) to 1
+    /// (tolerant). 0 uses the forest competition tolerance.
+    #[serde(default = "default_competition_tolerance")]
+    pub competition_tolerance: f32,
+}
+
+fn default_competition_tolerance() -> f32 {
+    0.5
 }
 
 impl Default for ForestSpecies {
@@ -162,6 +170,7 @@ impl Default for ForestSpecies {
             moisture_range: crate::tree::ecosystem::NEUTRAL_MOISTURE,
             light_range: crate::tree::ecosystem::NEUTRAL_LIGHT,
             layer: None,
+            competition_tolerance: default_competition_tolerance(),
         }
     }
 }
@@ -263,6 +272,7 @@ impl ForestSpecies {
                 [low.min(high), low.max(high)]
             },
             layer: self.layer,
+            competition_tolerance: finite(self.competition_tolerance, 0.5).clamp(0.0, 1.0),
         }
     }
 
@@ -422,6 +432,13 @@ pub struct ForestParams {
     /// distribution mask, exclusions and competition. Off by default.
     #[serde(default)]
     pub ecosystem: crate::tree::ecosystem::Ecosystem,
+    /// Competition over time: same-layer neighbours shade each other as the
+    /// stand grows, smaller trees slow down and can die out. Off by default.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::competition::Competition::is_default"
+    )]
+    pub competition: crate::tree::competition::Competition,
     /// Stable keys of the trees selected in the viewport. Saved with the
     /// forest so a scene, preset or forest file reopens the selection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -478,6 +495,7 @@ impl Default for ForestParams {
             ground_layer: crate::tree::ground::GroundParams::default(),
             environment: crate::tree::environment::Environment::default(),
             ecosystem: crate::tree::ecosystem::Ecosystem::default(),
+            competition: crate::tree::competition::Competition::default(),
             selected_trees: Vec::new(),
             tree_actions: Vec::new(),
         }
@@ -627,6 +645,7 @@ impl ForestParams {
             ground_layer: self.ground_layer.clamped(),
             environment: self.environment.clamped(),
             ecosystem: self.ecosystem.clamped(),
+            competition: self.competition.clamped(),
             selected_trees: self.selected_trees.clone(),
             tree_actions: self.tree_actions.clone(),
         }
@@ -653,6 +672,8 @@ impl ForestParams {
         right.environment = crate::tree::environment::Environment::default();
         left.ecosystem = crate::tree::ecosystem::Ecosystem::default();
         right.ecosystem = crate::tree::ecosystem::Ecosystem::default();
+        left.competition = crate::tree::competition::Competition::default();
+        right.competition = crate::tree::competition::Competition::default();
         left.selected_trees.clear();
         right.selected_trees.clear();
         left.tree_actions.clear();
@@ -746,6 +767,13 @@ pub struct TreeInstance {
     pub tint: [f32; 3],
     /// Tilt away from vertical about X and Z, in degrees.
     pub tilt_degrees: [f32; 2],
+    /// Shade this tree got from its neighbours in the last competition year,
+    /// 0 (full sun) to 1 (deep shade). 0 when competition is off.
+    pub shade: f32,
+    /// 1 while the tree stands, 0 when competition thinned it out.
+    pub survival: f32,
+    /// Competition growth factor at the end of the run, 0.1 to 1.
+    pub competition_speed: f32,
 }
 
 impl TreeInstance {
@@ -1171,6 +1199,9 @@ pub(crate) fn scatter_instances(forest: &ForestParams) -> Vec<TreeInstance> {
                 species,
                 tint: species_tint(&forest, species),
                 tilt_degrees,
+                shade: 0.0,
+                survival: 1.0,
+                competition_speed: 1.0,
             });
             break;
         }
@@ -1228,7 +1259,88 @@ pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
             TreeActionKind::Age { .. } => {}
         }
     }
+    apply_competition(&forest, &mut out);
     out
+}
+
+/// The stand as competition sees it: target age, lifespan, tolerance, layer
+/// and potential height of every tree, derived from the forest settings and
+/// species entries without building any geometry.
+fn competition_stand(
+    forest: &ForestParams,
+    list: &[TreeInstance],
+) -> Vec<crate::tree::competition::StandTree> {
+    list.iter()
+        .map(|tree| {
+            let entry = forest.species.get(tree.species as usize);
+            let lifespan = crate::tree::growth::clamp_lifespan(forest.lifespan);
+            let growth_rate = crate::tree::growth::clamp_growth_rate(forest.growth_rate);
+            let stage = entry.and_then(|entry| entry.stage).unwrap_or(forest.stage);
+            let blend = entry
+                .and_then(|entry| entry.stage_blend)
+                .unwrap_or(forest.stage_blend)
+                .clamp(0.0, 1.0);
+            let age = if let Some(age) = tree_age_override(forest, tree.index).flatten() {
+                crate::tree::growth::clamp_age(age, lifespan)
+            } else if let Some(range) = forest.age_spread {
+                crate::tree::growth::spread_age(range, lifespan, forest.seed, tree.index)
+            } else if let Some(age) = forest.age {
+                crate::tree::growth::clamp_age(age, lifespan)
+            } else {
+                crate::tree::growth::stage_to_age(stage, blend, lifespan, growth_rate)
+            };
+            let tolerance = entry
+                .map(|entry| entry.competition_tolerance)
+                .filter(|value| *value > 0.0)
+                .unwrap_or(forest.competition.tolerance);
+            let layer = entry
+                .and_then(|entry| entry.layer)
+                .map(|layer| match layer {
+                    crate::tree::ecosystem_preset::EcosystemLayer::Canopy => {
+                        crate::tree::ecosystem::CanopyLayer::Canopy
+                    }
+                    crate::tree::ecosystem_preset::EcosystemLayer::Understory
+                    | crate::tree::ecosystem_preset::EcosystemLayer::Shrub => {
+                        crate::tree::ecosystem::CanopyLayer::Understory
+                    }
+                    crate::tree::ecosystem_preset::EcosystemLayer::Ground => {
+                        crate::tree::ecosystem::CanopyLayer::Ground
+                    }
+                });
+            let max_height = entry
+                .and_then(|entry| entry.definition.as_ref())
+                .map(|file| {
+                    let params = file.params();
+                    params.trunk_height * (1.0 + params.spread.max(0.0))
+                })
+                .unwrap_or(16.0);
+            crate::tree::competition::StandTree {
+                index: tree.index,
+                position: tree.position,
+                age,
+                lifespan,
+                growth_rate,
+                tolerance,
+                max_height,
+                scale: tree.scale,
+                layer,
+            }
+        })
+        .collect()
+}
+
+/// Run competition over time and write the result into every instance.
+fn apply_competition(forest: &ForestParams, list: &mut [TreeInstance]) {
+    if !forest.competition.on || list.len() < 2 {
+        return;
+    }
+    let stand = competition_stand(forest, list);
+    let records = crate::tree::competition::simulate(&forest.competition, forest.seed, &stand);
+    for (tree, record) in list.iter_mut().zip(records) {
+        tree.shade = record.shade;
+        tree.survival = record.survival;
+        tree.competition_speed = record.growth_speed;
+    }
 }
 
 /// The age override of one tree from its last `Age` action: `Some(Some(age))`
@@ -1408,6 +1520,8 @@ pub struct ForestTree {
     /// Hand-placed branch and leaf-cluster overrides of this tree's species.
     /// Written to `forest.json` when not empty.
     pub overrides: crate::tree::overrides::BranchOverrides,
+    /// Shade this tree got from competition over time, 0 (sun) to 1 (shade).
+    pub shade: f32,
 }
 
 impl ForestTree {
@@ -1696,8 +1810,24 @@ fn forest_site_speeds(
     let any_site = fields.iter().any(Option::is_some);
     let env_on = forest.environment.on;
     let eco_on = forest.ecosystem.on;
+    let comp_on = forest.competition.on;
     if !env_on && !eco_on && !any_site {
-        return neutral;
+        if !comp_on {
+            return neutral;
+        }
+        return instances
+            .iter()
+            .map(|instance| {
+                (
+                    instance.index,
+                    if instance.competition_speed.is_finite() {
+                        instance.competition_speed.clamp(0.05, 1.5)
+                    } else {
+                        1.0
+                    },
+                )
+            })
+            .collect();
     }
     let eco = crate::tree::ecosystem::EcosystemField::from_forest(forest);
     let site_env = forest.environment.clamped();
@@ -1766,10 +1896,13 @@ fn forest_site_speeds(
             site_moisture: site_env.moisture,
             nutrients: site_env.nutrients,
         };
-        speeds.insert(
-            instance.index,
-            crate::tree::growth::site_growth_speed(&site),
-        );
+        let site_speed = crate::tree::growth::site_growth_speed(&site);
+        let comp_speed = if comp_on && instance.competition_speed.is_finite() {
+            instance.competition_speed.clamp(0.05, 1.5)
+        } else {
+            1.0
+        };
+        speeds.insert(instance.index, site_speed * comp_speed);
     }
     speeds
 }
@@ -2187,7 +2320,8 @@ impl ForestScene {
     ) -> Self {
         let started = Instant::now();
         let forest = forest.clamped();
-        let instances = instances(&forest);
+        let mut instances = instances(&forest);
+        instances.retain(|tree| tree.survival > 0.5);
         let species = resolve_species(params, materials, &forest, variation, apply_global_to_base);
         Self::build_full_resolved(
             params, &forest, instances, species, variation, growth, camera, billboards, started,
@@ -2254,6 +2388,7 @@ impl ForestScene {
                 age,
                 growth_speed: speed,
                 overrides: setup.params.overrides.clone(),
+                shade: instance.shade,
             });
         }
         Self::from_trees(
@@ -2321,7 +2456,8 @@ impl ForestScene {
         let level = level.min(LOD_COUNT as usize - 1);
         let forest = forest.clamped();
         let species = resolve_species(params, materials, &forest, Some(variation), true);
-        let instance_list = instances(&forest);
+        let mut instance_list = instances(&forest);
+        instance_list.retain(|tree| tree.survival > 0.5);
         let speeds = forest_site_speeds(&forest, &species, &instance_list);
         let trees = instance_list
             .into_iter()
@@ -2356,6 +2492,7 @@ impl ForestScene {
                     age,
                     growth_speed: speed,
                     overrides: setup.params.overrides.clone(),
+                    shade: instance.shade,
                 }
             })
             .collect();
@@ -2388,7 +2525,8 @@ impl ForestScene {
         let level = level.min(LOD_COUNT as usize - 1);
         let forest = forest.clamped();
         let species = resolve_species(params, &Materials::default(), &forest, None, false);
-        let instance_list = instances(&forest);
+        let mut instance_list = instances(&forest);
+        instance_list.retain(|tree| tree.survival > 0.5);
         let speeds = forest_site_speeds(&forest, &species, &instance_list);
         let trees = instance_list
             .into_iter()
@@ -2423,6 +2561,7 @@ impl ForestScene {
                     age,
                     growth_speed: speed,
                     overrides: setup.params.overrides.clone(),
+                    shade: instance.shade,
                 }
             })
             .collect();
@@ -2578,7 +2717,8 @@ impl ForestScene {
     ) -> TileRebuild {
         let started = Instant::now();
         let forest = forest.clamped();
-        let instance_list = instances(&forest);
+        let mut instance_list = instances(&forest);
+        instance_list.retain(|tree| tree.survival > 0.5);
         let growth_same = (self.growth - growth).abs() < 1e-6;
         let variation_same = self.variation == variation.copied();
         // Cheap up-front checks for a wholesale change: a new growth
@@ -2818,6 +2958,7 @@ impl ForestScene {
                 tree.stage_spread = forest.stage_spread;
                 tree.age = age;
                 tree.growth_speed = speed;
+                tree.shade = instance.shade;
                 posed.push(old_posed[index].take().unwrap_or_else(|| tree.mesh.clone()));
                 caches.push(old_caches[index].take().unwrap_or_default());
                 cache.push(entry.cache);
@@ -2883,6 +3024,7 @@ impl ForestScene {
                 age,
                 growth_speed: speed,
                 overrides: setup.params.overrides.clone(),
+                shade: instance.shade,
             });
             rebuilt += 1;
         }
@@ -3080,6 +3222,7 @@ impl ForestScene {
                 age,
                 growth_speed: speed,
                 overrides: setup.params.overrides.clone(),
+                shade: instance.shade,
             });
             built += 1;
         }
@@ -3409,6 +3552,9 @@ impl ForestScene {
                     species: species_index as u32,
                     tint: [1.0, 1.0, 1.0],
                     tilt_degrees: [0.0, 0.0],
+                    shade: 0.0,
+                    survival: 1.0,
+                    competition_speed: 1.0,
                 };
                 let (bark, leaves, cards) = if is_billboard {
                     let cards = billboard

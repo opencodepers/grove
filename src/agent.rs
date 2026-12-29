@@ -120,7 +120,8 @@ pub fn usage() -> String {
         "         variation options: --variation-seed N, --individual N, --seed-mode fixed|random",
         "         forest options: --forest [on|off], --forest-seed N, --forest-count N",
         "         mixed forest: --forest-species FILE[:SHARE] (repeat), --forest-file FILE,",
-        "         --forest-density N, --forest-spacing M, --forest-cluster 0..1, --forest-cluster-size M, --forest-tilt DEG",
+        "         --forest-density N, --forest-spacing M, --forest-cluster 0..1, --forest-cluster-size M, --forest-tilt DEG,
+         --competition on|off, --competition-strength F, --competition-shading F, --competition-die-out F, --competition-tolerance F",
         "         shader options: --shader-preset bark|leaf|snow, --shader-graph FILE, --shader-target bark|leaf|snow,",
         "         --shader-colour R,G,B, --shader-roughness 0..1, --shader-noise 0..1 (export report lists every drop)",
         "         root options: --roots on|off, --root-tap-count N, --root-tap-angle DEG, --root-tap-taper 0..1,",
@@ -243,6 +244,7 @@ impl Parsed {
                 && !is_wind_option(name)
                 && !is_environment_option(name)
                 && !is_ecosystem_option(name)
+                && !is_competition_option(name)
             {
                 return Err(format!("Unknown option --{name}."));
             }
@@ -1449,12 +1451,62 @@ fn is_ecosystem_option(name: &str) -> bool {
         )
 }
 
+/// True for the competition options: `competition` and `competition-*`.
+fn is_competition_option(name: &str) -> bool {
+    name == "competition"
+        || matches!(
+            name,
+            "competition-strength"
+                | "competition-shading"
+                | "competition-die-out"
+                | "competition-tolerance"
+        )
+}
+
 /// Read an on/off option value.
 fn parse_on_off(value: &str, name: &str) -> Result<bool, String> {
     match value.trim().to_ascii_lowercase().as_str() {
         "on" | "true" | "1" | "yes" => Ok(true),
         "off" | "false" | "0" | "no" => Ok(false),
         _ => Err(format!("Cannot read --{name} '{value}'. Use on or off.")),
+    }
+}
+
+/// Competition over time overrides from the command line or MCP.
+#[derive(Clone, Debug, Default)]
+pub struct CompetitionOverrides {
+    pub on: Option<bool>,
+    pub strength: Option<f32>,
+    pub shading: Option<f32>,
+    pub die_out: Option<f32>,
+    pub tolerance: Option<f32>,
+}
+
+impl CompetitionOverrides {
+    pub fn is_set(&self) -> bool {
+        self.on.is_some()
+            || self.strength.is_some()
+            || self.shading.is_some()
+            || self.die_out.is_some()
+            || self.tolerance.is_some()
+    }
+
+    pub fn apply(&self, competition: &mut crate::tree::competition::Competition) {
+        if let Some(value) = self.on {
+            competition.on = value;
+        }
+        if let Some(value) = self.strength {
+            competition.strength = value;
+        }
+        if let Some(value) = self.shading {
+            competition.shading = value;
+        }
+        if let Some(value) = self.die_out {
+            competition.die_out = value;
+        }
+        if let Some(value) = self.tolerance {
+            competition.tolerance = value;
+        }
     }
 }
 
@@ -1920,6 +1972,8 @@ pub struct SceneOptions {
     /// Ecosystem distribution overrides (elevation, slope, moisture, mask,
     /// exclusions, competition).
     pub ecosystem: EcosystemOverrides,
+    /// Competition over time overrides.
+    pub competition: CompetitionOverrides,
     /// Capture one forest tree by its tree index and turn it into a single
     /// plant scene, as `--individual-capture <tree index>`.
     pub individual_capture: Option<usize>,
@@ -2348,6 +2402,19 @@ impl SceneOptions {
         }
         options.ecosystem.moisture_map = parsed.option("eco-moisture-map").map(str::to_owned);
         options.ecosystem.mask = parsed.option("eco-mask").map(str::to_owned);
+        if let Some(value) = parsed.option("competition") {
+            options.competition.on = Some(parse_on_off(value, "competition")?);
+        }
+        for (key, slot) in [
+            ("competition-strength", &mut options.competition.strength),
+            ("competition-shading", &mut options.competition.shading),
+            ("competition-die-out", &mut options.competition.die_out),
+            ("competition-tolerance", &mut options.competition.tolerance),
+        ] {
+            if let Some(value) = parsed.option(key) {
+                *slot = Some(parse_f32(value, key)?);
+            }
+        }
         for value in parsed.options_all("eco-exclude-circle") {
             let parts: Vec<&str> = value.split(',').map(str::trim).collect();
             if parts.len() != 3 {
@@ -2802,6 +2869,14 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         let mut eco = scene.forest.ecosystem.clamped();
         options.ecosystem.apply(&mut eco);
         scene.forest.ecosystem = eco.clamped();
+        if options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
+    }
+    if options.competition.is_set() {
+        let mut competition = scene.forest.competition.clamped();
+        options.competition.apply(&mut competition);
+        scene.forest.competition = competition.clamped();
         if options.forest != Some(false) {
             scene.mode = SceneMode::Forest;
         }

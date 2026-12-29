@@ -1422,6 +1422,9 @@ impl AppState {
                     species: 0,
                     tint: [1.0, 1.0, 1.0],
                     tilt_degrees: [0.0, 0.0],
+                    shade: 0.0,
+                    survival: 1.0,
+                    competition_speed: 1.0,
                 },
                 level: 0,
                 mesh: meshes[index as usize].clone(),
@@ -1435,6 +1438,7 @@ impl AppState {
                 age: None,
                 growth_speed: 1.0,
                 overrides: Default::default(),
+                shade: 0.0,
             })
             .collect();
         let mut out = TreeMesh::default();

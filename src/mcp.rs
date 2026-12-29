@@ -955,6 +955,7 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         wind: Default::default(),
         environment: Default::default(),
         ecosystem: Default::default(),
+        competition: Default::default(),
         individual_capture: None,
         seed: optional_u64(args, "seed")?,
         species_library: optional_str(args, "species_library")
@@ -1339,6 +1340,34 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         optional_str(args, "eco_moisture_map").or_else(|| optional_str(args, "ecoMoistureMap"));
     options.ecosystem.mask =
         optional_str(args, "eco_mask").or_else(|| optional_str(args, "ecoMask"));
+    // Competition over time: same-layer shade, slower growth and die-out.
+    for key in ["competition", "competition_on", "competitionOn"] {
+        if let Some(value) = args.get(key) {
+            options.competition.on = Some(mcp_flag(value, key)?);
+        }
+    }
+    for (keys, slot) in [
+        (
+            ["competition_strength", "competitionStrength"],
+            &mut options.competition.strength,
+        ),
+        (
+            ["competition_shading", "competitionShading"],
+            &mut options.competition.shading,
+        ),
+        (
+            ["competition_die_out", "competitionDieOut"],
+            &mut options.competition.die_out,
+        ),
+        (
+            ["competition_tolerance", "competitionTolerance"],
+            &mut options.competition.tolerance,
+        ),
+    ] {
+        if let Some(value) = optional_f32(args, keys[0])?.or(optional_f32(args, keys[1])?) {
+            *slot = Some(value);
+        }
+    }
     for key in ["eco_exclusions", "ecoExclusions", "exclusions"] {
         if let Some(value) = args.get(key) {
             let items = value
@@ -1807,6 +1836,11 @@ fn tool_list() -> Vec<Value> {
                     "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1; 0 keeps the even spread." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
+                    "competition": { "type": "boolean", "description": "Competition over time: close same-layer trees shade each other, the smaller one grows slower and can die out. Off by default." },
+                    "competition_strength": { "type": "number", "description": "How strongly shade slows the smaller tree, 0 to 1." },
+                    "competition_shading": { "type": "number", "description": "How strongly close same-layer neighbours shade each other, 0 to 1." },
+                    "competition_die_out": { "type": "number", "description": "Shade a tree can take before it dies out, 0 to 1. 1 turns die-out off." },
+                    "competition_tolerance": { "type": "number", "description": "Default species shade tolerance, 0 (intolerant) to 1 (tolerant)." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
@@ -1943,6 +1977,11 @@ fn tool_list() -> Vec<Value> {
                     "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1; 0 keeps the even spread." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
+                    "competition": { "type": "boolean", "description": "Competition over time: close same-layer trees shade each other, the smaller one grows slower and can die out. Off by default." },
+                    "competition_strength": { "type": "number", "description": "How strongly shade slows the smaller tree, 0 to 1." },
+                    "competition_shading": { "type": "number", "description": "How strongly close same-layer neighbours shade each other, 0 to 1." },
+                    "competition_die_out": { "type": "number", "description": "Shade a tree can take before it dies out, 0 to 1. 1 turns die-out off." },
+                    "competition_tolerance": { "type": "number", "description": "Default species shade tolerance, 0 (intolerant) to 1 (tolerant)." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
@@ -2055,6 +2094,11 @@ fn tool_list() -> Vec<Value> {
                     "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
+                    "competition": { "type": "boolean", "description": "Competition over time: close same-layer trees shade each other, the smaller one grows slower and can die out. Off by default." },
+                    "competition_strength": { "type": "number", "description": "How strongly shade slows the smaller tree, 0 to 1." },
+                    "competition_shading": { "type": "number", "description": "How strongly close same-layer neighbours shade each other, 0 to 1." },
+                    "competition_die_out": { "type": "number", "description": "Shade a tree can take before it dies out, 0 to 1. 1 turns die-out off." },
+                    "competition_tolerance": { "type": "number", "description": "Default species shade tolerance, 0 (intolerant) to 1 (tolerant)." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),

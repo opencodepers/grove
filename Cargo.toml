@@ -226,6 +226,11 @@ name = "wind_samples"
 path = "tools/wind_samples.rs"
 required-features = ["desktop"]
 
+[[bin]]
+name = "render_competition"
+path = "tools/render_competition.rs"
+required-features = ["desktop"]
+
 [dependencies]
 opencodepers-ui = { git = "https://github.com/opencodepers/opencodepers-ui", tag = "v0.2.0" }
 eframe = { version = "0.38", default-features = false, features = [

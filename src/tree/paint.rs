@@ -338,6 +338,9 @@ fn stroke_trees(
             species: species as u32,
             tint,
             tilt_degrees: [0.0, 0.0],
+            shade: 0.0,
+            survival: 1.0,
+            competition_speed: 1.0,
         };
         out.entry(tile_key(position)).or_default().push(tree);
     }

@@ -147,6 +147,14 @@ pub struct RenderOptions {
     pub forest_width: Option<f32>,
     /// Forest area depth override.
     pub forest_depth: Option<f32>,
+    /// Forest tree count override.
+    pub forest_count: Option<u32>,
+    /// Forest scatter seed override.
+    pub forest_seed: Option<u64>,
+    /// Forest base age in years override.
+    pub forest_age: Option<f32>,
+    /// Competition over time applied to the forest before the image is drawn.
+    pub competition: Option<crate::tree::competition::Competition>,
     /// Show saved demo presets in the library list.
     pub preset_library: bool,
     /// Load a reusable library preset by name before the image is drawn.
@@ -325,6 +333,10 @@ impl Default for RenderOptions {
             gust: false,
             forest: false,
             forest_demo: false,
+            forest_count: None,
+            forest_seed: None,
+            forest_age: None,
+            competition: None,
             species: None,
             species_window: false,
             species_browser: false,
@@ -646,6 +658,19 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
             if let Some(eco) = options.ecosystem.clone() {
                 forest.ecosystem = eco;
             }
+            if let Some(count) = options.forest_count {
+                forest.count = count.max(1);
+            }
+            if let Some(seed) = options.forest_seed {
+                forest.seed = seed;
+            }
+            if let Some(age) = options.forest_age {
+                forest.age = Some(age);
+            }
+            if let Some(competition) = options.competition.clone() {
+                forest.competition = competition;
+            }
+            *forest = forest.clamped();
         }
         state.set_scene_mode(crate::tree::forest::SceneMode::Forest);
     }
