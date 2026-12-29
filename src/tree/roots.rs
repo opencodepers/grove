@@ -290,7 +290,9 @@ pub fn build(params: &TreeParams) -> Vec<RootTube> {
             build_fibrous_mat(params, &roots)
         }
         PlantForm::Palm => build_full(params, &roots, true),
-        PlantForm::Tree | PlantForm::Bush | PlantForm::Shrub => build_full(params, &roots, false),
+        PlantForm::Tree | PlantForm::Bush | PlantForm::Shrub | PlantForm::Climber => {
+            build_full(params, &roots, false)
+        }
     }
 }
 

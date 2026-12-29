@@ -15,6 +15,18 @@ just because the desktop implementation exists.
 - **Browser build** — the wasm/WebGL2 window built by `tools/build-web.sh` and
   deployed to Pages.
 
+## Species library and plant forms (unreleased)
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| 36 built-in species across 7 groups | Species browser: search, family dropdown, group filters, real software thumbnails, live preview and **Use this species** | `grove species list --library`; `--species-library ID` on `new`, `export`, `render`, `species save`, forest swap and individuals; MCP `species_library` | glTF/GLB, OBJ/MTL, billboards, LODs, atlases and `forest.json` share the same generator and materials | Same browser, species data and generators; `?window=species-browser` opens it for review |
+| New `climber` form | Twining stems, side shoots, trailing tips and leaf meshes from `forms::forms_extra::build_climber` | `--form climber` / species files | Same mesh in viewport, software render, glTF/GLB, OBJ, billboards and forest | Same Rust code in wasm |
+| Real leaf meshes on palm, shrub, climber and flower cards | `leaf_placement: mesh` builds cards with `append_leaf` | Species files and `--leaf-placement mesh` | Leaf meshes in every export | Same generator |
+| New **Lance** and **Sawtooth** leaf shapes | Leaf page, Meshes page and leaf atlas | `--leaf-shape lance|sawtooth` | Leaf outlines in exported geometry | Same generator |
+| Browser smoke proof | n/a | `library::smoke_report()` in the test | In-memory GLB and OBJ text built for all 36 | `grove_species_library_smoke_test()` runs `smoke_report()`; `tests/browser_species_smoke.mjs` checks 36 built, 36 rendered, 36 GLB and 36 OBJ |
+
+**Verified:** `tests/library.rs`, `src/tree/library.rs` unit tests, the browser smoke script, and shots in `docs/shots/species-library/` (desktop and browser, both sizes and themes). **Limit:** the browser smoke checks the in-memory export writers rather than a browser download dialog; thumbnails are generated in memory when the browser opens.
+
 ## Captured individuals (unreleased)
 
 | Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |

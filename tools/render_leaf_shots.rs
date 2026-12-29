@@ -56,6 +56,8 @@ fn shapes() -> Result<(), String> {
             LeafShapeKind::Needle => [0.70, 1.00, 0.82],
             LeafShapeKind::Fan => [0.86, 1.08, 0.68],
             LeafShapeKind::Oak => [0.82, 1.02, 0.66],
+            LeafShapeKind::Lance => [0.76, 1.04, 0.78],
+            LeafShapeKind::Sawtooth => [0.96, 1.00, 0.64],
         };
         append_leaf(
             &mut leaves,

@@ -52,16 +52,58 @@ pub fn run() -> Result<(), JsValue> {
                         .map(|mut app| {
                             // ?screen=settings and ?screen=workbench open the
                             // Settings screen or the specimen gallery at once.
-                            let query = web_sys::window()
+                            let raw_query = web_sys::window()
                                 .and_then(|window| window.location().search().ok())
-                                .unwrap_or_default()
-                                .to_ascii_lowercase();
+                                .unwrap_or_default();
+                            let query = raw_query.to_ascii_lowercase();
                             if query.contains("screen=settings") {
                                 app.state.settings_open = true;
                                 app.state.workbench_open = false;
                             } else if query.contains("screen=workbench") {
                                 app.state.workbench_open = true;
                                 app.state.settings_open = false;
+                            }
+                            // Review query options, so a browser screenshot and
+                            // smoke test can open a window in a known state:
+                            // ?window=species-browser, ?species-library=ID,
+                            // ?species-group=ID, ?species-family=NAME,
+                            // ?species-search=TEXT, ?theme=light|dark.
+                            let param = |key: &str| -> Option<String> {
+                                raw_query
+                                    .trim_start_matches('?')
+                                    .split('&')
+                                    .find_map(|pair| {
+                                        let (name, value) = pair.split_once('=')?;
+                                        (name.eq_ignore_ascii_case(key))
+                                            .then(|| value.replace('+', " "))
+                                    })
+                            };
+                            if param("window").as_deref() == Some("species-browser") {
+                                app.state.species_browser_window = true;
+                            }
+                            if let Some(id) = param("species-library") {
+                                app.state.apply_library_species(&id);
+                            }
+                            if let Some(group) = param("species-group") {
+                                app.state.species_group = crate::tree::library::SpeciesGroup::ALL
+                                    .into_iter()
+                                    .find(|entry| {
+                                        entry.id().eq_ignore_ascii_case(&group)
+                                            || entry.label().eq_ignore_ascii_case(&group)
+                                    });
+                            }
+                            if let Some(family) = param("species-family") {
+                                app.state.species_family = Some(family);
+                            }
+                            if let Some(search) = param("species-search") {
+                                app.state.species_search = search;
+                            }
+                            if param("theme").as_deref() == Some("light") {
+                                app.state
+                                    .set_theme_mode(&cc.egui_ctx, crate::theme::ThemeMode::Light);
+                            } else if param("theme").as_deref() == Some("dark") {
+                                app.state
+                                    .set_theme_mode(&cc.egui_ctx, crate::theme::ThemeMode::Dark);
                             }
                             Box::new(app) as Box<dyn eframe::App>
                         })
@@ -471,6 +513,15 @@ pub fn shader_smoke_check() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_shader_smoke_test")]
 pub fn shader_smoke_test() -> String {
     shader_smoke_check()
+}
+
+/// Browser smoke check for the whole species library. The browser test calls
+/// `grove_species_library_smoke_test()` on the wasm module and reads the JSON
+/// back: every species builds a mesh, builds a real leaf mesh and draws a
+/// non-blank software thumbnail in the browser build.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_species_library_smoke_test")]
+pub fn species_library_smoke_test() -> String {
+    crate::tree::library::smoke_report()
 }
 
 // ---------------------------------------------------------------------------

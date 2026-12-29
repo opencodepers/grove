@@ -944,6 +944,21 @@ const FLOWER_KEYS: &[&str] = &[
     "branch_droop",
 ];
 
+const CLIMBER_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "taper",
+    "root_flare",
+    "curve",
+    "lean_degrees",
+    "stems",
+    "branch_count",
+    "spread",
+    "branch_droop",
+    "gnarl",
+    "roots",
+];
+
 /// The generator keys that apply to one plant form.
 pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
     let form_keys: &[&str] = match form {
@@ -955,6 +970,7 @@ pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
         PlantForm::Shrub => SHRUB_KEYS,
         PlantForm::Ground => GROUND_KEYS,
         PlantForm::Flower => FLOWER_KEYS,
+        PlantForm::Climber => CLIMBER_KEYS,
     };
     let mut keys = Vec::new();
     keys.extend_from_slice(form_keys);
@@ -978,7 +994,10 @@ pub fn variation_keys(form: PlantForm) -> Vec<&'static str> {
         "twist",
         "mutation",
     ];
-    if form == PlantForm::Tree || form == PlantForm::Shrub {
+    if matches!(
+        form,
+        PlantForm::Tree | PlantForm::Shrub | PlantForm::Climber
+    ) {
         keys.push("branch_angle");
         keys.push("branch_count");
     }

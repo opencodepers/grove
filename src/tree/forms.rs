@@ -96,6 +96,11 @@ struct FormStructure {
     /// Root tubes from the form's own root rule: a full system for bushes, a
     /// small fibrous mat for grass and ferns, a shallow spread for the palm.
     roots: Vec<crate::tree::roots::RootTube>,
+    /// The real leaf mesh settings. Cards build as real leaf meshes when
+    /// `mesh_leaves` is true, so palms, climbers and shrubs can carry the same
+    /// leaf shapes as the branching tree.
+    leaf_spec: crate::tree::leaf::LeafSpec,
+    mesh_leaves: bool,
 }
 
 fn hash01(value: u64) -> f32 {
@@ -206,6 +211,9 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
                 &mut main_tubes,
             );
         }
+        PlantForm::Climber => {
+            forms_extra::build_climber(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+        }
     }
     FormStructure {
         form: params.form,
@@ -214,6 +222,8 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
         cards,
         main_tubes,
         roots: crate::tree::roots::build(params),
+        leaf_spec: params.leaf_spec(),
+        mesh_leaves: params.leaf_placement == crate::model::LeafPlacement::Mesh,
     }
 }
 
@@ -855,27 +865,57 @@ impl FormStructure {
                 continue;
             }
             let start = leaves.positions.len();
-            leaves.push_card(
-                card.center,
-                card.normal,
-                card.length * (1.0 + (level as f32) * 0.02),
-                card.width_ratio,
-                card.long_hint,
-                card.angle,
-                card.sway,
-                card.phase,
-                card.pivot,
-                &shape,
-                card.roll,
-                card.pitch,
-            );
+            if self.mesh_leaves {
+                let spec = self.leaf_spec.with_size(
+                    card.length * (1.0 + (level as f32) * 0.02),
+                    card.width_ratio,
+                );
+                let (long, short, normal) = crate::tree::leaf::basis(
+                    card.normal,
+                    card.long_hint,
+                    card.angle,
+                    card.roll,
+                    card.pitch,
+                );
+                crate::tree::leaf::append_leaf(
+                    &mut leaves,
+                    spec,
+                    card.center,
+                    long,
+                    short,
+                    normal,
+                    card.tint,
+                    card.sway,
+                    card.phase,
+                    card.pivot,
+                );
+                bake_cell_uv(&mut leaves.uvs[start..], card.cell);
+            } else {
+                leaves.push_card(
+                    card.center,
+                    card.normal,
+                    card.length * (1.0 + (level as f32) * 0.02),
+                    card.width_ratio,
+                    card.long_hint,
+                    card.angle,
+                    card.sway,
+                    card.phase,
+                    card.pivot,
+                    &shape,
+                    card.roll,
+                    card.pitch,
+                );
+                if leaves.positions.len() == start {
+                    continue;
+                }
+                for color in &mut leaves.colors[start..] {
+                    *color = card.tint;
+                }
+                bake_cell_uv(&mut leaves.uvs[start..], card.cell);
+            }
             if leaves.positions.len() == start {
                 continue;
             }
-            for color in &mut leaves.colors[start..] {
-                *color = card.tint;
-            }
-            bake_cell_uv(&mut leaves.uvs[start..], card.cell);
             let bone = tube_bones
                 .get(card.parent)
                 .copied()
@@ -1192,6 +1232,33 @@ pub fn node_graph(params: &TreeParams, growth: f32) -> NodeGraph {
                 row: 0,
             });
             links.extend_from_slice(&[(0, 1), (0, 2)]);
+        }
+        PlantForm::Climber => {
+            nodes.push(GraphNode {
+                kind: GraphKind::Trunk,
+                title: "Vines".to_owned(),
+                detail: format!("{} twining stems", structure.main_tubes),
+                column: 0,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Branch,
+                title: "Shoots".to_owned(),
+                detail: format!(
+                    "{} shoots",
+                    structure.tubes.len().saturating_sub(structure.main_tubes)
+                ),
+                column: 1,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Fronds,
+                title: "Leaves".to_owned(),
+                detail: format!("{} leaves", leaf_count),
+                column: 2,
+                row: 0,
+            });
+            links.extend_from_slice(&[(0, 1), (1, 2)]);
         }
     }
     let _ = growth;

@@ -71,6 +71,12 @@ pub struct RenderOptions {
     pub species_window: bool,
     /// Open the Species browser window with thumbnails, search and preview.
     pub species_browser: bool,
+    /// Pre-fill the Species browser search text before the image is drawn.
+    pub species_search: Option<String>,
+    /// Pick the Species browser group filter by id or label.
+    pub species_group: Option<String>,
+    /// Pick the Species browser family filter by family name.
+    pub species_family: Option<String>,
     /// Apply a built-in species library id before the image is drawn.
     pub species_library: Option<String>,
     /// Turn on the sculpt tool, add a few dabs and show the brush ring.
@@ -280,6 +286,9 @@ impl Default for RenderOptions {
             species: None,
             species_window: false,
             species_browser: false,
+            species_search: None,
+            species_group: None,
+            species_family: None,
             species_library: None,
             sculpt: false,
             sculpt_mode: None,
@@ -441,6 +450,19 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.apply_library_species(id);
     }
     state.species_browser_window = options.species_browser;
+    if let Some(search) = &options.species_search {
+        state.species_search = search.clone();
+    }
+    if let Some(group) = &options.species_group {
+        state.species_group = crate::tree::library::SpeciesGroup::ALL
+            .into_iter()
+            .find(|entry| {
+                entry.id().eq_ignore_ascii_case(group) || entry.label().eq_ignore_ascii_case(group)
+            });
+    }
+    if let Some(family) = &options.species_family {
+        state.species_family = Some(family.clone());
+    }
     if let Some(name) = &options.variation_preset {
         state.refresh_variation_presets();
         state.load_variation_preset(name);

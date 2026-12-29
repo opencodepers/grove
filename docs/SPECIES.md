@@ -1,0 +1,145 @@
+# Species library
+
+Grove ships 36 built-in species across seven groups: trees, palms, shrubs,
+climbers, grasses, ground plants and flowers. Every entry is a complete
+`SpeciesFile` with its own branching habit, trunk taper, root flare, real leaf
+mesh, bark and leaf colours, season response, default variation ranges and its
+own parameter panel in the Properties column.
+
+## Groups and species
+
+| Group | Count | Species |
+| --- | --- | --- |
+| Trees | 16 | English Oak, Ash, Beech, Birch, Scots Pine, Maple, Willow, English Elm, Sweet Chestnut, Norway Spruce, Silver Fir, European Larch, Atlas Cedar, Lawson Cypress, Olive, Magnolia |
+| Palms | 2 | Coconut Palm, Windmill Palm |
+| Shrubs | 5 | Hawthorn, Hazel, Gorse, Common Juniper, Boxwood |
+| Climbers | 3 | Ivy, Bramble, Honeysuckle |
+| Grasses | 4 | Meadow grass, Reeds, Bamboo, Marram grass |
+| Ground | 4 | Fern, Wild garlic, Bluebell, Wood sorrel |
+| Flowers | 2 | Foxglove, Thistle |
+
+The contact sheets `docs/shots/species-library/species-contact-sheet-light.png`
+and `docs/shots/species-library/species-contact-sheet-dark.png` show all 36 in
+library order, six per row, drawn by the real software renderer.
+
+## What a new species carries
+
+- **A branching habit.** Each builder sets its own trunk height and girth,
+  taper, branch count and start, split angle, spread, branch level count and
+  overrides, droop and gnarl. Conifers use one level of steeply downturned or
+  flat tiered boughs with a high crown taper; the cypress is a narrow column;
+  the olive is a short gnarled multi-stem; the climbers wind up a support
+  column and trail out at the top; the palms carry ringed trunks and frond
+  crowns; the bamboo and reeds are clumps of thin canes.
+- **A real leaf mesh.** Trees, palms, shrubs, climbers, reeds, bamboo, thistle
+  and bluebell use `leaf_placement: mesh`, so every leaf is built by
+  `tree::leaf::leaf_mesh` from the species' `leaf_shape_kind`, fold, thickness,
+  stem and aspect. Palms, shrubs, ground plants and flowers now route their
+  leaf cards through the same leaf-mesh path as the branching tree when mesh
+  placement is set. Grass tufts and ferns keep their ribbon and frond geometry.
+- **Colours and season response.** Every species has its own bark colour, leaf
+  colour, translucency, subsurface, bark bump, material variation and spring,
+  summer, autumn and winter palette. The larch turns gold and drops its
+  needles; the spruce, fir, cedar, cypress, juniper, boxwood, olive, ivy and
+  palms stay green; the bramble turns deep red.
+- **Variation ranges.** Every species has a unique variation seed and non-zero
+  trunk height, trunk radius, crown spread, branch, foliage size, leaf colour,
+  lean, twist and mutation ranges.
+- **A parameter panel.** Eight-plus distinct panel lists cover trees, weeping
+  trees, pines, conifers, palms, shrubs, climbers, reeds and bamboo, grasses,
+  ferns, ground plants and flowers.
+
+## Forms and leaf shapes
+
+`PlantForm::Climber` is a new built-in form beside `tree`, `grass`, `fern`,
+`bush`, `palm`, `shrub`, `ground` and `flower`. `forms::forms_extra::build_climber`
+builds two to six twining stems in a helix around a support column of radius
+set by `spread`; the turn count comes from `curve`; near the top each stem lets
+go of the support and trails outward; `branch_count` side shoots reach out for
+light; and leaves cluster along the stems and at every shoot tip. Roots follow
+the woody full-system rule. The form works in the viewport, the software
+render, headless renders, glTF/GLB, OBJ, billboards, the forest and the browser.
+
+`LeafShapeKind::Lance` (long pointed blade) and `LeafShapeKind::Sawtooth`
+(broad toothed blade) join the six earlier leaf outlines. They appear in the
+leaf atlas, the Meshes page, the Leaf page, the CLI and MCP
+(`--leaf-shape lance|sawtooth`), and `tools/render_leaf_shots.rs` draws all
+eight.
+
+## Species browser
+
+**Species…** in the Properties column, or **Window → Species browser**, opens
+the browser window.
+
+- **Search** matches species name, botanical family, summary and group name.
+- **Family** is a dropdown listing every family in the library, from
+  `All families` to `Wood sorrel family`.
+- **Group** filter buttons cover `All` and the seven groups.
+- **Thumbnails** are rendered once per session from the real generator and the
+  software renderer at 176×124, so each card shows the true shape and colour.
+- **Preview** shows the highlighted species at 330×250 with its family,
+  summary, its own panel list and **Use this species**. Clicking a card or the
+  button applies the species to the viewport and the species panel.
+
+In the browser build, review query options open the same state:
+`?window=species-browser&species-group=palm&theme=light`.
+
+## Command line and MCP
+
+```text
+grove species list --library
+grove new --species-library windmill_palm --out palm.json
+grove species save bramble.species.json --species-library bramble
+grove export --species-library coconut_palm --format glb --out palm.glb
+grove render --species-library norway_spruce --out spruce.png
+```
+
+`--species-library` takes any of the 36 ids. MCP tools that accept
+`species_library` (`new_tree`, `export`, `render_preview`, `save_preset`,
+`save_individual`, `build_ecosystem`, `swap_trees` and others) accept the same
+ids. The CLI and MCP help describe the library from `library::all()`.
+
+## Browser build and proof
+
+`grove_species_library_smoke_test()` is a wasm export. It runs
+`library::smoke_report()` in the browser: every species builds a mesh with
+bark and leaf geometry, builds a non-blank 64×48 software thumbnail, and
+builds a GLB (via the same in-memory glTF writer the browser download uses)
+and an OBJ text. `tests/browser_species_smoke.mjs` calls it on the built wasm
+module and checks all 36 pass in all steps.
+
+Proof tests:
+
+- `tests/library.rs`:
+  `every_library_species_builds_its_own_shape_and_materials`,
+  `every_new_species_has_its_own_leaf_mesh_colours_and_season_response`,
+  `the_library_smoke_report_proves_viewport_render_exports_and_browser_parity`,
+  `every_library_species_builds_in_a_mixed_forest_and_exports`,
+  `every_species_renders_headless_and_exports_to_gltf_and_obj`,
+  `seasons_change_library_species_by_their_own_palette`,
+  `a_library_species_builds_in_every_season` and the CLI list and save test.
+- `src/tree/library.rs` unit tests check the 36 entries, the seven groups,
+  every panel and every autumn response.
+- `src/tree/forms.rs` and `tests/forms.rs` cover the nine plant forms.
+
+Shots:
+
+- `docs/shots/species-library/species-browser-{light,dark}-{1440x900,1280x800}.png`
+  — desktop app, Species browser open with the Windmill Palm applied.
+- `docs/shots/species-library/species-browser-palms-{light,dark}-{1440x900,1280x800}.png`
+  — desktop app, group filter set to Palms.
+- `docs/shots/species-library/web/` — the same browser window in the built
+  browser app with the Windmill Palm applied:
+  `species-browser-web-{light,dark}-{1440x900,1280x800}.png`.
+- `docs/shots/species-library/species-contact-sheet-{light,dark}.png` — all
+  36 species drawn by the software renderer.
+
+## Limits
+
+- The species browser renders its thumbnails when it first opens; they are not
+  cached on disk between sessions.
+- Custom outline leaf meshes are a separate feature; this library uses the
+  eight built-in leaf shapes.
+- In the browser build, species exports download files from the same code as
+  the desktop writers; the smoke export checks the in-memory writers, not a
+  browser download dialog.

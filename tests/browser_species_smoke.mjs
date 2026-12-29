@@ -1,0 +1,133 @@
+// Browser smoke test for the species library.
+//
+// It serves the built browser app (`dist-web`, make it with
+// `tools/build-web.sh dist-web`), opens it in Chromium through Playwright and
+// calls `grove_species_library_smoke_test()` on the wasm module. That export
+// runs the same Rust smoke report as the desktop test: every one of the 36
+// built-in species builds a mesh, builds a real leaf mesh, renders a non-blank
+// software thumbnail, and writes a GLB and an OBJ in memory in the browser.
+//
+// Run with: node tests/browser_species_smoke.mjs [url]
+// If no URL is given the script serves ./dist-web on a free local port.
+// Needs the `playwright` package (`npm install playwright` and
+// `npx playwright install chromium`).
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const webDir = process.env.GROVE_WEB_DIR || path.join(root, 'dist-web');
+
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.json': 'application/json',
+  '.css': 'text/css',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+};
+
+function serve(dir) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((request, response) => {
+      const url = new URL(request.url, 'http://127.0.0.1');
+      let file = path.normalize(path.join(dir, decodeURIComponent(url.pathname)));
+      if (!file.startsWith(dir)) {
+        response.writeHead(403).end();
+        return;
+      }
+      if (fs.existsSync(file) && fs.statSync(file).isDirectory()) {
+        file = path.join(file, 'index.html');
+      }
+      if (!fs.existsSync(file)) {
+        response.writeHead(404).end('not found');
+        return;
+      }
+      response.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' });
+      fs.createReadStream(file).pipe(response);
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      resolve({ server, url: `http://127.0.0.1:${address.port}/` });
+    });
+  });
+}
+
+function check(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+async function waitForBoot(page) {
+  await page.waitForFunction(() => !document.getElementById('grove-loading'), null, {
+    timeout: 120000,
+  });
+}
+
+async function main() {
+  let chromium;
+  try {
+    ({ chromium } = await import('playwright'));
+  } catch (error) {
+    throw new Error(
+      'This smoke test needs Playwright. Install it with: npm install playwright && npx playwright install chromium',
+    );
+  }
+  let owned = null;
+  const base = process.argv[2] || (owned = await serve(webDir)).url;
+  const browser = await chromium.launch({
+    headless: true,
+    args: ['--use-gl=swiftshader', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'],
+  });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.goto(base, { waitUntil: 'load', timeout: 120000 });
+    await waitForBoot(page);
+
+    const text = await page.evaluate(async () => {
+      const module = await import('./grove.js');
+      return await module.grove_species_library_smoke_test();
+    });
+    const report = JSON.parse(text);
+    check(report.species === 36, `expected 36 species: ${text}`);
+    check(report.groups === 7, `expected 7 groups: ${text}`);
+    check(report.built === 36, `expected 36 built meshes: ${text}`);
+    check(report.rendered === 36, `expected 36 software thumbnails: ${text}`);
+    check(report.distinct_shapes === 36, `expected 36 distinct shapes: ${text}`);
+    check(report.glb_exports === 36, `expected 36 GLB exports in the browser: ${text}`);
+    check(report.obj_exports === 36, `expected 36 OBJ exports in the browser: ${text}`);
+    check(Array.isArray(report.failed) && report.failed.length === 0, `failed: ${text}`);
+    check(errors.length === 0, `page errors: ${errors.join(' | ')}`);
+    console.log(
+      `species library in browser: ${report.built} built, ${report.rendered} thumbnails, ` +
+        `${report.glb_exports} GLB and ${report.obj_exports} OBJ exports, ${report.species} species in ${report.groups} groups`,
+    );
+
+    // The review URL opens the Species browser filtered to the palms, so the
+    // UI state used for the browser screenshots is checked to boot cleanly.
+    const review = new URL('?window=species-browser&species-group=palm&theme=light', base).toString();
+    await page.goto(review, { waitUntil: 'load', timeout: 120000 });
+    await waitForBoot(page);
+    await page.waitForTimeout(1500);
+    check(errors.length === 0, `page errors on the filtered Species browser: ${errors.join(' | ')}`);
+    console.log('filtered Species browser URL opened with no page errors');
+  } finally {
+    await browser.close();
+    if (owned) {
+      owned.server.close();
+    }
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

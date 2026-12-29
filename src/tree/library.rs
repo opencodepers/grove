@@ -16,15 +16,21 @@ use crate::tree::season::{SeasonColour, SeasonPalette};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpeciesGroup {
     Tree,
+    Palm,
     Shrub,
+    Climber,
+    Grass,
     Ground,
     Flower,
 }
 
 impl SpeciesGroup {
-    pub const ALL: [SpeciesGroup; 4] = [
+    pub const ALL: [SpeciesGroup; 7] = [
         SpeciesGroup::Tree,
+        SpeciesGroup::Palm,
         SpeciesGroup::Shrub,
+        SpeciesGroup::Climber,
+        SpeciesGroup::Grass,
         SpeciesGroup::Ground,
         SpeciesGroup::Flower,
     ];
@@ -32,8 +38,11 @@ impl SpeciesGroup {
     pub fn label(self) -> &'static str {
         match self {
             SpeciesGroup::Tree => "Trees",
+            SpeciesGroup::Palm => "Palms",
             SpeciesGroup::Shrub => "Shrubs",
-            SpeciesGroup::Ground => "Grasses and ground",
+            SpeciesGroup::Climber => "Climbers",
+            SpeciesGroup::Grass => "Grasses",
+            SpeciesGroup::Ground => "Ground",
             SpeciesGroup::Flower => "Flowers",
         }
     }
@@ -41,7 +50,10 @@ impl SpeciesGroup {
     pub fn id(self) -> &'static str {
         match self {
             SpeciesGroup::Tree => "tree",
+            SpeciesGroup::Palm => "palm",
             SpeciesGroup::Shrub => "shrub",
+            SpeciesGroup::Climber => "climber",
+            SpeciesGroup::Grass => "grass",
             SpeciesGroup::Ground => "ground",
             SpeciesGroup::Flower => "flower",
         }
@@ -121,6 +133,7 @@ impl SpeciesParam {
                 PlantForm::Ground => (0.15, 1.2),
                 PlantForm::Bush => (0.5, 4.0),
                 PlantForm::Palm => (2.0, 16.0),
+                PlantForm::Climber => (0.5, 12.0),
             },
             SpeciesParam::TrunkRadius => (0.01, 1.3),
             SpeciesParam::Taper => (0.03, 1.0),
@@ -426,6 +439,55 @@ const PINE_PANEL: &[SpeciesParam] = &[
     SpeciesParam::BranchAngle,
     SpeciesParam::CrownSpread,
     SpeciesParam::Droop,
+    SpeciesParam::LeafSize,
+    SpeciesParam::LeafDensity,
+];
+
+const PALM_PANEL: &[SpeciesParam] = &[
+    SpeciesParam::Height,
+    SpeciesParam::TrunkRadius,
+    SpeciesParam::Taper,
+    SpeciesParam::Bend,
+    SpeciesParam::CrownSpread,
+    SpeciesParam::Droop,
+    SpeciesParam::LeafSize,
+    SpeciesParam::LeafWidth,
+    SpeciesParam::LeafDensity,
+];
+
+const CLIMBER_PANEL: &[SpeciesParam] = &[
+    SpeciesParam::Height,
+    SpeciesParam::StemCount,
+    SpeciesParam::BranchCount,
+    SpeciesParam::CrownSpread,
+    SpeciesParam::Droop,
+    SpeciesParam::Gnarl,
+    SpeciesParam::LeafSize,
+    SpeciesParam::LeafDensity,
+    SpeciesParam::Bend,
+];
+
+const REED_PANEL: &[SpeciesParam] = &[
+    SpeciesParam::Height,
+    SpeciesParam::StemCount,
+    SpeciesParam::BranchStart,
+    SpeciesParam::BranchCount,
+    SpeciesParam::CrownSpread,
+    SpeciesParam::Droop,
+    SpeciesParam::LeafSize,
+    SpeciesParam::LeafWidth,
+    SpeciesParam::LeafDensity,
+];
+
+const CONIFER_PANEL: &[SpeciesParam] = &[
+    SpeciesParam::Height,
+    SpeciesParam::TrunkRadius,
+    SpeciesParam::Taper,
+    SpeciesParam::BranchStart,
+    SpeciesParam::BranchCount,
+    SpeciesParam::CrownSpread,
+    SpeciesParam::Droop,
+    SpeciesParam::Gnarl,
     SpeciesParam::LeafSize,
     SpeciesParam::LeafDensity,
 ];
@@ -1103,6 +1165,7 @@ fn wild_garlic() -> SpeciesFile {
         leaf_size: 0.14,
         leaf_aspect: 0.68,
         leaf_placement: LeafPlacement::Card,
+        flower_tint: [2.6, 1.9, 3.2],
         radial_segments: 4,
         segments_per_branch: 5,
         ..TreeParams::default()
@@ -1147,6 +1210,7 @@ fn foxglove() -> SpeciesFile {
         leaf_size: 0.115,
         leaf_aspect: 0.62,
         leaf_placement: LeafPlacement::Card,
+        flower_tint: [1.75, 0.58, 2.25],
         radial_segments: 6,
         segments_per_branch: 6,
         ..TreeParams::default()
@@ -1175,14 +1239,1232 @@ fn foxglove() -> SpeciesFile {
     )
 }
 
-/// Every library species, in family order: trees, shrubs, grasses and ground
-/// plants, then flowers.
+// ---- wider tree, palm, climber, grass and flower library -------------------
+
+fn elm() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 101_010,
+        trunk_height: 16.5,
+        base_radius: 0.62,
+        taper: 0.14,
+        root_flare: 1.15,
+        curve: 0.16,
+        lean_degrees: 2.4,
+        branch_count: 14,
+        branch_start: 0.48,
+        split_angle: 46.0,
+        spread: 0.36,
+        children_per_split: 2,
+        length_ratio: 0.66,
+        levels: 4,
+        crown_taper: 0.34,
+        branch_droop: 0.3,
+        gnarl: 0.24,
+        leaf_density: 1.0,
+        leaf_size: 0.16,
+        leaf_aspect: 0.62,
+        leaf_shape_kind: LeafShapeKind::Sawtooth,
+        leaf_fold_degrees: 12.0,
+        leaf_stem: 0.05,
+        leaf_roll_degrees: 36.0,
+        leaf_pitch_degrees: 22.0,
+        leaf_scale_variation: 0.28,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 34.0,
+        leaf_offset: 0.02,
+        leaf_spread: 0.55,
+        radial_segments: 8,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    file(
+        "English Elm",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.36, 0.33, 0.28],
+            [0.20, 0.36, 0.11],
+            palette(Some([0.40, 0.56, 0.18]), None, [0.82, 0.66, 0.16], None),
+            0.42,
+            0.52,
+            0.38,
+            0.24,
+        ),
+        300.0,
+        1.0,
+        variation(101_010, PlantForm::Tree, 0.08),
+    )
+}
+
+fn sweet_chestnut() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 102_020,
+        trunk_height: 18.0,
+        base_radius: 0.78,
+        taper: 0.11,
+        root_flare: 1.2,
+        curve: 0.12,
+        lean_degrees: 1.8,
+        branch_count: 13,
+        branch_start: 0.42,
+        split_angle: 48.0,
+        spread: 0.42,
+        children_per_split: 2,
+        length_ratio: 0.7,
+        levels: 4,
+        crown_taper: 0.28,
+        branch_droop: 0.24,
+        gnarl: 0.2,
+        leaf_density: 1.0,
+        leaf_size: 0.27,
+        leaf_aspect: 0.36,
+        leaf_shape_kind: LeafShapeKind::Lance,
+        leaf_fold_degrees: 10.0,
+        leaf_stem: 0.06,
+        leaf_roll_degrees: 34.0,
+        leaf_pitch_degrees: 20.0,
+        leaf_scale_variation: 0.26,
+        leaf_tint_amount: 0.22,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 32.0,
+        leaf_offset: 0.02,
+        leaf_spread: 0.52,
+        radial_segments: 9,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    file(
+        "Sweet Chestnut",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.34, 0.28, 0.22],
+            [0.22, 0.38, 0.10],
+            palette(Some([0.42, 0.58, 0.18]), None, [0.74, 0.52, 0.12], None),
+            0.46,
+            0.54,
+            0.42,
+            0.24,
+        ),
+        400.0,
+        0.95,
+        variation(102_020, PlantForm::Tree, 0.08),
+    )
+}
+
+fn norway_spruce() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 103_030,
+        trunk_height: 20.0,
+        base_radius: 0.4,
+        taper: 0.05,
+        root_flare: 1.0,
+        curve: 0.04,
+        lean_degrees: 0.5,
+        branch_count: 26,
+        branch_start: 0.14,
+        split_angle: 78.0,
+        spread: 0.22,
+        children_per_split: 2,
+        length_ratio: 0.5,
+        levels: 2,
+        crown_taper: 0.86,
+        branch_droop: 0.55,
+        gnarl: 0.08,
+        leaf_density: 0.96,
+        leaf_size: 0.46,
+        leaf_aspect: 0.3,
+        leaf_shape_kind: LeafShapeKind::Needle,
+        leaf_fold_degrees: 8.0,
+        leaf_stem: 0.0,
+        leaf_roll_degrees: 50.0,
+        leaf_pitch_degrees: 28.0,
+        leaf_scale_variation: 0.24,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 96.0,
+        leaf_offset: 0.02,
+        leaf_spread: 0.35,
+        radial_segments: 7,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.18, 0.44, 0.23]),
+        Some([0.17, 0.42, 0.21]),
+        [0.19, 0.43, 0.22],
+        Some([0.16, 0.38, 0.21]),
+    );
+    file(
+        "Norway Spruce",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.36, 0.28, 0.22],
+            [0.17, 0.42, 0.21],
+            seasons,
+            0.22,
+            0.38,
+            0.46,
+            0.2,
+        ),
+        400.0,
+        0.85,
+        variation(103_030, PlantForm::Tree, 0.06),
+    )
+}
+
+fn silver_fir() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 104_040,
+        trunk_height: 22.0,
+        base_radius: 0.44,
+        taper: 0.04,
+        root_flare: 1.0,
+        curve: 0.03,
+        lean_degrees: 0.4,
+        branch_count: 24,
+        branch_start: 0.12,
+        split_angle: 82.0,
+        spread: 0.17,
+        children_per_split: 2,
+        length_ratio: 0.46,
+        levels: 2,
+        crown_taper: 0.9,
+        branch_droop: 0.26,
+        gnarl: 0.08,
+        leaf_density: 0.96,
+        leaf_size: 0.44,
+        leaf_aspect: 0.32,
+        leaf_shape_kind: LeafShapeKind::Needle,
+        leaf_fold_degrees: 6.0,
+        leaf_stem: 0.0,
+        leaf_roll_degrees: 48.0,
+        leaf_pitch_degrees: 28.0,
+        leaf_scale_variation: 0.22,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 96.0,
+        leaf_offset: 0.02,
+        leaf_spread: 0.35,
+        radial_segments: 8,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.17, 0.45, 0.28]),
+        Some([0.15, 0.43, 0.25]),
+        [0.17, 0.44, 0.26],
+        Some([0.15, 0.39, 0.25]),
+    );
+    file(
+        "Silver Fir",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.4, 0.38, 0.35],
+            [0.15, 0.42, 0.25],
+            seasons,
+            0.2,
+            0.36,
+            0.44,
+            0.18,
+        ),
+        500.0,
+        0.8,
+        variation(104_040, PlantForm::Tree, 0.05),
+    )
+}
+
+fn european_larch() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 105_050,
+        trunk_height: 17.0,
+        base_radius: 0.3,
+        taper: 0.08,
+        root_flare: 1.05,
+        curve: 0.1,
+        lean_degrees: 1.0,
+        branch_count: 20,
+        branch_start: 0.26,
+        split_angle: 70.0,
+        spread: 0.3,
+        children_per_split: 2,
+        length_ratio: 0.55,
+        levels: 2,
+        crown_taper: 0.7,
+        branch_droop: 0.36,
+        gnarl: 0.16,
+        leaf_density: 0.94,
+        leaf_size: 0.44,
+        leaf_aspect: 0.34,
+        leaf_shape_kind: LeafShapeKind::Needle,
+        leaf_fold_degrees: 6.0,
+        leaf_stem: 0.0,
+        leaf_roll_degrees: 46.0,
+        leaf_pitch_degrees: 28.0,
+        leaf_scale_variation: 0.26,
+        leaf_tint_amount: 0.22,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 90.0,
+        leaf_offset: 0.02,
+        leaf_spread: 0.4,
+        radial_segments: 7,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.54, 0.7, 0.28]),
+        Some([0.44, 0.62, 0.24]),
+        [0.9, 0.72, 0.18],
+        Some([0.72, 0.58, 0.26]),
+    );
+    file(
+        "European Larch",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.42, 0.33, 0.26],
+            [0.44, 0.62, 0.24],
+            seasons,
+            0.3,
+            0.42,
+            0.4,
+            0.22,
+        ),
+        250.0,
+        1.0,
+        variation(105_050, PlantForm::Tree, 0.07),
+    )
+}
+
+fn atlas_cedar() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 106_060,
+        trunk_height: 15.0,
+        base_radius: 0.55,
+        taper: 0.06,
+        root_flare: 1.25,
+        curve: 0.12,
+        lean_degrees: 3.0,
+        branch_count: 20,
+        branch_start: 0.32,
+        split_angle: 80.0,
+        spread: 0.4,
+        children_per_split: 2,
+        length_ratio: 0.55,
+        levels: 2,
+        crown_taper: 0.6,
+        branch_droop: 0.16,
+        gnarl: 0.35,
+        leaf_density: 0.96,
+        leaf_size: 0.48,
+        leaf_aspect: 0.3,
+        leaf_shape_kind: LeafShapeKind::Needle,
+        leaf_fold_degrees: 8.0,
+        leaf_stem: 0.0,
+        leaf_roll_degrees: 52.0,
+        leaf_pitch_degrees: 30.0,
+        leaf_scale_variation: 0.24,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 90.0,
+        leaf_offset: 0.02,
+        leaf_spread: 0.36,
+        radial_segments: 8,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.3, 0.52, 0.44]),
+        Some([0.26, 0.48, 0.4]),
+        [0.28, 0.49, 0.41],
+        Some([0.25, 0.44, 0.39]),
+    );
+    file(
+        "Atlas Cedar",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.38, 0.34, 0.3],
+            [0.26, 0.48, 0.4],
+            seasons,
+            0.24,
+            0.4,
+            0.44,
+            0.2,
+        ),
+        450.0,
+        0.75,
+        variation(106_060, PlantForm::Tree, 0.07),
+    )
+}
+
+fn lawson_cypress() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 107_070,
+        trunk_height: 14.5,
+        base_radius: 0.24,
+        taper: 0.25,
+        root_flare: 1.05,
+        curve: 0.08,
+        lean_degrees: 1.0,
+        branch_count: 26,
+        branch_start: 0.05,
+        split_angle: 46.0,
+        spread: 0.11,
+        children_per_split: 2,
+        length_ratio: 0.4,
+        levels: 2,
+        crown_taper: 0.4,
+        branch_droop: 0.2,
+        gnarl: 0.08,
+        leaf_density: 0.96,
+        leaf_size: 0.36,
+        leaf_aspect: 0.4,
+        leaf_shape_kind: LeafShapeKind::Lance,
+        leaf_fold_degrees: 10.0,
+        leaf_stem: 0.0,
+        leaf_roll_degrees: 48.0,
+        leaf_pitch_degrees: 30.0,
+        leaf_scale_variation: 0.24,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 90.0,
+        leaf_offset: 0.03,
+        leaf_spread: 0.55,
+        radial_segments: 7,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.22, 0.44, 0.22]),
+        Some([0.19, 0.42, 0.21]),
+        [0.21, 0.43, 0.22],
+        Some([0.18, 0.38, 0.21]),
+    );
+    file(
+        "Lawson Cypress",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.3, 0.25, 0.22],
+            [0.19, 0.42, 0.21],
+            seasons,
+            0.28,
+            0.42,
+            0.38,
+            0.2,
+        ),
+        200.0,
+        0.9,
+        variation(107_070, PlantForm::Tree, 0.06),
+    )
+}
+
+fn olive() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 108_080,
+        trunk_height: 5.8,
+        base_radius: 0.42,
+        taper: 0.2,
+        root_flare: 1.5,
+        curve: 0.55,
+        lean_degrees: 8.0,
+        stems: 2,
+        branch_count: 11,
+        branch_start: 0.22,
+        split_angle: 54.0,
+        spread: 0.5,
+        children_per_split: 1,
+        length_ratio: 0.55,
+        levels: 3,
+        crown_taper: 0.25,
+        branch_droop: 0.36,
+        gnarl: 0.72,
+        leaf_density: 0.88,
+        leaf_size: 0.12,
+        leaf_aspect: 0.16,
+        leaf_shape_kind: LeafShapeKind::Lance,
+        leaf_fold_degrees: 8.0,
+        leaf_stem: 0.03,
+        leaf_roll_degrees: 30.0,
+        leaf_pitch_degrees: 18.0,
+        leaf_scale_variation: 0.26,
+        leaf_tint_amount: 0.22,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 30.0,
+        leaf_offset: 0.02,
+        leaf_spread: 0.46,
+        radial_segments: 8,
+        segments_per_branch: 6,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.34, 0.46, 0.3]),
+        Some([0.34, 0.45, 0.3]),
+        [0.36, 0.44, 0.28],
+        Some([0.32, 0.42, 0.3]),
+    );
+    file(
+        "Olive",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.42, 0.38, 0.32],
+            [0.34, 0.45, 0.3],
+            seasons,
+            0.3,
+            0.44,
+            0.5,
+            0.24,
+        ),
+        600.0,
+        0.6,
+        variation(108_080, PlantForm::Tree, 0.12),
+    )
+}
+
+fn magnolia() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 109_090,
+        trunk_height: 7.4,
+        base_radius: 0.34,
+        taper: 0.18,
+        root_flare: 1.1,
+        curve: 0.1,
+        lean_degrees: 1.5,
+        branch_count: 11,
+        branch_start: 0.28,
+        split_angle: 50.0,
+        spread: 0.55,
+        children_per_split: 2,
+        length_ratio: 0.6,
+        levels: 3,
+        crown_taper: 0.2,
+        branch_droop: 0.18,
+        gnarl: 0.16,
+        leaf_density: 0.92,
+        leaf_size: 0.26,
+        leaf_aspect: 0.5,
+        leaf_shape_kind: LeafShapeKind::Oval,
+        leaf_fold_degrees: 20.0,
+        leaf_stem: 0.05,
+        leaf_roll_degrees: 30.0,
+        leaf_pitch_degrees: 20.0,
+        leaf_scale_variation: 0.24,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 14.0,
+        leaf_offset: 0.02,
+        leaf_spread: 0.62,
+        radial_segments: 9,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    file(
+        "Magnolia",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.4, 0.36, 0.32],
+            [0.12, 0.3, 0.1],
+            palette(Some([0.3, 0.5, 0.16]), None, [0.7, 0.52, 0.14], None),
+            0.5,
+            0.6,
+            0.32,
+            0.26,
+        ),
+        120.0,
+        1.1,
+        variation(109_090, PlantForm::Tree, 0.08),
+    )
+}
+
+fn coconut_palm() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Palm,
+        seed: 110_100,
+        trunk_height: 11.5,
+        base_radius: 0.24,
+        taper: 0.72,
+        curve: 0.42,
+        lean_degrees: 7.0,
+        spread: 0.62,
+        branch_droop: 0.55,
+        leaf_density: 0.92,
+        leaf_size: 0.62,
+        leaf_aspect: 0.2,
+        leaf_shape_kind: LeafShapeKind::Lance,
+        leaf_fold_degrees: 12.0,
+        leaf_stem: 0.0,
+        leaf_roll_degrees: 40.0,
+        leaf_pitch_degrees: 26.0,
+        leaf_scale_variation: 0.22,
+        leaf_tint_amount: 0.16,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 30.0,
+        radial_segments: 8,
+        segments_per_branch: 12,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.22, 0.44, 0.15]),
+        Some([0.2, 0.42, 0.14]),
+        [0.24, 0.43, 0.14],
+        Some([0.2, 0.4, 0.15]),
+    );
+    file(
+        "Coconut Palm",
+        PlantForm::Palm,
+        params,
+        materials(
+            [0.44, 0.38, 0.3],
+            [0.2, 0.42, 0.14],
+            seasons,
+            0.32,
+            0.46,
+            0.26,
+            0.22,
+        ),
+        90.0,
+        1.2,
+        variation(110_100, PlantForm::Palm, 0.09),
+    )
+}
+
+fn windmill_palm() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Palm,
+        seed: 111_110,
+        trunk_height: 5.6,
+        base_radius: 0.27,
+        taper: 0.85,
+        curve: 0.08,
+        lean_degrees: 2.0,
+        spread: 0.7,
+        branch_droop: 0.38,
+        leaf_density: 0.95,
+        leaf_size: 0.7,
+        leaf_aspect: 0.62,
+        leaf_shape_kind: LeafShapeKind::Fan,
+        leaf_fold_degrees: 18.0,
+        leaf_stem: 0.06,
+        leaf_roll_degrees: 36.0,
+        leaf_pitch_degrees: 24.0,
+        leaf_scale_variation: 0.2,
+        leaf_tint_amount: 0.16,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 24.0,
+        radial_segments: 9,
+        segments_per_branch: 10,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.18, 0.4, 0.15]),
+        Some([0.16, 0.37, 0.14]),
+        [0.2, 0.39, 0.15],
+        Some([0.16, 0.35, 0.15]),
+    );
+    file(
+        "Windmill Palm",
+        PlantForm::Palm,
+        params,
+        materials(
+            [0.3, 0.25, 0.2],
+            [0.16, 0.37, 0.14],
+            seasons,
+            0.36,
+            0.48,
+            0.24,
+            0.22,
+        ),
+        80.0,
+        1.05,
+        variation(111_110, PlantForm::Palm, 0.08),
+    )
+}
+
+fn juniper() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Shrub,
+        seed: 112_120,
+        trunk_height: 1.4,
+        base_radius: 0.08,
+        taper: 0.3,
+        root_flare: 1.1,
+        curve: 0.25,
+        lean_degrees: 5.0,
+        stems: 4,
+        branch_count: 12,
+        split_angle: 50.0,
+        spread: 0.86,
+        branch_droop: 0.5,
+        gnarl: 0.6,
+        leaf_density: 1.0,
+        leaf_size: 0.2,
+        leaf_aspect: 0.18,
+        leaf_shape_kind: LeafShapeKind::Needle,
+        leaf_roll_degrees: 44.0,
+        leaf_pitch_degrees: 28.0,
+        leaf_scale_variation: 0.28,
+        leaf_tint_amount: 0.22,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 40.0,
+        radial_segments: 6,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.24, 0.38, 0.34]),
+        Some([0.2, 0.34, 0.3]),
+        [0.22, 0.36, 0.32],
+        Some([0.19, 0.32, 0.3]),
+    );
+    file(
+        "Common Juniper",
+        PlantForm::Shrub,
+        params,
+        materials(
+            [0.35, 0.3, 0.26],
+            [0.2, 0.34, 0.3],
+            seasons,
+            0.26,
+            0.4,
+            0.28,
+            0.22,
+        ),
+        200.0,
+        0.6,
+        variation(112_120, PlantForm::Shrub, 0.12),
+    )
+}
+
+fn boxwood() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Shrub,
+        seed: 113_130,
+        trunk_height: 1.6,
+        base_radius: 0.07,
+        taper: 0.25,
+        root_flare: 1.05,
+        curve: 0.1,
+        lean_degrees: 1.5,
+        stems: 5,
+        branch_count: 13,
+        split_angle: 46.0,
+        spread: 0.5,
+        branch_droop: 0.2,
+        gnarl: 0.15,
+        leaf_density: 1.0,
+        leaf_size: 0.125,
+        leaf_aspect: 0.72,
+        leaf_shape_kind: LeafShapeKind::Oval,
+        leaf_roll_degrees: 40.0,
+        leaf_pitch_degrees: 24.0,
+        leaf_scale_variation: 0.22,
+        leaf_tint_amount: 0.18,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 48.0,
+        radial_segments: 6,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.2, 0.38, 0.12]),
+        Some([0.14, 0.3, 0.09]),
+        [0.16, 0.31, 0.1],
+        Some([0.13, 0.28, 0.1]),
+    );
+    file(
+        "Boxwood",
+        PlantForm::Shrub,
+        params,
+        materials(
+            [0.42, 0.38, 0.3],
+            [0.14, 0.3, 0.09],
+            seasons,
+            0.36,
+            0.46,
+            0.3,
+            0.2,
+        ),
+        400.0,
+        0.5,
+        variation(113_130, PlantForm::Shrub, 0.06),
+    )
+}
+
+fn ivy() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Climber,
+        seed: 114_140,
+        trunk_height: 4.6,
+        base_radius: 0.06,
+        taper: 0.5,
+        root_flare: 1.0,
+        curve: 0.75,
+        lean_degrees: 1.0,
+        stems: 3,
+        branch_count: 8,
+        split_angle: 40.0,
+        spread: 0.32,
+        branch_droop: 0.3,
+        gnarl: 0.25,
+        leaf_density: 0.96,
+        leaf_size: 0.21,
+        leaf_aspect: 0.95,
+        leaf_shape_kind: LeafShapeKind::Heart,
+        leaf_fold_degrees: 14.0,
+        leaf_stem: 0.06,
+        leaf_roll_degrees: 34.0,
+        leaf_pitch_degrees: 22.0,
+        leaf_scale_variation: 0.26,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 30.0,
+        radial_segments: 6,
+        segments_per_branch: 6,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.12, 0.32, 0.11]),
+        Some([0.1, 0.28, 0.1]),
+        [0.12, 0.3, 0.11],
+        Some([0.1, 0.26, 0.1]),
+    );
+    file(
+        "Ivy",
+        PlantForm::Climber,
+        params,
+        materials(
+            [0.28, 0.26, 0.2],
+            [0.1, 0.28, 0.1],
+            seasons,
+            0.3,
+            0.45,
+            0.25,
+            0.2,
+        ),
+        60.0,
+        1.0,
+        variation(114_140, PlantForm::Climber, 0.1),
+    )
+}
+
+fn bramble() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Climber,
+        seed: 115_150,
+        trunk_height: 2.6,
+        base_radius: 0.05,
+        taper: 0.6,
+        root_flare: 1.0,
+        curve: 0.5,
+        lean_degrees: 3.0,
+        stems: 5,
+        branch_count: 9,
+        split_angle: 48.0,
+        spread: 0.8,
+        branch_droop: 0.62,
+        gnarl: 0.55,
+        leaf_density: 0.94,
+        leaf_size: 0.19,
+        leaf_aspect: 0.7,
+        leaf_shape_kind: LeafShapeKind::Sawtooth,
+        leaf_fold_degrees: 12.0,
+        leaf_stem: 0.05,
+        leaf_roll_degrees: 36.0,
+        leaf_pitch_degrees: 22.0,
+        leaf_scale_variation: 0.28,
+        leaf_tint_amount: 0.22,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 26.0,
+        radial_segments: 5,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    file(
+        "Bramble",
+        PlantForm::Climber,
+        params,
+        materials(
+            [0.34, 0.25, 0.22],
+            [0.18, 0.38, 0.12],
+            palette(Some([0.34, 0.52, 0.16]), None, [0.68, 0.2, 0.12], None),
+            0.36,
+            0.48,
+            0.32,
+            0.24,
+        ),
+        15.0,
+        1.5,
+        variation(115_150, PlantForm::Climber, 0.14),
+    )
+}
+
+fn honeysuckle() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Climber,
+        seed: 116_160,
+        trunk_height: 3.8,
+        base_radius: 0.05,
+        taper: 0.55,
+        root_flare: 1.0,
+        curve: 0.9,
+        lean_degrees: 2.0,
+        stems: 2,
+        branch_count: 10,
+        split_angle: 44.0,
+        spread: 0.58,
+        branch_droop: 0.4,
+        gnarl: 0.32,
+        leaf_density: 0.94,
+        leaf_size: 0.18,
+        leaf_aspect: 0.62,
+        leaf_shape_kind: LeafShapeKind::Oval,
+        leaf_fold_degrees: 12.0,
+        leaf_stem: 0.04,
+        leaf_roll_degrees: 34.0,
+        leaf_pitch_degrees: 22.0,
+        leaf_scale_variation: 0.26,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 30.0,
+        radial_segments: 6,
+        segments_per_branch: 6,
+        ..TreeParams::default()
+    };
+    file(
+        "Honeysuckle",
+        PlantForm::Climber,
+        params,
+        materials(
+            [0.4, 0.34, 0.28],
+            [0.3, 0.46, 0.2],
+            palette(Some([0.42, 0.56, 0.24]), None, [0.72, 0.56, 0.22], None),
+            0.4,
+            0.5,
+            0.34,
+            0.24,
+        ),
+        40.0,
+        1.3,
+        variation(116_160, PlantForm::Climber, 0.11),
+    )
+}
+
+fn reeds() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 117_170,
+        trunk_height: 2.6,
+        base_radius: 0.025,
+        taper: 0.5,
+        root_flare: 1.0,
+        curve: 0.2,
+        lean_degrees: 2.5,
+        stems: 5,
+        branch_count: 6,
+        branch_start: 0.35,
+        split_angle: 30.0,
+        spread: 0.24,
+        children_per_split: 1,
+        length_ratio: 0.5,
+        levels: 2,
+        crown_taper: 0.5,
+        branch_droop: 0.42,
+        gnarl: 0.12,
+        leaf_density: 0.94,
+        leaf_size: 0.42,
+        leaf_aspect: 0.22,
+        leaf_shape_kind: LeafShapeKind::Lance,
+        leaf_fold_degrees: 8.0,
+        leaf_stem: 0.0,
+        leaf_roll_degrees: 40.0,
+        leaf_pitch_degrees: 26.0,
+        leaf_scale_variation: 0.26,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 14.0,
+        leaf_offset: 0.01,
+        leaf_spread: 0.3,
+        radial_segments: 5,
+        segments_per_branch: 4,
+        ..TreeParams::default()
+    };
+    file(
+        "Reeds",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.42, 0.38, 0.24],
+            [0.3, 0.46, 0.16],
+            palette(
+                Some([0.4, 0.56, 0.2]),
+                None,
+                [0.74, 0.64, 0.26],
+                Some([0.58, 0.5, 0.3]),
+            ),
+            0.42,
+            0.5,
+            0.2,
+            0.24,
+        ),
+        4.0,
+        1.6,
+        variation(117_170, PlantForm::Tree, 0.1),
+    )
+}
+
+fn bamboo() -> SpeciesFile {
+    let params = TreeParams {
+        seed: 118_180,
+        trunk_height: 9.0,
+        base_radius: 0.055,
+        taper: 0.35,
+        root_flare: 1.05,
+        curve: 0.16,
+        lean_degrees: 2.0,
+        stems: 5,
+        branch_count: 9,
+        branch_start: 0.3,
+        split_angle: 34.0,
+        spread: 0.16,
+        children_per_split: 1,
+        length_ratio: 0.5,
+        levels: 2,
+        crown_taper: 0.42,
+        branch_droop: 0.28,
+        gnarl: 0.05,
+        leaf_density: 0.94,
+        leaf_size: 0.36,
+        leaf_aspect: 0.32,
+        leaf_shape_kind: LeafShapeKind::Lance,
+        leaf_fold_degrees: 8.0,
+        leaf_stem: 0.0,
+        leaf_roll_degrees: 42.0,
+        leaf_pitch_degrees: 24.0,
+        leaf_scale_variation: 0.24,
+        leaf_tint_amount: 0.18,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 36.0,
+        leaf_offset: 0.01,
+        leaf_spread: 0.42,
+        radial_segments: 6,
+        segments_per_branch: 6,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.3, 0.5, 0.16]),
+        Some([0.26, 0.48, 0.14]),
+        [0.7, 0.66, 0.2],
+        Some([0.42, 0.46, 0.18]),
+    );
+    file(
+        "Bamboo",
+        PlantForm::Tree,
+        params,
+        materials(
+            [0.34, 0.46, 0.2],
+            [0.26, 0.48, 0.14],
+            seasons,
+            0.44,
+            0.54,
+            0.3,
+            0.24,
+        ),
+        40.0,
+        1.4,
+        variation(118_180, PlantForm::Tree, 0.1),
+    )
+}
+
+fn marram_grass() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Grass,
+        seed: 119_190,
+        trunk_height: 1.35,
+        base_radius: 0.03,
+        taper: 0.9,
+        curve: 0.2,
+        lean_degrees: 3.0,
+        spread: 0.7,
+        branch_droop: 0.8,
+        gnarl: 0.3,
+        leaf_density: 0.9,
+        leaf_size: 0.62,
+        leaf_aspect: 0.1,
+        leaf_placement: LeafPlacement::Card,
+        radial_segments: 5,
+        segments_per_branch: 6,
+        ..TreeParams::default()
+    };
+    file(
+        "Marram grass",
+        PlantForm::Grass,
+        params,
+        materials(
+            [0.26, 0.3, 0.16],
+            [0.44, 0.54, 0.24],
+            palette(
+                Some([0.48, 0.58, 0.28]),
+                None,
+                [0.72, 0.64, 0.3],
+                Some([0.56, 0.5, 0.34]),
+            ),
+            0.4,
+            0.48,
+            0.12,
+            0.24,
+        ),
+        3.0,
+        1.5,
+        variation(119_190, PlantForm::Grass, 0.12),
+    )
+}
+
+fn bluebell() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Ground,
+        seed: 120_200,
+        trunk_height: 0.42,
+        base_radius: 0.035,
+        taper: 0.6,
+        spread: 0.42,
+        branch_droop: 0.45,
+        gnarl: 0.1,
+        leaf_density: 0.92,
+        leaf_size: 0.17,
+        leaf_aspect: 0.42,
+        leaf_shape_kind: LeafShapeKind::Lance,
+        leaf_placement: LeafPlacement::Mesh,
+        flower_tint: [1.6, 0.86, 2.2],
+        radial_segments: 4,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    file(
+        "Bluebell",
+        PlantForm::Ground,
+        params,
+        materials(
+            [0.26, 0.32, 0.26],
+            [0.32, 0.46, 0.5],
+            palette(
+                Some([0.34, 0.48, 0.52]),
+                Some([0.32, 0.46, 0.5]),
+                [0.58, 0.52, 0.38],
+                Some([0.36, 0.36, 0.4]),
+            ),
+            0.42,
+            0.54,
+            0.14,
+            0.22,
+        ),
+        5.0,
+        1.4,
+        variation(120_200, PlantForm::Ground, 0.09),
+    )
+}
+
+fn wood_sorrel() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Ground,
+        seed: 121_210,
+        trunk_height: 0.24,
+        base_radius: 0.03,
+        taper: 0.6,
+        spread: 0.5,
+        branch_droop: 0.34,
+        gnarl: 0.1,
+        leaf_density: 0.86,
+        leaf_size: 0.1,
+        leaf_aspect: 0.8,
+        leaf_placement: LeafPlacement::Card,
+        flower_tint: [2.3, 1.8, 2.7],
+        radial_segments: 4,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    file(
+        "Wood sorrel",
+        PlantForm::Ground,
+        params,
+        materials(
+            [0.28, 0.32, 0.2],
+            [0.4, 0.52, 0.32],
+            palette(
+                Some([0.44, 0.58, 0.34]),
+                Some([0.4, 0.52, 0.32]),
+                [0.62, 0.52, 0.32],
+                Some([0.42, 0.4, 0.3]),
+            ),
+            0.42,
+            0.52,
+            0.12,
+            0.2,
+        ),
+        5.0,
+        1.4,
+        variation(121_210, PlantForm::Ground, 0.08),
+    )
+}
+
+fn thistle() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Flower,
+        seed: 122_220,
+        trunk_height: 1.15,
+        base_radius: 0.04,
+        taper: 0.4,
+        curve: 0.18,
+        lean_degrees: 3.5,
+        spread: 0.5,
+        branch_droop: 0.5,
+        gnarl: 0.2,
+        leaf_density: 0.8,
+        leaf_size: 0.16,
+        leaf_aspect: 0.42,
+        leaf_shape_kind: LeafShapeKind::Lance,
+        leaf_placement: LeafPlacement::Mesh,
+        flower_tint: [1.2, 0.55, 2.5],
+        radial_segments: 6,
+        segments_per_branch: 6,
+        ..TreeParams::default()
+    };
+    file(
+        "Thistle",
+        PlantForm::Flower,
+        params,
+        materials(
+            [0.32, 0.38, 0.26],
+            [0.44, 0.5, 0.34],
+            palette(
+                Some([0.48, 0.54, 0.38]),
+                Some([0.44, 0.5, 0.34]),
+                [0.64, 0.54, 0.36],
+                Some([0.46, 0.44, 0.36]),
+            ),
+            0.42,
+            0.5,
+            0.14,
+            0.22,
+        ),
+        2.0,
+        1.8,
+        variation(122_220, PlantForm::Flower, 0.1),
+    )
+}
+
+/// Every library species, in family order: trees, palms, shrubs, climbers,
+/// grasses, ground plants, then flowers.
 pub fn all() -> Vec<LibrarySpecies> {
     vec![
         LibrarySpecies {
             id: "oak",
             name: "English Oak",
-            family: "Oak family · Fagaceae",
+            family: "Beech family · Fagaceae",
             group: SpeciesGroup::Tree,
             summary: "Short thick trunk, heavy limbs and a wide round crown of dense lobed leaves.",
             params: TREE_PANEL,
@@ -1243,6 +2525,105 @@ pub fn all() -> Vec<LibrarySpecies> {
             build: willow,
         },
         LibrarySpecies {
+            id: "elm",
+            name: "English Elm",
+            family: "Elm family · Ulmaceae",
+            group: SpeciesGroup::Tree,
+            summary: "Tall vase-shaped crown of arching limbs with toothed leaves that turn gold.",
+            params: TREE_PANEL,
+            build: elm,
+        },
+        LibrarySpecies {
+            id: "sweet_chestnut",
+            name: "Sweet Chestnut",
+            family: "Beech family · Fagaceae",
+            group: SpeciesGroup::Tree,
+            summary: "Massive spreading limbs, long lance leaves and golden autumn colour on ridged bark.",
+            params: TREE_PANEL,
+            build: sweet_chestnut,
+        },
+        LibrarySpecies {
+            id: "norway_spruce",
+            name: "Norway Spruce",
+            family: "Pine family · Pinaceae",
+            group: SpeciesGroup::Tree,
+            summary: "Steeple of drooping needle-covered boughs around one straight trunk.",
+            params: CONIFER_PANEL,
+            build: norway_spruce,
+        },
+        LibrarySpecies {
+            id: "silver_fir",
+            name: "Silver Fir",
+            family: "Pine family · Pinaceae",
+            group: SpeciesGroup::Tree,
+            summary: "Flat tiers of blue-green needles that reach wide low down and shorten to a point.",
+            params: CONIFER_PANEL,
+            build: silver_fir,
+        },
+        LibrarySpecies {
+            id: "european_larch",
+            name: "European Larch",
+            family: "Pine family · Pinaceae",
+            group: SpeciesGroup::Tree,
+            summary: "Light airy conifer with soft needles that turn clear gold before they fall.",
+            params: CONIFER_PANEL,
+            build: european_larch,
+        },
+        LibrarySpecies {
+            id: "atlas_cedar",
+            name: "Atlas Cedar",
+            family: "Pine family · Pinaceae",
+            group: SpeciesGroup::Tree,
+            summary: "Leaning trunk carrying wide horizontal tiers of blue-green needles.",
+            params: CONIFER_PANEL,
+            build: atlas_cedar,
+        },
+        LibrarySpecies {
+            id: "lawson_cypress",
+            name: "Lawson Cypress",
+            family: "Cypress family · Cupressaceae",
+            group: SpeciesGroup::Tree,
+            summary: "Narrow column of flat spray foliage from near the ground to the tip.",
+            params: CONIFER_PANEL,
+            build: lawson_cypress,
+        },
+        LibrarySpecies {
+            id: "olive",
+            name: "Olive",
+            family: "Olive family · Oleaceae",
+            group: SpeciesGroup::Tree,
+            summary: "Short gnarled and twisting stems with narrow silver-green leaves that stay on all year.",
+            params: WEEPING_PANEL,
+            build: olive,
+        },
+        LibrarySpecies {
+            id: "magnolia",
+            name: "Magnolia",
+            family: "Magnolia family · Magnoliaceae",
+            group: SpeciesGroup::Tree,
+            summary: "Low rounded crown of large glossy leaves on broad spreading limbs.",
+            params: TREE_PANEL,
+            build: magnolia,
+        },
+        LibrarySpecies {
+            id: "coconut_palm",
+            name: "Coconut Palm",
+            family: "Palm family · Arecaceae",
+            group: SpeciesGroup::Palm,
+            summary: "Tall leaning ringed trunk with long arching fronds of narrow leaflets.",
+            params: PALM_PANEL,
+            build: coconut_palm,
+        },
+        LibrarySpecies {
+            id: "windmill_palm",
+            name: "Windmill Palm",
+            family: "Palm family · Arecaceae",
+            group: SpeciesGroup::Palm,
+            summary: "Shorter shaggy trunk with a round crown of fan-shaped fronds.",
+            params: PALM_PANEL,
+            build: windmill_palm,
+        },
+        LibrarySpecies {
             id: "hawthorn",
             name: "Hawthorn",
             family: "Rose family · Rosaceae",
@@ -1270,13 +2651,85 @@ pub fn all() -> Vec<LibrarySpecies> {
             build: gorse,
         },
         LibrarySpecies {
+            id: "juniper",
+            name: "Common Juniper",
+            family: "Cypress family · Cupressaceae",
+            group: SpeciesGroup::Shrub,
+            summary: "Low spreading mat of stiff stems with dense blue-green needles all year.",
+            params: SHRUB_PANEL,
+            build: juniper,
+        },
+        LibrarySpecies {
+            id: "boxwood",
+            name: "Boxwood",
+            family: "Box family · Buxaceae",
+            group: SpeciesGroup::Shrub,
+            summary: "Dense rounded mound of small oval leaves on many upright stems.",
+            params: SHRUB_PANEL,
+            build: boxwood,
+        },
+        LibrarySpecies {
+            id: "ivy",
+            name: "Ivy",
+            family: "Ginseng family · Araliaceae",
+            group: SpeciesGroup::Climber,
+            summary: "Twining evergreen stems with dark heart leaves that climb a support and trail at the top.",
+            params: CLIMBER_PANEL,
+            build: ivy,
+        },
+        LibrarySpecies {
+            id: "bramble",
+            name: "Bramble",
+            family: "Rose family · Rosaceae",
+            group: SpeciesGroup::Climber,
+            summary: "Arching canes with toothed leaves that turn deep red in autumn.",
+            params: CLIMBER_PANEL,
+            build: bramble,
+        },
+        LibrarySpecies {
+            id: "honeysuckle",
+            name: "Honeysuckle",
+            family: "Honeysuckle family · Caprifoliaceae",
+            group: SpeciesGroup::Climber,
+            summary: "Loosely twining stems with soft oval leaves and a warm autumn tint.",
+            params: CLIMBER_PANEL,
+            build: honeysuckle,
+        },
+        LibrarySpecies {
             id: "meadow_grass",
             name: "Meadow grass",
             family: "Grass family · Poaceae",
-            group: SpeciesGroup::Ground,
+            group: SpeciesGroup::Grass,
             summary: "Tuft of fine arching blades with seed heads, light enough to scatter by the hundred.",
             params: GRASS_PANEL,
             build: meadow_grass,
+        },
+        LibrarySpecies {
+            id: "reeds",
+            name: "Reeds",
+            family: "Grass family · Poaceae",
+            group: SpeciesGroup::Grass,
+            summary: "Clump of tall thin canes with long lance leaves that sway above the waterline.",
+            params: REED_PANEL,
+            build: reeds,
+        },
+        LibrarySpecies {
+            id: "bamboo",
+            name: "Bamboo",
+            family: "Grass family · Poaceae",
+            group: SpeciesGroup::Grass,
+            summary: "Clump of tall green jointed canes carrying sprays of narrow leaves.",
+            params: REED_PANEL,
+            build: bamboo,
+        },
+        LibrarySpecies {
+            id: "marram_grass",
+            name: "Marram grass",
+            family: "Grass family · Poaceae",
+            group: SpeciesGroup::Grass,
+            summary: "Blue-green dune grass tuft with long arched blades that grip loose sand.",
+            params: GRASS_PANEL,
+            build: marram_grass,
         },
         LibrarySpecies {
             id: "fern",
@@ -1297,6 +2750,24 @@ pub fn all() -> Vec<LibrarySpecies> {
             build: wild_garlic,
         },
         LibrarySpecies {
+            id: "bluebell",
+            name: "Bluebell",
+            family: "Asparagus family · Asparagaceae",
+            group: SpeciesGroup::Ground,
+            summary: "Low rosette of strap leaves with a haze of blue flowers in spring.",
+            params: FLOWER_PANEL,
+            build: bluebell,
+        },
+        LibrarySpecies {
+            id: "wood_sorrel",
+            name: "Wood sorrel",
+            family: "Wood sorrel family · Oxalidaceae",
+            group: SpeciesGroup::Ground,
+            summary: "Low carpet of bright leaves with pale star flowers under the trees.",
+            params: GROUND_PANEL,
+            build: wood_sorrel,
+        },
+        LibrarySpecies {
             id: "foxglove",
             name: "Foxglove",
             family: "Plantain family · Plantaginaceae",
@@ -1304,6 +2775,15 @@ pub fn all() -> Vec<LibrarySpecies> {
             summary: "Basal leaf rosette and a tall spike of purple-pink bell flowers.",
             params: FLOWER_PANEL,
             build: foxglove,
+        },
+        LibrarySpecies {
+            id: "thistle",
+            name: "Thistle",
+            family: "Daisy family · Asteraceae",
+            group: SpeciesGroup::Flower,
+            summary: "Tall grey-green stem with spiny leaves and a crown of purple thistle heads.",
+            params: FLOWER_PANEL,
+            build: thistle,
         },
     ]
 }
@@ -1368,14 +2848,131 @@ pub fn list_text() -> String {
     out
 }
 
+/// Geometry fingerprint of a mesh, used by the smoke report and the tests to
+/// prove every species builds its own shape.
+fn mesh_fingerprint(mesh: &crate::mesh::TreeMesh) -> u64 {
+    let mut value = 0xcbf2_9ce4_8422_2325u64;
+    for position in &mesh.bark.positions {
+        for channel in position {
+            value = (value ^ u64::from(channel.to_bits())).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    for index in &mesh.bark.indices {
+        value = (value ^ u64::from(*index)).wrapping_mul(0x100_0000_01b3);
+    }
+    for position in &mesh.leaves.positions {
+        for channel in position {
+            value = (value ^ u64::from(channel.to_bits())).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    value
+}
+
+/// Build, render and check every library species with no files and no window.
+/// The desktop tests and the browser smoke export both call this, so the
+/// browser proof runs the same code as the desktop proof. Returns a JSON
+/// summary with counts and each species' mesh, leaf and thumbnail result.
+pub fn smoke_report() -> String {
+    let entries = all();
+    let mut built = 0usize;
+    let mut rendered = 0usize;
+    let mut leaf_meshes = 0usize;
+    let mut leaf_cards = 0usize;
+    let mut glb_ok = 0usize;
+    let mut obj_ok = 0usize;
+    let mut shapes = std::collections::BTreeSet::new();
+    let mut failed: Vec<String> = Vec::new();
+    for entry in &entries {
+        let species = entry.species();
+        let params = species.individual_params(0);
+        let mesh = crate::generator::generate_level(&params, 0, 1.0);
+        let leaves = mesh.leaves.triangle_count();
+        if mesh.bark.triangle_count() < 12 || mesh.triangle_count() < 24 || leaves == 0 {
+            failed.push(format!("{}: empty mesh", entry.id));
+            continue;
+        }
+        built += 1;
+        shapes.insert(mesh_fingerprint(&mesh));
+        if species.materials.leaf_color != [0.0; 3] {
+            leaf_meshes += 1;
+        }
+        if species.materials.season_colors.autumn.is_some() {
+            leaf_cards += 1;
+        }
+        let image =
+            crate::preview::render_tree_materials(&mesh, &species.materials, 64, 48, mesh.bounds);
+        let raw = image.as_raw();
+        let first = raw.get(0..3).unwrap_or(&[0, 0, 0]);
+        if raw.chunks_exact(3).any(|pixel| pixel != first) {
+            rendered += 1;
+        } else {
+            failed.push(format!("{}: blank thumbnail", entry.id));
+        }
+        // The in-memory GLB and OBJ writers are the same ones the browser
+        // export uses. Building both here proves every species exports from
+        // the browser build, not only from the desktop tools.
+        let built_glb = crate::export::gltf::build_gltf_scene_with_animations_and_age(
+            &mesh,
+            None,
+            &species.materials,
+            None,
+            "LOD0",
+            &crate::model::Wind::default(),
+            &crate::export::wind_bake::WindBake::default(),
+            0,
+            &crate::export::growth_bake::GrowthBake::default(),
+            &crate::export::growth_bake::GrowthAge::default(),
+        )
+        .and_then(|(document, bin)| crate::export::gltf::to_glb(&document, &bin));
+        match built_glb {
+            Ok(bytes) if bytes.len() > 2000 && bytes.starts_with(b"glTF") => glb_ok += 1,
+            Ok(_) => failed.push(format!("{}: tiny GLB", entry.id)),
+            Err(error) => failed.push(format!("{}: GLB export: {error}", entry.id)),
+        }
+        let obj = crate::export::obj::obj_text_scene_with_snow(
+            &mesh,
+            None,
+            "leaves.mtl",
+            species.materials.snow,
+        );
+        if obj.lines().any(|line| line.starts_with("v "))
+            && obj.lines().any(|line| line.starts_with("f "))
+        {
+            obj_ok += 1;
+        } else {
+            failed.push(format!("{}: OBJ export empty", entry.id));
+        }
+    }
+    serde_json::json!({
+        "species": entries.len(),
+        "groups": SpeciesGroup::ALL.len(),
+        "built": built,
+        "rendered": rendered,
+        "distinct_shapes": shapes.len(),
+        "leaf_meshes": leaf_meshes,
+        "autumn_responses": leaf_cards,
+        "glb_exports": glb_ok,
+        "obj_exports": obj_ok,
+        "failed": failed,
+    })
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_library_has_fourteen_species_across_four_groups() {
+    fn the_library_has_thirty_six_species_across_seven_groups() {
         let species = all();
-        assert_eq!(species.len(), 14);
+        assert_eq!(species.len(), 36);
+        assert_eq!(group(SpeciesGroup::Tree).len(), 16);
+        assert_eq!(group(SpeciesGroup::Palm).len(), 2);
+        assert_eq!(group(SpeciesGroup::Shrub).len(), 5);
+        assert_eq!(group(SpeciesGroup::Climber).len(), 3);
+        assert_eq!(group(SpeciesGroup::Grass).len(), 4);
+        assert_eq!(group(SpeciesGroup::Ground).len(), 4);
+        assert_eq!(group(SpeciesGroup::Flower).len(), 2);
         let trees = group(SpeciesGroup::Tree);
         assert_eq!(
             trees.iter().map(|s| s.name).collect::<Vec<_>>(),
@@ -1386,7 +2983,16 @@ mod tests {
                 "Birch",
                 "Scots Pine",
                 "Maple",
-                "Willow"
+                "Willow",
+                "English Elm",
+                "Sweet Chestnut",
+                "Norway Spruce",
+                "Silver Fir",
+                "European Larch",
+                "Atlas Cedar",
+                "Lawson Cypress",
+                "Olive",
+                "Magnolia"
             ]
         );
         assert_eq!(
@@ -1394,25 +3000,35 @@ mod tests {
                 .iter()
                 .map(|s| s.name)
                 .collect::<Vec<_>>(),
-            vec!["Hawthorn", "Hazel", "Gorse"]
+            vec!["Hawthorn", "Hazel", "Gorse", "Common Juniper", "Boxwood"]
         );
         assert_eq!(
             group(SpeciesGroup::Ground)
                 .iter()
                 .map(|s| s.name)
                 .collect::<Vec<_>>(),
-            vec!["Meadow grass", "Fern", "Wild garlic"]
+            vec!["Fern", "Wild garlic", "Bluebell", "Wood sorrel"]
         );
         assert_eq!(
             group(SpeciesGroup::Flower)
                 .iter()
                 .map(|s| s.name)
                 .collect::<Vec<_>>(),
-            vec!["Foxglove"]
+            vec!["Foxglove", "Thistle"]
         );
         assert_eq!(find("Scots Pine").unwrap().id, "scots_pine");
-        assert_eq!(search("golden").len(), 2);
-        assert_eq!(search("").len(), 14);
+        assert_eq!(find("sweet chestnut").unwrap().id, "sweet_chestnut");
+        assert_eq!(
+            search("golden").len(),
+            3,
+            "birch, sweet chestnut and bamboo"
+        );
+        assert_eq!(
+            search("palm").len(),
+            3,
+            "two palms and the maple's palmate leaves"
+        );
+        assert_eq!(search("").len(), 36);
     }
 
     #[test]
@@ -1428,10 +3044,11 @@ mod tests {
             );
             panels.push(entry.params);
         }
-        // Not one shared generic panel: at least four distinct panels exist.
+        // Seven habit panels across the library, so no two groups share one
+        // generic control list.
         let mut distinct = panels.clone();
         distinct.sort_by_key(|panel| panel.as_ptr() as usize);
         distinct.dedup_by_key(|panel| panel.as_ptr() as usize);
-        assert!(distinct.len() >= 4, "panels are not species-specific");
+        assert!(distinct.len() >= 8, "panels are not species-specific");
     }
 }

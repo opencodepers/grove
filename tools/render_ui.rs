@@ -51,6 +51,7 @@ fn print_help() {
          \x20         [--tab NAME] [--menu file] [--ao] [--back-own] [--rules]\n\
          \x20         [--spacing M] [--wind] [--wind-time SECONDS] [--gust] [--forest]\n\
          \x20         [--forest-demo] [--species FILE] [--species-window]\n\
+         \x20         [--species-browser] [--species-search TEXT] [--species-group NAME] [--species-family NAME]\n\
          \x20         [--variation-row] [--variation-window] [--individual N] [--seed-mode fixed|random]\n\
          \x20         [--forest-species FILE[:SHARE]] [--forest-cluster F] [--forest-cluster-size M]\n\
          \x20         [--forest-tilt DEG] [--forest-density N] [--forest-spacing M]\n\
@@ -104,6 +105,30 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             }
             "--species-browser" => {
                 options.species_browser = true;
+            }
+            "--species-search" => {
+                index += 1;
+                options.species_search = Some(
+                    args.get(index)
+                        .ok_or("--species-search needs a text query")?
+                        .to_owned(),
+                );
+            }
+            "--species-group" => {
+                index += 1;
+                options.species_group = Some(
+                    args.get(index)
+                        .ok_or("--species-group needs a group name")?
+                        .to_owned(),
+                );
+            }
+            "--species-family" => {
+                index += 1;
+                options.species_family = Some(
+                    args.get(index)
+                        .ok_or("--species-family needs a family name")?
+                        .to_owned(),
+                );
             }
             "--species-library" => {
                 index += 1;

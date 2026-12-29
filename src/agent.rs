@@ -3950,6 +3950,8 @@ pub fn set_param(params: &mut TreeParams, key: &str, value: &str) -> Result<Stri
                 "needle" => LeafShapeKind::Needle,
                 "fan" => LeafShapeKind::Fan,
                 "oak" => LeafShapeKind::Oak,
+                "lance" => LeafShapeKind::Lance,
+                "sawtooth" | "toothed" => LeafShapeKind::Sawtooth,
                 _ => {
                     return Err(format!(
                         "Cannot set {key}: use oval, heart, maple, needle, fan or oak."

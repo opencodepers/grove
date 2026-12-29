@@ -54,16 +54,23 @@ pub enum LeafShapeKind {
     /// A rounded, lobed oak blade: fewer outline points, so a crown of oak
     /// leaves stays light at high leaf counts.
     Oak,
+    /// A long pointed blade, widest below the middle. Olive, willow and
+    /// bamboo carry it.
+    Lance,
+    /// A broad blade with a toothed edge, for elm and bramble.
+    Sawtooth,
 }
 
 impl LeafShapeKind {
-    pub const ALL: [LeafShapeKind; 6] = [
+    pub const ALL: [LeafShapeKind; 8] = [
         LeafShapeKind::Oval,
         LeafShapeKind::Heart,
         LeafShapeKind::Maple,
         LeafShapeKind::Needle,
         LeafShapeKind::Fan,
         LeafShapeKind::Oak,
+        LeafShapeKind::Lance,
+        LeafShapeKind::Sawtooth,
     ];
 
     pub fn label(self) -> &'static str {
@@ -74,6 +81,8 @@ impl LeafShapeKind {
             LeafShapeKind::Needle => "Needle",
             LeafShapeKind::Fan => "Fan",
             LeafShapeKind::Oak => "Oak",
+            LeafShapeKind::Lance => "Lance",
+            LeafShapeKind::Sawtooth => "Sawtooth",
         }
     }
 
@@ -85,6 +94,8 @@ impl LeafShapeKind {
             LeafShapeKind::Needle => "a long narrow needle",
             LeafShapeKind::Fan => "a broad fan blade",
             LeafShapeKind::Oak => "a rounded lobed oak blade",
+            LeafShapeKind::Lance => "a long pointed lance blade",
+            LeafShapeKind::Sawtooth => "a broad blade with a toothed edge",
         }
     }
 }
@@ -219,10 +230,13 @@ pub enum PlantForm {
     Ground,
     /// A flowering plant: a flower spike above basal leaves.
     Flower,
+    /// A twining climber: leafy stems that wind up a support and trail out
+    /// at the top.
+    Climber,
 }
 
 impl PlantForm {
-    pub const ALL: [PlantForm; 8] = [
+    pub const ALL: [PlantForm; 9] = [
         PlantForm::Tree,
         PlantForm::Grass,
         PlantForm::Fern,
@@ -231,6 +245,7 @@ impl PlantForm {
         PlantForm::Shrub,
         PlantForm::Ground,
         PlantForm::Flower,
+        PlantForm::Climber,
     ];
 
     pub fn label(self) -> &'static str {
@@ -243,6 +258,7 @@ impl PlantForm {
             PlantForm::Shrub => "Shrub",
             PlantForm::Ground => "Ground plant",
             PlantForm::Flower => "Flower",
+            PlantForm::Climber => "Climber",
         }
     }
 
@@ -256,6 +272,7 @@ impl PlantForm {
             PlantForm::Shrub => "shrub",
             PlantForm::Ground => "ground",
             PlantForm::Flower => "flower",
+            PlantForm::Climber => "climber",
         }
     }
 
@@ -283,6 +300,9 @@ impl PlantForm {
             PlantForm::Flower => {
                 "A flower spike above basal leaves, built from stems, ribbons and petal cards. Tree branches do not apply."
             }
+            PlantForm::Climber => {
+                "Leafy twining stems that wind up a support and trail out at the top, with side shoots and real leaf meshes."
+            }
         }
     }
 
@@ -299,7 +319,11 @@ impl PlantForm {
     pub fn is_woody(self) -> bool {
         matches!(
             self,
-            PlantForm::Tree | PlantForm::Shrub | PlantForm::Bush | PlantForm::Palm
+            PlantForm::Tree
+                | PlantForm::Shrub
+                | PlantForm::Bush
+                | PlantForm::Palm
+                | PlantForm::Climber
         )
     }
 }
@@ -619,6 +643,11 @@ pub struct TreeParams {
     /// 0 keeps them close to the branch; 1 spreads them widest.
     #[serde(default)]
     pub leaf_spread: f32,
+    /// Colour multiplier for the petal cards of ground plants and flowers.
+    /// The leaf material times this tint gives the blossom colour: white
+    /// wild garlic, violet bluebell, pink foxglove or purple thistle.
+    #[serde(default = "default_flower_tint")]
+    pub flower_tint: [f32; 3],
     /// Displacements baked into the mesh, in the order they were baked. The
     /// generator moves the vertices by them after it builds the tree.
     #[serde(default)]
@@ -782,6 +811,10 @@ fn default_leaf_tint() -> f32 {
     0.15
 }
 
+fn default_flower_tint() -> [f32; 3] {
+    [1.75, 0.58, 2.25]
+}
+
 fn default_leaf_count() -> f32 {
     42.0
 }
@@ -818,6 +851,7 @@ impl Default for TreeParams {
             leaf_count_per_meter: 42.0,
             leaf_offset: 0.0,
             leaf_spread: 0.0,
+            flower_tint: default_flower_tint(),
             displacement_bakes: Vec::new(),
             bend_curve: None,
             taper_curve: None,
@@ -893,6 +927,10 @@ impl TreeParams {
         p.branch_droop = p.branch_droop.clamp(0.0, 1.0);
         p.gnarl = p.gnarl.clamp(0.0, 1.0);
         p.leaf_density = p.leaf_density.clamp(0.0, 1.0);
+        if p.flower_tint.iter().any(|c| !c.is_finite() || *c < 0.0) {
+            p.flower_tint = default_flower_tint();
+        }
+        p.flower_tint = p.flower_tint.map(|c| c.clamp(0.0, 4.0));
         p.leaf_size = p.leaf_size.clamp(0.05, 2.0);
         p.leaf_aspect = p.leaf_aspect.clamp(0.05, 1.0);
         p.forces.bend.strength = p.forces.bend.strength.clamp(-4.0, 4.0);

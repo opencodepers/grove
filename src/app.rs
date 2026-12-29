@@ -585,10 +585,12 @@ pub struct AppState {
     /// The library species last applied, for the browser's selected state and
     /// the species parameter panel.
     pub selected_library: Option<String>,
-    /// The Species browser window, its search text and group filter.
+    /// The Species browser window, its search text, group filter and family
+    /// filter.
     pub species_browser_window: bool,
     pub species_search: String,
     pub species_group: Option<SpeciesGroup>,
+    pub species_family: Option<String>,
     /// Rendered thumbnails of the library species and the live preview of the
     /// selected one, keyed by what they were rendered from.
     pub(crate) species_thumbnails: Vec<(String, egui::TextureHandle)>,
@@ -1150,6 +1152,7 @@ impl AppState {
             species_browser_window: false,
             species_search: String::new(),
             species_group: None,
+            species_family: None,
             species_thumbnails: Vec::new(),
             species_thumb_key: None,
             species_preview: None,
@@ -3772,16 +3775,53 @@ impl AppState {
         let ctx = ui.ctx().clone();
         let theme = self.theme;
         theme::section_header(ui, "Species library");
+        let total = library::all().len();
         ui.label(
-            egui::RichText::new(
-                "Fourteen plants with their own habit, bark, leaf mesh, season response and parameters. Pick one to build it in the viewport.",
-            )
+            egui::RichText::new(format!(
+                "{} plants across {} groups, each with its own habit, bark, leaf mesh, season response and parameters. Pick one to build it in the viewport.",
+                total,
+                SpeciesGroup::ALL.len()
+            ))
             .font(theme::caption())
             .color(theme.palette.text_secondary),
         );
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        // Every family in the library, in library order, for the family filter.
+        let families: Vec<String> = {
+            let mut seen: Vec<String> = Vec::new();
+            for entry in library::all() {
+                let name = entry
+                    .family
+                    .split(" · ")
+                    .next()
+                    .unwrap_or(entry.family)
+                    .to_owned();
+                if !seen.contains(&name) {
+                    seen.push(name);
+                }
+            }
+            seen
+        };
+        let mut family_pick = self
+            .species_family
+            .as_deref()
+            .and_then(|current| families.iter().position(|name| name == current))
+            .map_or(0, |index| index + 1);
+        ui.horizontal_wrapped(|ui| {
             theme::text_field(ui, &mut self.species_search, 190.0, "Search species");
+            let mut options: Vec<(usize, &str)> = vec![(0, "All families")];
+            for (index, family) in families.iter().enumerate() {
+                options.push((index + 1, family.as_str()));
+            }
+            if crate::ui::kit::select(ui, &mut family_pick, &options, 160.0, true, "Family filter")
+                .changed()
+            {
+                self.species_family = if family_pick == 0 {
+                    None
+                } else {
+                    families.get(family_pick - 1).cloned()
+                };
+            }
             for group in std::iter::once(None).chain(SpeciesGroup::ALL.into_iter().map(Some)) {
                 let label = group.map_or("All", |group| group.label());
                 let selected = self.species_group == group;
@@ -3792,9 +3832,16 @@ impl AppState {
         });
         ui.add_space(4.0);
         let query = self.species_search.trim().to_ascii_lowercase();
+        let group_filter = self.species_group;
+        let family_filter = self.species_family.clone();
         let shown: Vec<LibrarySpecies> = library::all()
             .into_iter()
-            .filter(|entry| self.species_group.is_none() || self.species_group == Some(entry.group))
+            .filter(|entry| group_filter.is_none() || group_filter == Some(entry.group))
+            .filter(|entry| {
+                family_filter.as_deref().is_none_or(|family| {
+                    entry.family == family || entry.family.starts_with(&format!("{family} · "))
+                })
+            })
             .filter(|entry| {
                 query.is_empty()
                     || entry.name.to_ascii_lowercase().contains(&query)
@@ -3805,7 +3852,7 @@ impl AppState {
 
         // Build the thumbnails once per session from the real generator and
         // software renderer, so every species shows its true shape and colour.
-        if self.species_thumb_key.as_deref() != Some("library-v1")
+        if self.species_thumb_key.as_deref() != Some("library-v2")
             || self.species_thumbnails.len() < library::all().len()
         {
             let size = [176usize, 124usize];
@@ -3829,7 +3876,7 @@ impl AppState {
                 );
                 self.species_thumbnails.push((entry.id.to_owned(), texture));
             }
-            self.species_thumb_key = Some("library-v1".to_owned());
+            self.species_thumb_key = Some("library-v2".to_owned());
         }
 
         let mut clicked: Option<&'static str> = None;

@@ -213,6 +213,31 @@ pub fn outline(kind: LeafShapeKind) -> Vec<[f32; 2]> {
             [0.31, 0.34],
             [0.0, 0.5],
         ],
+        // A long pointed lance blade: widest below the middle, drawn out to a
+        // fine tip. Olive, willow and bamboo leaves use it.
+        LeafShapeKind::Lance => vec![
+            [0.0, -0.5],
+            [0.16, -0.38],
+            [0.24, -0.16],
+            [0.20, 0.10],
+            [0.11, 0.32],
+            [0.0, 0.5],
+        ],
+        // A broad blade with a toothed edge: elm and bramble leaves use it.
+        LeafShapeKind::Sawtooth => vec![
+            [0.0, -0.5],
+            [0.24, -0.44],
+            [0.18, -0.34],
+            [0.40, -0.26],
+            [0.30, -0.16],
+            [0.50, -0.04],
+            [0.36, 0.06],
+            [0.46, 0.20],
+            [0.28, 0.22],
+            [0.22, 0.38],
+            [0.10, 0.36],
+            [0.0, 0.5],
+        ],
     };
     let mut points = right.clone();
     for point in right

@@ -56,8 +56,14 @@ The shaders in [`engine/`](engine/) run the same wind maths as the app, on the G
 
 **Try it in your browser:** <https://opencodepers.github.io/grove/>. The same editor, viewport and exporters run in the web build. Project page: <https://opencodepers.github.io/projects/grove.html>.
 
-Version 0.12.0 adds multi-species ecosystem presets, live growth and environment controls with a timeline scrub row, incremental reuse for every former full-rebuild case, and browser Individuals that survive a reload in IndexedDB. Version 0.11.0 added a gallery of saved single plants, click selection and selective regrowth in forests, environment edits that refresh only the trees that change, and faster growth updates. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.12.0 adds multi-species ecosystem presets, live growth and environment controls with a timeline scrub row, incremental reuse for every former full-rebuild case, and browser Individuals that survive a reload in IndexedDB. Version 0.11.0 added a gallery of saved single plants, click selection and selective regrowth in forests, environment edits that refresh only the trees that change, and faster growth updates. The unreleased batch after 0.12.0 grows the species library from 14 to 36 plants across seven groups. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
+
+## What is new (unreleased)
+
+![The Grove window with the Species browser open, the Palm family filter and the Windmill Palm preview](docs/shots/species-library/species-browser-palms-dark-1440x900.png)
+
+- **Species library to 36 plants.** The built-in library now holds 36 species across seven groups: 16 trees, 2 palms, 5 shrubs, 3 climbers, 4 grasses, 4 ground plants and 2 flowers. New trees are **English Elm, Sweet Chestnut, Norway Spruce, Silver Fir, European Larch, Atlas Cedar, Lawson Cypress, Olive and Magnolia**; new palms are **Coconut Palm and Windmill Palm**; new shrubs are **Common Juniper and Boxwood**; climbers are **Ivy, Bramble and Honeysuckle**; grasses and ground plants are **Reeds, Bamboo, Marram grass, Bluebell and Wood sorrel**; and the new flower is **Thistle**. A new `climber` plant form twines up a support and trails out at the top, and palms, shrubs, climbers and flowers can build every leaf as a real leaf mesh. Two new leaf shapes join the atlas: **Lance** and **Sawtooth**. The Species browser has search, a family dropdown, group filter buttons, real software thumbnails for every species and a live preview. Proof in `tests/library.rs` and the browser smoke in `tests/browser_species_smoke.mjs`; docs in [`docs/SPECIES.md`](docs/SPECIES.md); shots in [`docs/shots/species-library/`](docs/shots/species-library/).
 
 ## What is in 0.12.0
 
@@ -557,9 +563,9 @@ The browser build has the same canvas, live preview and export report from the s
 
 ## Species library and plant families
 
-Grove ships a **Species** browser with fourteen built-in plants across four families. The trees are **English Oak, Ash, Beech, Birch, Scots Pine, Maple and Willow**; the shrubs are **Hawthorn, Hazel and Gorse**; the grasses and ground plants are **Meadow grass, Fern and Wild garlic**; and the flowering plant is **Foxglove**. Each species has its own branching habit, trunk taper, root flare, leaf or frond mesh, bark and leaf colours, autumn and winter palette, default variation and its own list of parameters in the Properties panel.
+Grove ships a **Species** browser with 36 built-in plants across seven groups. The trees are **English Oak, Ash, Beech, Birch, Scots Pine, Maple, Willow, English Elm, Sweet Chestnut, Norway Spruce, Silver Fir, European Larch, Atlas Cedar, Lawson Cypress, Olive and Magnolia**; the palms are **Coconut Palm and Windmill Palm**; the shrubs are **Hawthorn, Hazel, Gorse, Common Juniper and Boxwood**; the climbers are **Ivy, Bramble and Honeysuckle**; the grasses are **Meadow grass, Reeds, Bamboo and Marram grass**; the ground plants are **Fern, Wild garlic, Bluebell and Wood sorrel**; and the flowers are **Foxglove and Thistle**. Each species has its own branching habit, trunk taper, root flare, real leaf mesh, bark and leaf colours, season palette, default variation and its own list of parameters in the Properties panel.
 
-Open the browser with **Species…** in the Properties panel (or **Open Species browser…** in the species panel). It has a search field, family filter buttons, thumbnails rendered from the real generator and software renderer, and a live preview of the highlighted plant. Click a thumbnail or **Use this species** to build it in the viewport. Every species renders in the viewport, the headless render and the glTF/GLB/OBJ exports, and the browser build shares all of that code. The browser is part of the desktop app and the WebAssembly build.
+Open the browser with **Species…** in the Properties panel (or **Open Species browser…** in the species panel). It has a search field, a **Family** dropdown for every family in the library, group filter buttons for **All** and the seven groups, thumbnails for every species rendered from the real generator and software renderer, and a live preview of the highlighted plant. Click a thumbnail or **Use this species** to build it in the viewport. Every species renders in the viewport, the headless render, the forest and the glTF/GLB/OBJ exports, and the browser build shares all of that code. The browser is part of the desktop app and the WebAssembly build. Details are in [`docs/SPECIES.md`](docs/SPECIES.md).
 
 ```text
 grove species list --library
@@ -569,7 +575,7 @@ grove export --species-library willow --format glb --out willow.glb
 grove render --species-library birch --out birch.png
 ```
 
-The new plant forms are `shrub`, `ground` and `flower` beside the older `tree`, `grass`, `fern`, `bush` and `palm`. The command line, MCP tools, species files, scenes and forest species entries accept them. Screenshots are in [`docs/shots/library/`](docs/shots/library/); browser shots are in [`docs/shots/web/batch4/`](docs/shots/web/batch4/).
+The plant forms are `tree`, `grass`, `fern`, `bush`, `palm`, `shrub`, `ground`, `flower` and the new `climber`. The command line, MCP tools, species files, scenes and forest species entries accept them. The leaf shapes are `oval`, `heart`, `maple`, `needle`, `fan`, `oak` and the new `lance` and `sawtooth`. Screenshots of the 36-species browser are in [`docs/shots/species-library/`](docs/shots/species-library/); the earlier fourteen-species shots are in [`docs/shots/library/`](docs/shots/library/).
 
 ## Genetic variation and named presets
 
