@@ -1,0 +1,3 @@
+[1/1] failed Missing beech: Cannot read /tmp/batch_fail/nope.species.json: No such file or directory (os error 2)
+Batch finished with errors: 0 succeeded, 1 failed of 1 jobs in 0 ms.
+Error: 1 of 1 batch jobs failed.

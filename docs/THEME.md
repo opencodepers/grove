@@ -253,3 +253,20 @@ drawer density switch and the Workbench header all commit through it.
   open on click (shared with unit guards in `shell.rs`, `panels.rs`,
   `workbench.rs` and `tokens.rs` for the icon cell pitch, the top bar row
   height and the flush Timeline ruler).
+
+## Species browser, variation presets and sculpt panel
+
+The Species browser, the named variation presets and the Sculpt section use the
+same Spectrum tokens and kit controls as the rest of the shell. The browser's
+search field is `theme::text_field`, its family filters and the preset rows use
+`theme::preset_button` for the selected state and `theme::button` for actions,
+and its thumbnail cards are framed with `bg_sunken`, `bg_raised` and
+`accent_default` only. Sliders use `theme::slider_f32`; the sculpt brush modes
+use `preset_button` and the falloff and mirror axes use `kit::selectable_label`.
+The images in the browser and the preview panel use the same `IMAGE_TINT` as
+every other texture in the shell. No new colours, radii or spacing values were
+added: one 2 px accent ring marks the selected thumbnail, and the sculpt brush
+ring uses `components.viewport.accent` with a softer inner ring at half
+radius. All of these controls fit the dense 1280x800 and comfortable 1440x900
+layouts in light and dark themes; shots are in `docs/shots/library/`,
+`docs/shots/variation-presets/` and `docs/shots/sculpt/`.

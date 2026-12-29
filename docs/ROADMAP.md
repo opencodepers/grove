@@ -6,6 +6,11 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 
 ## Done
 
+- Plant families and species library: fourteen built-in species across trees (English Oak, Ash, Beech, Birch, Scots Pine, Maple, Willow), shrubs (Hawthorn, Hazel, Gorse), grasses and ground plants (Meadow grass, Fern, Wild garlic) and a flowering plant (Foxglove). Every species has its own branching habit, trunk taper, root flare, leaf or frond mesh, colours, season response, variation and parameter panel; new `shrub`, `ground` and `flower` forms; a Species browser with thumbnails, search, family filters and a live preview; viewport, headless render, glTF/GLB/OBJ export, browser build and CLI `--species-library`. Proof tests in `tests/library.rs`; shots in `docs/shots/library/`.
+- Genetic variation between plants: `Variation` adds variation amount, crown spread, leaf colour and mutation beside the seed, seed mode and individual controls with reproducible results; leaf colour reaches the viewport, seasonal materials, forests and exports; forests and the instanced viewport show real shape and colour variants. Named variation presets save, load, update, delete and reuse in scenes (`grove variation list|save`, CLI and MCP options, browser tab list). Proof tests in `tests/variation.rs`; shots in `docs/shots/variation-presets/`.
+- Sculpting on generated trunks and branches: Sculpt tool with Push/Pull, Smooth, Pinch and Inflate brushes, radius, strength, falloff, symmetry and X/Z mirror axis; the brush ring shows at the cursor; one undo step per stroke; dabs save in the scene, survive reload and reach the viewport, headless render, glTF/GLB/OBJ exports and the browser build. Proof tests in `tests/sculpt.rs`; shots in `docs/shots/sculpt/`.
+- Command line batch mode: `grove batch <manifest.json>` builds species, scenes and vegetation populations with no window, in parallel, with progress lines, a summary and per-job errors naming each failed job; sample manifests in `examples/batch/` including three species to glTF. Proof tests in `tests/batch.rs` and `tests/library.rs`; transcript in `docs/shots/batch/`.
+
 - Procedural trees from zones and curves, with pruning, forces and knots.
 - Wind posed on the CPU in the app, with matching values for Unity and Unreal.
 - Resolution and levels of detail, billboards, and preset scenes.
@@ -54,11 +59,6 @@ Nothing is scheduled for the next release. Open work is under **Later** below.
 
 ### Species and procedural generation
 
-- Advanced species creation with control over branching behaviour, trunk structure, roots, leaves, growth characteristics and appearance.
-- Procedural generation of complete plant families, including trees, shrubs, grasses, flowers and ground vegetation.
-- Genetic variation between individual plants, allowing populations to share species characteristics without producing identical copies.
-- Advanced random generation with controllable seeds, variation parameters, mutations and reproducible results.
-- Individual plant generation and selection, allowing users to save, edit and reuse particularly interesting variations.
 
 ### Environmental and adaptive growth
 
@@ -73,7 +73,6 @@ Nothing is scheduled for the next release. Open work is under **Later** below.
 
 - Interactive editing of generated forests and ecosystems.
 - Selective regeneration and replacement of individual plants or areas.
-- Sculpting on generated trunks and branches.
 - Interactive growth controls and adjustable environmental conditions.
 
 ### Materials and appearance
@@ -82,8 +81,6 @@ Nothing is scheduled for the next release. Open work is under **Later** below.
 
 ### Automation and extensibility
 
-- A command line mode: build trees, plants and ecosystems from scene files and export, with no window.
-- Batch generation of species and vegetation populations.
 - Extensible generation systems for future vegetation types and procedural behaviours.
 
 ## Not planned

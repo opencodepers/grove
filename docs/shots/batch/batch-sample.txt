@@ -1,0 +1,4 @@
+[1/3] ok Meadow grass -> examples/batch/out/meadow_grass.gltf
+[2/3] ok Island palm -> examples/batch/out/island_palm.gltf
+[3/3] ok Meadow oak -> examples/batch/out/meadow_oak.gltf
+Batch complete: 3 of 3 jobs succeeded in 23 ms.

@@ -525,6 +525,56 @@ grove render oak.json --out oak.png --shader-preset snow
 
 The browser build has the same canvas, live preview and export report from the same Rust code. Node list, sockets, saving, export limits and proof tests are in [`docs/SHADERS.md`](docs/SHADERS.md); parity is in [`docs/PARITY.md`](docs/PARITY.md). Screenshots at 1440x900 and 1280x800 are in [`docs/shots/shaders/`](docs/shots/shaders/).
 
+## Species library and plant families
+
+Grove ships a **Species** browser with fourteen built-in plants across four families. The trees are **English Oak, Ash, Beech, Birch, Scots Pine, Maple and Willow**; the shrubs are **Hawthorn, Hazel and Gorse**; the grasses and ground plants are **Meadow grass, Fern and Wild garlic**; and the flowering plant is **Foxglove**. Each species has its own branching habit, trunk taper, root flare, leaf or frond mesh, bark and leaf colours, autumn and winter palette, default variation and its own list of parameters in the Properties panel.
+
+Open the browser with **Species…** in the Properties panel (or **Open Species browser…** in the species panel). It has a search field, family filter buttons, thumbnails rendered from the real generator and software renderer, and a live preview of the highlighted plant. Click a thumbnail or **Use this species** to build it in the viewport. Every species renders in the viewport, the headless render and the glTF/GLB/OBJ exports, and the browser build shares all of that code. The browser is part of the desktop app and the WebAssembly build.
+
+```text
+grove species list --library
+grove new --species-library scots_pine --out pine.json
+grove species save foxglove.species.json --species-library foxglove
+grove export --species-library willow --format glb --out willow.glb
+grove render --species-library birch --out birch.png
+```
+
+The new plant forms are `shrub`, `ground` and `flower` beside the older `tree`, `grass`, `fern`, `bush` and `palm`. The command line, MCP tools, species files, scenes and forest species entries accept them. Screenshots are in [`docs/shots/library/`](docs/shots/library/); browser shots are in [`docs/shots/web/batch4/`](docs/shots/web/batch4/).
+
+## Genetic variation and named presets
+
+Each species shares its character while individual plants differ in height, trunk radius, crown spread, branch angle, branch count, leaf size and **leaf colour**. The **Variation** panel and window add **Variation amount** (0 to 2, scaling every range at once), **Crown spread**, **Leaf colour** and **Mutation** beside the seed, seed mode, individual index and **Row of 4** controls. The variation seed, individual index and mutation seed the draw, so the same inputs always give the same plant.
+
+Save the current controls as a named preset with **Save preset** in the Variation panel. Named presets live in `grove_variations/<slug>.variation.json`; the shipped example is `examples/variations/woodland_mix.variation.json`. Pick a preset to load it, change the ranges and click **Update** to overwrite it, or click **Delete**. In the browser the preset lives in the tab list and downloads as a file. Scenes store the preset name beside their own copy of the variation, so a scene reopens with the same values.
+
+In Forest mode the variation draw gives each tree its own geometry and leaf colour. The instanced viewport builds four shape and colour variants per species and LOD from that draw, so a forest is never one mesh repeated with only a scale change.
+
+```text
+grove variation list
+grove variation save wide_grove.variation.json --name "Wide grove" --species-library oak \
+  --amount 1.3 --crown-spread 0.2 --leaf-color 0.24 --mutation 0.08 --variation-seed 321
+grove new --species-library birch --variation-preset "Woodland mix" --out wood.json
+grove export --variation-file wide_grove.variation.json --format glb --out wide.glb
+```
+
+Proof tests are in `tests/variation.rs`. Screenshots are in [`docs/shots/variation-presets/`](docs/shots/variation-presets/); browser shots are in [`docs/shots/web/batch4/`](docs/shots/web/batch4/).
+
+## Sculpting on trunks and branches
+
+**Sculpt** in the toolbar (or **Sculpt tool** in the Properties panel) turns the viewport drag into a brush stroke on the bark mesh. The four brushes are **Push/Pull**, **Smooth**, **Pinch** and **Inflate**. The panel sets the **Radius**, **Strength**, **Falloff** (Smooth, Linear or Sharp), **Symmetry** and the **X** or **Z** mirror axis. A ring at the cursor shows the brush size on the surface, with an inner ring where the falloff starts.
+
+Each drag is one undo step. **Undo** and **Clear** sit beside the dab count. Sculpt dabs are saved in `params.sculpt` in the scene file, so a reloaded plant keeps its shape; the viewport, headless render and glTF/OBJ exports all use the sculpted bark mesh. During a drag the app applies the dabs to cached unsculpted LODs instead of rebuilding the plant. Sculpting works in Single mode in the desktop app and the browser build. Proof tests are in `tests/sculpt.rs`; screenshots are in [`docs/shots/sculpt/`](docs/shots/sculpt/); browser shots are in [`docs/shots/web/batch4/`](docs/shots/web/batch4/).
+
+## Batch generation from the command line
+
+`grove batch <manifest.json>` builds and exports many jobs with no window, in parallel, and prints one progress line per finished job, a summary and a per-job error naming every job that failed. A manifest has `version: 1` and a `jobs` list. Job kinds are `species` (a species file path or a built-in preset id), `scene` (a scene JSON file) and `population` (a species list, count, width, depth, seed and optional share per entry, written as one model and a `forest.json`). Paths resolve relative to the manifest folder.
+
+```text
+grove batch examples/batch/manifest.json
+```
+
+The sample manifest `examples/batch/manifest.json` builds three species to glTF, and `examples/batch/population.json` shows a population job. The exit code is non-zero when any job fails. Proof tests are in `tests/batch.rs` and `tests/library.rs`; the sample run transcript and a failing-job example are in [`docs/shots/batch/`](docs/shots/batch/).
+
 ## Export to Unity and Unreal
 
 Type an export folder in the Output panel and run a row, or press **Export…** in the Properties panel to run all rows.
