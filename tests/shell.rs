@@ -1262,10 +1262,12 @@ fn the_lod_level_follows_the_projected_height() {
 /// Scroll a panel to the bottom with the wheel, at a point inside it.
 fn scroll_to_bottom(harness: &mut Harness<'static, AppState>, at: egui::Pos2) {
     harness.hover_at(at);
+    // egui smooths wheel deltas over frames, so a larger step per frame keeps
+    // this helper at 60 frames now that Properties carries the Branch editor.
     for _ in 0..60 {
         harness.input_mut().events.push(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -40.0),
+            delta: egui::vec2(0.0, -160.0),
             modifiers: egui::Modifiers::default(),
             phase: egui::TouchPhase::Move,
             source: egui::MouseWheelSource::Wheel,
