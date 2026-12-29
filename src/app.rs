@@ -21,6 +21,7 @@ use crate::tree::forest::{
     compose,
 };
 use crate::tree::library::{self, LibrarySpecies, SpeciesGroup, SpeciesParam};
+use crate::tree::overrides::{BranchOverride, BranchPick, OverrideTarget};
 use crate::tree::paint::{PaintBrush, PaintStroke};
 use crate::tree::sculpt::{MirrorAxis, SculptDab, SculptFalloff, SculptMode};
 use crate::tree::studio::RuleChange;
@@ -367,6 +368,8 @@ pub enum Tool {
     Paint,
     /// A drag on the trunk or a branch sculpts the bark mesh.
     Sculpt,
+    /// A click picks a branch or a leaf cluster for the Branch editor.
+    Branch,
 }
 
 /// The season. It sets the leaf tint and how many leaves stay.
@@ -602,6 +605,11 @@ pub struct AppState {
     pub variation_preset_name: String,
     pub variation_preset: Option<String>,
     pub variation_status: String,
+    /// The branch or leaf cluster the Branch editor picked in the viewport.
+    pub(crate) branch_pick: Option<BranchPick>,
+    /// True while a Branch editor slider drag is in progress, so one drag is
+    /// one undo step.
+    pub(crate) branch_ui_dragging: bool,
     /// The sculpt brush settings and the brush ring under the cursor.
     pub sculpt_brush: SculptBrush,
     pub(crate) sculpt_cursor: Option<SculptHit>,
@@ -1153,6 +1161,8 @@ impl AppState {
             species_search: String::new(),
             species_group: None,
             species_family: None,
+            branch_pick: None,
+            branch_ui_dragging: false,
             species_thumbnails: Vec::new(),
             species_thumb_key: None,
             species_preview: None,
@@ -1401,6 +1411,7 @@ impl AppState {
                 stage_spread: 0.0,
                 age: None,
                 growth_speed: 1.0,
+                overrides: Default::default(),
             })
             .collect();
         let mut out = TreeMesh::default();
@@ -3169,6 +3180,8 @@ impl AppState {
         };
         let file = entry.species();
         self.params = file.params();
+        self.branch_pick = None;
+        self.branch_ui_dragging = false;
         self.season_density = self.params.leaf_density;
         self.season = file.season;
         self.season_amount = file.season_amount;
@@ -3768,6 +3781,384 @@ impl AppState {
         ui.separator();
     }
 
+    /// Pick the branch or leaf cluster under a viewport pixel. The ray tests
+    /// the displayed tree's bark and leaves and the nearest hit wins: bark
+    /// gives the branch subtree, leaves give the cluster on their parent
+    /// branch. Trunks, main stems, empty ground and meshes without tube
+    /// records (such as a billboard) give None.
+    pub fn branch_hit_at_screen(&self, point: [f32; 2], viewport: [f32; 2]) -> Option<BranchPick> {
+        if viewport[0] < 8.0 || viewport[1] < 8.0 || !self.tree_visible {
+            return None;
+        }
+        let (origin, dir) = self.screen_ray(point, viewport)?;
+        let mut best: Option<(f32, BranchPick)> = None;
+        let test = |mesh: &crate::mesh::MeshData,
+                    tubes: &[u32],
+                    target: OverrideTarget,
+                    best: &mut Option<(f32, BranchPick)>| {
+            for triangle in mesh.indices.chunks_exact(3) {
+                let [ia, ib, ic] = [
+                    triangle[0] as usize,
+                    triangle[1] as usize,
+                    triangle[2] as usize,
+                ];
+                if ia >= mesh.positions.len()
+                    || ib >= mesh.positions.len()
+                    || ic >= mesh.positions.len()
+                {
+                    continue;
+                }
+                let tube = tubes.get(ia).copied().unwrap_or(u32::MAX);
+                if tube == u32::MAX {
+                    continue;
+                }
+                let a = glam::Vec3::from_array(mesh.positions[ia]);
+                let b = glam::Vec3::from_array(mesh.positions[ib]);
+                let c = glam::Vec3::from_array(mesh.positions[ic]);
+                let edge1 = b - a;
+                let edge2 = c - a;
+                let pvec = dir.cross(edge2);
+                let det = edge1.dot(pvec);
+                if det.abs() < 1e-8 {
+                    continue;
+                }
+                let inv_det = 1.0 / det;
+                let tvec = origin - a;
+                let u = tvec.dot(pvec) * inv_det;
+                if !(0.0..=1.0).contains(&u) {
+                    continue;
+                }
+                let qvec = tvec.cross(edge1);
+                let v = dir.dot(qvec) * inv_det;
+                if v < 0.0 || u + v > 1.0 {
+                    continue;
+                }
+                let t = edge2.dot(qvec) * inv_det;
+                if t <= 1e-4 {
+                    continue;
+                }
+                if best.as_ref().is_none_or(|(closest, _)| t < *closest) {
+                    *best = Some((t, BranchPick::new(target, tube)));
+                }
+            }
+        };
+        test(
+            &self.tree.bark,
+            &self.tree.bark_tube,
+            OverrideTarget::Branch,
+            &mut best,
+        );
+        test(
+            &self.tree.leaves,
+            &self.tree.leaf_tube,
+            OverrideTarget::LeafCluster,
+            &mut best,
+        );
+        best.map(|(_, pick)| pick)
+    }
+
+    /// Pick a branch or leaf cluster at a viewport pixel for the Branch
+    /// editor. A click on empty ground clears the pick.
+    pub fn pick_branch_at_screen(
+        &mut self,
+        point: [f32; 2],
+        viewport: [f32; 2],
+    ) -> Option<BranchPick> {
+        let pick = self.branch_hit_at_screen(point, viewport);
+        self.branch_pick = pick;
+        if let Some(pick) = pick {
+            let text = format!("Branch editor: picked {}.", pick.label());
+            self.status.ok(&text);
+            self.log(LogLevel::Info, text);
+        }
+        pick
+    }
+
+    /// The stored override of a picked branch or leaf cluster, or a fresh
+    /// inactive one when it has none yet.
+    pub fn branch_override(&self, pick: BranchPick) -> BranchOverride {
+        self.params
+            .overrides
+            .get(pick.target, pick.branch)
+            .cloned()
+            .unwrap_or_else(|| BranchOverride::new(pick.target, pick.branch))
+            .sanitized()
+    }
+
+    /// Put one override in place for a branch or leaf cluster. Returns true
+    /// when the plant changed. A snapshot makes it one undo step.
+    fn apply_branch_override(
+        &mut self,
+        pick: BranchPick,
+        entry: BranchOverride,
+        snapshot: bool,
+    ) -> bool {
+        let before = self.branch_override(pick);
+        let mut entry = entry;
+        entry.target = pick.target;
+        entry.branch = pick.branch;
+        let entry = entry.sanitized();
+        if before == entry {
+            return false;
+        }
+        if snapshot {
+            self.snapshot();
+        }
+        self.params.overrides.set(entry);
+        self.params_changed();
+        self.rebuild_if_changed();
+        true
+    }
+
+    /// Edit the picked branch or leaf cluster as one undo step. Returns true
+    /// when the plant changed.
+    pub fn edit_selected_branch<F: FnOnce(&mut BranchOverride)>(&mut self, edit: F) -> bool {
+        let Some(pick) = self.branch_pick else {
+            return false;
+        };
+        let mut entry = self.branch_override(pick);
+        edit(&mut entry);
+        self.apply_branch_override(pick, entry, true)
+    }
+
+    /// Hide or show the picked branch or leaf cluster, as one undo step.
+    pub fn hide_selected_branch(&mut self, hidden: bool) -> bool {
+        self.edit_selected_branch(|entry| entry.hidden = hidden)
+    }
+
+    /// Move the picked branch or leaf cluster by an offset in metres.
+    pub fn move_selected_branch(&mut self, offset: [f32; 3]) -> bool {
+        self.edit_selected_branch(|entry| entry.offset = offset)
+    }
+
+    /// Scale the picked branch or leaf cluster about its base or centre.
+    pub fn scale_selected_branch(&mut self, scale: f32) -> bool {
+        self.edit_selected_branch(|entry| entry.scale = scale)
+    }
+
+    /// Swap the leaf mesh of the picked leaf cluster. None keeps the species
+    /// leaf.
+    pub fn swap_selected_leaf_shape(&mut self, shape: Option<crate::model::LeafShapeKind>) -> bool {
+        self.edit_selected_branch(|entry| entry.leaf_shape = shape)
+    }
+
+    /// Remove the override on the picked branch or leaf cluster.
+    pub fn reset_selected_override(&mut self) -> bool {
+        let Some(pick) = self.branch_pick else {
+            return false;
+        };
+        let fresh = BranchOverride::new(pick.target, pick.branch);
+        self.apply_branch_override(pick, fresh, true)
+    }
+
+    /// Remove every branch and leaf override as one undo step.
+    pub fn clear_branch_overrides(&mut self) -> bool {
+        if self.params.overrides.is_empty() {
+            return false;
+        }
+        self.snapshot();
+        self.params.overrides.entries.clear();
+        self.params_changed();
+        self.rebuild_if_changed();
+        self.status.ok("Cleared every branch override.");
+        true
+    }
+
+    /// Where the picked branch or leaf cluster sits on screen, for the
+    /// viewport marker. The average of its vertices is projected.
+    pub fn branch_pick_screen(&self, viewport: [f32; 2]) -> Option<[f32; 2]> {
+        let pick = self.branch_pick?;
+        let (mesh, tubes) = match pick.target {
+            OverrideTarget::Branch => (&self.tree.bark, &self.tree.bark_tube),
+            OverrideTarget::LeafCluster => (&self.tree.leaves, &self.tree.leaf_tube),
+        };
+        let mut sum = glam::Vec3::ZERO;
+        let mut count = 0u32;
+        for (index, tube) in tubes.iter().enumerate() {
+            if *tube != pick.branch {
+                continue;
+            }
+            if let Some(position) = mesh.positions.get(index) {
+                sum += glam::Vec3::from_array(*position);
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return None;
+        }
+        self.project_point(sum / count as f32, viewport)
+    }
+
+    /// Draw the Branch editor: pick in the viewport, then hide, move, scale
+    /// or swap the leaf mesh of the picked branch or leaf cluster. Every
+    /// action is one undo step.
+    pub(crate) fn branch_editor_panel(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme;
+        theme::section_header(ui, "Branch editor");
+        ui.label(
+            egui::RichText::new(
+                "Pick Branch, then click a branch or a cluster of leaves in the viewport. Each edit is one undo step.",
+            )
+            .font(theme::caption())
+            .color(theme.palette.text_secondary),
+        );
+        ui.add_space(3.0);
+        let active = self.tool == Tool::Branch;
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(10.0);
+            if theme::preset_button(ui, "Branch tool", active, 96.0)
+                .on_hover_text(
+                    "Click a branch or a leaf cluster in the viewport to edit it. Drag to orbit.",
+                )
+                .clicked()
+            {
+                self.tool = if active { Tool::Select } else { Tool::Branch };
+            }
+            if self.branch_pick.is_some() && theme::button(ui, "Clear pick", 78.0).clicked() {
+                self.branch_pick = None;
+            }
+            let count = self.params.overrides.len();
+            if count > 0 {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{count} override{}",
+                        if count == 1 { "" } else { "s" }
+                    ))
+                    .font(theme::caption())
+                    .color(theme.palette.text_secondary),
+                );
+                if theme::button(ui, "Clear all", 70.0)
+                    .on_hover_text("Remove every branch and leaf override, as one undo step.")
+                    .clicked()
+                {
+                    self.clear_branch_overrides();
+                }
+            }
+        });
+        let Some(pick) = self.branch_pick else {
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("No branch or leaf cluster picked yet.")
+                        .font(theme::caption())
+                        .color(theme.palette.text_disabled),
+                );
+            });
+            ui.add_space(4.0);
+            ui.separator();
+            return;
+        };
+        let before = self.branch_override(pick);
+        let mut entry = before.clone();
+        let mut changed = false;
+        let mut snapshot_now = false;
+        let mut dragging_now = false;
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new(pick.label())
+                    .font(theme::caption())
+                    .color(theme.palette.text_primary),
+            );
+            ui.label(
+                egui::RichText::new(entry.summary())
+                    .font(theme::caption())
+                    .color(theme.palette.text_secondary),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            let label = match pick.target {
+                OverrideTarget::Branch => "Hide branch",
+                OverrideTarget::LeafCluster => "Hide leaves",
+            };
+            let mut hidden = entry.hidden;
+            if crate::ui::kit::checkbox(ui, &mut hidden, label).changed() {
+                entry.hidden = hidden;
+            }
+        });
+        for (axis, label) in [(0usize, "Move X"), (1, "Move Y"), (2, "Move Z")] {
+            let response =
+                theme::slider_f32(ui, &mut entry.offset[axis], -3.0..=3.0, label, " m", 2);
+            if response.drag_started() {
+                snapshot_now = true;
+                dragging_now = true;
+            }
+            if response.dragged() {
+                dragging_now = true;
+            }
+            if response.changed() {
+                changed = true;
+                if !response.dragged() && !response.drag_started() {
+                    snapshot_now = true;
+                }
+            }
+        }
+        let response = theme::slider_f32(ui, &mut entry.scale, 0.25..=3.0, "Scale", "×", 2);
+        if response.drag_started() {
+            snapshot_now = true;
+            dragging_now = true;
+        }
+        if response.dragged() {
+            dragging_now = true;
+        }
+        if response.changed() {
+            changed = true;
+            if !response.dragged() && !response.drag_started() {
+                snapshot_now = true;
+            }
+        }
+        if pick.target == OverrideTarget::LeafCluster {
+            use crate::model::LeafShapeKind;
+            let mut options: Vec<(usize, &str)> = vec![(0, "Species leaf")];
+            for (index, kind) in LeafShapeKind::ALL.into_iter().enumerate() {
+                options.push((index + 1, kind.label()));
+            }
+            let mut chosen = entry
+                .leaf_shape
+                .and_then(|kind| LeafShapeKind::ALL.iter().position(|k| *k == kind))
+                .map_or(0, |index| index + 1);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                if crate::ui::kit::select(ui, &mut chosen, &options, 140.0, true, "Leaf mesh")
+                    .changed()
+                {
+                    entry.leaf_shape = if chosen == 0 {
+                        None
+                    } else {
+                        LeafShapeKind::ALL.get(chosen - 1).copied()
+                    };
+                }
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(10.0);
+            if theme::button(ui, "Reset override", 104.0)
+                .on_hover_text("Remove this branch or leaf override.")
+                .clicked()
+            {
+                let _ = self.reset_selected_override();
+            }
+            if theme::button(ui, "Undo", 60.0).clicked() {
+                self.undo();
+            }
+            if theme::button(ui, "Redo", 60.0).clicked() {
+                self.redo();
+            }
+        });
+        if changed && entry != before {
+            // A slider drag is one undo step: the snapshot is taken when the
+            // drag starts (or before a click or typed value).
+            let take_snapshot = snapshot_now || (!self.branch_ui_dragging && !dragging_now);
+            self.apply_branch_override(pick, entry, take_snapshot);
+        } else if snapshot_now && !self.branch_ui_dragging {
+            self.snapshot();
+        }
+        self.branch_ui_dragging = dragging_now;
+        ui.add_space(4.0);
+        ui.separator();
+    }
+
     /// Draw the Species browser window: a searchable thumbnail grid grouped by
     /// family, plus a live preview of the selected species. A click applies
     /// that species to the plant and the panel.
@@ -4159,6 +4550,8 @@ impl AppState {
 
     fn apply_preset(&mut self, preset: &Preset) {
         preset.apply(&mut self.params, &mut self.materials);
+        self.branch_pick = None;
+        self.branch_ui_dragging = false;
         self.stage = GrowthStage::Mature;
         self.stage_blend = 0.0;
         self.stage_spread = 0.0;
@@ -4330,6 +4723,8 @@ impl AppState {
             self.camera = camera;
         }
         self.built_forest_eye = [0.0; 3];
+        self.branch_pick = None;
+        self.branch_ui_dragging = false;
         self.loaded_setup = Some(preset.clone());
         self.selected_setup = Some(preset.name.clone());
         self.selected_preset = None;
@@ -5223,6 +5618,8 @@ Variation seed {} · base seed {} · shape seed {}",
             scene.variation_index = self.variation_index;
         }
         self.params = scene.params;
+        self.branch_pick = None;
+        self.branch_ui_dragging = false;
         self.wind = scene.wind;
         self.lod_count = scene.lod_count;
         self.growth = scene.growth;
@@ -5861,6 +6258,8 @@ Variation seed {} · base seed {} · shape seed {}",
             }
         };
         self.params = file.params();
+        self.branch_pick = None;
+        self.branch_ui_dragging = false;
         self.season_density = self.params.leaf_density;
         self.season = file.season;
         self.season_amount = file.season_amount;
@@ -6181,9 +6580,11 @@ impl AppState {
         self.paint_redo.clear();
         self.paint_points.clear();
         self.paint_cursor = None;
-        if self.tool == Tool::Paint || self.tool == Tool::Sculpt {
+        if self.tool == Tool::Paint || self.tool == Tool::Sculpt || self.tool == Tool::Branch {
             self.tool = Tool::Select;
         }
+        self.branch_pick = None;
+        self.branch_ui_dragging = false;
         self.sculpt_cursor = None;
         self.sculpt_last_point = None;
         self.sculpt_base_lods = None;

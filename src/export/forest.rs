@@ -1162,6 +1162,9 @@ pub fn forest_json_text_with(
             if (tree.growth_speed - 1.0).abs() > 1e-3 {
                 entry["growth_speed"] = json!(tree.growth_speed);
             }
+            if !tree.overrides.is_empty() {
+                entry["overrides"] = json!(tree.overrides);
+            }
             entry
         })
         .collect();

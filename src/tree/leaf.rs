@@ -65,6 +65,12 @@ pub struct LeafSpec {
 }
 
 impl LeafSpec {
+    /// The same leaf in another outline. A hand-placed leaf-cluster override
+    /// uses this to swap the leaf mesh.
+    pub fn with_shape(self, kind: LeafShapeKind) -> Self {
+        Self { kind, ..self }
+    }
+
     /// The same shape at another size. `width_ratio` is width / length.
     pub fn with_size(self, length: f32, width_ratio: f32) -> Self {
         Self {

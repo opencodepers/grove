@@ -1300,7 +1300,25 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                 state.sculpt_cursor = None;
             }
         }
-        Tool::Select | Tool::Paint | Tool::Sculpt => {
+        Tool::Branch if !state.scene_mode().is_forest() => {
+            let size = [rect.width(), rect.height()];
+            let local = |point: egui::Pos2| [point.x - rect.left(), point.y - rect.top()];
+            if response.clicked() {
+                if let Some(point) = ui.input(|input| input.pointer.interact_pos()) {
+                    state.pick_branch_at_screen(local(point), size);
+                }
+            }
+            if response.dragged_by(egui::PointerButton::Primary) {
+                state.camera.orbit([pointer.x, pointer.y]);
+                ui.ctx().request_repaint();
+            } else if response.dragged_by(egui::PointerButton::Secondary)
+                || response.dragged_by(egui::PointerButton::Middle)
+            {
+                state.camera.pan([pointer.x, pointer.y]);
+                ui.ctx().request_repaint();
+            }
+        }
+        Tool::Select | Tool::Paint | Tool::Sculpt | Tool::Branch => {
             if response.dragged_by(egui::PointerButton::Primary) {
                 state.camera.orbit([pointer.x, pointer.y]);
                 ui.ctx().request_repaint();
@@ -1396,6 +1414,12 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         && let Some(hit) = state.sculpt_cursor
     {
         sculpt_ring(ui, state, rect, hit);
+    }
+    if state.tool == Tool::Branch
+        && !state.scene_mode().is_forest()
+        && let Some(point) = state.branch_pick_screen([rect.width(), rect.height()])
+    {
+        branch_pick_marker(ui, state, rect, point);
     }
     if state.scene_mode().is_forest() {
         forest_selection_overlay(ui, state, rect);
@@ -1623,6 +1647,28 @@ fn sculpt_ring(ui: &mut egui::Ui, state: &AppState, rect: Rect, hit: crate::app:
 
 /// The brush ring on the ground: the outer rim and a softer inner ring that
 /// shows where the edge falloff starts.
+/// The marker over the picked branch or leaf cluster: an accent ring round
+/// the centre of the pick, with a dark halo so it reads on bark and leaves.
+fn branch_pick_marker(ui: &mut egui::Ui, state: &AppState, rect: Rect, point: [f32; 2]) {
+    if rect.width() < 8.0 || rect.height() < 8.0 {
+        return;
+    }
+    let center = pos2(rect.left() + point[0], rect.top() + point[1]);
+    if !rect.contains(center) {
+        return;
+    }
+    let accent = state.theme.tokens.components.viewport.accent;
+    let painter = ui.painter();
+    painter.circle_stroke(
+        center,
+        14.0,
+        Stroke::new(4.0, Color32::from_black_alpha(150)),
+    );
+    painter.circle_stroke(center, 14.0, Stroke::new(2.0, accent));
+    painter.circle_filled(center, 3.0, Color32::from_black_alpha(180));
+    painter.circle_filled(center, 2.0, accent);
+}
+
 fn paint_ring(ui: &mut egui::Ui, state: &AppState, rect: Rect, center: [f32; 2]) {
     let brush = state.paint_brush();
     let forest = state.forest_params();

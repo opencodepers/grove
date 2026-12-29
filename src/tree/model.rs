@@ -86,6 +86,31 @@ impl LeafShapeKind {
         }
     }
 
+    pub fn id(self) -> &'static str {
+        match self {
+            LeafShapeKind::Oval => "oval",
+            LeafShapeKind::Heart => "heart",
+            LeafShapeKind::Maple => "maple",
+            LeafShapeKind::Needle => "needle",
+            LeafShapeKind::Fan => "fan",
+            LeafShapeKind::Oak => "oak",
+            LeafShapeKind::Lance => "lance",
+            LeafShapeKind::Sawtooth => "sawtooth",
+        }
+    }
+
+    /// Find a leaf shape by its id or label, ignoring case. `toothed` is a
+    /// synonym for `sawtooth`.
+    pub fn parse(name: &str) -> Option<Self> {
+        let name = name.trim();
+        if name.eq_ignore_ascii_case("toothed") {
+            return Some(LeafShapeKind::Sawtooth);
+        }
+        Self::ALL.into_iter().find(|kind| {
+            kind.id().eq_ignore_ascii_case(name) || kind.label().eq_ignore_ascii_case(name)
+        })
+    }
+
     pub fn hint(self) -> &'static str {
         match self {
             LeafShapeKind::Oval => "a smooth oval blade",
@@ -705,6 +730,13 @@ pub struct TreeParams {
     /// Knots add a stub where a branch was pruned.
     #[serde(default)]
     pub knots: crate::tree::zones::Knots,
+    /// Hand-placed branch and leaf-cluster overrides. Empty for a plant with
+    /// no hand edits, and skipped in saved files then.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::overrides::BranchOverrides::is_empty"
+    )]
+    pub overrides: crate::tree::overrides::BranchOverrides,
     /// Procedural roots under the trunk. Off leaves the tree unchanged.
     #[serde(default)]
     pub roots: Roots,
@@ -890,6 +922,7 @@ impl Default for TreeParams {
             forces: crate::tree::zones::Forces::default(),
             prune: crate::tree::zones::Prune::default(),
             knots: crate::tree::zones::Knots::default(),
+            overrides: crate::tree::overrides::BranchOverrides::default(),
             roots: Roots::default(),
             sculpt: crate::tree::sculpt::Sculpt::default(),
             environment: crate::tree::environment::Environment::default(),
@@ -939,6 +972,11 @@ impl TreeParams {
         p.prune.height = p.prune.height.clamp(0.0, 30.0);
         p.prune.radius = p.prune.radius.clamp(0.0, 1.0);
         p.knots.size = p.knots.size.clamp(0.02, 0.6);
+        for entry in &mut p.overrides.entries {
+            let taken = std::mem::take(entry);
+            *entry = taken.sanitized();
+        }
+        p.overrides.prune_inactive();
         p.roots = p.roots.clamped();
         for zone in p.zones.iter_mut() {
             zone.properties.height = zone.properties.height.clamp(1.0, 40.0);

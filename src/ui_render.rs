@@ -79,6 +79,18 @@ pub struct RenderOptions {
     pub species_family: Option<String>,
     /// Apply a built-in species library id before the image is drawn.
     pub species_library: Option<String>,
+    /// Start with the Branch tool active.
+    pub branch_tool: bool,
+    /// Pick this branch or leaf cluster for the Branch editor.
+    pub branch_pick: Option<(crate::tree::overrides::OverrideTarget, u32)>,
+    /// Hide the picked branch or leaf cluster.
+    pub branch_hide: bool,
+    /// Move the picked branch or leaf cluster, in metres.
+    pub branch_offset: Option<[f32; 3]>,
+    /// Scale the picked branch or leaf cluster.
+    pub branch_scale: Option<f32>,
+    /// Leaf shape id or label swapped onto the picked leaf cluster.
+    pub branch_leaf_shape: Option<String>,
     /// Turn on the sculpt tool, add a few dabs and show the brush ring.
     pub sculpt: bool,
     /// Sculpt brush mode for the image: push_pull, smooth, pinch or inflate.
@@ -290,6 +302,12 @@ impl Default for RenderOptions {
             species_group: None,
             species_family: None,
             species_library: None,
+            branch_tool: false,
+            branch_pick: None,
+            branch_hide: false,
+            branch_offset: None,
+            branch_scale: None,
+            branch_leaf_shape: None,
             sculpt: false,
             sculpt_mode: None,
             variation_preset: None,
@@ -462,6 +480,36 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if let Some(family) = &options.species_family {
         state.species_family = Some(family.clone());
+    }
+    if let Some((target, branch)) = options.branch_pick {
+        let pick = crate::tree::overrides::BranchPick::new(target, branch);
+        state.branch_pick = Some(pick);
+        let hidden = options.branch_hide;
+        let offset = options.branch_offset;
+        let scale = options.branch_scale;
+        let shape = options
+            .branch_leaf_shape
+            .as_deref()
+            .and_then(crate::model::LeafShapeKind::parse);
+        if hidden || offset.is_some() || scale.is_some() || shape.is_some() {
+            let _ = state.edit_selected_branch(|entry| {
+                if hidden {
+                    entry.hidden = true;
+                }
+                if let Some(offset) = offset {
+                    entry.offset = offset;
+                }
+                if let Some(scale) = scale {
+                    entry.scale = scale;
+                }
+                if let Some(shape) = shape {
+                    entry.leaf_shape = Some(shape);
+                }
+            });
+        }
+    }
+    if options.branch_tool {
+        state.set_tool(crate::app::Tool::Branch);
     }
     if let Some(name) = &options.variation_preset {
         state.refresh_variation_presets();

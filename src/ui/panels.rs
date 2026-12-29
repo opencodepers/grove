@@ -4235,6 +4235,9 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                 }
             });
 
+            if !state.scene_mode().is_forest() {
+                state.branch_editor_panel(ui);
+            }
             if state.tool == Tool::Sculpt && !state.scene_mode().is_forest() {
                 state.sculpt_panel(ui, &mut changed);
             }

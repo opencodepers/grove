@@ -241,6 +241,8 @@ fn normal_closeup(width: u32, height: u32) -> Result<(), String> {
         leaves,
         bounds,
         skeleton: Default::default(),
+        bark_tube: Vec::new(),
+        leaf_tube: Vec::new(),
     };
     let materials = Materials {
         leaf_texture: "assets/textures/leaf.png".to_owned(),

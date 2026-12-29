@@ -11,9 +11,10 @@
 
 use crate::lod::{LOD_COUNT, LodSettings};
 use crate::mesh::{Bone, Bounds, LeafShape, MeshData, Skeleton, Sway, TreeMesh, safe_normalize};
-use crate::model::{CapStyle, DisplacementBake, LeafPlacement, TreeParams, Wind};
+use crate::model::{CapStyle, DisplacementBake, LeafPlacement, LeafShapeKind, TreeParams, Wind};
 use crate::tree::forms;
 use crate::tree::leaf::{LeafSpec, LeafVariation, append_leaf, basis};
+use crate::tree::overrides::{BranchOverrides, Cumulative};
 use crate::tree::studio::DisplacementTarget;
 use crate::tree::zones::{Forces, Knots, Prune, ZoneCurve, ZoneKind};
 use glam::{Vec2, Vec3};
@@ -62,6 +63,9 @@ struct LeafCard {
     tint: [f32; 3],
     /// True when this leaf is a real mesh, false when it is a card.
     mesh: bool,
+    /// Leaf shape set by a hand-placed leaf-cluster override. `Some` builds
+    /// this leaf as a real leaf mesh of that shape even when it was a card.
+    shape: Option<LeafShapeKind>,
 }
 
 /// The full tree before tessellation. Every LOD is a view of this structure.
@@ -93,6 +97,11 @@ struct TreeStructure {
     leaf_wind: (f32, f32, f32),
     /// Wind response of each branch level zone. Index 0 is unused.
     branch_wind: [(f32, f32, f32); 6],
+    /// Hand-placed branch and leaf-cluster overrides.
+    overrides: BranchOverrides,
+    /// Tubes hidden by an override. They keep their indices so picking and
+    /// saved override ids stay stable, and the mesher skips them.
+    hidden_tubes: Vec<bool>,
 }
 
 impl TreeStructure {
@@ -215,6 +224,97 @@ impl TreeStructure {
         }
     }
 
+    /// Apply the hand-placed branch and leaf-cluster overrides. Tubes keep
+    /// their indices, so saved override ids and viewport picking stay stable
+    /// when a branch is hidden; hidden tubes are skipped by the mesher.
+    fn apply_overrides(&mut self) {
+        self.hidden_tubes.clear();
+        self.hidden_tubes.resize(self.tubes.len(), false);
+        if self.overrides.is_empty() {
+            return;
+        }
+        let parents: Vec<Option<usize>> = self.tubes.iter().map(|tube| tube.parent).collect();
+        let bases: Vec<Vec3> = self
+            .tubes
+            .iter()
+            .map(|tube| tube.spine.first().copied().unwrap_or(Vec3::ZERO))
+            .collect();
+        let (transforms, hidden) = self.overrides.resolve(&parents, &bases);
+        self.hidden_tubes = hidden;
+        for (index, tube) in self.tubes.iter_mut().enumerate() {
+            if tube.parent.is_none() || self.hidden_tubes[index] {
+                continue;
+            }
+            let transform = transforms[index];
+            if transform.is_identity() {
+                continue;
+            }
+            for point in &mut tube.spine {
+                *point = transform.point(*point);
+            }
+            for radius in &mut tube.radii {
+                *radius *= transform.scale;
+            }
+        }
+        // Branch transforms carry the leaves on the branch with them.
+        for card in &mut self.leaves {
+            let transform = transforms
+                .get(card.parent)
+                .copied()
+                .unwrap_or(Cumulative::identity());
+            if transform.is_identity() {
+                continue;
+            }
+            card.center = transform.point(card.center);
+            card.pivot = transform.point(card.pivot);
+            card.length *= transform.scale;
+        }
+        // Leaf-cluster overrides act on the leaves of one tube about their
+        // centre, so a moved cluster stays together.
+        let mut sums = vec![Vec3::ZERO; self.tubes.len()];
+        let mut counts = vec![0usize; self.tubes.len()];
+        for card in &self.leaves {
+            if let Some(slot) = sums.get_mut(card.parent) {
+                *slot += card.center;
+                counts[card.parent] += 1;
+            }
+        }
+        let mut drop = vec![false; self.leaves.len()];
+        for (index, card) in self.leaves.iter_mut().enumerate() {
+            if self.hidden_tubes.get(card.parent).copied().unwrap_or(false) {
+                drop[index] = true;
+                continue;
+            }
+            let Some(entry) = self.overrides.leaf_cluster(card.parent as u32) else {
+                continue;
+            };
+            if entry.hidden {
+                drop[index] = true;
+                continue;
+            }
+            let count = counts[card.parent].max(1) as f32;
+            let center = sums[card.parent] / count;
+            let scale = entry.scale;
+            let offset = entry.offset_vec();
+            if (scale - 1.0).abs() > 1e-5 || offset.length_squared() > 1e-8 {
+                card.center = center + (card.center - center) * scale + offset;
+                card.pivot = center + (card.pivot - center) * scale + offset;
+                card.length *= scale;
+            }
+            if let Some(shape) = entry.leaf_shape {
+                card.shape = Some(shape);
+            }
+        }
+        if drop.iter().any(|dropped| *dropped) {
+            let mut index = 0;
+            self.leaves.retain(|_| {
+                let keep = !drop[index];
+                index += 1;
+                keep
+            });
+        }
+    }
+
     fn mesh(&self, lod: &LodSettings, lod_index: u32) -> TreeMesh {
         self.mesh_with_stats(lod, lod_index).0
     }
@@ -226,6 +326,8 @@ impl TreeStructure {
         let mut bark = MeshData::default();
         let mut leaves = MeshData::default();
         let mut roots = MeshData::default();
+        let mut bark_tube: Vec<u32> = Vec::new();
+        let mut leaf_tube: Vec<u32> = Vec::new();
         let mut stats = MeshStats::default();
 
         // The silhouette of the full tree, used to keep a few cards at the
@@ -291,7 +393,7 @@ impl TreeStructure {
         let mut skeleton = Skeleton::default();
         let mut tube_bones = vec![usize::MAX; self.tubes.len()];
         for (index, tube) in self.tubes.iter().enumerate() {
-            if !keep_tube[index] {
+            if !keep_tube[index] || self.hidden_tubes.get(index).copied().unwrap_or(false) {
                 continue;
             }
             let sides = tube.sides.min(lod.sides).max(3);
@@ -320,6 +422,14 @@ impl TreeStructure {
                 sway,
             );
             if bark.positions.len() > first {
+                bark_tube.resize(
+                    bark.positions.len(),
+                    if tube.parent.is_some() {
+                        index as u32
+                    } else {
+                        u32::MAX
+                    },
+                );
                 bark.sway_response[first..].fill(sway_response);
                 bark.flutter_response[first..].fill(flutter_response);
                 let parent = tube
@@ -397,9 +507,11 @@ impl TreeStructure {
             // of every card.
             let leaf_sway = card.sway * leaf_wind.0;
             let leaf_phase = card.phase + leaf_wind.2;
-            if card.mesh {
+            if card.mesh || card.shape.is_some() {
+                let kind = card.shape.unwrap_or(self.leaf_spec.kind);
                 let spec = self
                     .leaf_spec
+                    .with_shape(kind)
                     .with_size(card.length * lod.card_scale, card.width_ratio);
                 let (long, short, normal) = basis(
                     card.normal,
@@ -444,6 +556,18 @@ impl TreeStructure {
                 stats.leaf_tris += self.leaf_shape.triangles();
             }
             if leaves.positions.len() > start {
+                leaf_tube.resize(
+                    leaves.positions.len(),
+                    if self
+                        .tubes
+                        .get(card.parent)
+                        .is_some_and(|tube| tube.parent.is_some())
+                    {
+                        card.parent as u32
+                    } else {
+                        u32::MAX
+                    },
+                );
                 leaves.shade.resize(leaves.positions.len(), 1.0);
                 leaves.shade[start..].fill(canopy);
                 leaves.sway_response[start..].fill(leaf_wind.0);
@@ -534,6 +658,8 @@ impl TreeStructure {
                 leaves,
                 bounds: mesh_bounds,
                 skeleton,
+                bark_tube,
+                leaf_tube,
             },
             stats,
         )
@@ -1162,6 +1288,7 @@ fn build_structure(params: &TreeParams, growth: f32) -> TreeStructure {
     let mut structure = Builder::new(effective).build();
     structure.apply_growth(growth);
     structure.prune_and_knot();
+    structure.apply_overrides();
     let growth_scale = 0.35 + 0.65 * growth.clamp(0.0, 1.0);
     structure.root_tubes = crate::tree::roots::build(effective)
         .into_iter()
@@ -1316,6 +1443,8 @@ impl<'a> Builder<'a> {
             seed: self.params.seed,
             leaf_shape: self.params.leaf_shape(),
             leaf_spec: self.params.leaf_spec(),
+            overrides: self.params.overrides.clone(),
+            hidden_tubes: Vec::new(),
             bakes: self.params.displacement_bakes.clone(),
             forces: self.params.forces.clone(),
             prune: self.params.prune.clone(),
@@ -1950,6 +2079,7 @@ impl<'a> Builder<'a> {
                 pitch: variation.pitch,
                 tint: variation.tint,
                 mesh,
+                shape: None,
             });
         }
     }

@@ -19,6 +19,7 @@ pub mod library;
 pub mod lod;
 pub mod mesh;
 pub mod model;
+pub mod overrides;
 pub mod paint;
 pub mod presets;
 pub mod props;

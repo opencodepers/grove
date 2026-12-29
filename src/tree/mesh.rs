@@ -634,6 +634,12 @@ pub struct TreeMesh {
     /// The wind bones and per-vertex bone indices. Empty for meshes that are
     /// not generated trees, such as billboards and collision proxies.
     pub skeleton: Skeleton,
+    /// Branch tube index of each bark vertex, for picking a branch in the
+    /// viewport. Empty for meshes not built from a tube structure.
+    pub bark_tube: Vec<u32>,
+    /// Parent tube index of each leaf vertex, the leaf cluster it belongs to.
+    /// Empty for meshes not built from a tube structure.
+    pub leaf_tube: Vec<u32>,
 }
 
 impl TreeMesh {

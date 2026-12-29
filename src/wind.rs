@@ -148,6 +148,12 @@ impl TreeMesh {
             out.roots = self.roots.clone();
             out.leaves = self.leaves.clone();
         }
+        if out.bark_tube.len() != self.bark_tube.len() {
+            out.bark_tube = self.bark_tube.clone();
+        }
+        if out.leaf_tube.len() != self.leaf_tube.len() {
+            out.leaf_tube = self.leaf_tube.clone();
+        }
         if !time.is_finite() || !wind.is_moving() {
             out.bark.positions.copy_from_slice(&self.bark.positions);
             out.roots.positions.copy_from_slice(&self.roots.positions);

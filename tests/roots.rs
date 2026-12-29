@@ -412,6 +412,8 @@ fn roots_carry_wind_channels_and_seasons() {
         leaves: MeshData::default(),
         bounds: Bounds::from_meshes(&[&tree.roots]),
         skeleton: Default::default(),
+        bark_tube: Vec::new(),
+        leaf_tube: Vec::new(),
     };
     let summer_image =
         preview::render_tree_materials(&roots_only, &summer, 96, 96, roots_only.bounds);

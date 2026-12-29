@@ -138,6 +138,61 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
                         .to_owned(),
                 );
             }
+            "--branch-tool" => {
+                options.branch_tool = true;
+            }
+            "--branch-pick" => {
+                index += 1;
+                let text = args
+                    .get(index)
+                    .ok_or("--branch-pick needs TARGET:ID, such as branch:2 or leaf:12")?;
+                let (target, id) = text
+                    .split_once(':')
+                    .ok_or("--branch-pick needs TARGET:ID, such as branch:2 or leaf:12")?;
+                let target = if target.to_ascii_lowercase().starts_with("leaf") {
+                    grove::tree::overrides::OverrideTarget::LeafCluster
+                } else {
+                    grove::tree::overrides::OverrideTarget::Branch
+                };
+                let branch: u32 = id
+                    .parse()
+                    .map_err(|_| format!("--branch-pick id must be a number: {id}"))?;
+                options.branch_pick = Some((target, branch));
+            }
+            "--branch-hide" => {
+                options.branch_hide = true;
+            }
+            "--branch-offset" => {
+                index += 1;
+                let text = args
+                    .get(index)
+                    .ok_or("--branch-offset needs X,Y,Z in metres")?;
+                let values: Vec<f32> = text
+                    .split(',')
+                    .map(|part| part.trim().parse::<f32>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| format!("--branch-offset needs three numbers: {text}"))?;
+                let offset: [f32; 3] = values
+                    .try_into()
+                    .map_err(|_| format!("--branch-offset needs three numbers: {text}"))?;
+                options.branch_offset = Some(offset);
+            }
+            "--branch-scale" => {
+                index += 1;
+                let text = args.get(index).ok_or("--branch-scale needs a number")?;
+                options.branch_scale = Some(
+                    text.parse()
+                        .map_err(|_| format!("--branch-scale needs a number: {text}"))?,
+                );
+            }
+            "--branch-leaf" => {
+                index += 1;
+                options.branch_leaf_shape = Some(
+                    args.get(index)
+                        .ok_or("--branch-leaf needs a leaf shape, such as maple")?
+                        .to_owned(),
+                );
+            }
             "--sculpt" => {
                 options.sculpt = true;
             }

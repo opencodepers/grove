@@ -638,6 +638,8 @@ fn lit_leaf_render_with_the_normal_map_differs_from_flat() {
         leaves: tree.leaves.clone(),
         bounds,
         skeleton: Default::default(),
+        bark_tube: Vec::new(),
+        leaf_tube: Vec::new(),
     };
     let base = Materials {
         leaf_texture: leaf_path.to_string_lossy().into_owned(),

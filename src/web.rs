@@ -98,6 +98,58 @@ pub fn run() -> Result<(), JsValue> {
                             if let Some(search) = param("species-search") {
                                 app.state.species_search = search;
                             }
+                            // Branch editor review state: ?branch-tool=1,
+                            // ?branch-pick=branch:2 or leaf:12, ?branch-hide=1,
+                            // ?branch-offset=0.6,0.4,0, ?branch-scale=1.25,
+                            // ?branch-leaf=maple.
+                            if let Some(spec) = param("branch-pick")
+                                && let Some((target, id)) = spec.split_once(':')
+                                && let Ok(branch) = id.trim().parse::<u32>()
+                            {
+                                let target = if target.to_ascii_lowercase().starts_with("leaf") {
+                                    crate::tree::overrides::OverrideTarget::LeafCluster
+                                } else {
+                                    crate::tree::overrides::OverrideTarget::Branch
+                                };
+                                let pick = crate::tree::overrides::BranchPick::new(target, branch);
+                                app.state.branch_pick = Some(pick);
+                                let hidden = param("branch-hide").as_deref().is_some_and(|value| {
+                                    value == "1" || value.eq_ignore_ascii_case("true")
+                                });
+                                let offset = param("branch-offset").and_then(|text| {
+                                    let values: Vec<f32> = text
+                                        .split(',')
+                                        .filter_map(|part| part.trim().parse().ok())
+                                        .collect();
+                                    <[f32; 3]>::try_from(values).ok()
+                                });
+                                let scale = param("branch-scale")
+                                    .and_then(|text| text.trim().parse::<f32>().ok());
+                                let shape = param("branch-leaf")
+                                    .and_then(|name| crate::model::LeafShapeKind::parse(&name));
+                                if hidden || offset.is_some() || scale.is_some() || shape.is_some()
+                                {
+                                    let _ = app.state.edit_selected_branch(|entry| {
+                                        if hidden {
+                                            entry.hidden = true;
+                                        }
+                                        if let Some(offset) = offset {
+                                            entry.offset = offset;
+                                        }
+                                        if let Some(scale) = scale {
+                                            entry.scale = scale;
+                                        }
+                                        if let Some(shape) = shape {
+                                            entry.leaf_shape = Some(shape);
+                                        }
+                                    });
+                                }
+                            }
+                            if param("branch-tool").as_deref().is_some_and(|value| {
+                                value == "1" || value.eq_ignore_ascii_case("true")
+                            }) {
+                                app.state.set_tool(crate::app::Tool::Branch);
+                            }
                             if param("theme").as_deref() == Some("light") {
                                 app.state
                                     .set_theme_mode(&cc.egui_ctx, crate::theme::ThemeMode::Light);
@@ -522,6 +574,14 @@ pub fn shader_smoke_test() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_species_library_smoke_test")]
 pub fn species_library_smoke_test() -> String {
     crate::tree::library::smoke_report()
+}
+
+/// Browser smoke check for the Branch editor overrides. The browser test
+/// calls `grove_branch_overrides_smoke_test()` on the wasm module and reads
+/// the JSON summary back.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_branch_overrides_smoke_test")]
+pub fn branch_overrides_smoke_test() -> String {
+    crate::tree::overrides::smoke_report()
 }
 
 // ---------------------------------------------------------------------------

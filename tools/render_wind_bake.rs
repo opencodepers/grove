@@ -306,6 +306,8 @@ fn pose_from_gltf(path: &PowerPath, time: f32) -> TreeMesh {
         leaves,
         bounds,
         skeleton: Default::default(),
+        bark_tube: Vec::new(),
+        leaf_tube: Vec::new(),
     }
 }
 

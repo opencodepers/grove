@@ -1405,6 +1405,9 @@ pub struct ForestTree {
     /// crowding): 1 on a flat, open site with no environment on, down to about
     /// 0.1 on the poorest site. Scales the tree's age along the age curve.
     pub growth_speed: f32,
+    /// Hand-placed branch and leaf-cluster overrides of this tree's species.
+    /// Written to `forest.json` when not empty.
+    pub overrides: crate::tree::overrides::BranchOverrides,
 }
 
 impl ForestTree {
@@ -2250,6 +2253,7 @@ impl ForestScene {
                 stage_spread: forest.stage_spread,
                 age,
                 growth_speed: speed,
+                overrides: setup.params.overrides.clone(),
             });
         }
         Self::from_trees(
@@ -2351,6 +2355,7 @@ impl ForestScene {
                     stage_spread: forest.stage_spread,
                     age,
                     growth_speed: speed,
+                    overrides: setup.params.overrides.clone(),
                 }
             })
             .collect();
@@ -2417,6 +2422,7 @@ impl ForestScene {
                     stage_spread: forest.stage_spread,
                     age,
                     growth_speed: speed,
+                    overrides: setup.params.overrides.clone(),
                 }
             })
             .collect();
@@ -2876,6 +2882,7 @@ impl ForestScene {
                 stage_spread: forest.stage_spread,
                 age,
                 growth_speed: speed,
+                overrides: setup.params.overrides.clone(),
             });
             rebuilt += 1;
         }
@@ -3072,6 +3079,7 @@ impl ForestScene {
                 stage_spread: forest.stage_spread,
                 age,
                 growth_speed: speed,
+                overrides: setup.params.overrides.clone(),
             });
             built += 1;
         }

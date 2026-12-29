@@ -520,6 +520,8 @@ pub fn billboard_plane(bounds: &Bounds, atlas: &ImpostorAtlas) -> TreeMesh {
         leaves,
         bounds: plane_bounds,
         skeleton: Default::default(),
+        bark_tube: Vec::new(),
+        leaf_tube: Vec::new(),
     }
 }
 

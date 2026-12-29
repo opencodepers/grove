@@ -27,6 +27,19 @@ just because the desktop implementation exists.
 
 **Verified:** `tests/library.rs`, `src/tree/library.rs` unit tests, the browser smoke script, and shots in `docs/shots/species-library/` (desktop and browser, both sizes and themes). **Limit:** the browser smoke checks the in-memory export writers rather than a browser download dialog; thumbnails are generated in memory when the browser opens.
 
+## Hand-placed branch and leaf overrides (unreleased)
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Pick a branch or leaf cluster | **Properties > Branch editor > Branch tool**; viewport ring marks the pick; trunk and main stems are not pickable | Review tool `render_ui --branch-tool --branch-pick branch:2|leaf:12`; screenshot options on `RenderOptions` | n/a | Same app and viewport picking; `?branch-tool=1&branch-pick=branch:2` opens the state for review |
+| Hide, move, scale, swap leaf mesh | Hide branch / Hide leaves, Move X/Y/Z sliders (-3 to 3 m), Scale slider (0.25x to 3x), Leaf mesh dropdown for leaf clusters; Reset override, Clear all, Clear pick | `--branch-hide`, `--branch-offset x,y,z`, `--branch-scale`, `--branch-leaf maple` | Geometry is rebuilt from the parameters, so the same edit reaches every writer | Same controls and code in wasm |
+| Undo and redo per action | One undo step for hide, move, scale, leaf swap, reset and clear; a slider drag is one step; panel Undo and Redo buttons | n/a | n/a | Same undo stack |
+| Saved in files | Scene, species and preset files keep `TreeParams.overrides`; skipped when empty | `grove new`, `export`, `render` read and write the same fields | `forest.json` carries a per-tree `"overrides"` array; forest GLB meshes include the edits | Same file serialization and app save paths |
+| Respect in outputs | Viewport at every LOD; model polygon count updates | n/a | Software render, billboard bake, glTF/GLB, OBJ/MTL and the forest read the edited `TreeMesh` | Same Rust generator, software preview and in-memory exporters |
+| Browser smoke proof | n/a | `overrides::smoke_report()` in the desktop test | In-memory GLB differs after the edits | `grove_branch_overrides_smoke_test()` runs `smoke_report()`; `tests/browser_branch_overrides_smoke.mjs` checks the report and opens the review URL |
+
+**Verified:** `tests/branch_overrides.rs` (6 tests: subtree hide and leaves, exact move and scale, leaf-cluster-only edits, software render, billboard bake, glTF/GLB, OBJ, forest meshes, forest GLB, `forest.json`, scene/species/preset round-trips, app picking with per-action undo/redo) and the browser smoke script. **Limits:** forces run after the overrides, so a force can bend moved wood a little; tube ids belong to the generated structure; a forest tree's LOD can change when a moved branch changes its bounds. Shots in `docs/shots/branch-overrides/` (desktop and `web/` browser, 1440x900 and 1280x800, light and dark).
+
 ## Captured individuals (unreleased)
 
 | Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |

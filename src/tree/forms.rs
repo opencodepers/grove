@@ -4,8 +4,9 @@
 //! Grove uses for LODs, billboards, wind and export.
 
 use crate::mesh::{Bone, Bounds, LeafShape, MeshData, Skeleton, Sway, TreeMesh, safe_normalize};
-use crate::model::{PlantForm, TreeParams};
+use crate::model::{LeafShapeKind, PlantForm, TreeParams};
 use crate::tree::generator::{GraphKind, GraphNode, GrowthStats, MeshStats, NodeGraph};
+use crate::tree::overrides::Cumulative;
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 
@@ -101,6 +102,11 @@ struct FormStructure {
     /// leaf shapes as the branching tree.
     leaf_spec: crate::tree::leaf::LeafSpec,
     mesh_leaves: bool,
+    /// Leaf shape swapped in by a leaf-cluster override, per card. Parallel to
+    /// `cards` and kept in step when hidden cards are dropped.
+    card_shapes: Vec<Option<LeafShapeKind>>,
+    /// Tubes hidden by a branch override. Their indices stay stable.
+    hidden_tubes: Vec<bool>,
 }
 
 fn hash01(value: u64) -> f32 {
@@ -215,7 +221,7 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
             forms_extra::build_climber(params, rng, &mut tubes, &mut cards, &mut main_tubes);
         }
     }
-    FormStructure {
+    let mut structure = FormStructure {
         form: params.form,
         tubes,
         ribbons,
@@ -224,7 +230,11 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
         roots: crate::tree::roots::build(params),
         leaf_spec: params.leaf_spec(),
         mesh_leaves: params.leaf_placement == crate::model::LeafPlacement::Mesh,
-    }
+        card_shapes: Vec::new(),
+        hidden_tubes: Vec::new(),
+    };
+    structure.apply_overrides(params);
+    structure
 }
 
 fn build_grass(
@@ -763,16 +773,184 @@ fn bake_cell_uv(uvs: &mut [[f32; 2]], cell: u32) {
 }
 
 impl FormStructure {
+    /// Apply the hand-placed branch and leaf-cluster overrides. Tubes keep
+    /// their indices so saved override ids and viewport picking stay stable
+    /// when a branch or a leaf cluster is hidden.
+    fn apply_overrides(&mut self, params: &TreeParams) {
+        self.hidden_tubes.clear();
+        self.hidden_tubes.resize(self.tubes.len(), false);
+        self.card_shapes.clear();
+        self.card_shapes.resize(self.cards.len(), None);
+        let overrides = &params.overrides;
+        if overrides.is_empty() {
+            return;
+        }
+        let parents: Vec<Option<usize>> = self.tubes.iter().map(|tube| tube.parent).collect();
+        let bases: Vec<Vec3> = self
+            .tubes
+            .iter()
+            .map(|tube| tube.spine.first().copied().unwrap_or(Vec3::ZERO))
+            .collect();
+        let (transforms, hidden) = overrides.resolve(&parents, &bases);
+        self.hidden_tubes = hidden;
+        for (index, tube) in self.tubes.iter_mut().enumerate() {
+            if tube.parent.is_none() || self.hidden_tubes[index] {
+                continue;
+            }
+            let transform = transforms[index];
+            if transform.is_identity() {
+                continue;
+            }
+            for point in &mut tube.spine {
+                *point = transform.point(*point);
+            }
+            for radius in &mut tube.radii {
+                *radius *= transform.scale;
+            }
+        }
+        // Branch transforms carry their leaves with them.
+        for ribbon in &mut self.ribbons {
+            let transform = transforms
+                .get(ribbon.parent)
+                .copied()
+                .unwrap_or(Cumulative::identity());
+            if transform.is_identity() {
+                continue;
+            }
+            for point in &mut ribbon.spine {
+                *point = transform.point(*point);
+            }
+            ribbon.pivot = transform.point(ribbon.pivot);
+            for width in &mut ribbon.widths {
+                *width *= transform.scale;
+            }
+        }
+        for card in &mut self.cards {
+            let transform = transforms
+                .get(card.parent)
+                .copied()
+                .unwrap_or(Cumulative::identity());
+            if transform.is_identity() {
+                continue;
+            }
+            card.center = transform.point(card.center);
+            card.pivot = transform.point(card.pivot);
+            card.length *= transform.scale;
+        }
+        // Leaf-cluster overrides act on one tube's leaves about their centre.
+        let mut sums = vec![Vec3::ZERO; self.tubes.len()];
+        let mut counts = vec![0usize; self.tubes.len()];
+        for card in &self.cards {
+            if let Some(slot) = sums.get_mut(card.parent) {
+                *slot += card.center;
+                counts[card.parent] += 1;
+            }
+        }
+        for ribbon in &self.ribbons {
+            if let Some(slot) = sums.get_mut(ribbon.parent) {
+                for point in &ribbon.spine {
+                    *slot += *point;
+                    counts[ribbon.parent] += 1;
+                }
+            }
+        }
+        let centre_of =
+            |tube: usize, sums: &[Vec3], counts: &[usize]| sums[tube] / counts[tube].max(1) as f32;
+        let mut card_shapes = vec![None; self.cards.len()];
+        let mut keep_cards = vec![true; self.cards.len()];
+        for (index, card) in self.cards.iter_mut().enumerate() {
+            if self.hidden_tubes.get(card.parent).copied().unwrap_or(false) {
+                keep_cards[index] = false;
+                continue;
+            }
+            let Some(entry) = overrides.leaf_cluster(card.parent as u32) else {
+                continue;
+            };
+            if entry.hidden {
+                keep_cards[index] = false;
+                continue;
+            }
+            let centre = centre_of(card.parent, &sums, &counts);
+            let scale = entry.scale;
+            let offset = entry.offset_vec();
+            if (scale - 1.0).abs() > 1e-5 || offset.length_squared() > 1e-8 {
+                card.center = centre + (card.center - centre) * scale + offset;
+                card.pivot = centre + (card.pivot - centre) * scale + offset;
+                card.length *= scale;
+            }
+            card_shapes[index] = entry.leaf_shape;
+        }
+        let mut keep_ribbons = vec![true; self.ribbons.len()];
+        for (index, ribbon) in self.ribbons.iter_mut().enumerate() {
+            if self
+                .hidden_tubes
+                .get(ribbon.parent)
+                .copied()
+                .unwrap_or(false)
+            {
+                keep_ribbons[index] = false;
+                continue;
+            }
+            let Some(entry) = overrides.leaf_cluster(ribbon.parent as u32) else {
+                continue;
+            };
+            if entry.hidden {
+                keep_ribbons[index] = false;
+                continue;
+            }
+            let centre = centre_of(ribbon.parent, &sums, &counts);
+            let scale = entry.scale;
+            let offset = entry.offset_vec();
+            if (scale - 1.0).abs() > 1e-5 || offset.length_squared() > 1e-8 {
+                for point in &mut ribbon.spine {
+                    *point = centre + (*point - centre) * scale + offset;
+                }
+                ribbon.pivot = centre + (ribbon.pivot - centre) * scale + offset;
+                for width in &mut ribbon.widths {
+                    *width *= scale;
+                }
+            }
+        }
+        if keep_cards.iter().any(|keep| !*keep) {
+            let mut index = 0;
+            self.cards.retain(|_| {
+                let keep = keep_cards[index];
+                index += 1;
+                keep
+            });
+            let mut index = 0;
+            card_shapes.retain(|_| {
+                let keep = keep_cards[index];
+                index += 1;
+                keep
+            });
+        }
+        if keep_ribbons.iter().any(|keep| !*keep) {
+            let mut index = 0;
+            self.ribbons.retain(|_| {
+                let keep = keep_ribbons[index];
+                index += 1;
+                keep
+            });
+        }
+        self.card_shapes = card_shapes;
+    }
+
     fn mesh_with_stats(&self, level: usize, growth: f32) -> (TreeMesh, MeshStats) {
         let level = level.min(3);
         let mut bark = MeshData::default();
         let mut roots = MeshData::default();
         let mut leaves = MeshData::default();
         let mut skeleton = Skeleton::default();
+        let mut bark_tube: Vec<u32> = Vec::new();
+        let mut leaf_tube: Vec<u32> = Vec::new();
         let mut tube_bones = vec![usize::MAX; self.tubes.len()];
         let side_scale = SIDE_KEEP[level];
 
         for (index, tube) in self.tubes.iter().enumerate() {
+            if self.hidden_tubes.get(index).copied().unwrap_or(false) {
+                continue;
+            }
             let sides = ((tube.sides as f32 * side_scale).round() as u32).max(3);
             let first = bark.positions.len();
             bark.push_tube(
@@ -785,6 +963,14 @@ impl FormStructure {
                 tube.sway,
             );
             if bark.positions.len() > first {
+                bark_tube.resize(
+                    bark.positions.len(),
+                    if tube.parent.is_some() {
+                        index as u32
+                    } else {
+                        u32::MAX
+                    },
+                );
                 let parent = tube
                     .parent
                     .and_then(|parent| tube_bones.get(parent).copied())
@@ -848,6 +1034,18 @@ impl FormStructure {
             if leaves.positions.len() == start {
                 continue;
             }
+            leaf_tube.resize(
+                leaves.positions.len(),
+                if self
+                    .tubes
+                    .get(ribbon.parent)
+                    .is_some_and(|tube| tube.parent.is_some())
+                {
+                    ribbon.parent as u32
+                } else {
+                    u32::MAX
+                },
+            );
             for color in &mut leaves.colors[start..] {
                 *color = ribbon.tint;
             }
@@ -858,15 +1056,17 @@ impl FormStructure {
                 .unwrap_or(0) as u32;
             skeleton.leaves_joints.resize(leaves.positions.len(), bone);
         }
-        for card in &self.cards {
+        for (card_index, card) in self.cards.iter().enumerate() {
             let index = leaf_index;
             leaf_index += 1;
             if card.keep_key >= leaf_keep && index != 0 {
                 continue;
             }
             let start = leaves.positions.len();
-            if self.mesh_leaves {
-                let spec = self.leaf_spec.with_size(
+            let swapped = self.card_shapes.get(card_index).copied().flatten();
+            if self.mesh_leaves || swapped.is_some() {
+                let kind = swapped.unwrap_or(self.leaf_spec.kind);
+                let spec = self.leaf_spec.with_shape(kind).with_size(
                     card.length * (1.0 + (level as f32) * 0.02),
                     card.width_ratio,
                 );
@@ -916,6 +1116,18 @@ impl FormStructure {
             if leaves.positions.len() == start {
                 continue;
             }
+            leaf_tube.resize(
+                leaves.positions.len(),
+                if self
+                    .tubes
+                    .get(card.parent)
+                    .is_some_and(|tube| tube.parent.is_some())
+                {
+                    card.parent as u32
+                } else {
+                    u32::MAX
+                },
+            );
             let bone = tube_bones
                 .get(card.parent)
                 .copied()
@@ -986,6 +1198,8 @@ impl FormStructure {
                 leaves,
                 bounds,
                 skeleton,
+                bark_tube,
+                leaf_tube,
             },
             stats,
         )

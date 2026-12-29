@@ -118,6 +118,8 @@ pub fn to_mesh(hulls: &[Hull]) -> TreeMesh {
         leaves: MeshData::default(),
         bounds,
         skeleton: Default::default(),
+        bark_tube: Vec::new(),
+        leaf_tube: Vec::new(),
     }
 }
 

@@ -107,6 +107,11 @@ path = "tools/render_species_library.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_branch_overrides"
+path = "tools/render_branch_overrides.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "render_ui"
 path = "tools/render_ui.rs"
 required-features = ["desktop"]
