@@ -318,17 +318,28 @@ fn run_species(job: &BatchJob, base: &Path) -> Result<String, String> {
     let mode = seed_mode(job.seed_mode.as_deref())?;
     let scene = match (&job.species, &job.preset) {
         (Some(SpeciesField::One(path)), None) => {
-            let path = resolve(base, path);
-            agent::scene_from_species_with(
-                &path,
-                &agent::SceneOptions {
-                    seed: job.seed,
-                    variation_seed: job.variation_seed,
-                    individual: job.individual,
-                    seed_mode: mode,
-                    ..agent::SceneOptions::default()
-                },
-            )?
+            let raw = path.clone();
+            let path = resolve(base, &raw);
+            let options = agent::SceneOptions {
+                seed: job.seed,
+                variation_seed: job.variation_seed,
+                individual: job.individual,
+                seed_mode: mode,
+                ..agent::SceneOptions::default()
+            };
+            if path.is_file() {
+                agent::scene_from_species_with(&path, &options)?
+            } else if crate::tree::library::find(raw.trim()).is_some() {
+                // A species library id (the value `--species-library` takes)
+                // works wherever a species file path works.
+                agent::library_scene(raw.trim(), &options)?
+            } else {
+                return Err(format!(
+                    "species file {} does not exist and '{}' is not a species library id",
+                    path.display(),
+                    raw.trim()
+                ));
+            }
         }
         (None, Some(preset)) => {
             let mut scene = agent::new_scene(preset, job.seed)?;
@@ -348,12 +359,12 @@ fn run_species(job: &BatchJob, base: &Path) -> Result<String, String> {
         }
         (Some(SpeciesField::Many(_)), _) => {
             return Err(
-                "a species job takes one species path; use a population job for a list".to_owned(),
+                "a species job takes one species path or library id; use a population job for a list".to_owned(),
             );
         }
         (None, None) => {
             return Err(
-                "a species job needs a \"species\" file path or a \"preset\" id".to_owned(),
+                "a species job needs a \"species\" file path, species library id or a \"preset\" id".to_owned(),
             );
         }
     };
@@ -419,7 +430,19 @@ fn run_population(job: &BatchJob, base: &Path) -> Result<String, String> {
         let species_entry = match (path, preset) {
             (Some(path), None) => {
                 let resolved = resolve(base, &path);
-                let file = species::load_any_species_file(&resolved)?;
+                // A species file path, or a species library id (the value
+                // `--species-library` takes).
+                let (file, embedded) = if resolved.is_file() {
+                    (species::load_any_species_file(&resolved)?, false)
+                } else if let Some(entry) = crate::tree::library::find(path.trim()) {
+                    (entry.species(), true)
+                } else {
+                    return Err(format!(
+                        "population species {} is not a file and '{}' is not a species library id",
+                        resolved.display(),
+                        path.trim()
+                    ));
+                };
                 if base_scene.is_none() {
                     let mut scene = SceneFile::new(
                         file.params(),
@@ -436,10 +459,20 @@ fn run_population(job: &BatchJob, base: &Path) -> Result<String, String> {
                     scene.forest.season_amount = file.season_amount;
                     base_scene = Some(scene);
                 }
-                let mut entry = ForestSpecies::from_file(&resolved.display().to_string(), share);
-                if let Some(name) = name {
-                    entry.name = name;
-                }
+                let entry = if embedded {
+                    let mut definition = file.clone();
+                    if let Some(name) = name {
+                        definition.name = name;
+                    }
+                    ForestSpecies::from_definition(definition, share)
+                } else {
+                    let mut entry =
+                        ForestSpecies::from_file(&resolved.display().to_string(), share);
+                    if let Some(name) = name {
+                        entry.name = name;
+                    }
+                    entry
+                };
                 entry
             }
             (None, Some(preset)) => {

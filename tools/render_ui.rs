@@ -227,6 +227,47 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             "--growth-window" => {
                 options.growth_window = true;
             }
+            "--individuals-window" => {
+                options.individuals_window = true;
+            }
+            "--seed-individuals" => {
+                ui_render::seed_demo_individuals()?;
+            }
+            "--forest-select" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or("--forest-select needs keys like 1,3")?;
+                options.forest_select = value
+                    .split(',')
+                    .filter(|part| !part.trim().is_empty())
+                    .map(|part| {
+                        part.trim()
+                            .parse::<u32>()
+                            .map_err(|_| format!("Cannot read tree key {part}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+            }
+            "--forest-action" => {
+                index += 1;
+                options.forest_action = Some(
+                    args.get(index)
+                        .ok_or("--forest-action needs regrow, swap, delete or age")?
+                        .to_owned(),
+                );
+            }
+            "--forest-env-edit" => {
+                options.forest_env_edit = true;
+            }
+            "--growth-age" => {
+                index += 1;
+                let value = args.get(index).ok_or("--growth-age needs years")?;
+                options.growth_edit_age = Some(
+                    value
+                        .parse::<f32>()
+                        .map_err(|_| format!("Cannot read --growth-age {value}"))?,
+                );
+            }
             "--export-folder" => {
                 index += 1;
                 options.export_folder = Some(

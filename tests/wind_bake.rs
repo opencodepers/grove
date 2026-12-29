@@ -74,8 +74,14 @@ fn check_baked(path: &Path, tree: &grove::mesh::TreeMesh, expected_keys: usize) 
                     && weights_attr.dimensions() == gltf::accessor::Dimensions::Vec4
             );
             // Vertex data is shared with the mesh, not duplicated per bone:
-            // position, normal, four wind UV sets, joints and weights.
-            assert_eq!(primitive.attributes().count(), 9);
+            // position, normal, four wind UV sets, joints and weights. A
+            // tinted leaf or petal primitive adds COLOR_0.
+            let attributes = primitive.attributes().count();
+            assert!(
+                attributes == 9
+                    || (attributes == 10 && primitive.get(&gltf::Semantic::Colors(0)).is_some()),
+                "expected 9 attributes or 10 with COLOR_0, got {attributes}"
+            );
         }
     }
 

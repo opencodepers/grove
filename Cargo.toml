@@ -13,6 +13,11 @@ default = ["desktop"]
 desktop = []
 
 [[bin]]
+name = "bench_incremental"
+path = "tools/bench_incremental.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "grove"
 path = "src/main.rs"
 

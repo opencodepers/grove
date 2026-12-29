@@ -475,3 +475,22 @@ same baked GLB.
   dark and light for the desktop window (`oak-<theme>-<size>.png`), the
   browser app (`oak-browser-<theme>-<size>.png`), the headless render
   (`oak-render-1440x900.png`) and `scene.json`.
+
+## Incremental growth updates (unreleased)
+
+Age, maximum age, growth rate, stage, stage blend and site growth speed now
+refresh a built forest tree by tree. `ForestScene::refresh` compares the
+resolved stage, blend and age per tree, so a tree whose resolved stage and
+blend stay the same keeps its exact mesh bytes. A three-tree age change in a
+500-tree forest answers under 100 ms; pure site-speed changes (temperature or
+snow with a fixed stage) rebuild nothing. The Forest panel note shows the
+rebuilt count, for example **Growth edit: rebuilt 3 of 500 trees in 3 tiles**.
+
+Use **Full rebuild** when the change is not a pure function of the stored
+generator output: variation settings, growth multiplier, LOD count,
+billboards, tree count, area size, density, spacing, cluster settings, tilt,
+species shares, sculpt, materials or season changes resample the scatter or
+need new geometry. The hover text on the Forest panel note and **Full rebuild**
+button says this. Full details are in [`INCREMENTAL.md`](INCREMENTAL.md), with
+measured numbers in [`PERFORMANCE.md`](PERFORMANCE.md) and proof in
+`tests/incremental_growth.rs`.

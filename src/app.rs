@@ -812,6 +812,37 @@ pub struct AppState {
     pub(crate) library_rename: Option<(usize, String)>,
     /// Whether the preset library list is open under its header.
     pub(crate) library_open: bool,
+    /// Undo and redo stacks for selective forest actions. Each entry is the
+    /// forest values before (or after) one action, including the selection.
+    pub(crate) forest_action_undo: Vec<ForestParams>,
+    pub(crate) forest_action_redo: Vec<ForestParams>,
+    /// Order of the last paint edit and the last tree edit, so Undo takes
+    /// the most recent one.
+    pub(crate) paint_edit_seq: u64,
+    pub(crate) tree_edit_seq: u64,
+    pub(crate) edit_counter: u64,
+    /// One line in the status bar: what the last forest update rebuilt and
+    /// why, for example `Environment: rebuilt 12 of 500 trees`.
+    pub last_rebuild_note: String,
+    /// A drag rectangle in viewport pixels while trees are being picked.
+    pub selection_rect: Option<([f32; 2], [f32; 2])>,
+    /// Captured individuals: on disk in `grove_individuals/` on the desktop,
+    /// in tab memory in the browser.
+    pub individuals: Vec<crate::tree::individual::SavedIndividual>,
+    pub(crate) individual_thumbnails: Vec<(String, egui::TextureHandle)>,
+    pub individual_name: String,
+    pub individuals_window: bool,
+    pub individuals_status: String,
+    /// Species target chosen in the selection panel: `None` means a species
+    /// entry of the forest list, `Some(id)` a library species.
+    pub swap_species: String,
+    /// Age typed in the selection panel, in years.
+    pub selected_age: f32,
+    /// The individual row being renamed: its index and the text in the field.
+    pub individual_rename: Option<(usize, String)>,
+    /// Set by the Full rebuild button so the next rebuild ignores the
+    /// incremental path once.
+    pub(crate) force_full_rebuild: bool,
 }
 
 /// What the billboard was baked from. A change here bakes it again.
@@ -862,12 +893,12 @@ impl Status {
         }
     }
 
-    fn ok(&mut self, message: impl Into<String>) {
+    pub(crate) fn ok(&mut self, message: impl Into<String>) {
         self.message = message.into();
         self.error = false;
     }
 
-    fn error(&mut self, message: impl Into<String>) {
+    pub(crate) fn error(&mut self, message: impl Into<String>) {
         self.message = message.into();
         self.error = true;
     }
@@ -1211,6 +1242,22 @@ impl AppState {
             library_name: String::new(),
             library_rename: None,
             library_open: false,
+            forest_action_undo: Vec::new(),
+            forest_action_redo: Vec::new(),
+            paint_edit_seq: 0,
+            tree_edit_seq: 0,
+            edit_counter: 1,
+            last_rebuild_note: String::new(),
+            selection_rect: None,
+            individuals: Vec::new(),
+            individual_thumbnails: Vec::new(),
+            individual_name: String::new(),
+            individuals_window: false,
+            individuals_status: String::new(),
+            swap_species: String::new(),
+            selected_age: 0.0,
+            individual_rename: None,
+            force_full_rebuild: false,
         })
     }
 
@@ -1462,6 +1509,101 @@ impl AppState {
         }
     }
 
+    /// Refresh the forest tree by tree and report how many trees were built
+    /// again. Returns `None` when there is no built forest.
+    fn refresh_forest_incremental(
+        &mut self,
+        camera: &ForestCamera,
+        effective: &crate::model::TreeParams,
+        built: &ForestParams,
+    ) -> Option<crate::tree::forest::TileRebuild> {
+        let base_params = self.season_base_params();
+        let base_materials = self.season_base_materials();
+        let variation = ForestVariation {
+            variation: self.variation.clamped(),
+            seed_mode: self.seed_mode,
+            individual_offset: self.variation_index,
+        };
+        let forest = self.forest.clone();
+        let reason = if built.tree_actions != forest.tree_actions {
+            let added = forest
+                .tree_actions
+                .get(built.tree_actions.len()..)
+                .unwrap_or(&[]);
+            if !added.is_empty()
+                && added.iter().all(|action| {
+                    matches!(action.kind, crate::tree::forest::TreeActionKind::Age { .. })
+                })
+            {
+                "Growth edit"
+            } else {
+                "Tree edit"
+            }
+        } else if built.environment != forest.environment
+            || built.ecosystem != forest.ecosystem
+            || base_params.roots.obstacles
+                != self
+                    .built_params
+                    .as_ref()
+                    .map(|p| p.roots.obstacles.clone())
+                    .unwrap_or_else(|| base_params.roots.obstacles.clone())
+        {
+            "Environment edit"
+        } else if built.stage != forest.stage
+            || built.stage_blend != forest.stage_blend
+            || built.stage_spread != forest.stage_spread
+            || built.age != forest.age
+            || built.age_spread != forest.age_spread
+            || built.lifespan != forest.lifespan
+            || built.growth_rate != forest.growth_rate
+        {
+            "Growth edit"
+        } else {
+            "Forest update"
+        };
+        let report = self.forest_scene.as_mut()?.refresh(
+            &base_params,
+            &base_materials,
+            &forest,
+            Some(&variation),
+            self.growth,
+            camera,
+        );
+        self.forest = forest;
+        self.built_forest = Some(self.forest.clone());
+        self.built_params = Some(effective.clone());
+        self.built_variation = Some(self.variation_key());
+        self.built_growth = Some(self.growth);
+        self.built_lod_count = Some(self.lod_count);
+        let (rebuilt, total, tiles) = (
+            report.trees_rebuilt,
+            self.forest_scene.as_ref().map_or(0, ForestScene::len),
+            report.tiles,
+        );
+        self.generation_ms = report.ms;
+        self.last_rebuilt_trees = rebuilt;
+        self.last_rebuild_note = format!(
+            "{reason}: rebuilt {} of {} trees in {} tiles",
+            rebuilt, total, tiles
+        );
+        self.forest_tiles = self.forest_scene.as_ref().map(|scene| {
+            crate::tree::paint::tiles_from_instances(scene.trees.iter().map(|tree| tree.instance))
+        });
+        self.built_forest_eye = self.camera.eye().to_array();
+        self.built_forest_fov = self.camera.fov_degrees;
+        self.built_forest_distance = self.camera.distance;
+        self.tree_posed = false;
+        if let Some(scene) = &self.forest_scene {
+            scene.compose_posed(&mut self.tree);
+            scene.compose_cards(&mut self.forest_cards);
+        }
+        self.viewport.upload_tree(&self.render_state, &self.tree);
+        self.viewport
+            .upload_cards(&self.render_state, &self.forest_cards);
+        self.upload_forest_groups();
+        Some(report)
+    }
+
     /// Build the forest again when the tree, the forest values or the LOD count
     /// changed, and re-level it when a zoom changed a tree's level.
     fn rebuild_forest(&mut self) {
@@ -1592,6 +1734,66 @@ impl AppState {
                 self.built_forest_distance = self.camera.distance;
                 self.tree_posed = false;
                 self.upload_forest_groups();
+                return;
+            }
+        }
+        // An environment, ecosystem, growth, obstacle or selective tree edit
+        // refreshes the scene tree by tree: far trees and unchanged trees keep
+        // their built meshes. A layout change, variation change, growth
+        // factor, LOD count or billboard setting still does a full rebuild.
+        let force_full = std::mem::take(&mut self.force_full_rebuild);
+        let hard_reset = force_full
+            || layout_stale
+            || self.built_variation != Some(key_variation)
+            || self.built_growth != Some(self.growth)
+            || self.built_lod_count != Some(self.lod_count)
+            || self.built_forest_billboard
+                != Some((billboard_settings.views, billboard_settings.atlas_size));
+        if !hard_reset
+            && self.forest_scene.is_some()
+            && let Some(built) = self.built_forest.clone()
+        {
+            let selection_only = built.tree_actions == self.forest.tree_actions
+                && built.environment == self.forest.environment
+                && built.ecosystem == self.forest.ecosystem
+                && built.stage == self.forest.stage
+                && built.stage_blend == self.forest.stage_blend
+                && built.stage_spread == self.forest.stage_spread
+                && built.age == self.forest.age
+                && built.age_spread == self.forest.age_spread
+                && built.lifespan == self.forest.lifespan
+                && built.growth_rate == self.forest.growth_rate
+                && built.season == self.forest.season
+                && (built.season_amount - self.forest.season_amount).abs() < 1e-6
+                && built.ground_layer == self.forest.ground_layer
+                && self.built_params.as_ref() == Some(&effective)
+                && built.selected_trees != self.forest.selected_trees;
+            if selection_only {
+                if let Some(forest) = self.built_forest.as_mut() {
+                    forest.selected_trees = self.forest.selected_trees.clone();
+                }
+                return;
+            }
+            let changed = self.built_params.as_ref() != Some(&effective)
+                || built.tree_actions != self.forest.tree_actions
+                || built.environment != self.forest.environment
+                || built.ecosystem != self.forest.ecosystem
+                || built.stage != self.forest.stage
+                || built.stage_blend != self.forest.stage_blend
+                || built.stage_spread != self.forest.stage_spread
+                || built.age != self.forest.age
+                || built.age_spread != self.forest.age_spread
+                || built.lifespan != self.forest.lifespan
+                || built.growth_rate != self.forest.growth_rate
+                || built.season != self.forest.season
+                || (built.season_amount - self.forest.season_amount).abs() > 1e-6
+                || built.ground_layer != self.forest.ground_layer
+                || built.selected_trees != self.forest.selected_trees;
+            if changed
+                && self
+                    .refresh_forest_incremental(&camera, &effective, &built)
+                    .is_some()
+            {
                 return;
             }
         }
@@ -1844,6 +2046,649 @@ impl AppState {
     }
 
     /// How many trees are at each level, when Forest mode is on.
+    /// Stable keys of the trees selected in the viewport.
+    pub fn selected_trees(&self) -> Vec<u32> {
+        self.forest.selected_trees.clone()
+    }
+
+    /// The last forest rebuild note shown in the status bar.
+    pub fn last_rebuild_note(&self) -> &str {
+        &self.last_rebuild_note
+    }
+
+    /// Drop every selected tree.
+    pub fn clear_tree_selection(&mut self) {
+        self.forest.selected_trees.clear();
+        if let Some(built) = self.built_forest.as_mut() {
+            built.selected_trees.clear();
+        }
+    }
+
+    fn write_tree_selection(&mut self, keys: Vec<u32>) {
+        let mut sorted = keys;
+        sorted.sort_unstable();
+        sorted.dedup();
+        self.forest.selected_trees = sorted;
+        if let Some(built) = self.built_forest.as_mut() {
+            built.selected_trees = self.forest.selected_trees.clone();
+        }
+    }
+
+    /// Select one tree by its stable key; `additive` toggles it beside the
+    /// current selection (Shift+click), otherwise it replaces the selection.
+    pub fn select_tree_key(&mut self, key: u32, additive: bool) -> bool {
+        let exists = self
+            .forest_scene
+            .as_ref()
+            .is_some_and(|scene| scene.trees.iter().any(|tree| tree.instance.index == key));
+        if !exists {
+            if !additive {
+                self.clear_tree_selection();
+            }
+            return false;
+        }
+        let mut keys = self.forest.selected_trees.clone();
+        if additive {
+            if let Some(position) = keys.iter().position(|value| *value == key) {
+                keys.remove(position);
+            } else {
+                keys.push(key);
+            }
+        } else {
+            keys = vec![key];
+        }
+        self.write_tree_selection(keys);
+        true
+    }
+
+    fn screen_ray(&self, point: [f32; 2], viewport: [f32; 2]) -> Option<(glam::Vec3, glam::Vec3)> {
+        if viewport[0] < 8.0 || viewport[1] < 8.0 {
+            return None;
+        }
+        let ndc_x = point[0] / viewport[0] * 2.0 - 1.0;
+        let ndc_y = 1.0 - point[1] / viewport[1] * 2.0;
+        let inverse = self
+            .camera
+            .view_projection(viewport[0] / viewport[1])
+            .inverse();
+        let near = inverse * glam::Vec4::new(ndc_x, ndc_y, -1.0, 1.0);
+        let far = inverse * glam::Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+        if near.w.abs() < 1e-6 || far.w.abs() < 1e-6 {
+            return None;
+        }
+        let near = near.truncate() / near.w;
+        let far = far.truncate() / far.w;
+        let dir = (far - near).normalize_or_zero();
+        (dir.length_squared() > 0.5).then_some((near, dir))
+    }
+
+    /// Pick the forest tree under a viewport point. Returns its stable key.
+    pub fn pick_tree_at_screen(&self, point: [f32; 2], viewport: [f32; 2]) -> Option<u32> {
+        let scene = self.forest_scene.as_ref()?;
+        let (origin, dir) = self.screen_ray(point, viewport)?;
+        let mut best: Option<(f32, u32)> = None;
+        for tree in &scene.trees {
+            let instance = tree.instance;
+            let height = (tree.mesh.bounds.size().y * instance.scale).max(0.3);
+            let base = glam::Vec3::new(
+                instance.position[0],
+                instance.ground_height,
+                instance.position[1],
+            );
+            let center = base + glam::Vec3::Y * (height * 0.45);
+            let radius = (height * 0.32).max(0.45);
+            let mut hit: Option<f32> = None;
+            // Ray against the crown sphere.
+            let oc = origin - center;
+            let b = oc.dot(dir);
+            let c = oc.dot(oc) - radius * radius;
+            let disc = b * b - c;
+            if disc >= 0.0 {
+                let t = -b - disc.sqrt();
+                if t > 0.0 {
+                    hit = Some(t);
+                }
+            }
+            // Ray against the lower trunk cylinder, so clicking a trunk below
+            // a tall crown still picks the tree.
+            let ox = origin.x - instance.position[0];
+            let oz = origin.z - instance.position[1];
+            let dx = dir.x;
+            let dz = dir.z;
+            let a = dx * dx + dz * dz;
+            if a > 1e-8 {
+                let trunk_radius = (height * 0.055).max(0.2);
+                let half_b = ox * dx + oz * dz;
+                let half_c = ox * ox + oz * oz - trunk_radius * trunk_radius;
+                let half_disc = half_b * half_b - a * half_c;
+                if half_disc >= 0.0 {
+                    let t = (-half_b - half_disc.sqrt()) / a;
+                    if t > 0.0 {
+                        let y = origin.y + dir.y * t;
+                        if y >= base.y - 0.2 && y <= base.y + height * 0.7 {
+                            hit = Some(hit.map_or(t, |old| old.min(t)));
+                        }
+                    }
+                }
+            }
+            if let Some(t) = hit
+                && best.is_none_or(|(old, _)| t < old)
+            {
+                best = Some((t, instance.index));
+            }
+        }
+        best.map(|(_, key)| key)
+    }
+
+    /// Click-pick a tree: Shift+click toggles it in the selection, a plain
+    /// click selects only that tree, and a click on empty ground clears it.
+    pub fn select_tree_at_screen(
+        &mut self,
+        point: [f32; 2],
+        viewport: [f32; 2],
+        additive: bool,
+    ) -> Option<u32> {
+        match self.pick_tree_at_screen(point, viewport) {
+            Some(key) => {
+                self.select_tree_key(key, additive);
+                Some(key)
+            }
+            None => {
+                if !additive {
+                    self.clear_tree_selection();
+                }
+                None
+            }
+        }
+    }
+
+    /// Project a world point to viewport pixels.
+    fn project_point(&self, world: glam::Vec3, viewport: [f32; 2]) -> Option<[f32; 2]> {
+        let clip = self.camera.view_projection(viewport[0] / viewport[1])
+            * glam::Vec4::new(world.x, world.y, world.z, 1.0);
+        if clip.w <= 1e-4 {
+            return None;
+        }
+        let ndc = clip.truncate() / clip.w;
+        Some([
+            (ndc.x + 1.0) * 0.5 * viewport[0],
+            (1.0 - ndc.y) * 0.5 * viewport[1],
+        ])
+    }
+
+    /// Pick every tree that touches a drag rectangle in viewport pixels.
+    /// `additive` adds to the current selection instead of replacing it.
+    pub fn select_trees_in_rect(
+        &mut self,
+        a: [f32; 2],
+        b: [f32; 2],
+        viewport: [f32; 2],
+        additive: bool,
+    ) -> usize {
+        let Some(scene) = self.forest_scene.as_ref() else {
+            return 0;
+        };
+        let min = [a[0].min(b[0]) - 6.0, a[1].min(b[1]) - 6.0];
+        let max = [a[0].max(b[0]) + 6.0, a[1].max(b[1]) + 6.0];
+        let inside =
+            |p: [f32; 2]| p[0] >= min[0] && p[0] <= max[0] && p[1] >= min[1] && p[1] <= max[1];
+        let mut picked = Vec::new();
+        for tree in &scene.trees {
+            let instance = tree.instance;
+            let height = (tree.mesh.bounds.size().y * instance.scale).max(0.3);
+            let base = glam::Vec3::new(
+                instance.position[0],
+                instance.ground_height,
+                instance.position[1],
+            );
+            let samples = [
+                base,
+                base + glam::Vec3::Y * (height * 0.5),
+                base + glam::Vec3::Y * height,
+            ];
+            if samples
+                .iter()
+                .filter_map(|point| self.project_point(*point, viewport))
+                .any(inside)
+            {
+                picked.push(instance.index);
+            }
+        }
+        let count = picked.len();
+        let mut keys = if additive {
+            self.forest.selected_trees.clone()
+        } else {
+            Vec::new()
+        };
+        keys.extend(picked);
+        self.write_tree_selection(keys);
+        count
+    }
+
+    fn after_tree_edit(&mut self, before: ForestParams) {
+        self.forest_action_undo.push(before);
+        if self.forest_action_undo.len() > 64 {
+            self.forest_action_undo.remove(0);
+        }
+        self.forest_action_redo.clear();
+        self.edit_counter = self.edit_counter.wrapping_add(1);
+        self.tree_edit_seq = self.edit_counter;
+        self.rebuild_forest();
+    }
+
+    fn selected_tree_keys_present(&self) -> Vec<u32> {
+        let Some(scene) = &self.forest_scene else {
+            return Vec::new();
+        };
+        scene
+            .trees
+            .iter()
+            .filter(|tree| self.forest.selected_trees.contains(&tree.instance.index))
+            .map(|tree| tree.instance.index)
+            .collect()
+    }
+
+    /// Regrow the selected trees with fresh seeds, without touching any
+    /// other tree. Returns how many trees were edited.
+    pub fn regrow_selected_trees(&mut self) -> usize {
+        let keys = self.selected_tree_keys_present();
+        if keys.is_empty() {
+            self.status.error("Select one or more trees first.");
+            return 0;
+        }
+        let before = self.forest.clone();
+        for key in &keys {
+            let seed = crate::tree::forest::next_regrow_seed(&self.forest, *key);
+            self.forest
+                .tree_actions
+                .push(crate::tree::forest::TreeAction {
+                    tree: *key,
+                    kind: crate::tree::forest::TreeActionKind::Regrow { seed_offset: seed },
+                });
+        }
+        self.after_tree_edit(before);
+        self.status
+            .ok(format!("Regrew {} selected trees.", keys.len()));
+        self.last_paint_built = keys.len();
+        keys.len()
+    }
+
+    /// Swap the selected trees to another species entry of the forest list.
+    pub fn swap_selected_trees(&mut self, species_index: usize) -> usize {
+        let keys = self.selected_tree_keys_present();
+        let Some(entry) = self.forest.species.get(species_index).cloned() else {
+            self.status.error("No forest species to swap to.");
+            return 0;
+        };
+        if keys.is_empty() {
+            self.status.error("Select one or more trees first.");
+            return 0;
+        }
+        let before = self.forest.clone();
+        let name = entry.label("Current tree");
+        for key in &keys {
+            self.forest
+                .tree_actions
+                .push(crate::tree::forest::TreeAction {
+                    tree: *key,
+                    kind: crate::tree::forest::TreeActionKind::Swap {
+                        species: species_index,
+                        name: name.clone(),
+                        definition: None,
+                    },
+                });
+        }
+        self.after_tree_edit(before);
+        self.status.ok(format!(
+            "Swapped {} selected trees to {}.",
+            keys.len(),
+            name
+        ));
+        keys.len()
+    }
+
+    /// Swap the selected trees to a built-in library species. The species
+    /// definition is embedded in the swap action, so the scatter and every
+    /// other tree stay as they are.
+    pub fn swap_selected_trees_library(&mut self, id: &str) -> usize {
+        let keys = self.selected_tree_keys_present();
+        let Some(entry) = crate::tree::library::find(id) else {
+            self.status.error(format!("No library species named {id}."));
+            return 0;
+        };
+        if keys.is_empty() {
+            self.status.error("Select one or more trees first.");
+            return 0;
+        }
+        let definition = entry.species();
+        let name = definition.name.clone();
+        let before = self.forest.clone();
+        let extra = self
+            .forest
+            .tree_actions
+            .iter()
+            .filter(|action| {
+                matches!(
+                    &action.kind,
+                    crate::tree::forest::TreeActionKind::Swap {
+                        definition: Some(_),
+                        ..
+                    }
+                )
+            })
+            .count();
+        let first_species = self.forest.species.len().max(1) + extra;
+        let start = self.forest.tree_actions.len();
+        for key in &keys {
+            self.forest
+                .tree_actions
+                .push(crate::tree::forest::TreeAction {
+                    tree: *key,
+                    kind: crate::tree::forest::TreeActionKind::Swap {
+                        species: first_species,
+                        name: name.clone(),
+                        definition: Some(definition.clone()),
+                    },
+                });
+        }
+        // Resolve_species appends one setup per swap action that carries a
+        // definition, in action order. Give each new action its own slot.
+        for (offset, action) in self.forest.tree_actions[start..].iter_mut().enumerate() {
+            if let crate::tree::forest::TreeActionKind::Swap { species: slot, .. } =
+                &mut action.kind
+            {
+                *slot = first_species + offset;
+            }
+        }
+        self.after_tree_edit(before);
+        self.status.ok(format!(
+            "Swapped {} selected trees to {}.",
+            keys.len(),
+            name
+        ));
+        keys.len()
+    }
+
+    /// Delete the selected trees. Other trees keep their keys and meshes.
+    pub fn delete_selected_trees(&mut self) -> usize {
+        let keys = self.selected_tree_keys_present();
+        if keys.is_empty() {
+            self.status.error("Select one or more trees first.");
+            return 0;
+        }
+        let before = self.forest.clone();
+        for key in &keys {
+            self.forest
+                .tree_actions
+                .push(crate::tree::forest::TreeAction {
+                    tree: *key,
+                    kind: crate::tree::forest::TreeActionKind::Delete,
+                });
+        }
+        self.forest.selected_trees.retain(|key| !keys.contains(key));
+        self.after_tree_edit(before);
+        self.status
+            .ok(format!("Deleted {} selected trees.", keys.len()));
+        keys.len()
+    }
+
+    /// Override the age of the selected trees, or clear the override with
+    /// `None`. Only those trees whose resolved stage changes are rebuilt.
+    pub fn age_selected_trees(&mut self, age: Option<f32>) -> usize {
+        let keys = self.selected_tree_keys_present();
+        if keys.is_empty() {
+            self.status.error("Select one or more trees first.");
+            return 0;
+        }
+        let age = age.map(|value| crate::tree::growth::clamp_age(value, self.forest.lifespan));
+        let before = self.forest.clone();
+        for key in &keys {
+            self.forest
+                .tree_actions
+                .push(crate::tree::forest::TreeAction {
+                    tree: *key,
+                    kind: crate::tree::forest::TreeActionKind::Age { age },
+                });
+        }
+        self.after_tree_edit(before);
+        match age {
+            Some(years) => self.status.ok(format!(
+                "Set {} selected trees to {:.1} years.",
+                keys.len(),
+                years
+            )),
+            None => self
+                .status
+                .ok(format!("Cleared the age override on {} trees.", keys.len())),
+        }
+        keys.len()
+    }
+
+    /// Full rebuild button: ignore the incremental path once and rebuild the
+    /// whole forest from the generator.
+    pub fn full_rebuild(&mut self) {
+        self.force_full_rebuild = true;
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.last_rebuild_note = format!("Full rebuild: rebuilt {} trees", self.last_rebuilt_trees);
+        self.status.ok(self.last_rebuild_note.clone());
+    }
+
+    /// Reload the Individuals library from `grove_individuals/`. In the
+    /// browser the list lives in this tab and stays as it is.
+    pub fn refresh_individuals(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.individuals = crate::tree::individual::saved_individuals(Path::new(
+                crate::tree::individual::INDIVIDUAL_DIR,
+            ));
+            self.individual_thumbnails.clear();
+        }
+    }
+
+    /// Capture the single plant on screen as a named individual.
+    pub fn capture_current_individual(&mut self, name: &str) -> Result<String, String> {
+        let clean = if name.trim().is_empty() {
+            "My plant"
+        } else {
+            name.trim()
+        };
+        let base =
+            self.variation
+                .apply_individual(&self.params, self.seed_mode, self.variation_index);
+        let (stage, stage_blend) = self.effective_stage();
+        let species_name = self.current_species_label();
+        let species_id = self
+            .selected_library
+            .clone()
+            .or_else(|| crate::tree::individual::species_id_for_name(&species_name));
+        let individual = crate::tree::individual::IndividualFile::capture(
+            clean,
+            species_id,
+            species_name,
+            self.variation.seed,
+            self.age,
+            self.lifespan,
+            self.growth_rate,
+            stage,
+            stage_blend,
+            self.growth,
+            base,
+            self.effective_materials(),
+        );
+        self.store_individual(individual)
+    }
+
+    /// Capture one tree of the forest as a named individual.
+    pub fn capture_forest_individual(&mut self, key: u32, name: &str) -> Result<String, String> {
+        let clean = if name.trim().is_empty() {
+            "My tree"
+        } else {
+            name.trim()
+        };
+        let Some(scene) = self.forest_scene.as_ref() else {
+            return Err("Forest mode is not built yet.".to_owned());
+        };
+        let Some(index) = scene
+            .trees
+            .iter()
+            .position(|tree| tree.instance.index == key)
+        else {
+            return Err("That tree is no longer in the forest.".to_owned());
+        };
+        let individual = scene
+            .capture_tree(index, clean)
+            .ok_or_else(|| "Cannot capture that tree.".to_owned())?;
+        self.store_individual(individual)
+    }
+
+    /// Capture the first selected tree, for the Individuals and Forest panels.
+    pub fn capture_selected_tree_individual(&mut self, name: &str) -> Result<String, String> {
+        let Some(key) = self.forest.selected_trees.first().copied() else {
+            return Err("Select a tree in the viewport first.".to_owned());
+        };
+        self.capture_forest_individual(key, name)
+    }
+
+    fn store_individual(
+        &mut self,
+        individual: crate::tree::individual::IndividualFile,
+    ) -> Result<String, String> {
+        let name = individual.name.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // Thumbnail from the real generator and the software renderer.
+            let scene = individual.to_scene();
+            let params = scene.effective_params();
+            let mesh = generator::generate_level(&params, 0, scene.growth);
+            let thumbnail = crate::preview::render_tree_materials(
+                &mesh,
+                &scene.seasonal_materials(),
+                176,
+                124,
+                mesh.bounds,
+            );
+            let dir = Path::new(crate::tree::individual::INDIVIDUAL_DIR);
+            let path =
+                crate::tree::individual::save_individual(dir, &individual, Some(&thumbnail))?;
+            self.refresh_individuals();
+            self.individuals_status = format!("Captured “{name}” in {}.", path.display());
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let path = PathBuf::from(crate::tree::individual::path_in(
+                Path::new(crate::tree::individual::INDIVIDUAL_DIR),
+                &name,
+            ));
+            self.individuals
+                .retain(|saved| saved.individual.name != name);
+            self.individuals
+                .push(crate::tree::individual::SavedIndividual { path, individual });
+            self.individuals.sort_by(|a, b| {
+                a.individual
+                    .name
+                    .to_ascii_lowercase()
+                    .cmp(&b.individual.name.to_ascii_lowercase())
+            });
+            self.individual_thumbnails.clear();
+            self.individuals_status =
+                format!("Captured “{name}” in this tab's Individuals library.");
+        }
+        self.log(LogLevel::Info, self.individuals_status.clone());
+        Ok(name)
+    }
+
+    /// Open a saved individual as a new plant.
+    pub fn open_individual(&mut self, index: usize) -> Result<(), String> {
+        let Some(saved) = self.individuals.get(index).cloned() else {
+            return Err("No such individual.".to_owned());
+        };
+        let scene = saved.individual.to_scene();
+        let text = scene.to_json()?;
+        self.open_scene_text(&saved.individual.name, &text)?;
+        self.selected_library = saved.individual.species_id.clone();
+        self.individuals_status = format!("Opened “{}”.", saved.individual.name);
+        Ok(())
+    }
+
+    /// Rename a saved individual.
+    pub fn rename_individual(&mut self, index: usize, new_name: &str) -> Result<(), String> {
+        let Some(saved) = self.individuals.get(index).cloned() else {
+            return Err("No such individual.".to_owned());
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (_path, individual) =
+                crate::tree::individual::rename_individual(&saved.path, new_name)?;
+            self.refresh_individuals();
+            self.individuals_status = format!("Renamed to “{}”.", individual.name);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut individual = saved.individual.clone();
+            individual.set_name(new_name);
+            self.individuals[index].individual = individual.clone();
+            self.individuals[index].path = PathBuf::from(crate::tree::individual::path_in(
+                Path::new(crate::tree::individual::INDIVIDUAL_DIR),
+                &individual.name,
+            ));
+            self.individual_thumbnails.clear();
+            self.individuals_status = format!("Renamed to “{}”.", individual.name);
+        }
+        Ok(())
+    }
+
+    /// Delete a saved individual.
+    pub fn delete_individual(&mut self, index: usize) -> Result<(), String> {
+        let Some(saved) = self.individuals.get(index).cloned() else {
+            return Err("No such individual.".to_owned());
+        };
+        let name = saved.individual.name.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::tree::individual::delete_individual(&saved.path)?;
+            self.refresh_individuals();
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.individuals.remove(index);
+            self.individual_thumbnails.clear();
+        }
+        self.individuals_status = format!("Deleted “{name}”.");
+        Ok(())
+    }
+
+    /// Place a saved individual back into a forest: its species definition is
+    /// added to the forest species list with share 1 and Forest mode opens.
+    pub fn place_individual_in_forest(&mut self, index: usize) -> Result<(), String> {
+        let Some(saved) = self.individuals.get(index).cloned() else {
+            return Err("No such individual.".to_owned());
+        };
+        let individual = &saved.individual;
+        let mut definition = crate::species::SpeciesFile::from_plant(
+            individual.name.clone(),
+            &individual.params,
+            &individual.materials,
+        );
+        definition.variation = crate::species::Variation::default();
+        definition.seed.mode = self.seed_mode;
+        definition.stage = individual.stage;
+        definition.stage_blend = individual.stage_blend;
+        definition.lifespan = individual.lifespan;
+        definition.growth_rate = individual.growth_rate;
+        let entry = crate::tree::forest::ForestSpecies::from_definition(definition, 1.0);
+        self.forest.species.push(entry);
+        if !self.scene_mode.is_forest() {
+            self.set_scene_mode(SceneMode::Forest);
+        } else {
+            self.built_params = None;
+            self.forest_scene = None;
+            self.rebuild_if_changed();
+        }
+        self.individuals_status = format!("Placed “{}” into the forest.", individual.name);
+        Ok(())
+    }
+
     pub fn forest_counts(&self) -> Option<LodCounts> {
         self.forest_scene.as_ref().map(|scene| scene.counts)
     }
@@ -2022,37 +2867,53 @@ impl AppState {
     /// Read the variation presets from disk again, plus the shipped examples.
     pub fn refresh_variation_presets(&mut self) {
         let mut list = variation_preset::saved_presets(Path::new(variation_preset::VARIATION_DIR));
+        // Shipped presets from examples/variations/. Desktop reads the files
+        // when the folder is there and falls back to the embedded copies;
+        // the browser has no folder and always uses the embedded copies.
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let examples =
+        let shipped = {
+            let mut shipped =
                 variation_preset::saved_presets(Path::new(variation_preset::EXAMPLE_DIR));
-            for entry in examples {
-                if !list
-                    .iter()
-                    .any(|saved| saved.preset.name == entry.preset.name)
-                {
-                    list.push(entry);
-                }
+            if shipped.is_empty() {
+                shipped = variation_preset::shipped_preset_entries();
+            }
+            shipped
+        };
+        #[cfg(target_arch = "wasm32")]
+        let shipped = variation_preset::shipped_preset_entries();
+        for entry in shipped {
+            if !list
+                .iter()
+                .any(|saved| saved.preset.name == entry.preset.name)
+            {
+                list.push(entry);
             }
         }
-        #[cfg(target_arch = "wasm32")]
-        if !list.iter().any(|saved| saved.preset.name == "Woodland mix") {
-            let mut variation = Variation::small();
-            variation.seed = 4_242;
-            variation.amount = 1.0;
-            variation.trunk_height = 0.18;
-            variation.crown_spread = 0.18;
-            variation.leaf_color = 0.2;
-            variation.mutation = 0.08;
+        // The built-in Woodland mix is always listed next to the shipped ones.
+        let mut variation = Variation::small();
+        variation.seed = 4_242;
+        variation.amount = 1.0;
+        variation.trunk_height = 0.18;
+        variation.crown_spread = 0.18;
+        variation.leaf_color = 0.2;
+        variation.mutation = 0.08;
+        if !list
+            .iter()
+            .any(|saved| saved.preset.name == "Woodland mix (built-in)")
+        {
             list.push(SavedVariation {
-                path: PathBuf::from(variation_preset::path_in(
-                    Path::new(variation_preset::VARIATION_DIR),
-                    "Woodland mix",
-                )),
-                preset: VariationPreset::new("Woodland mix", variation),
+                path: PathBuf::from("builtin/woodland_mix.variation.json"),
+                preset: VariationPreset::new("Woodland mix (built-in)", variation),
             });
-            list.sort_by(|a, b| a.preset.name.cmp(&b.preset.name));
         }
+        let mut seen = std::collections::BTreeSet::new();
+        list.retain(|saved| seen.insert(saved.preset.name.clone()));
+        list.sort_by(|a, b| {
+            a.preset
+                .name
+                .to_ascii_lowercase()
+                .cmp(&b.preset.name.to_ascii_lowercase())
+        });
         self.variation_presets = list;
     }
 
@@ -3719,6 +4580,11 @@ Variation seed {} · base seed {} · shape seed {}",
         scene.growth_rate = self.growth_rate;
         scene.ao = self.show.ao;
         scene.mode = self.scene_mode;
+        scene.species_id = self.selected_library.clone();
+        scene.species_name = self.current_species_label();
+        if scene.species_name == "Custom" {
+            scene.species_name.clear();
+        }
         let mut forest = self.forest.clone();
         forest.season = self.season;
         forest.season_amount = self.season_amount;
@@ -4546,6 +5412,11 @@ Variation seed {} · base seed {} · shape seed {}",
 
     /// A short name for the species the plant or the forest now uses.
     pub fn current_species_label(&self) -> String {
+        if let Some(id) = self.selected_library.as_deref()
+            && let Some(entry) = crate::tree::library::find(id)
+        {
+            return entry.name.to_owned();
+        }
         if let Some(id) = self.selected_preset.as_deref()
             && let Some(preset) = presets::find_builtin(id)
         {
@@ -6062,6 +6933,8 @@ impl AppState {
     /// Apply a prepared stroke with the tile cache. Only the tiles under the
     /// brush are changed and rebuilt. Returns false when nothing changed.
     pub fn commit_paint_stroke(&mut self, points: Vec<[f32; 2]>) -> bool {
+        self.edit_counter = self.edit_counter.wrapping_add(1);
+        self.paint_edit_seq = self.edit_counter;
         if !self.scene_mode.is_forest() {
             self.status
                 .error("Painting works in Forest mode. Switch to Forest first.");
@@ -6113,6 +6986,8 @@ impl AppState {
 
     /// Undo one paint stroke, restoring only the tiles it replaced.
     pub fn undo_paint_stroke(&mut self) -> bool {
+        self.edit_counter = self.edit_counter.wrapping_add(1);
+        self.paint_edit_seq = self.edit_counter;
         let Some(entry) = self.paint_undo.pop() else {
             self.log(LogLevel::Warning, "Nothing to undo.");
             return false;
@@ -6138,6 +7013,8 @@ impl AppState {
 
     /// Redo one paint stroke on the tiles it touched.
     pub fn redo_paint_stroke(&mut self) -> bool {
+        self.edit_counter = self.edit_counter.wrapping_add(1);
+        self.paint_edit_seq = self.edit_counter;
         let Some(entry) = self.paint_redo.pop() else {
             self.log(LogLevel::Warning, "Nothing to redo.");
             return false;
@@ -6214,8 +7091,31 @@ impl AppState {
 
     /// Go back one graph edit.
     pub fn undo(&mut self) {
+        let tree_first = self.scene_mode.is_forest()
+            && !self.forest_action_undo.is_empty()
+            && (self.paint_undo.is_empty() || self.tree_edit_seq >= self.paint_edit_seq);
+        if tree_first {
+            if let Some(before) = self.forest_action_undo.pop() {
+                let current = self.forest.clone();
+                self.forest_action_redo.push(current);
+                self.forest = before;
+                self.rebuild_forest();
+                self.log(LogLevel::Info, "Undo tree edit.");
+            }
+            return;
+        }
         if self.scene_mode.is_forest() && !self.paint_undo.is_empty() {
             self.undo_paint_stroke();
+            return;
+        }
+        if self.scene_mode.is_forest() && !self.forest_action_undo.is_empty() {
+            if let Some(before) = self.forest_action_undo.pop() {
+                let current = self.forest.clone();
+                self.forest_action_redo.push(current);
+                self.forest = before;
+                self.rebuild_forest();
+                self.log(LogLevel::Info, "Undo tree edit.");
+            }
             return;
         }
         let Some((params, doc)) = self.undo.pop() else {
@@ -6235,8 +7135,31 @@ impl AppState {
 
     /// Go forward one graph edit.
     pub fn redo(&mut self) {
+        let tree_first = self.scene_mode.is_forest()
+            && !self.forest_action_redo.is_empty()
+            && (self.paint_redo.is_empty() || self.tree_edit_seq >= self.paint_edit_seq);
+        if tree_first {
+            if let Some(after) = self.forest_action_redo.pop() {
+                let current = self.forest.clone();
+                self.forest_action_undo.push(current);
+                self.forest = after;
+                self.rebuild_forest();
+                self.log(LogLevel::Info, "Redo tree edit.");
+            }
+            return;
+        }
         if self.scene_mode.is_forest() && !self.paint_redo.is_empty() {
             self.redo_paint_stroke();
+            return;
+        }
+        if self.scene_mode.is_forest() && !self.forest_action_redo.is_empty() {
+            if let Some(after) = self.forest_action_redo.pop() {
+                let current = self.forest.clone();
+                self.forest_action_undo.push(current);
+                self.forest = after;
+                self.rebuild_forest();
+                self.log(LogLevel::Info, "Redo tree edit.");
+            }
             return;
         }
         let Some((params, doc)) = self.redo.pop() else {
@@ -6255,11 +7178,15 @@ impl AppState {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty() || (self.scene_mode.is_forest() && !self.paint_undo.is_empty())
+        !self.undo.is_empty()
+            || (self.scene_mode.is_forest()
+                && (!self.paint_undo.is_empty() || !self.forest_action_undo.is_empty()))
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty() || (self.scene_mode.is_forest() && !self.paint_redo.is_empty())
+        !self.redo.is_empty()
+            || (self.scene_mode.is_forest()
+                && (!self.paint_redo.is_empty() || !self.forest_action_redo.is_empty()))
     }
 
     /// Whether the per-node settings panel is open.

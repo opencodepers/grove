@@ -332,6 +332,18 @@ fn build_gltf_impl(
             "TEXCOORD_3": wind3,
             "TEXCOORD_4": wind4,
         });
+        // Leaf and petal cards carry their colour as a vertex tint multiplier
+        // (white is the plain leaf material). COLOR_0 multiplies the material
+        // base colour by that tint, so broad petals keep their colour in glTF.
+        if !data.colors.is_empty()
+            && data.colors.iter().any(|c| {
+                (c[0] - 1.0).abs() > 1e-4 || (c[1] - 1.0).abs() > 1e-4 || (c[2] - 1.0).abs() > 1e-4
+            })
+        {
+            let colours =
+                push_vec3_values(&mut bin, &mut buffer_views, &mut accessors, &data.colors);
+            attributes["COLOR_0"] = json!(colours);
+        }
         if is_baked && skinned {
             let joint_accessor = push_joints(
                 &mut bin,

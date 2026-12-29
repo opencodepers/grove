@@ -573,3 +573,187 @@ fn mcp_preset_save_list_and_preset_file_export_are_repeatable() {
     let image = image::open(&png).expect("open rendered preset forest");
     assert_eq!((image.width(), image.height()), (320, 200));
 }
+
+#[test]
+fn mcp_captures_lists_opens_renames_and_deletes_individuals() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = dir.path().join("grove_individuals");
+    let library_text = library.to_str().expect("path").to_owned();
+    let mut client = Client::start();
+    initialize(&mut client);
+
+    let text = client.call_tool(
+        60,
+        "new_tree",
+        json!({
+            "species_library": "oak",
+            "variation_seed": 12,
+            "individual": 2,
+            "seed_mode": "random",
+        }),
+    );
+    assert!(
+        text.contains("English Oak") || text.contains("Oak"),
+        "new tree: {text}"
+    );
+
+    let saved = client.call_tool(
+        61,
+        "save_individual",
+        json!({ "name": "MCP oak", "dir": library_text }),
+    );
+    assert!(saved.contains("MCP oak"), "save: {saved}");
+    let json_file = library.join("mcp_oak.individual.json");
+    assert!(json_file.is_file());
+    assert!(library.join("mcp_oak.png").is_file(), "thumbnail saved");
+    let stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&json_file).unwrap()).unwrap();
+    assert_eq!(stored["version"], 1);
+    assert_eq!(stored["species_id"], "oak");
+    assert_eq!(stored["variation_seed"], 12);
+
+    let listed = client.call_tool(62, "list_individuals", json!({ "dir": library_text }));
+    assert!(listed.contains("MCP oak"), "list: {listed}");
+
+    // Capture one tree of a forest in memory by tree index.
+    client.call_tool(
+        63,
+        "new_tree",
+        json!({
+            "species_library": "birch",
+            "forest": true,
+            "forest_count": 5,
+            "forest_seed": 3,
+        }),
+    );
+    let forest_saved = client.call_tool(
+        64,
+        "save_individual",
+        json!({ "name": "Forest birch", "tree": 2, "dir": library_text }),
+    );
+    assert!(
+        forest_saved.contains("Forest birch"),
+        "forest save: {forest_saved}"
+    );
+    assert!(library.join("forest_birch.individual.json").is_file());
+
+    let renamed = client.call_tool(
+        65,
+        "rename_individual",
+        json!({ "name": "MCP oak", "new_name": "Renamed oak", "dir": library_text }),
+    );
+    assert!(renamed.contains("Renamed oak"), "rename: {renamed}");
+    assert!(library.join("renamed_oak.individual.json").is_file());
+    assert!(!json_file.exists());
+
+    let opened = client.call_tool(
+        66,
+        "open_individual",
+        json!({ "name": "Renamed oak", "dir": library_text }),
+    );
+    assert!(opened.contains("Renamed oak"), "open: {opened}");
+
+    let deleted = client.call_tool(
+        67,
+        "delete_individual",
+        json!({ "name": "Forest birch", "dir": library_text }),
+    );
+    assert!(deleted.contains("Deleted"), "delete: {deleted}");
+    let listed = client.call_tool(68, "list_individuals", json!({ "dir": library_text }));
+    assert!(listed.contains("Renamed oak"), "list: {listed}");
+    assert!(!listed.contains("Forest birch"), "list: {listed}");
+}
+
+#[test]
+fn mcp_selects_regrows_swaps_ages_and_deletes_forest_trees() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut client = Client::start();
+    initialize(&mut client);
+    let text = client.call_tool(
+        70,
+        "new_tree",
+        json!({
+            "species_library": "oak",
+            "forest": true,
+            "forest_count": 6,
+            "forest_seed": 4,
+            "forest_spacing": 0.0,
+        }),
+    );
+    assert!(
+        text.contains("forest") || text.contains("6"),
+        "new forest: {text}"
+    );
+
+    let selected = client.call_tool(71, "select_trees", json!({ "trees": "1,3" }));
+    assert!(selected.contains("Selected 2"), "select: {selected}");
+    let regrown = client.call_tool(72, "regrow_trees", json!({ "trees": [1, 3] }));
+    assert!(regrown.contains("Regrew 2"), "regrow: {regrown}");
+    let swapped = client.call_tool(
+        73,
+        "swap_trees",
+        json!({ "trees": "2", "species_library": "birch" }),
+    );
+    assert!(swapped.contains("Swapped 1"), "swap: {swapped}");
+    let aged = client.call_tool(74, "age_trees", json!({ "trees": "4", "age": 2.0 }));
+    assert!(aged.contains("Set 1"), "age: {aged}");
+    let deleted = client.call_tool(75, "delete_trees", json!({ "trees": "3" }));
+    assert!(deleted.contains("Deleted 1"), "delete: {deleted}");
+    assert!(deleted.contains("5 remain"), "delete: {deleted}");
+
+    let out = dir.path().join("forest_actions.json");
+    let saved = client.call_tool(76, "save_scene", json!({ "out": out.to_str().unwrap() }));
+    assert!(saved.contains("forest_actions.json"), "save: {saved}");
+    let scene = grove::scene::load_scene(&out).expect("scene");
+    assert_eq!(
+        scene.forest.selected_trees.len(),
+        1,
+        "selection saved; the deleted tree is gone from it"
+    );
+    let actions = &scene.forest.tree_actions;
+    assert_eq!(
+        actions.len(),
+        5,
+        "regrow x2, swap, age and delete are saved"
+    );
+    assert!(actions.iter().any(|action| matches!(
+        &action.kind,
+        grove::tree::forest::TreeActionKind::Regrow { .. }
+    )));
+    let swap = actions
+        .iter()
+        .find_map(|action| match &action.kind {
+            grove::tree::forest::TreeActionKind::Swap {
+                name, definition, ..
+            } => Some((name.clone(), definition.is_some())),
+            _ => None,
+        })
+        .expect("swap action");
+    assert!(
+        !swap.0.is_empty() && swap.1,
+        "swap carries the library definition"
+    );
+    assert!(actions.iter().any(|action| matches!(
+        &action.kind,
+        grove::tree::forest::TreeActionKind::Age { age: Some(age) } if (*age - 2.0).abs() < 1e-4
+    )));
+    assert!(
+        actions
+            .iter()
+            .any(|action| matches!(&action.kind, grove::tree::forest::TreeActionKind::Delete))
+    );
+    let params = grove::tree::forest::instances(&scene.forest);
+    assert_eq!(params.len(), 5, "forest instances after the actions");
+    let exported = client.call_tool(
+        77,
+        "export",
+        json!({
+            "format": "glb",
+            "out": dir.path().join("stand.glb").to_str().unwrap(),
+        }),
+    );
+    assert!(
+        exported.contains("5 trees"),
+        "export after actions: {exported}"
+    );
+}

@@ -136,6 +136,20 @@ pub struct RenderOptions {
     pub growth_rate: Option<f32>,
     /// Open the Growth window with the five real-renderer previews.
     pub growth_window: bool,
+    /// Open the individuals library window. Combine with the demo individuals
+    /// so the library list shows real entries with software thumbnails.
+    pub individuals_window: bool,
+    /// Select these stable forest tree keys before the first pass.
+    pub forest_select: Vec<u32>,
+    /// Run one selective forest action after the first pass: regrow, swap,
+    /// delete or age.
+    pub forest_action: Option<String>,
+    /// Change the forest sun elevation after the first pass so the second pass
+    /// shows the incremental rebuild note and the rebuilt trees.
+    pub forest_env_edit: bool,
+    /// Change the forest age in years after the first pass, showing the
+    /// incremental growth note.
+    pub growth_edit_age: Option<f32>,
     /// Ground layer settings applied before the image is drawn.
     pub ground: Option<crate::tree::ground::GroundParams>,
     /// Ground props of the single-tree scene (grass tufts, rocks) applied
@@ -291,6 +305,11 @@ impl Default for RenderOptions {
             max_age: None,
             growth_rate: None,
             growth_window: false,
+            individuals_window: false,
+            forest_select: Vec::new(),
+            forest_action: None,
+            forest_env_edit: false,
+            growth_edit_age: None,
             ground: None,
             ground_props: None,
             props_open: false,
@@ -803,6 +822,25 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         }
     }
 
+    if options.individuals_window {
+        state.refresh_individuals();
+        state.individuals_window = true;
+        if let Some(saved) = state.individuals.first() {
+            state.individuals_status = format!(
+                "Captured “{}” in grove_individuals/ ({} in the library).",
+                saved.individual.name,
+                state.individuals.len()
+            );
+        }
+    }
+    if !options.forest_select.is_empty() {
+        state.forest_mut().selected_trees = options.forest_select.clone();
+    }
+    if options.forest_env_edit {
+        // The first pass builds with the environment on and no obstacle.
+        state.forest_mut().environment.on = true;
+    }
+
     // Scale the whole interface by the type scale: the physical image stays
     // width x height, the logical screen shrinks to width/zoom x height/zoom.
     let zoom = options.type_scale.unwrap_or(1.0).clamp(0.5, 3.0);
@@ -822,6 +860,61 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     let first = ctx.run_pass(first_input, |ctx| {
         ctx.root_ui(|ui| ui::build(ui, &mut state))
     });
+    // Apply one live edit between the passes, so the draw pass shows the
+    // incremental rebuild note, the new tree meshes and the new selection.
+    if let Some(action) = options.forest_action.as_deref() {
+        match action {
+            "regrow" => {
+                state.regrow_selected_trees();
+            }
+            "swap" => {
+                state.swap_selected_trees_library("birch");
+            }
+            "delete" => {
+                state.delete_selected_trees();
+            }
+            "age" => {
+                state.age_selected_trees(Some(64.0));
+            }
+            _ => {}
+        }
+    }
+    if options.forest_env_edit {
+        // Add one branch obstacle at a tree. Only the trees in its reach
+        // rebuild; the rest keep their exact mesh bytes.
+        let anchor = state
+            .forest_scene
+            .as_ref()
+            .and_then(|scene| scene.trees.get(2))
+            .map(|tree| tree.instance.position);
+        if let Some(center) = anchor {
+            state
+                .params
+                .roots
+                .obstacles
+                .push(crate::tree::model::RootObstacle {
+                    center,
+                    radius: 1.6,
+                    height: 6.0,
+                });
+        }
+    }
+    if let Some(age) = options.growth_edit_age {
+        // Change the forest age values directly so the refresh takes the
+        // incremental growth path instead of a hard reset.
+        let years = crate::tree::growth::clamp_age(age, state.forest.lifespan);
+        let (stage, blend) = crate::tree::growth::age_to_stage(
+            years,
+            state.forest.lifespan,
+            state.forest.growth_rate,
+        );
+        let forest = state.forest_mut();
+        forest.age = Some(years);
+        forest.age_spread = None;
+        forest.stage = stage;
+        forest.stage_blend = blend;
+    }
+
     // Advance the clock for the draw pass so floating windows that appear on
     // the first pass finish their fade-in before the image is taken.
     let mut raw_input = raw_input;
@@ -929,4 +1022,40 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         growth_previews,
         age_previews,
     })
+}
+
+/// Put three sample individuals with real software thumbnails into
+/// `grove_individuals/` when the folder is empty. Used only by the UI
+/// screenshot tool.
+pub fn seed_demo_individuals() -> Result<(), String> {
+    let dir = std::path::Path::new(crate::tree::individual::INDIVIDUAL_DIR);
+    if !crate::tree::individual::saved_individuals(dir).is_empty() {
+        return Ok(());
+    }
+    let entries = [
+        ("oak", "Old oak", None, 12u64, 2u64),
+        ("birch", "Birch twin", Some(18.0f32), 7, 1),
+        ("foxglove", "Foxglove hero", None, 3, 0),
+    ];
+    for (id, name, age, variation_seed, individual_index) in entries {
+        let options = crate::agent::SceneOptions {
+            variation_seed: Some(variation_seed),
+            individual: Some(individual_index),
+            age,
+            ..Default::default()
+        };
+        let scene = crate::agent::library_scene(id, &options)?;
+        let individual = crate::agent::individual_from_scene(&scene, name);
+        let base = scene.individual_params();
+        let mesh = crate::tree::generator::generate_level(&base, 0, scene.growth);
+        let thumbnail = crate::preview::render_tree_materials(
+            &mesh,
+            &scene.seasonal_materials(),
+            176,
+            124,
+            mesh.bounds,
+        );
+        crate::tree::individual::save_individual(dir, &individual, Some(&thumbnail))?;
+    }
+    Ok(())
 }

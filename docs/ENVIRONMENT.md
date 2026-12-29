@@ -159,6 +159,16 @@ MCP (`new_tree`, `export`, `render_preview`, `preset_save`): `environment`,
 - `forest_environment_shapes_species_and_exports_to_forest_json`: a forest with
   the environment on grows shorter trees and `forest.json` carries the block.
 
+## Dynamic updates on a built forest
+
+Editing an obstacle, terrain height, slope limit, sun, temperature or an
+ecosystem field on a built forest refreshes only the trees whose result
+changes; every other tree keeps its existing mesh bytes. The status bar and
+Forest panel show the rebuilt count, and **Full rebuild** forces a clean pass.
+Obstacles are stored in world space, so moving one only touches trees within
+its reach. See [`DYNAMIC_ENVIRONMENT.md`](DYNAMIC_ENVIRONMENT.md) for the full
+table and `docs/PERFORMANCE.md` for timings.
+
 ## Limits
 
 - The terrain is a surface under the plant, not scene geometry; obstacles are
@@ -167,5 +177,5 @@ MCP (`new_tree`, `export`, `render_preview`, `preset_save`): `environment`,
   same fields but cannot load local image files, so it falls back to flat or
   the seeded field.
 - The light test runs against the plant's own tubes only, not neighbours.
-- Editing the settings regrows the plant; it is not an incremental growth
-  simulation.
+- Editing the settings on a single plant regrows that plant. On a forest, the
+  incremental refresh in `DYNAMIC_ENVIRONMENT.md` keeps unchanged trees.

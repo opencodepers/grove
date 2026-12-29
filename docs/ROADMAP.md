@@ -6,6 +6,8 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 
 ## Done
 
+- Captured individuals gallery: capture the single plant or a selected forest tree into a named library with a real-generator software thumbnail; open, edit, rename, delete or place entries back; versioned JSON in `grove_individuals/`; CLI `grove individual save|list|open` and `--individual-capture N`, MCP individual tools; browser keeps entries in the tab with software preview thumbnails. Docs in `docs/INDIVIDUALS.md`; proof in `tests/individuals.rs`; shots in `docs/shots/individuals/`.
+- Selective forest editing, dynamic environment updates and incremental growth updates: see the checked items under **Later** and `docs/SELECTION.md`, `docs/DYNAMIC_ENVIRONMENT.md`, `docs/INCREMENTAL.md`. Rough edges: petal colour in glTF/GLB and OBJ, batch species library ids, shipped variation presets plus the built-in Woodland mix in the browser tab.
 - Plant families and species library: fourteen built-in species across trees (English Oak, Ash, Beech, Birch, Scots Pine, Maple, Willow), shrubs (Hawthorn, Hazel, Gorse), grasses and ground plants (Meadow grass, Fern, Wild garlic) and a flowering plant (Foxglove). Every species has its own branching habit, trunk taper, root flare, leaf or frond mesh, colours, season response, variation and parameter panel; new `shrub`, `ground` and `flower` forms; a Species browser with thumbnails, search, family filters and a live preview; viewport, headless render, glTF/GLB/OBJ export, browser build and CLI `--species-library`. Proof tests in `tests/library.rs`; shots in `docs/shots/library/`.
 - Genetic variation between plants: `Variation` adds variation amount, crown spread, leaf colour and mutation beside the seed, seed mode and individual controls with reproducible results; leaf colour reaches the viewport, seasonal materials, forests and exports; forests and the instanced viewport show real shape and colour variants. Named variation presets save, load, update, delete and reuse in scenes (`grove variation list|save`, CLI and MCP options, browser tab list). Proof tests in `tests/variation.rs`; shots in `docs/shots/variation-presets/`.
 - Sculpting on generated trunks and branches: Sculpt tool with Push/Pull, Smooth, Pinch and Inflate brushes, radius, strength, falloff, symmetry and X/Z mirror axis; the brush ring shows at the cursor; one undo step per stroke; dabs save in the scene, survive reload and reach the viewport, headless render, glTF/GLB/OBJ exports and the browser build. Proof tests in `tests/sculpt.rs`; shots in `docs/shots/sculpt/`.
@@ -62,8 +64,8 @@ Nothing is scheduled for the next release. Open work is under **Later** below.
 
 ### Environmental and adaptive growth
 
-- Dynamic environmental updates when surrounding objects are moved, added or removed.
-- Incremental growth updates, regenerating affected areas without rebuilding entire plants unnecessarily.
+- [x] Dynamic environmental updates when surrounding objects are moved, added or removed. Done: incremental `ForestScene::refresh` rebuilds only trees whose environment result changes, with a rebuilt count and a **Full rebuild** button. Docs in `docs/DYNAMIC_ENVIRONMENT.md`; proof in `tests/dynamic_environment.rs`; shots in `docs/shots/dynamic-environment/`.
+- [x] Incremental growth updates, regenerating affected areas without rebuilding entire plants unnecessarily. Done: age, max age, growth rate, stage, blend and site growth speed reuse stored generator output when the resolved stage and blend stay the same; a three-tree age change in a 500-tree forest is under 100 ms. Docs in `docs/INCREMENTAL.md`; proof in `tests/incremental_growth.rs`; numbers in `docs/PERFORMANCE.md`; shots in `docs/shots/incremental-growth/`.
 
 ### Ecosystems and forest generation
 
@@ -71,8 +73,8 @@ Nothing is scheduled for the next release. Open work is under **Later** below.
 
 ### Vegetation editing and interaction
 
-- Interactive editing of generated forests and ecosystems.
-- Selective regeneration and replacement of individual plants or areas.
+- [x] Interactive editing of generated forests and ecosystems. Done: click, Shift+click and Shift+drag tree selection with a viewport highlight, the Forest panel selection row and a status bar count; selection saves in scenes, presets and forest files. Proof in `tests/selective_regeneration.rs`; docs in `docs/SELECTION.md`.
+- [x] Selective regeneration and replacement of individual plants or areas. Done: regrow with a new seed, swap species, age override, delete, capture and per-action undo/redo; only the 8 m tiles of the edited trees rebuild; 8 m tile count and rebuilt tree count show in the status bar; exports and `forest.json` match. Proof in `tests/selective_regeneration.rs`; docs in `docs/SELECTION.md`; shots in `docs/shots/selective-forest/`.
 - Interactive growth controls and adjustable environmental conditions.
 
 ### Materials and appearance

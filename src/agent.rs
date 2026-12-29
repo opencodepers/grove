@@ -20,11 +20,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The command names the agent interface answers to.
-pub const COMMANDS: [&str; 11] = [
+pub const COMMANDS: [&str; 13] = [
     "presets",
     "preset",
     "species",
     "variation",
+    "individual",
+    "forest",
     "new",
     "set",
     "export",
@@ -86,6 +88,16 @@ pub fn usage() -> String {
         "  grove new --species-library scots_pine --out pine.json",
         "         variation options: --variation-preset NAME, --variation-file FILE, --variation-amount N,",
         "         --crown-spread N, --leaf-color N, --mutation N",
+        "  grove individual list                     List captured individuals in grove_individuals/",
+        "  grove individual save my.individual.json --species-library oak --name \"Old oak\"",
+        "  grove individual save tree.individual.json --forest forest.json --tree 3",
+        "  grove individual open my.individual.json [--out tree.json]",
+        "  grove new --forest-file forest.json --individual-capture 3 --out captured.json",
+        "  grove forest regrow forest.json --trees 1,4 [--out forest.json]",
+        "  grove forest swap forest.json --trees 1,4 --species-library birch",
+        "  grove forest delete forest.json --trees 1,4",
+        "  grove forest age forest.json --trees 1,4 --age 25 | --clear-age",
+        "  grove forest select forest.json --trees 1,4",
         "  grove new --species examples/species/meadow_oak.species.json --out tree.json",
         "  grove new --preset oak --seed 42 --out tree.json",
         "  grove set tree.json trunk.height=12 seed=7",
@@ -140,6 +152,8 @@ fn run_cli(args: &[String]) -> Result<(), String> {
         "preset" => cmd_preset(args),
         "species" => cmd_species(args),
         "variation" => cmd_variation(args),
+        "individual" => cmd_individual(args),
+        "forest" => cmd_forest(args),
         "new" => cmd_new(args),
         "set" => cmd_set(args),
         "export" => cmd_export(args),
@@ -222,6 +236,7 @@ impl Parsed {
     fn reject_unknown(&self, allowed: &[&str]) -> Result<(), String> {
         for (name, _) in &self.options {
             if !allowed.contains(&name.as_str())
+                && name != "individual-capture"
                 && !is_root_option(name)
                 && !is_wind_option(name)
                 && !is_environment_option(name)
@@ -414,6 +429,479 @@ fn cmd_species_save(args: &[String]) -> Result<(), String> {
 }
 
 /// `grove variation list` and `grove variation save`.
+/// Parse a comma or space separated tree index list such as `1,4,7`.
+fn parse_tree_indices(text: &str, total: usize) -> Result<Vec<usize>, String> {
+    let mut out = Vec::new();
+    for part in text.split(|c: char| c == ',' || c.is_whitespace()) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let index: usize = part.parse().map_err(|_| {
+            format!("Cannot read tree index '{part}'. Use whole numbers separated by commas.")
+        })?;
+        if index >= total {
+            return Err(format!(
+                "Tree index {index} is out of range: the forest has {total} trees (0 to {}).",
+                total.saturating_sub(1)
+            ));
+        }
+        if !out.contains(&index) {
+            out.push(index);
+        }
+    }
+    if out.is_empty() {
+        return Err("Give at least one tree index with --trees 1,4,7.".to_owned());
+    }
+    Ok(out)
+}
+
+fn build_scene_for_individual(
+    parsed: &Parsed,
+    options: &SceneOptions,
+    name: &str,
+) -> Result<(SceneFile, Option<usize>), String> {
+    if let Some(path) = parsed.option("scene") {
+        let scene = crate::tree::scene::load_scene(Path::new(path))?;
+        let tree = match parsed.option("tree") {
+            Some(value) => Some(
+                value
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| format!("Cannot read --tree '{value}' as a tree index."))?,
+            ),
+            None => None,
+        };
+        return Ok((scene, tree));
+    }
+    if let Some(path) = parsed.option("species") {
+        return Ok((scene_from_species_with(Path::new(path), options)?, None));
+    }
+    if let Some(id) = parsed.option("species-library") {
+        return Ok((library_scene(id, options)?, None));
+    }
+    if let Some(preset) = parsed.option("preset") {
+        let mut scene = new_scene(preset, options.seed)?;
+        apply_scene_options(&mut scene, options)?;
+        return Ok((scene, None));
+    }
+    if let Some(path) = parsed
+        .option("forest")
+        .or_else(|| parsed.option("forest-file"))
+    {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("Cannot read {path}: {error}"))?;
+        let mut scene = match SceneFile::from_json(&text) {
+            Ok(scene) => scene,
+            Err(_) => {
+                let forest = load_forest_file(Path::new(path))?;
+                let mut scene = SceneFile::new(
+                    crate::model::TreeParams::default(),
+                    crate::model::Materials::default(),
+                    crate::model::Wind::default(),
+                    crate::lod::LOD_COUNT,
+                    1.0,
+                );
+                scene.forest = forest;
+                scene
+            }
+        };
+        scene.mode = crate::tree::forest::SceneMode::Forest;
+        apply_scene_options(&mut scene, options)?;
+        let tree = parsed
+            .option("tree")
+            .map(|value| {
+                value
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| format!("Cannot read --tree '{value}' as a tree index."))
+            })
+            .transpose()?
+            .unwrap_or(0);
+        let _ = name;
+        return Ok((scene, Some(tree)));
+    }
+    Err(
+        "Give a source: --scene FILE, --species FILE, --species-library ID, --preset ID or --forest FILE."
+            .to_owned(),
+    )
+}
+
+fn cmd_individual(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(&args[1..])?;
+    let Some(action) = parsed.positionals.first().map(String::as_str) else {
+        return Err(
+            "individual needs an action: `grove individual list`, `grove individual save out.individual.json` or `grove individual open FILE`."
+                .to_owned(),
+        );
+    };
+    let dir = parsed
+        .option("dir")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(crate::tree::individual::INDIVIDUAL_DIR));
+    match action {
+        "list" => {
+            parsed.reject_unknown(&["dir"])?;
+            let list = crate::tree::individual::saved_individuals(&dir);
+            if list.is_empty() {
+                println!(
+                    "No captured individuals in {}. Capture one with `grove individual save out.individual.json ...`.",
+                    dir.display()
+                );
+            }
+            for (index, saved) in list.iter().enumerate() {
+                let item = &saved.individual;
+                let species = if item.species_name.trim().is_empty() {
+                    "captured plant"
+                } else {
+                    item.species_name.as_str()
+                };
+                let age = item
+                    .age
+                    .map(|years| format!("{years:.0} yr"))
+                    .unwrap_or_else(|| "stage".to_owned());
+                println!(
+                    "{index:>2}  {:<22} {}  seed {} · {age} · {} sculpt dabs · {}",
+                    item.name,
+                    species,
+                    item.variation_seed,
+                    item.params.sculpt.len(),
+                    saved.path.display()
+                );
+            }
+            Ok(())
+        }
+        "save" => {
+            let Some(out) = parsed.positionals.get(1) else {
+                return Err("individual save needs an output path: `grove individual save out.individual.json ...`.".to_owned());
+            };
+            let options = SceneOptions::from_parsed(&parsed)?;
+            // An output that ends in .json is one file; anything else is a
+            // library folder (like `grove variation save`): the file name is
+            // derived from the individual name.
+            let out_is_file = out.to_ascii_lowercase().ends_with(".json");
+            let name = parsed.option("name").map(str::to_owned).unwrap_or_else(|| {
+                if out_is_file {
+                    Path::new(out)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("Captured individual")
+                        .trim_end_matches(".individual.json")
+                        .trim_end_matches(".json")
+                        .to_owned()
+                } else {
+                    "Captured individual".to_owned()
+                }
+            });
+            let (scene, tree) = build_scene_for_individual(&parsed, &options, &name)?;
+            let mut individual = match tree {
+                Some(index) => capture_tree_from_scene(&scene, index, &name)?,
+                None => individual_from_scene(&scene, &name),
+            };
+            individual.name = name.clone();
+            // Software-renderer thumbnail beside the JSON.
+            let scene_out = individual.to_scene();
+            let params = scene_out.effective_params();
+            let mesh = crate::tree::generator::generate_level(&params, 0, scene_out.growth);
+            let image = crate::preview::render_tree_materials(
+                &mesh,
+                &scene_out.seasonal_materials(),
+                176,
+                124,
+                mesh.bounds,
+            );
+            let out_path = if out_is_file {
+                let out_path = Path::new(out);
+                if let Some(parent) = out_path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| format!("Cannot make {}: {error}", parent.display()))?;
+                }
+                let png_name = format!(
+                    "{}.png",
+                    out_path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("individual")
+                        .trim_end_matches(".individual")
+                );
+                image
+                    .save(out_path.with_file_name(&png_name))
+                    .map_err(|error| format!("Cannot write thumbnail {png_name}: {error}"))?;
+                individual.thumbnail = Some(png_name);
+                std::fs::write(out_path, individual.to_json()?)
+                    .map_err(|error| format!("Cannot write {out}: {error}"))?;
+                out_path.to_path_buf()
+            } else {
+                crate::tree::individual::save_individual(Path::new(out), &individual, Some(&image))?
+            };
+            println!(
+                "Saved individual “{}” to {} ({} seed, {} sculpt dabs).",
+                individual.name,
+                out_path.display(),
+                individual.variation_seed,
+                individual.params.sculpt.len()
+            );
+            Ok(())
+        }
+        "open" => {
+            parsed.reject_unknown(&["dir", "out"])?;
+            let Some(input) = parsed.positionals.get(1) else {
+                return Err("individual open needs a file path or a name.".to_owned());
+            };
+            let path = if Path::new(input).is_file() {
+                PathBuf::from(input)
+            } else {
+                let direct = crate::tree::individual::path_in(&dir, input);
+                if direct.is_file() {
+                    direct
+                } else {
+                    crate::tree::individual::saved_individuals(&dir)
+                        .into_iter()
+                        .find(|saved| saved.individual.name.eq_ignore_ascii_case(input.trim()))
+                        .map(|saved| saved.path)
+                        .ok_or_else(|| {
+                            format!(
+                                "No individual file '{input}' and none named '{input}' in {}.",
+                                dir.display()
+                            )
+                        })?
+                }
+            };
+            let individual = crate::tree::individual::load_individual(&path)?;
+            let scene = individual.to_scene();
+            let params = scene.effective_params();
+            let mesh = crate::tree::generator::generate_level(&params, 0, scene.growth);
+            if let Some(out) = parsed.option("out") {
+                let text = scene.to_json()?;
+                if let Some(parent) = Path::new(out)
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| format!("Cannot make {}: {error}", parent.display()))?;
+                }
+                std::fs::write(out, text)
+                    .map_err(|error| format!("Cannot write {out}: {error}"))?;
+                println!(
+                    "Opened “{}” as {} ({} triangles).",
+                    individual.name,
+                    out,
+                    mesh.triangle_count()
+                );
+            } else {
+                let species = if individual.species_name.trim().is_empty() {
+                    "captured plant"
+                } else {
+                    individual.species_name.as_str()
+                };
+                println!(
+                    "Opened “{}”: {} · seed {} · {} · {} triangles · {} sculpt dabs · {}",
+                    individual.name,
+                    species,
+                    individual.variation_seed,
+                    individual
+                        .age
+                        .map(|age| format!("{age:.0} yr"))
+                        .unwrap_or_else(|| format!("{:?}", individual.stage)),
+                    mesh.triangle_count(),
+                    individual.params.sculpt.len(),
+                    path.display()
+                );
+            }
+            Ok(())
+        }
+        other => Err(format!(
+            "Unknown individual action '{other}'. Use list, save or open."
+        )),
+    }
+}
+
+fn cmd_forest(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(&args[1..])?;
+    let Some(action) = parsed.positionals.first().map(String::as_str) else {
+        return Err(
+            "forest needs an action: regrow, swap, delete, age or select, then a forest file."
+                .to_owned(),
+        );
+    };
+    let Some(file) = parsed.positionals.get(1) else {
+        return Err(format!(
+            "forest {action} needs a forest file: `grove forest {action} forest.json --trees 1,4`."
+        ));
+    };
+    parsed.reject_unknown(&[
+        "trees",
+        "out",
+        "species-library",
+        "species-index",
+        "age",
+        "clear-age",
+        "seed",
+    ])?;
+    let text =
+        std::fs::read_to_string(file).map_err(|error| format!("Cannot read {file}: {error}"))?;
+    // A scene keeps all its other blocks; a plain forest file is ForestParams.
+    let scene_input = serde_json::from_str::<SceneFile>(&text).ok();
+    let mut forest = match &scene_input {
+        Some(scene) => scene.forest.clamped(),
+        None => load_forest_file(Path::new(file))?,
+    };
+    let instances_before = crate::tree::forest::instances(&forest);
+    let total = instances_before.len();
+    let indices = parse_tree_indices(parsed.option("trees").unwrap_or(""), total)?;
+    // Tree index lists name display positions in the forest; tree actions use
+    // the stable key of that tree so later deletes never renumber it.
+    let keys: Vec<u32> = indices
+        .iter()
+        .map(|index| instances_before[*index].index)
+        .collect();
+    let before_actions = forest.tree_actions.clone();
+    match action {
+        "regrow" => {
+            for (position, key) in keys.iter().enumerate() {
+                let seed_offset = match parsed.option("seed") {
+                    Some(value) => {
+                        parse_u64(value, "seed")?.wrapping_add(position as u64 * 1_000_003 + 1)
+                    }
+                    None => crate::tree::forest::next_regrow_seed(&forest, *key),
+                };
+                forest.tree_actions.push(crate::tree::forest::TreeAction {
+                    tree: *key,
+                    kind: crate::tree::forest::TreeActionKind::Regrow { seed_offset },
+                });
+            }
+        }
+        "swap" => {
+            let target = if let Some(id) = parsed.option("species-library") {
+                let entry = crate::tree::library::find(id).ok_or_else(|| {
+                    format!("No library species named '{id}'. Use `grove species list --library`.")
+                })?;
+                let definition = entry.species();
+                let name = definition.name.clone();
+                let extra = forest
+                    .tree_actions
+                    .iter()
+                    .filter(|action| {
+                        matches!(
+                            &action.kind,
+                            crate::tree::forest::TreeActionKind::Swap {
+                                definition: Some(_),
+                                ..
+                            }
+                        )
+                    })
+                    .count();
+                let first = forest.species.len().max(1) + extra;
+                for (offset, key) in keys.iter().enumerate() {
+                    forest.tree_actions.push(crate::tree::forest::TreeAction {
+                        tree: *key,
+                        kind: crate::tree::forest::TreeActionKind::Swap {
+                            species: first + offset,
+                            name: name.clone(),
+                            definition: Some(definition.clone()),
+                        },
+                    });
+                }
+                name
+            } else if let Some(value) = parsed.option("species-index") {
+                let index: usize = value.trim().parse().map_err(|_| {
+                    format!("Cannot read --species-index '{value}' as a whole number.")
+                })?;
+                let entry = forest.species.get(index).ok_or_else(|| {
+                    format!(
+                        "Species index {index} is out of range: the forest lists {} species.",
+                        forest.species.len()
+                    )
+                })?;
+                let name = entry.label("Current tree");
+                for key in &keys {
+                    forest.tree_actions.push(crate::tree::forest::TreeAction {
+                        tree: *key,
+                        kind: crate::tree::forest::TreeActionKind::Swap {
+                            species: index,
+                            name: name.clone(),
+                            definition: None,
+                        },
+                    });
+                }
+                name
+            } else {
+                return Err(
+                    "forest swap needs --species-library ID or --species-index N.".to_owned(),
+                );
+            };
+            println!("Swap target: {target}.");
+        }
+        "delete" => {
+            for key in &keys {
+                forest.tree_actions.push(crate::tree::forest::TreeAction {
+                    tree: *key,
+                    kind: crate::tree::forest::TreeActionKind::Delete,
+                });
+            }
+            forest.selected_trees.retain(|key| !keys.contains(key));
+        }
+        "age" => {
+            let age = if parsed.option("clear-age").is_some() {
+                None
+            } else if let Some(value) = parsed.option("age") {
+                Some(crate::tree::growth::clamp_age(
+                    parse_f32(value, "age")?,
+                    forest.lifespan,
+                ))
+            } else {
+                return Err("forest age needs --age YEARS or --clear-age.".to_owned());
+            };
+            for key in &keys {
+                forest.tree_actions.push(crate::tree::forest::TreeAction {
+                    tree: *key,
+                    kind: crate::tree::forest::TreeActionKind::Age { age },
+                });
+            }
+        }
+        "select" => {
+            forest.selected_trees = keys.clone();
+            forest.selected_trees.sort_unstable();
+            forest.selected_trees.dedup();
+        }
+        other => {
+            return Err(format!(
+                "Unknown forest action '{other}'. Use regrow, swap, delete, age or select."
+            ));
+        }
+    }
+    forest = forest.clamped();
+    let out = parsed.option("out").unwrap_or(file);
+    if let Some(parent) = Path::new(out)
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Cannot make {}: {error}", parent.display()))?;
+    }
+    if let Some(mut scene) = scene_input {
+        scene.forest = forest.clone();
+        std::fs::write(out, scene.to_json()?)
+            .map_err(|error| format!("Cannot write {out}: {error}"))?;
+    } else {
+        let text = serde_json::to_string_pretty(&forest)
+            .map_err(|error| format!("Cannot write forest: {error}"))?;
+        std::fs::write(out, format!("{text}\n"))
+            .map_err(|error| format!("Cannot write {out}: {error}"))?;
+    }
+    let _ = before_actions;
+    let after = crate::tree::forest::instances(&forest).len();
+    println!(
+        "{}: {total} -> {after} trees, {} action(s) saved to {out}.",
+        action,
+        forest.tree_actions.len()
+    );
+    Ok(())
+}
+
 fn cmd_variation(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(&args[1..])?;
     let Some(action) = parsed.positionals.first().map(String::as_str) else {
@@ -1150,6 +1638,9 @@ pub struct SceneOptions {
     /// Ecosystem distribution overrides (elevation, slope, moisture, mask,
     /// exclusions, competition).
     pub ecosystem: EcosystemOverrides,
+    /// Capture one forest tree by its tree index and turn it into a single
+    /// plant scene, as `--individual-capture <tree index>`.
+    pub individual_capture: Option<usize>,
 }
 
 impl SceneOptions {
@@ -1161,6 +1652,12 @@ impl SceneOptions {
         }
         if let Some(value) = parsed.option("variation-seed") {
             options.variation_seed = Some(parse_u64(value, "variation-seed")?);
+        }
+        if let Some(value) = parsed.option("individual-capture") {
+            let index: usize = value.trim().parse().map_err(|_| {
+                format!("Cannot read --individual-capture '{value}' as a tree index.")
+            })?;
+            options.individual_capture = Some(index);
         }
         options.species_library = parsed.option("species-library").map(str::to_owned);
         options.variation_preset = parsed.option("variation-preset").map(str::to_owned);
@@ -1754,6 +2251,8 @@ pub fn library_scene(id: &str, options: &SceneOptions) -> Result<SceneFile, Stri
         1.0,
     );
     apply_species_to_scene(&mut scene, &species);
+    scene.species_id = Some(id.to_owned());
+    scene.species_name = species.name.clone();
     apply_scene_options(&mut scene, options)?;
     Ok(scene)
 }
@@ -1763,6 +2262,8 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         let species = crate::tree::library::build_species(id).ok_or_else(|| {
             format!("No library species named '{id}'. Use `grove species list --library`.")
         })?;
+        scene.species_id = Some(id.clone());
+        scene.species_name = species.name.clone();
         apply_species_to_scene(scene, &species);
     }
     if let Some(name) = &options.variation_preset {
@@ -2109,7 +2610,87 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         scene.forest.stage = stage;
         scene.forest.stage_blend = blend;
     }
+    if let Some(index) = options.individual_capture {
+        if !scene.mode.is_forest() {
+            return Err(
+                "--individual-capture needs a forest scene: add --forest or --forest-file."
+                    .to_owned(),
+            );
+        }
+        let name = format!("Tree {}", index + 1);
+        let individual = capture_tree_from_scene(scene, index, &name)?;
+        *scene = individual.to_scene();
+    }
     Ok(())
+}
+
+/// Capture one tree of a forest scene as an individual, with the varied
+/// generator values, resolved stage and materials the forest uses.
+pub fn capture_tree_from_scene(
+    scene: &SceneFile,
+    index: usize,
+    name: &str,
+) -> Result<crate::tree::individual::IndividualFile, String> {
+    let forest = scene.forest.clamped();
+    let variation = crate::tree::forest::ForestVariation {
+        variation: scene.variation.clamped(),
+        seed_mode: scene.seed_mode,
+        individual_offset: scene.variation_index,
+    };
+    let camera = crate::tree::forest::ForestCamera::new(
+        glam::Vec3::new(0.0, 20.0, forest.width.max(forest.depth).max(10.0) * 1.5),
+        45.0,
+        &scene.params,
+        scene.lod_count,
+    );
+    let built = crate::tree::forest::ForestScene::build_with_variation_and_materials(
+        &scene.params,
+        &scene.materials,
+        &forest,
+        &variation,
+        scene.growth,
+        &camera,
+        &[],
+    );
+    let total = built.len();
+    built.capture_tree(index, name).ok_or_else(|| {
+        format!(
+            "Tree index {index} is out of range: the forest has {total} trees (0 to {}).",
+            total.saturating_sub(1)
+        )
+    })
+}
+
+/// Capture a single-plant scene as an individual.
+pub fn individual_from_scene(
+    scene: &SceneFile,
+    name: &str,
+) -> crate::tree::individual::IndividualFile {
+    let base = scene.individual_params();
+    let (stage, stage_blend) = scene.effective_stage();
+    let species_id = scene
+        .species_id
+        .clone()
+        .or_else(|| crate::tree::individual::species_id_for_name(&scene.species_name))
+        .or_else(|| {
+            crate::tree::individual::species_id_for_name(
+                &scene.variation_preset.clone().unwrap_or_default(),
+            )
+        });
+    crate::tree::individual::IndividualFile::capture(
+        name,
+        species_id,
+        scene.species_name.clone(),
+        scene.variation.seed,
+        scene.age,
+        scene.lifespan,
+        scene.growth_rate,
+        stage,
+        stage_blend,
+        scene.growth,
+        base,
+        scene.seasonal_materials(),
+    )
 }
 
 /// Build a scene from a species file. The same plant the app shows, ready for
@@ -2137,6 +2718,8 @@ pub fn scene_from_species_with(path: &Path, options: &SceneOptions) -> Result<Sc
         1.0,
     );
     apply_species_to_scene(&mut scene, &species);
+    scene.species_name = species.name.clone();
+    scene.species_id = crate::tree::individual::species_id_for_name(&species.name);
     apply_scene_options(&mut scene, options)?;
     Ok(scene)
 }

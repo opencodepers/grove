@@ -23,6 +23,14 @@
 
 ![The Grove window in Forest mode with a mixed forest on hills, the Ecosystem controls in the Forest panel and the Ground cover window drawing the density map and canopy layers](docs/shots/ecosystems/ecosystems-1440x900.png)
 
+![The Grove window with the Individuals library open, showing three captured plants with software-rendered thumbnails and the capture and row controls](docs/shots/individuals/individuals-dark-1440x900.png)
+
+![The Grove window in Forest mode with two trees selected in the viewport, the tree selection controls in the Forest panel and the status bar showing the selective rebuild count](docs/shots/selective-forest/selective-forest-dark-1440x900.png)
+
+![The Grove window in Forest mode after adding one branch obstacle, with the status bar showing the incremental environment rebuild count of 11 of 50 trees](docs/shots/dynamic-environment/dynamic-environment-dark-1440x900.png)
+
+![The Grove window in Forest mode with two trees selected after an age edit, showing the incremental growth rebuild count of 2 of 50 trees in the status bar](docs/shots/incremental-growth/incremental-growth-dark-1440x900.png)
+
 ![The Grove window in Forest mode with 495 instanced oak trees, wind on, and the status bar showing 5 draw calls](docs/shots/forest-perf/forest-perf-1440x900.png)
 
 ![The Grove window wired onto the opencodepers-ui design system crate with the GROVE accent and Dense density](docs/shots/ds-wiring/ds-wiring-1440x900.png)
@@ -50,6 +58,14 @@ The shaders in [`engine/`](engine/) run the same wind maths as the app, on the G
 
 Version 0.10.0. It adds a species library of fourteen plants with a Species browser, genetic variation between plants with saveable presets, sculpt brushes for trunks and branches, and a `grove batch` command line mode that builds many jobs with no window. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
+
+## What is new (unreleased)
+
+- **Captured individuals gallery.** Capture the single plant or a selected forest tree into a named Individuals library with a real-generator software thumbnail. Open, edit, rename, delete or place an entry back into a forest; files are versioned JSON in `grove_individuals/`. CLI `grove individual save|list|open`, `--individual-capture N`, MCP `save_individual`, `list_individuals`, `open_individual`, `rename_individual`, `delete_individual`; the browser keeps entries in the tab. Docs in [`docs/INDIVIDUALS.md`](docs/INDIVIDUALS.md).
+- **Selective forest editing.** Pick trees with click, Shift+click or Shift+drag, then regrow with a new seed, swap species, set an age override or delete only those trees. Edits rebuild the 8 m tiles that hold them and report the count; undo and redo work per action; selection and actions save in scenes, presets, forest files and `forest.json`, and exports match the viewport. CLI `grove forest regrow|swap|delete|age|select`, MCP `select_trees`, `regrow_trees`, `swap_trees`, `delete_trees`, `age_trees`. Docs in [`docs/SELECTION.md`](docs/SELECTION.md).
+- **Dynamic environment updates.** Moving, adding or removing a root or branch obstacle, or editing terrain, sun, temperature, slope limit or an ecosystem field, refreshes only the trees whose result changes; far trees keep their exact mesh bytes. The status bar and Forest panel show the rebuilt count and a **Full rebuild** button forces a clean pass. Docs in [`docs/DYNAMIC_ENVIRONMENT.md`](docs/DYNAMIC_ENVIRONMENT.md).
+- **Incremental growth updates.** Age, max age, growth rate, stage, blend and site growth speed refresh without regenerating trees whose resolved stage and blend stay the same; a three-tree age change in a 500-tree forest runs under 100 ms. Full-rebuild cases are named in the panel hover text and docs. Docs in [`docs/INCREMENTAL.md`](docs/INCREMENTAL.md); measured numbers in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
+- **Rough edges.** Foxglove and wild garlic petal colours reach glTF/GLB `COLOR_0` and OBJ vertex colours plus MTL; batch `species` jobs accept a species library id; the variation tab lists the shipped presets from `examples/variations/` and the built-in Woodland mix.
 
 ## What is in 0.10.0
 
@@ -204,7 +220,7 @@ cargo run --release --bin measure 1600 900
 cargo run --release --bin bench_wind
 ```
 
-`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `render_age`, `render_paint`, `render_ground`, `render_materials`, `render_ds_wiring`, `wind_samples` and `make_examples` work the same way.
+`render_presets`, `render_forms`, `render_lods`, `render_growth`, `render_billboard`, `render_gpu`, `render_wind`, `render_seasons`, `render_stages`, `render_age`, `render_paint`, `render_ground`, `render_materials`, `render_ds_wiring`, `wind_samples`, `make_examples` and `bench_incremental` work the same way.
 `render_ui` and `render_presets` draw the app without a window.
 
 ## Interface tour

@@ -215,3 +215,46 @@ cargo run --release --bin bench_wind
 instance bytes and tile rebuild times. `bench_wind` prints the per-tree wind pose
 times. `tests/forest_perf.rs` holds the proof tests for instancing, incremental
 rebuilds, LOD hysteresis and the GPU render of the instanced path.
+
+## Incremental forest growth updates (unreleased)
+
+Measured with `cargo run --release --bin bench_incremental` on the Freebuff
+cloud build machine (Linux x86-64, no graphics card), three runs. The forest is
+500 English oaks at LOD0 with the light proof-test generator shape (two branch
+levels, two children per split, three radial segments, two steps per branch,
+leaf density 0.1) over a 110 x 90 m flat area. No GPU work is included: these
+are the CPU build and refresh times that `ForestScene::build` and
+`ForestScene::refresh` report. Times are wall milliseconds, median of three
+runs in brackets.
+
+| Update | Before: full rebuild from the generator | After: incremental refresh | Trees rebuilt |
+| --- | --- | --- | --- |
+| 3 of 500 trees get a new age (0.2 years) | 22.19 ms [22.19] | 1.82 ms [1.82] | 3 |
+| All 500 trees get a new age | 4.71 ms [4.71] | 8.44 ms [8.44] | 500 |
+| Site growth speed: temperature 15 to -25 C, fixed stage | full build needed before this change | 2.38 ms [2.38] | 0 |
+
+Notes:
+
+- The full rebuild column builds an identical fresh forest with
+  `ForestScene::build` after the generator caches are warm. The first full
+  build in a process took 15.6 ms; the 3-tree case is slower for a full rebuild
+  because the first desert-age trees pull in extra branch geometry after the
+  cached layout is disturbed, so it is reported as measured rather than
+  normalised.
+- The 3-tree age change is 12 times faster than the equivalent full rebuild
+  and stays far below the 100 ms budget; the other 497 trees keep their exact
+  mesh bytes.
+- Loading the proof-test `incremental_growth` age case in the debug test binary
+  is also under the 100 ms budget on the same machine.
+- When every tree changes, a fresh `ForestScene::build` is slightly faster than
+  `refresh` (4.7 ms vs 8.4 ms): the refresh path pays the per-tree signature
+  comparison and the unchanged-tree reuse bookkeeping. Incremental refresh is
+  for partial edits; use **Full rebuild** for wholesale changes.
+- A pure site-speed change with a fixed stage changes no generator output: the
+  refresh walks the 500 trees, updates their `growth_speed` readouts and
+  rebuilds none of them.
+
+The proof tests in `tests/incremental_growth.rs` and
+`tests/dynamic_environment.rs` run the same scenarios as tests (including
+byte-identical checks for untouched trees and the obstacle-move counts); the
+benchmark binary is only for these numbers.

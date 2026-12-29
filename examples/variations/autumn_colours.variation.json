@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "Autumn colours",
+  "summary": "A mixed grove with strong leaf colour variety and broad height differences.",
+  "variation": {
+    "seed": 7319,
+    "amount": 1.25,
+    "trunk_height": 0.24,
+    "trunk_radius": 0.14,
+    "crown_spread": 0.18,
+    "branch_angle": 0.12,
+    "branch_count": 0.16,
+    "foliage_size": 0.16,
+    "leaf_color": 0.42,
+    "lean": 0.2,
+    "twist": 0.2,
+    "mutation": 0.12
+  }
+}

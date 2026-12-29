@@ -74,7 +74,7 @@ pub(crate) fn push_prop_mtl(out: &mut String, name: &str, kd: [f32; 3], roughnes
     let ns = (1.0 - roughness).clamp(0.0, 1.0) * 200.0;
     let _ = writeln!(out, "\nnewmtl {name}");
     let _ = writeln!(out, "Ka 0.000000 0.000000 0.000000");
-    let _ = write_color(out, kd);
+    write_color(out, kd);
     let _ = writeln!(out, "Ks 0.020000 0.020000 0.020000");
     let _ = writeln!(out, "Ns {ns:.1}");
     let _ = writeln!(out, "d 1.000000");
@@ -126,6 +126,12 @@ pub fn obj_text_scene_with_snow(
     let _ = writeln!(out, "mtllib {mtl_name}");
 
     let mut offset = 0u32;
+    // Write vertex colours for every mesh in the file when any mesh carries a
+    // tint. OBJ readers that keep `v x y z r g b` expect the same count of
+    // colour values as position values across the whole file.
+    let with_colors = [&mesh.bark, &mesh.roots, &mesh.leaves]
+        .iter()
+        .any(|data| mesh_has_tint(data));
     for (object, material, data) in [
         ("Bark", "Bark", &mesh.bark),
         ("Roots", "Bark", &mesh.roots),
@@ -134,7 +140,7 @@ pub fn obj_text_scene_with_snow(
         if data.is_empty() {
             continue;
         }
-        write_mesh(&mut out, object, material, data, offset, snow);
+        write_mesh(&mut out, object, material, data, offset, snow, with_colors);
         offset += data.vertex_count() as u32;
     }
     if let Some(props) = props {
@@ -142,7 +148,7 @@ pub fn obj_text_scene_with_snow(
             if data.is_empty() {
                 continue;
             }
-            write_prop_mesh(&mut out, object, data, offset);
+            write_prop_mesh(&mut out, object, data, offset, with_colors);
             offset += data.vertex_count() as u32;
         }
     }
@@ -151,15 +157,25 @@ pub fn obj_text_scene_with_snow(
 
 /// Write one prop object. Positions carry the sRGB vertex colour (`v x y z r
 /// g b`), which Blender and other OBJ readers keep as a colour layer.
-fn write_prop_mesh(out: &mut String, object: &str, data: &MeshData, offset: u32) {
+fn write_prop_mesh(
+    out: &mut String,
+    object: &str,
+    data: &MeshData,
+    offset: u32,
+    with_colors: bool,
+) {
     let _ = writeln!(out, "o {object}");
     for (index, p) in data.positions.iter().enumerate() {
-        let c = data.colors.get(index).copied().unwrap_or([1.0, 1.0, 1.0]);
-        let _ = writeln!(
-            out,
-            "v {:.6} {:.6} {:.6} {:.6} {:.6} {:.6}",
-            p[0], p[1], p[2], c[0], c[1], c[2]
-        );
+        if with_colors {
+            let c = data.colors.get(index).copied().unwrap_or([1.0, 1.0, 1.0]);
+            let _ = writeln!(
+                out,
+                "v {:.6} {:.6} {:.6} {:.6} {:.6} {:.6}",
+                p[0], p[1], p[2], c[0], c[1], c[2]
+            );
+        } else {
+            let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
+        }
     }
     for uv in &data.uvs {
         let _ = writeln!(out, "vt {:.6} {:.6}", uv[0], 1.0 - uv[1]);
@@ -182,6 +198,14 @@ fn write_prop_mesh(out: &mut String, object: &str, data: &MeshData, offset: u32)
     }
 }
 
+/// True when any vertex of the mesh carries a colour other than white.
+pub(crate) fn mesh_has_tint(data: &MeshData) -> bool {
+    !data.colors.is_empty()
+        && data.colors.iter().any(|c| {
+            (c[0] - 1.0).abs() > 1e-4 || (c[1] - 1.0).abs() > 1e-4 || (c[2] - 1.0).abs() > 1e-4
+        })
+}
+
 fn write_mesh(
     out: &mut String,
     object: &str,
@@ -189,10 +213,23 @@ fn write_mesh(
     data: &MeshData,
     offset: u32,
     snow: f32,
+    with_colors: bool,
 ) {
     let _ = writeln!(out, "o {object}");
-    for p in &data.positions {
-        let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
+    // Leaf and petal cards carry their tint in vertex colours (`v x y z r g
+    // b`), so an OBJ reader that keeps them shows the petal colours on the
+    // main leaf material without a separate material per petal.
+    for (index, p) in data.positions.iter().enumerate() {
+        if with_colors {
+            let c = data.colors.get(index).copied().unwrap_or([1.0, 1.0, 1.0]);
+            let _ = writeln!(
+                out,
+                "v {:.6} {:.6} {:.6} {:.6} {:.6} {:.6}",
+                p[0], p[1], p[2], c[0], c[1], c[2]
+            );
+        } else {
+            let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
+        }
     }
     for uv in &data.uvs {
         // OBJ texture coordinates start at the lower left; Grove stores v from

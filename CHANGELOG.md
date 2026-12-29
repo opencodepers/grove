@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Captured individuals gallery.** Capture the single plant or a selected forest tree into a named Individuals library with a real-generator, software-rendered thumbnail. Open, edit, rename, delete or place an entry back into a forest; files are versioned JSON (`version: 1`) in `grove_individuals/` with a PNG beside each entry. CLI `grove individual save|list|open` and `--individual-capture N`; MCP `save_individual` / `capture_individual`, `list_individuals`, `open_individual`, `rename_individual`, `delete_individual`. The browser keeps entries in tab memory with software preview thumbnails. Docs: [`docs/INDIVIDUALS.md`](docs/INDIVIDUALS.md).
+- **Selective forest editing.** Viewport click, Shift+click and Shift+drag box selection; regrow with a new seed, swap species, set or clear an age override, delete and capture without touching other trees. Each action rebuilds the 8 m world tiles that hold the edited trees, reports the rebuilt count in the status bar and Forest panel, and undoes or redoes one step at a time. Selection and actions save in scenes, presets, forest files and `forest.json`; exports match the viewport. CLI `grove forest regrow|swap|delete|age|select`; MCP `select_trees`, `regrow_trees`, `swap_trees`, `delete_trees`, `age_trees`. Docs: [`docs/SELECTION.md`](docs/SELECTION.md).
+- **Dynamic environment updates.** Moving, adding or removing a root or branch obstacle, or editing terrain height, slope limit, sun, temperature or an ecosystem field, refreshes only trees whose result changes; far trees keep byte-identical meshes. Obstacles are stored in world space and passed to each generator relative to its tree origin. The status bar and Forest panel show the rebuilt count and a **Full rebuild** button forces a clean pass. Docs: [`docs/DYNAMIC_ENVIRONMENT.md`](docs/DYNAMIC_ENVIRONMENT.md).
+- **Incremental growth updates.** Age, max age, growth rate, stage, blend and site growth speed reuse stored generator output when the resolved stage and blend stay the same. A three-tree age change in a 500-tree forest answers under 100 ms; pure site-speed changes with a fixed stage rebuild nothing. Full-rebuild cases are named in the panel hover text and docs. Docs: [`docs/INCREMENTAL.md`](docs/INCREMENTAL.md); measured numbers in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
+
+### Fixed
+
+- Foxglove and wild garlic petal colours now reach glTF/GLB (`COLOR_0`) and OBJ/MTL exports, including OBJ vertex colours.
+- Batch `species` jobs accept a species library id as well as a file path or preset id.
+- The browser variation tab lists the shipped presets from `examples/variations/` plus the built-in Woodland mix; the desktop tab lists the same shipped presets, built-in entry and saved presets.
+
 ## 0.10.0 - 2026-12-29
 
 ### Added

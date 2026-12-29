@@ -511,6 +511,29 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             state.panel_drawer_open = !state.panel_drawer_open;
             ui.close();
         }
+        if crate::ui::kit::menu_item(ui, "Species browser", "", true)
+            .on_hover_text("Open the searchable species library.")
+            .clicked()
+        {
+            state.species_browser_window = true;
+            ui.close();
+        }
+        if crate::ui::kit::menu_item(ui, "Individuals", "", true)
+            .on_hover_text("Open the captured individuals library.")
+            .clicked()
+        {
+            state.refresh_individuals();
+            state.individuals_window = true;
+            ui.close();
+        }
+        if crate::ui::kit::menu_item(ui, "Variation", "", true)
+            .on_hover_text("Open the variation controls and named presets.")
+            .clicked()
+        {
+            state.refresh_variation_presets();
+            state.variation_window = true;
+            ui.close();
+        }
         if crate::ui::kit::menu_item(ui, "Settings", "", true).clicked() {
             state.settings_open = true;
             state.workbench_open = false;
@@ -1095,9 +1118,79 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         state.node_menu = None;
         state.paint_points.clear();
         state.sculpt_cursor = None;
+        state.selection_rect = None;
     }
 
     match state.tool {
+        // Forest pick: click selects one tree, Shift+click adds or removes
+        // one, Shift+drag draws a selection rectangle, plain drag still
+        // orbits the camera.
+        Tool::Select if state.scene_mode().is_forest() => {
+            let size = [rect.width(), rect.height()];
+            let local = |point: egui::Pos2| [point.x - rect.left(), point.y - rect.top()];
+            let shift = ui.input(|input| input.modifiers.shift);
+            if shift {
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    if let Some(point) = ui.input(|input| input.pointer.interact_pos()) {
+                        let start = local(point);
+                        state.selection_rect = Some((start, start));
+                    }
+                }
+                if response.dragged_by(egui::PointerButton::Primary)
+                    && let Some(point) = ui.input(|input| input.pointer.interact_pos())
+                    && let Some((start, _)) = state.selection_rect
+                {
+                    state.selection_rect = Some((start, local(point)));
+                    ui.ctx().request_repaint();
+                }
+                if response.drag_stopped_by(egui::PointerButton::Primary) {
+                    if let Some((start, end)) = state.selection_rect.take() {
+                        let picked = state.select_trees_in_rect(start, end, size, true);
+                        if picked > 0 {
+                            state.status.ok(format!(
+                                "{} trees selected in the rectangle.",
+                                state.selected_trees().len()
+                            ));
+                        }
+                    }
+                }
+                if response.clicked()
+                    && let Some(point) = ui.input(|input| input.pointer.interact_pos())
+                {
+                    if let Some(key) = state.select_tree_at_screen(local(point), size, true) {
+                        state
+                            .status
+                            .ok(format!("Tree {} toggled in the selection.", key));
+                    }
+                }
+            } else {
+                if response.clicked()
+                    && let Some(point) = ui.input(|input| input.pointer.interact_pos())
+                {
+                    match state.select_tree_at_screen(local(point), size, false) {
+                        Some(key) => state.status.ok(format!(
+                            "Tree {} selected. Shift+click adds trees, Shift+drag draws a box.",
+                            key
+                        )),
+                        None => {
+                            if state.selected_trees().is_empty() {
+                                state.status.ok("No tree under the pointer.");
+                            }
+                        }
+                    }
+                }
+                if response.dragged_by(egui::PointerButton::Primary) {
+                    state.camera.orbit([pointer.x, pointer.y]);
+                    ui.ctx().request_repaint();
+                }
+            }
+            if response.dragged_by(egui::PointerButton::Secondary)
+                || response.dragged_by(egui::PointerButton::Middle)
+            {
+                state.camera.pan([pointer.x, pointer.y]);
+                ui.ctx().request_repaint();
+            }
+        }
         Tool::Freehand => {
             if response.drag_started_by(egui::PointerButton::Primary) {
                 state.freehand.clear();
@@ -1304,6 +1397,9 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     {
         sculpt_ring(ui, state, rect, hit);
     }
+    if state.scene_mode().is_forest() {
+        forest_selection_overlay(ui, state, rect);
+    }
     crop_marks(ui, state, rect);
     if state.show.stats {
         status_strip(ui, state, rect);
@@ -1327,6 +1423,7 @@ fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         || state.variation_window
         || state.species_browser_window
         || state.atlas_window
+        || state.individuals_window
     {
         return;
     }
@@ -2036,7 +2133,14 @@ fn status_strip(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         theme.palette.border_subtle,
     );
     // The live viewport stats: the mode, what is drawn, and the frame time.
-    let stats = state.viewport_stats();
+    let mut stats = state.viewport_stats();
+    let selected = state.selected_trees().len();
+    if selected > 0 && state.scene_mode().is_forest() {
+        stats = format!("{stats} · {selected} selected");
+    }
+    if !state.last_rebuild_note.is_empty() && state.scene_mode().is_forest() {
+        stats = format!("{stats} · {}", state.last_rebuild_note);
+    }
     let line_rect = Rect::from_min_max(
         pos2(strip.left() + 14.0, strip.top() + 4.0),
         pos2(strip.right() - 14.0, strip.top() + 22.0),
@@ -2487,6 +2591,36 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
+    if state.individuals_window {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        let width = (screen.width() - 120.0).clamp(520.0, 820.0);
+        let height = (screen.height() - 140.0).clamp(380.0, 600.0);
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Individuals")),
+            "Individuals",
+            &mut open,
+        )
+        .resizable(false)
+        .width(width)
+        .height(height)
+        .fixed_size([width, height])
+        .pos(egui::pos2(
+            ((screen.width() - width) * 0.5).max(8.0),
+            ((screen.height() - height) * 0.42).max(40.0),
+        ))
+        .show(&ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("individuals_window")
+                .max_height(height - 30.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| individuals_window(ui, state));
+        });
+        if !open {
+            state.individuals_window = false;
+        }
+    }
+
     if state.variation_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
@@ -2744,6 +2878,330 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
     }
 }
 
+/// Draw the selected forest trees and the active drag rectangle over the
+/// viewport, so the pick is always visible.
+fn forest_selection_overlay(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
+    let Some(scene) = state.forest_scene() else {
+        return;
+    };
+    let theme = state.theme;
+    let viewport = [rect.width(), rect.height()];
+    let aspect = viewport[0] / viewport[1].max(1.0);
+    let vp = state.camera.view_projection(aspect);
+    let accent = theme.palette.accent_default;
+    let selected = &state.forest.selected_trees;
+    if !selected.is_empty() {
+        for tree in &scene.trees {
+            if !selected.contains(&tree.instance.index) {
+                continue;
+            }
+            let instance = tree.instance;
+            let height = (tree.mesh.bounds.size().y * instance.scale).max(0.3);
+            let base = glam::Vec3::new(
+                instance.position[0],
+                instance.ground_height,
+                instance.position[1],
+            );
+            for (offset, radius) in [(0.45, height * 0.3), (0.0, height * 0.08)] {
+                let world = base + glam::Vec3::Y * (height * offset);
+                let clip = vp * glam::Vec4::new(world.x, world.y, world.z, 1.0);
+                if clip.w <= 1e-4 {
+                    continue;
+                }
+                let ndc = clip.truncate() / clip.w;
+                let center = pos2(
+                    rect.left() + (ndc.x + 1.0) * 0.5 * viewport[0],
+                    rect.top() + (1.0 - ndc.y) * 0.5 * viewport[1],
+                );
+                let pixels = (radius / clip.w.max(0.2) * viewport[1] * 1.6).clamp(5.0, 46.0);
+                ui.painter().circle_stroke(
+                    center,
+                    pixels,
+                    Stroke::new(if offset == 0.0 { 2.5 } else { 1.5 }, accent),
+                );
+            }
+        }
+    }
+    if let Some((a, b)) = state.selection_rect {
+        let min = pos2(rect.left() + a[0].min(b[0]), rect.top() + a[1].min(b[1]));
+        let max = pos2(rect.left() + a[0].max(b[0]), rect.top() + a[1].max(b[1]));
+        let selection = Rect::from_min_max(min, max);
+        ui.painter()
+            .rect_filled(selection, 0.0, crate::theme::with_alpha(accent, 28));
+        ui.painter().rect_stroke(
+            selection,
+            0.0,
+            Stroke::new(1.5, accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// The Individuals window: capture the current plant or a selected forest
+/// tree, then browse, open, rename, delete or place each saved individual.
+fn individuals_window(ui: &mut egui::Ui, state: &mut AppState) {
+    let theme = state.theme;
+    let forest_mode = state.scene_mode().is_forest();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(
+            egui::RichText::new("Name")
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut state.individual_name)
+                .hint_text(if forest_mode { "Forest tree" } else { "My plant" })
+                .desired_width(170.0),
+        );
+        let capture = if forest_mode {
+            "Capture selected tree"
+        } else {
+            "Capture current plant"
+        };
+        if ui
+            .button(capture)
+            .on_hover_text(if forest_mode {
+                "Save the selected forest tree, with its seed, age, sculpt dabs and materials."
+            } else {
+                "Save the plant on screen, with every generator value, seed, age, sculpt dabs and material."
+            })
+            .clicked()
+        {
+            let name = state.individual_name.clone();
+            let outcome = if forest_mode {
+                state.capture_selected_tree_individual(&name)
+            } else {
+                state.capture_current_individual(&name)
+            };
+            match outcome {
+                Ok(saved) => {
+                    state.status.ok(format!("Captured “{saved}”."));
+                    state.individual_name.clear();
+                }
+                Err(error) => {
+                    state.status.error(error.clone());
+                    state.individuals_status = error;
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if ui
+            .button("Refresh")
+            .on_hover_text("Reload grove_individuals/ from disk.")
+            .clicked()
+        {
+            state.refresh_individuals();
+        }
+    });
+    let hint = if forest_mode {
+        "In Forest mode, use Select: click a tree, Shift+click to add trees, or Shift+drag a box. Capture saves the named tree."
+    } else {
+        "Capture saves the plant on screen. Open brings it back as a new plant; Place in forest adds it to the forest mix."
+    };
+    ui.label(
+        egui::RichText::new(hint)
+            .font(theme::caption())
+            .color(theme.palette.text_secondary),
+    );
+    ui.label(
+        egui::RichText::new(if state.individuals_status.is_empty() {
+            "Files are versioned JSON in grove_individuals/ with a PNG thumbnail. The browser keeps them in this tab."
+        } else {
+            state.individuals_status.as_str()
+        })
+        .font(theme::caption())
+        .color(theme.palette.text_muted),
+    );
+    ui.add_space(4.0);
+    ui.separator();
+    if state.individuals.is_empty() {
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new("No captured individuals yet. Take one with Capture above.")
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+        );
+        return;
+    }
+    // Make the software-preview thumbnail for any entry that has none yet.
+    let entries = state.individuals.clone();
+    for (index, saved) in entries.iter().enumerate() {
+        let key = format!("{}:{index}", saved.path.display());
+        if state
+            .individual_thumbnails
+            .iter()
+            .any(|(name, _)| name == &key)
+        {
+            continue;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let disk = crate::tree::individual::load_thumbnail(&saved.path, &saved.individual);
+        #[cfg(target_arch = "wasm32")]
+        let disk: Option<image::RgbImage> = None;
+        let image = disk.unwrap_or_else(|| {
+            let scene = saved.individual.to_scene();
+            let params = scene.effective_params();
+            let mesh = crate::tree::generator::generate_level(&params, 0, scene.growth);
+            crate::preview::render_tree_materials(
+                &mesh,
+                &scene.seasonal_materials(),
+                176,
+                124,
+                mesh.bounds,
+            )
+        });
+        let color = egui::ColorImage::from_rgb([176, 124], image.as_raw());
+        let texture = ui
+            .ctx()
+            .load_texture(key.clone(), color, egui::TextureOptions::LINEAR);
+        state.individual_thumbnails.push((key, texture));
+    }
+    let entries = state.individuals.clone();
+    let mut opened: Option<usize> = None;
+    let mut placed: Option<usize> = None;
+    let mut deleted: Option<usize> = None;
+    let mut start_rename: Option<(usize, String)> = None;
+    let mut finish_rename: Option<(usize, String)> = None;
+    let mut cancel_rename = false;
+    for (index, saved) in entries.iter().enumerate() {
+        let key = format!("{}:{index}", saved.path.display());
+        let texture = state
+            .individual_thumbnails
+            .iter()
+            .find(|(name, _)| name == &key)
+            .map(|(_, texture)| texture.clone());
+        egui::Frame::new()
+            .fill(theme.palette.bg_surface)
+            .stroke(Stroke::new(1.0, theme.palette.border_subtle))
+            .corner_radius(egui::CornerRadius::same(theme::SHAPE_M))
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if let Some(texture) = texture {
+                        ui.add(
+                            egui::Image::new((texture.id(), vec2(88.0, 62.0)))
+                                .corner_radius(egui::CornerRadius::same(3)),
+                        );
+                    }
+                    ui.vertical(|ui| {
+                        let renaming = match state.individual_rename.as_mut() {
+                            Some((rename_index, text)) if *rename_index == index => {
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::TextEdit::singleline(text).desired_width(160.0));
+                                    if ui.button("Save name").clicked() {
+                                        finish_rename = Some((index, text.clone()));
+                                    }
+                                    if ui.button("Cancel").clicked() {
+                                        cancel_rename = true;
+                                    }
+                                });
+                                true
+                            }
+                            _ => false,
+                        };
+                        if !renaming {
+                            ui.label(
+                                egui::RichText::new(saved.individual.name.as_str())
+                                    .font(theme::body_strong())
+                                    .color(theme.palette.text_primary),
+                            );
+                        }
+                        let species = if saved.individual.species_name.trim().is_empty() {
+                            "Captured plant"
+                        } else {
+                            saved.individual.species_name.as_str()
+                        };
+                        let age = saved
+                            .individual
+                            .age
+                            .map(|years| format!(", {years:.0} yr"))
+                            .unwrap_or_default();
+                        let dabs = saved.individual.params.sculpt.len();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{species}{age} · seed {} · {dabs} sculpt dabs",
+                                saved.individual.variation_seed
+                            ))
+                            .font(theme::caption())
+                            .color(theme.palette.text_secondary),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if ui
+                                .button("Open")
+                                .on_hover_text("Open this individual as a new plant.")
+                                .clicked()
+                            {
+                                opened = Some(index);
+                            }
+                            if ui
+                                .button("Place in forest")
+                                .on_hover_text("Add this individual to the forest species mix.")
+                                .clicked()
+                            {
+                                placed = Some(index);
+                            }
+                            if ui
+                                .button("Rename")
+                                .on_hover_text("Rename this individual.")
+                                .clicked()
+                            {
+                                start_rename = Some((index, saved.individual.name.clone()));
+                            }
+                            if ui
+                                .button("Delete")
+                                .on_hover_text("Delete this individual and its thumbnail.")
+                                .clicked()
+                            {
+                                deleted = Some(index);
+                            }
+                        });
+                    });
+                });
+            });
+        ui.add_space(4.0);
+    }
+    if cancel_rename {
+        state.individual_rename = None;
+    } else if let Some((index, text)) = finish_rename {
+        match state.rename_individual(index, &text) {
+            Ok(()) => state.individual_rename = None,
+            Err(error) => {
+                state.status.error(error.clone());
+                state.individuals_status = error;
+            }
+        }
+    } else if let Some(rename) = start_rename {
+        state.individual_rename = Some(rename);
+    }
+    if let Some(index) = opened {
+        if let Err(error) = state.open_individual(index) {
+            state.status.error(error.clone());
+            state.individuals_status = error;
+        } else {
+            state.individuals_window = false;
+        }
+    }
+    if let Some(index) = placed {
+        if let Err(error) = state.place_individual_in_forest(index) {
+            state.status.error(error.clone());
+            state.individuals_status = error;
+        } else {
+            state.individuals_window = false;
+        }
+    }
+    if let Some(index) = deleted {
+        if let Err(error) = state.delete_individual(index) {
+            state.status.error(error.clone());
+            state.individuals_status = error;
+        } else {
+            state.individual_rename = None;
+        }
+    }
+}
+
 /// The Growth window: the same species at Seedling, Sapling, Young, Mature
 /// and Old side by side. Every picture comes from the real viewport pipeline
 /// at the current tree, materials and season, so the stage changes the real
@@ -2917,6 +3375,13 @@ fn growth_window(ui: &mut egui::Ui, state: &mut AppState) {
                 .color(theme.palette.text_secondary),
         );
     }
+    ui.label(
+        egui::RichText::new(
+            "Stage, blend and age changes rebuild the plant from the generator where the stage or blend changes. When a growth value or site speed changes but the resolved stage and blend stay the same, the readouts update without a rebuild. In Forest mode, only trees whose stage or blend changes are rebuilt.",
+        )
+        .font(theme::caption())
+        .color(theme.palette.text_secondary),
+    );
     if state.growth_thumbs.is_empty() && state.age_thumbs.is_empty() {
         // The browser has no preview renderer: the Age row in the Generation
         // panel still sets the age, and the viewport shows the result.

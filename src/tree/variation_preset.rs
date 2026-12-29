@@ -137,6 +137,38 @@ pub struct SavedVariation {
     pub preset: VariationPreset,
 }
 
+/// The variation presets shipped in `examples/variations/`, embedded at build
+/// time so the browser build lists the same shipped presets as the desktop.
+pub fn shipped_presets() -> Vec<VariationPreset> {
+    let sources = [
+        include_str!("../../examples/variations/autumn_colours.variation.json"),
+        include_str!("../../examples/variations/dense_crowns.variation.json"),
+        include_str!("../../examples/variations/woodland_mix.variation.json"),
+    ];
+    let mut out: Vec<VariationPreset> = sources
+        .iter()
+        .filter_map(|text| VariationPreset::from_json(text).ok())
+        .collect();
+    out.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
+    out
+}
+
+/// Embedded shipped presets with a path under `examples/variations/`, ready
+/// for the variation list on every platform.
+pub fn shipped_preset_entries() -> Vec<SavedVariation> {
+    shipped_presets()
+        .into_iter()
+        .map(|preset| {
+            let file = path_in(Path::new(EXAMPLE_DIR), &preset.name);
+            SavedVariation { path: file, preset }
+        })
+        .collect()
+}
+
 /// Every `.variation.json` file in `dir`, sorted by name.
 pub fn saved_presets(dir: &Path) -> Vec<SavedVariation> {
     let Ok(entries) = fs::read_dir(dir) else {

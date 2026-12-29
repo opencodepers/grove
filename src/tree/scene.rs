@@ -90,6 +90,12 @@ pub struct SceneFile {
     /// scene opens the same even without the preset file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variation_preset: Option<String>,
+    /// Species library id the plant came from, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub species_id: Option<String>,
+    /// Species display name the plant came from, when known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub species_name: String,
 }
 
 fn default_lod_count() -> u32 {
@@ -133,6 +139,8 @@ impl SceneFile {
             variation_index: 0,
             ground_props: crate::tree::props::GroundProps::default(),
             variation_preset: None,
+            species_id: None,
+            species_name: String::new(),
         }
     }
 
@@ -367,6 +375,8 @@ impl SceneFile {
             seed_mode: scene.seed_mode,
             variation_index: scene.variation_index,
             variation_preset: scene.variation_preset,
+            species_id: scene.species_id,
+            species_name: scene.species_name,
         })
     }
 }

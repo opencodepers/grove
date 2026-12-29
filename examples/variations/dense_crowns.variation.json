@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "Dense crowns",
+  "summary": "A tight stand with broad overlapping crowns and strong leaf colour shifts.",
+  "variation": {
+    "seed": 5107,
+    "amount": 1.1,
+    "trunk_height": 0.18,
+    "trunk_radius": 0.14,
+    "crown_spread": 0.3,
+    "branch_angle": 0.12,
+    "branch_count": 0.1,
+    "foliage_size": 0.12,
+    "leaf_color": 0.26,
+    "lean": 0.24,
+    "twist": 0.14,
+    "mutation": 0.05
+  }
+}

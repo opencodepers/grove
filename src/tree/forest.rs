@@ -270,6 +270,41 @@ impl ForestSpecies {
     }
 }
 
+/// One saved per-tree forest edit. `tree` is the stable tree key (the
+/// instance index the scatter or paint gave the tree), so an edit keeps its
+/// target even after other trees are deleted.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TreeAction {
+    pub tree: u32,
+    #[serde(flatten)]
+    pub kind: TreeActionKind,
+}
+
+/// The selective edit applied to one forest tree.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum TreeActionKind {
+    /// Regrow the tree with a new seed step.
+    Regrow { seed_offset: u64 },
+    /// Swap the tree to another species. `species` indexes `ForestParams::species`
+    /// or, when it is at or past that list, the embedded definitions carried
+    /// by the swap actions in order.
+    Swap {
+        species: usize,
+        #[serde(default)]
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        definition: Option<crate::species::SpeciesFile>,
+    },
+    /// Remove the tree from the forest.
+    Delete,
+    /// Override the tree age in years, or clear the override with `None`.
+    Age {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        age: Option<f32>,
+    },
+}
+
 /// Everything Forest mode scatters, saved in the scene.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -372,6 +407,22 @@ pub struct ForestParams {
     /// distribution mask, exclusions and competition. Off by default.
     #[serde(default)]
     pub ecosystem: crate::tree::ecosystem::Ecosystem,
+    /// Stable keys of the trees selected in the viewport. Saved with the
+    /// forest so a scene, preset or forest file reopens the selection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected_trees: Vec<u32>,
+    /// Saved selective edits (regrow, swap, delete, age), in the order the
+    /// user made them. Replayed by `instances` so the viewport, exports and
+    /// `forest.json` always show the same trees.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tree_actions: Vec<TreeAction>,
+}
+
+/// True when `budget` allows a tree action on a forest of `total` trees. Kept
+/// as a small helper so the UI and tests share one rule: a selection is
+/// never allowed to run past the tree count.
+pub fn action_budget(total: usize, selected: usize) -> usize {
+    selected.min(total)
 }
 
 impl Default for ForestParams {
@@ -412,6 +463,8 @@ impl Default for ForestParams {
             ground_layer: crate::tree::ground::GroundParams::default(),
             environment: crate::tree::environment::Environment::default(),
             ecosystem: crate::tree::ecosystem::Ecosystem::default(),
+            selected_trees: Vec::new(),
+            tree_actions: Vec::new(),
         }
     }
 }
@@ -559,6 +612,8 @@ impl ForestParams {
             ground_layer: self.ground_layer.clamped(),
             environment: self.environment.clamped(),
             ecosystem: self.ecosystem.clamped(),
+            selected_trees: self.selected_trees.clone(),
+            tree_actions: self.tree_actions.clone(),
         }
     }
 
@@ -576,6 +631,36 @@ impl ForestParams {
         right.paint_strokes.clear();
         left.ground_layer = crate::tree::ground::GroundParams::default();
         right.ground_layer = crate::tree::ground::GroundParams::default();
+        // Environmental, ecosystem, growth, selection and selective-edit
+        // changes are applied by `ForestScene::refresh` tree by tree. They do
+        // not resample the scatter, so they never force a full rebuild.
+        left.environment = crate::tree::environment::Environment::default();
+        right.environment = crate::tree::environment::Environment::default();
+        left.ecosystem = crate::tree::ecosystem::Ecosystem::default();
+        right.ecosystem = crate::tree::ecosystem::Ecosystem::default();
+        left.selected_trees.clear();
+        right.selected_trees.clear();
+        left.tree_actions.clear();
+        right.tree_actions.clear();
+        left.season = crate::tree::season::Season::default();
+        right.season = crate::tree::season::Season::default();
+        left.season_amount = crate::tree::season::default_amount();
+        right.season_amount = crate::tree::season::default_amount();
+        let stage = crate::tree::growth::GrowthStage::default();
+        left.stage = stage;
+        right.stage = stage;
+        left.stage_blend = 0.0;
+        right.stage_blend = 0.0;
+        left.stage_spread = 0.0;
+        right.stage_spread = 0.0;
+        left.age = None;
+        right.age = None;
+        left.age_spread = None;
+        right.age_spread = None;
+        left.lifespan = crate::tree::growth::default_lifespan();
+        right.lifespan = crate::tree::growth::default_lifespan();
+        left.growth_rate = crate::tree::growth::default_growth_rate();
+        right.growth_rate = crate::tree::growth::default_growth_rate();
         left == right
     }
 
@@ -1103,10 +1188,71 @@ pub(crate) fn scatter_instances(forest: &ForestParams) -> Vec<TreeInstance> {
 pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
     let forest = forest.clamped();
     let base = scatter_instances(&forest);
-    if forest.paint_strokes.is_empty() {
-        return base;
+    let mut out = if forest.paint_strokes.is_empty() {
+        base
+    } else {
+        crate::tree::paint::apply_strokes(&forest, base)
+    };
+    // Selective edits replay after the scatter and paint strokes. Tree keys
+    // stay stable, so a delete does not renumber its neighbours.
+    for action in &forest.tree_actions {
+        match &action.kind {
+            TreeActionKind::Delete => out.retain(|tree| tree.index != action.tree),
+            TreeActionKind::Regrow { seed_offset } => {
+                if let Some(tree) = out.iter_mut().find(|tree| tree.index == action.tree) {
+                    tree.seed_offset = *seed_offset;
+                }
+            }
+            TreeActionKind::Swap { species, .. } => {
+                if let Some(tree) = out.iter_mut().find(|tree| tree.index == action.tree) {
+                    tree.species = *species as u32;
+                    tree.tint = species_tint(&forest, tree.species);
+                }
+            }
+            TreeActionKind::Age { .. } => {}
+        }
     }
-    crate::tree::paint::apply_strokes(&forest, base)
+    out
+}
+
+/// The age override of one tree from its last `Age` action: `Some(Some(age))`
+/// when an age is set, `Some(None)` when a saved override was cleared, and
+/// `None` when the tree has no age action.
+pub fn tree_age_override(forest: &ForestParams, key: u32) -> Option<Option<f32>> {
+    let mut found: Option<Option<f32>> = None;
+    for action in &forest.tree_actions {
+        if action.tree == key {
+            if let TreeActionKind::Age { age } = &action.kind {
+                found = Some(*age);
+            }
+        }
+    }
+    found
+}
+
+/// A fresh seed step for regrowing `key`, different from every step the
+/// forest already uses. Deterministic for the same action list so a redo
+/// builds the same tree.
+pub fn next_regrow_seed(forest: &ForestParams, key: u32) -> u64 {
+    let used = |candidate: u64| {
+        forest
+            .tree_actions
+            .iter()
+            .any(|action| matches!(&action.kind, TreeActionKind::Regrow { seed_offset } if *seed_offset == candidate))
+    };
+    let mut round = 0u64;
+    loop {
+        let mixed = mix64(
+            forest.seed
+                ^ (key as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ round.wrapping_mul(0xD1B5_4A32_D192_ED03),
+        );
+        let candidate = 1 + mixed % 1_000_000_000;
+        if !used(candidate) {
+            return candidate;
+        }
+        round += 1;
+    }
 }
 
 /// The camera a forest picks its levels from. The eye is in meters, the field
@@ -1252,7 +1398,7 @@ impl ForestTree {
 }
 
 /// The generator settings and materials of one species in a built forest.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct SpeciesSetup {
     params: TreeParams,
     /// Variation ranges and seed mode, when variation is applied.
@@ -1390,46 +1536,72 @@ fn resolve_species(
             crate::tree::season::seasonal_leaf_density(setup.params.leaf_density, season, amount);
         setup.materials = crate::tree::season::seasonal_materials(&setup.materials, season, amount);
     };
-    if forest.species.is_empty() {
-        let mut fallback = fallback;
+    let mut setups: Vec<SpeciesSetup> = if forest.species.is_empty() {
+        let mut fallback = fallback.clone();
         apply_season(&mut fallback, None);
         apply_stage(&mut fallback, None);
         apply_environment(&mut fallback);
-        return vec![fallback];
-    }
-    forest
-        .species
-        .iter()
-        .map(|entry| {
-            let mut setup = if let Some(file) = &entry.definition {
-                SpeciesSetup::from_file(file, entry, true)
-            } else {
-                let path = entry.species.trim();
-                if path.is_empty() {
-                    SpeciesSetup {
-                        name: entry.name.trim().to_owned(),
-                        lod: entry.lod,
-                        billboards: entry.billboards,
-                        ..fallback.clone()
-                    }
+        vec![fallback]
+    } else {
+        forest
+            .species
+            .iter()
+            .map(|entry| {
+                let mut setup = if let Some(file) = &entry.definition {
+                    SpeciesSetup::from_file(file, entry, true)
                 } else {
-                    match crate::species::load_any_species_file(std::path::Path::new(path)) {
-                        Ok(file) => SpeciesSetup::from_file(&file, entry, true),
-                        Err(_) => SpeciesSetup {
-                            name: entry.label("Current tree"),
+                    let path = entry.species.trim();
+                    if path.is_empty() {
+                        SpeciesSetup {
+                            name: entry.name.trim().to_owned(),
                             lod: entry.lod,
                             billboards: entry.billboards,
                             ..fallback.clone()
-                        },
+                        }
+                    } else {
+                        match crate::species::load_any_species_file(std::path::Path::new(path)) {
+                            Ok(file) => SpeciesSetup::from_file(&file, entry, true),
+                            Err(_) => SpeciesSetup {
+                                name: entry.label("Current tree"),
+                                lod: entry.lod,
+                                billboards: entry.billboards,
+                                ..fallback.clone()
+                            },
+                        }
                     }
-                }
-            };
-            apply_season(&mut setup, Some(entry));
-            apply_stage(&mut setup, Some(entry));
-            apply_environment(&mut setup);
-            setup
-        })
-        .collect()
+                };
+                apply_season(&mut setup, Some(entry));
+                apply_stage(&mut setup, Some(entry));
+                apply_environment(&mut setup);
+                setup
+            })
+            .collect()
+    };
+    // A swap action can carry its own embedded species definition (for
+    // example swapping one tree of a single-species forest to another library
+    // species without touching the scatter). Each such action in order gets
+    // the setup index `forest.species.len().max(1) + ordinal`: an empty
+    // species list still has the fallback setup at index 0.
+    for action in &forest.tree_actions {
+        let TreeActionKind::Swap {
+            name,
+            definition: Some(file),
+            ..
+        } = &action.kind
+        else {
+            continue;
+        };
+        let entry = ForestSpecies {
+            name: name.clone(),
+            ..ForestSpecies::default()
+        };
+        let mut setup = SpeciesSetup::from_file(file, &entry, true);
+        apply_season(&mut setup, None);
+        apply_stage(&mut setup, None);
+        apply_environment(&mut setup);
+        setups.push(setup);
+    }
+    setups
 }
 
 /// One representative still tree and its materials for every species of a
@@ -1593,6 +1765,17 @@ fn resolved_stage(
     index: u32,
     speed: f32,
 ) -> ((crate::tree::growth::GrowthStage, f32), Option<f32>) {
+    // A per-tree age action overrides the forest age and spread.
+    if let Some(age) = tree_age_override(forest, index).flatten() {
+        let age = crate::tree::growth::clamp_age(age, setup.lifespan);
+        let (stage, blend) = crate::tree::growth::adaptive_age_to_stage(
+            age,
+            setup.lifespan,
+            setup.growth_rate,
+            speed,
+        );
+        return ((stage, blend), Some(age));
+    }
     if let Some(range) = forest.age_spread {
         let age = crate::tree::growth::spread_age(range, setup.lifespan, forest.seed, index);
         let (stage, blend) = crate::tree::growth::adaptive_age_to_stage(
@@ -1671,8 +1854,14 @@ fn build_species_tree(
     };
     let mut staged = crate::tree::growth::stage_params(&base, stage, stage_blend);
     // The tree grows at its own place on the ground, for terrain-following
-    // roots, slope slowdown and the light test.
+    // roots, slope slowdown and the light test. Obstacles are stored in world
+    // space so a moved obstacle only touches the trees around it; the mesh is
+    // built around the tree origin, so shift the obstacles into local space.
     staged.place = instance.position;
+    for obstacle in &mut staged.roots.obstacles {
+        obstacle.center[0] -= instance.position[0];
+        obstacle.center[1] -= instance.position[1];
+    }
     generator::generate_level(&staged, level, growth)
 }
 
@@ -1728,6 +1917,123 @@ fn choose_tree(
             stage_blend,
         ),
     )
+}
+
+/// One old tree slot while `refresh` decides whether it can be kept.
+struct OldTreeSlot {
+    tree: ForestTree,
+    cache: [Option<TreeMesh>; LOD_COUNT as usize],
+}
+
+/// The part of a species setup that changes the shape of every tree it
+/// builds. The environment and the root obstacles are compared per tree, so
+/// moving one obstacle or editing one site value does not mark every tree
+/// as changed.
+fn setup_shape_eq(a: &SpeciesSetup, b: &SpeciesSetup) -> bool {
+    a.name == b.name
+        && a.lod == b.lod
+        && a.billboards == b.billboards
+        && a.materials == b.materials
+        && a.season == b.season
+        && (a.season_amount - b.season_amount).abs() < 1e-6
+        // Stage, blend, age, lifespan and growth rate are compared through the
+        // resolved stage and blend of each tree, so a value that does not
+        // change the resolved result never forces a rebuild.
+        && a.variation.map(|(value, _)| value) == b.variation.map(|(value, _)| value)
+        && params_shape_eq(&a.params, &b.params)
+}
+
+fn params_shape_eq(a: &TreeParams, b: &TreeParams) -> bool {
+    let mut left = a.clone();
+    let mut right = b.clone();
+    let neutral = crate::tree::environment::Environment::default();
+    left.environment = neutral.clone();
+    right.environment = neutral;
+    left.roots.obstacles.clear();
+    right.roots.obstacles.clear();
+    left.place = [0.0, 0.0];
+    right.place = [0.0, 0.0];
+    left == right
+}
+
+/// The environment values one tree actually reacts to at its place: ground
+/// height, slope, surface, sun, the slope limit, snow shortening and the
+/// nearby root obstacles when bending is on. Two trees with the same effect
+/// build the same mesh, so a far-away change never rebuilds them.
+#[derive(Debug, PartialEq)]
+struct EnvEffect {
+    active: bool,
+    height_mm: i64,
+    slope_centi_deg: i64,
+    surface: crate::tree::environment::SurfaceKind,
+    light_milli: i64,
+    /// The growth multiplier the tree feels at its place: slope, slope limit,
+    /// surface and snow shortening folded into one value.
+    scale_milli: i64,
+    obstacles: Vec<[u64; 4]>,
+}
+
+fn env_effect(params: &TreeParams, place: [f32; 2], reach: f32) -> EnvEffect {
+    let env = params.environment.clamped();
+    // Root obstacles bend the roots even when the environment switch is off,
+    // so nearby obstacles always take part in the signature.
+    let mut obstacles: Vec<[u64; 4]> = Vec::new();
+    for obstacle in &params.roots.clamped().obstacles {
+        let dx = place[0] - obstacle.center[0];
+        let dz = place[1] - obstacle.center[1];
+        let limit = obstacle.radius + reach + 0.5;
+        if dx * dx + dz * dz <= limit * limit {
+            obstacles.push([
+                obstacle.center[0].to_bits() as u64 | ((obstacle.center[1].to_bits() as u64) << 32),
+                obstacle.radius.to_bits() as u64,
+                obstacle.height.to_bits() as u64,
+                u64::from(obstacle.height >= -0.001),
+            ]);
+        }
+    }
+    obstacles.sort();
+    if !env.on {
+        return EnvEffect {
+            active: false,
+            height_mm: 0,
+            slope_centi_deg: 0,
+            surface: crate::tree::environment::SurfaceKind::Soil,
+            light_milli: 0,
+            scale_milli: 1000,
+            obstacles,
+        };
+    }
+    let field = crate::tree::environment::TerrainField::from_environment(&env, params.seed);
+    let light = if env.light_on && env.light_strength > 0.0 {
+        env.light_strength * field.sun_exposure(place[0], place[1], env.sun_direction())
+    } else {
+        0.0
+    };
+    let slope = field.slope_degrees(place[0], place[1]);
+    let limit = env.slope_limit.max(1.0);
+    let slope_factor = if slope <= 0.0 {
+        1.0
+    } else if slope > limit {
+        0.05
+    } else {
+        1.0 - 0.8 * (slope / limit)
+    };
+    let surface = field.surface(place[0], place[1]);
+    let snow_factor = if surface == crate::tree::environment::SurfaceKind::Snow {
+        1.0 - 0.45 * env.snow_shorten
+    } else {
+        1.0
+    };
+    let growth_scale = (slope_factor * snow_factor).clamp(0.05, 1.0);
+    EnvEffect {
+        active: true,
+        height_mm: (field.height(place[0], place[1]) * 1000.0).round() as i64,
+        slope_centi_deg: (slope * 100.0).round() as i64,
+        surface,
+        light_milli: (light * 1000.0).round() as i64,
+        scale_milli: (growth_scale * 1000.0).round() as i64,
+        obstacles,
+    }
 }
 
 /// A whole forest: the instances, their meshes and their level counts.
@@ -2201,6 +2507,259 @@ impl ForestScene {
         changed
     }
 
+    /// Update the forest in place after a selective edit, an environment or
+    /// ecosystem change, or a growth change. Only trees whose instance,
+    /// site, stage, materials or nearby environment really changed are built
+    /// again; every other tree keeps its mesh, posed copy and pose cache
+    /// byte for byte. Returns how many trees were rebuilt and how many 8 m
+    /// tiles they touch.
+    #[allow(clippy::too_many_arguments)]
+    pub fn refresh(
+        &mut self,
+        params: &TreeParams,
+        materials: &Materials,
+        forest: &ForestParams,
+        variation: Option<&ForestVariation>,
+        growth: f32,
+        camera: &ForestCamera,
+    ) -> TileRebuild {
+        let started = Instant::now();
+        let forest = forest.clamped();
+        let instance_list = instances(&forest);
+        let species = resolve_species(params, materials, &forest, variation, true);
+        let speeds = forest_site_speeds(&forest, &species, &instance_list);
+        let old_species = std::mem::take(&mut self.species);
+        let old_trees = std::mem::take(&mut self.trees);
+        let old_cache = std::mem::take(&mut self.cache);
+        let mut old_posed: Vec<Option<TreeMesh>> = std::mem::take(&mut self.posed)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut old_caches: Vec<Option<PoseCache>> = std::mem::take(&mut self.caches)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut old_slots: Vec<Option<OldTreeSlot>> = old_trees
+            .into_iter()
+            .zip(old_cache)
+            .map(|(tree, cache)| Some(OldTreeSlot { tree, cache }))
+            .collect();
+        let mut key_map: HashMap<(u32, u64), usize> = HashMap::with_capacity(old_slots.len());
+        for (slot, entry) in old_slots.iter().enumerate() {
+            if let Some(entry) = entry {
+                key_map.insert(
+                    (entry.tree.instance.index, entry.tree.instance.seed_offset),
+                    slot,
+                );
+            }
+        }
+        let species_count = species.len().max(1);
+        let mut trees = Vec::with_capacity(instance_list.len());
+        let mut posed = Vec::with_capacity(instance_list.len());
+        let mut caches = Vec::with_capacity(instance_list.len());
+        let mut cache = Vec::with_capacity(instance_list.len());
+        let mut tiles: BTreeSet<(i32, i32)> = BTreeSet::new();
+        let mut rebuilt = 0usize;
+        let mut local_height: Option<f32> = None;
+        for instance in instance_list {
+            let setup_index = (instance.species as usize).min(species_count - 1);
+            let setup = &species[setup_index];
+            let billboard = billboard_for(&self.billboards, setup_index);
+            let speed = site_speed(&speeds, instance.index);
+            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index, speed);
+            let tree_materials_now = tree_materials(setup, forest.seed, &instance, variation);
+            let key = (instance.index, instance.seed_offset);
+            let slot_index = key_map
+                .get(&key)
+                .copied()
+                .filter(|&index| old_slots[index].is_some());
+            let mut reuse = false;
+            if let Some(index) = slot_index {
+                let entry = old_slots[index].as_ref().expect("checked above");
+                let old = &entry.tree;
+                let old_species_index =
+                    (old.instance.species as usize).min(old_species.len().saturating_sub(1));
+                let geometry_same = old.instance.position == instance.position
+                    && old.instance.rotation_degrees == instance.rotation_degrees
+                    && old.instance.scale == instance.scale
+                    && old.instance.species == instance.species
+                    && old.instance.tint == instance.tint
+                    && old.instance.tilt_degrees == instance.tilt_degrees
+                    && (old.instance.ground_height - instance.ground_height).abs() < 1e-4;
+                if geometry_same
+                    && let Some(old_setup) = old_species.get(old_species_index)
+                    && setup_shape_eq(old_setup, setup)
+                {
+                    let mut reach = old.mesh.bounds.size().y * old.instance.scale + 2.0;
+                    let roots = setup.params.roots.clamped();
+                    if roots.on {
+                        reach = reach.max(roots.spread * 2.5 + 4.0);
+                    }
+                    let old_effect = env_effect(&old_setup.params, old.instance.position, reach);
+                    let new_effect = env_effect(&setup.params, instance.position, reach);
+                    let ages_same = match (old.age, age) {
+                        (Some(a), Some(b)) => (a - b).abs() < 1e-4,
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    let values_same = old.stage == stage
+                        && (old.stage_blend - stage_blend).abs() < 1e-5
+                        && ages_same
+                        && old.materials == tree_materials_now
+                        && old.species_name == setup.name
+                        && old.season == setup.season
+                        && (old.season_amount - setup.season_amount).abs() < 1e-6;
+                    reuse = old_effect == new_effect && values_same;
+                }
+            }
+            if reuse {
+                let index = slot_index.expect("reuse needs a slot");
+                let entry = old_slots[index].take().expect("checked above");
+                let mut tree = entry.tree;
+                tree.instance = instance;
+                tree.species_name = setup.name.clone();
+                tree.materials = tree_materials_now;
+                tree.season = setup.season;
+                tree.season_amount = setup.season_amount;
+                tree.stage = stage;
+                tree.stage_blend = stage_blend;
+                tree.stage_spread = forest.stage_spread;
+                tree.age = age;
+                tree.growth_speed = speed;
+                posed.push(old_posed[index].take().unwrap_or_else(|| tree.mesh.clone()));
+                caches.push(old_caches[index].take().unwrap_or_default());
+                cache.push(entry.cache);
+                trees.push(tree);
+                continue;
+            }
+            if let Some(index) = slot_index {
+                old_slots[index] = None;
+                old_posed[index] = None;
+                old_caches[index] = None;
+            }
+            let height = *local_height.get_or_insert_with(|| {
+                let staged =
+                    crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
+                generator::generate_level(&staged, 0, growth)
+                    .bounds
+                    .size()
+                    .y
+                    .max(0.5)
+            });
+            let raw_level = camera.level_for(
+                camera.distance_to(&instance, height),
+                height * instance.scale,
+            );
+            let (level, mesh) = choose_tree(
+                setup,
+                forest.seed,
+                &instance,
+                raw_level,
+                growth,
+                billboard,
+                camera.eye,
+                variation,
+                stage,
+                stage_blend,
+            );
+            let mut slot: [Option<TreeMesh>; LOD_COUNT as usize] = std::array::from_fn(|_| None);
+            if level != BILLBOARD_LEVEL {
+                slot[level.min(LOD_COUNT as usize - 1)] = Some(mesh.clone());
+            }
+            posed.push(mesh.clone());
+            caches.push(PoseCache::default());
+            cache.push(slot);
+            tiles.insert(crate::tree::paint::tile_key(instance.position));
+            trees.push(ForestTree {
+                instance,
+                level,
+                mesh,
+                species_name: setup.name.clone(),
+                materials: tree_materials_now,
+                season: setup.season,
+                season_amount: setup.season_amount,
+                stage,
+                stage_blend,
+                stage_spread: forest.stage_spread,
+                age,
+                growth_speed: speed,
+            });
+            rebuilt += 1;
+        }
+        self.trees = trees;
+        self.cache = cache;
+        self.posed = posed;
+        self.caches = caches;
+        self.species = species;
+        self.forest = forest;
+        self.growth = growth;
+        self.variation = variation.copied();
+        self.count_levels();
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        self.build_ms = ms;
+        TileRebuild {
+            tiles: tiles.len(),
+            trees_rebuilt: rebuilt,
+            ms,
+        }
+    }
+
+    /// Capture one built tree as a saved individual, with the varied
+    /// generator values, resolved stage and materials the forest used.
+    pub fn capture_tree(
+        &self,
+        index: usize,
+        name: impl Into<String>,
+    ) -> Option<crate::tree::individual::IndividualFile> {
+        let tree = self.trees.get(index)?;
+        let instance = tree.instance;
+        let setup_index = (instance.species as usize).min(self.species.len().saturating_sub(1));
+        let setup = self.species.get(setup_index)?;
+        let offset = self
+            .variation
+            .map(|value| value.individual_offset)
+            .unwrap_or(0);
+        let mut base = if let Some((variation, seed_mode)) = setup.variation {
+            let settings = ForestVariation {
+                variation,
+                seed_mode,
+                individual_offset: offset,
+            };
+            settings.params_for(&setup.params, self.forest.seed, &instance)
+        } else {
+            let mut params = setup.params.clone();
+            params.seed = instance.tree_seed(setup.params.seed, self.forest.seed);
+            params
+        };
+        // The capture opens at the world origin, so keep its obstacles at the
+        // same place relative to the tree.
+        for obstacle in &mut base.roots.obstacles {
+            obstacle.center[0] -= instance.position[0];
+            obstacle.center[1] -= instance.position[1];
+        }
+        let variation_seed = if let Some((variation, _)) = setup.variation {
+            variation
+                .seed
+                .wrapping_add(instance.tree_seed(offset, self.forest.seed))
+        } else {
+            instance.tree_seed(offset, self.forest.seed)
+        };
+        Some(crate::tree::individual::IndividualFile::capture(
+            name,
+            crate::tree::individual::species_id_for_name(&tree.species_name),
+            tree.species_name.clone(),
+            variation_seed,
+            tree.age,
+            setup.lifespan,
+            setup.growth_rate,
+            tree.stage,
+            tree.stage_blend,
+            self.growth,
+            base,
+            tree.materials.clone(),
+        ))
+    }
+
     /// Replace the instance list after a paint stroke. Trees that are still
     /// there keep their built mesh, their posed copy and their pose cache;
     /// only new trees are built and posed from the generator. Returns how
@@ -2513,9 +3072,11 @@ impl ForestScene {
         // own material colour and per-vertex colour variation. Its geometry is
         // already in world space, so it is drawn as a still mesh.
         for kind in crate::tree::ground::layer(&self.forest).kinds {
-            let mut materials = Materials::default();
-            materials.bark_color = kind.color;
-            materials.leaf_color = kind.color;
+            let mut materials = Materials {
+                bark_color: kind.color,
+                leaf_color: kind.color,
+                ..Default::default()
+            };
             materials.bark_texture.clear();
             materials.leaf_texture.clear();
             materials.two_sided = true;

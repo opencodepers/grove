@@ -617,6 +617,10 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
     }
     controls.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
+            forest_heading(ui, &theme, "TREE SELECTION");
+            if tree_selection_controls(ui, state, &theme) {
+                forest = state.forest.clamped();
+            }
             forest_heading(ui, &theme, "PAINT");
             paint_controls(ui, state, &mut forest);
             forest_heading(ui, &theme, "SPECIES");
@@ -1535,9 +1539,193 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
         state.wind = wind.clamped();
     }
     if changed {
+        // The rebuild check decides: layout fields resample the forest, while
+        // environment, ecosystem, growth and root obstacle edits refresh only
+        // the trees whose result changes.
         state.forest = forest.clamped();
-        state.built_forest = None;
     }
+}
+
+/// Selective forest editing for the Forest panel: pick trees in the viewport,
+/// then capture, regrow, swap, age or delete only those trees. The selection
+/// is saved in the forest values, so scenes and forest files reopen it.
+fn tree_selection_controls(ui: &mut egui::Ui, state: &mut AppState, theme: &Theme) -> bool {
+    let mut mutated = false;
+    let selected = state.selected_trees();
+    let count = selected.len();
+    let total = state.forest_scene.as_ref().map_or(0, |scene| scene.len());
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+        ui.label(
+            egui::RichText::new(format!("{count} of {total} selected"))
+                .font(theme::caption())
+                .strong()
+                .color(if count > 0 {
+                    theme.palette.accent_default
+                } else {
+                    theme.palette.text_secondary
+                }),
+        )
+        .on_hover_text(
+            "Use Select in the forest viewport: click a tree, Shift+click to add trees, Shift+drag a box. Plain drag still orbits.",
+        );
+        if ui
+            .add_enabled(count > 0, egui::Button::new("Capture tree"))
+            .on_hover_text("Save the first selected tree to the Individuals library.")
+            .clicked()
+        {
+            let name = state.individual_name.clone();
+            match state.capture_selected_tree_individual(&name) {
+                Ok(saved) => {
+                    state.status.ok(format!("Captured “{saved}”."));
+                    state.individuals_window = true;
+                }
+                Err(error) => {
+                    state.status.error(error.clone());
+                    state.individuals_status = error;
+                }
+            }
+        }
+        if ui
+            .add_enabled(count > 0, egui::Button::new("Regrow"))
+            .on_hover_text("Regrow the selected trees with new seeds. No other tree changes.")
+            .clicked()
+        {
+            mutated = state.regrow_selected_trees() > 0 || mutated;
+        }
+        if ui
+            .add_enabled(count > 0, egui::Button::new("Delete"))
+            .on_hover_text("Delete only the selected trees. Other trees keep their keys and meshes.")
+            .clicked()
+        {
+            mutated = state.delete_selected_trees() > 0 || mutated;
+        }
+        if ui
+            .add_enabled(count > 0, egui::Button::new("Clear"))
+            .on_hover_text("Clear the tree selection.")
+            .clicked()
+        {
+            state.clear_tree_selection();
+            mutated = true;
+        }
+    });
+    // Species swap row: forest species entries plus every library species.
+    let mut targets: Vec<(String, String)> = Vec::new();
+    for (index, entry) in state.forest.species.iter().enumerate() {
+        targets.push((
+            format!("f:{index}"),
+            format!("Forest · {}", entry.label("Current tree")),
+        ));
+    }
+    for entry in crate::tree::library::all() {
+        targets.push((
+            format!("lib:{}", entry.id),
+            format!("Library · {}", entry.name),
+        ));
+    }
+    if targets.is_empty() {
+        return mutated;
+    }
+    if !targets
+        .iter()
+        .any(|(value, _)| value == &state.swap_species)
+    {
+        state.swap_species = targets[0].0.clone();
+    }
+    let selected_label = targets
+        .iter()
+        .find(|(value, _)| value == &state.swap_species)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_default();
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+        egui::ComboBox::from_id_salt("forest_swap_species")
+            .selected_text(egui::RichText::new(selected_label).font(theme::caption()))
+            .width(190.0)
+            .show_ui(ui, |ui| {
+                for (value, label) in &targets {
+                    ui.selectable_value(&mut state.swap_species, value.clone(), label);
+                }
+            });
+        if ui
+            .add_enabled(count > 0, egui::Button::new("Swap species"))
+            .on_hover_text("Swap only the selected trees to the chosen species. Every other tree stays as it is.")
+            .clicked()
+        {
+            let target = state.swap_species.clone();
+            let swapped = if let Some(index) = target.strip_prefix("f:") {
+                index
+                    .parse::<usize>()
+                    .map(|index| state.swap_selected_trees(index))
+                    .unwrap_or(0)
+            } else if let Some(id) = target.strip_prefix("lib:") {
+                state.swap_selected_trees_library(id)
+            } else {
+                0
+            };
+            mutated = swapped > 0 || mutated;
+        }
+    });
+    // Age row: set or clear a per-tree age override for the selection.
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+        ui.label(
+            egui::RichText::new("Age")
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+        );
+        ui.add(
+            crate::ui::kit::Number::new(&mut state.selected_age)
+                .speed(0.5)
+                .range(0.0..=state.forest.lifespan)
+                .suffix(" yr"),
+        );
+        if ui
+            .add_enabled(count > 0, egui::Button::new("Set age"))
+            .on_hover_text("Grow only the selected trees at this age. Only trees whose stage or blend changes are rebuilt.")
+            .clicked()
+        {
+            let age = state.selected_age;
+            mutated = state.age_selected_trees(Some(age)) > 0 || mutated;
+        }
+        if ui
+            .add_enabled(count > 0, egui::Button::new("Clear age"))
+            .on_hover_text("Remove the age override from the selected trees.")
+            .clicked()
+        {
+            mutated = state.age_selected_trees(None) > 0 || mutated;
+        }
+    });
+    // Full rebuild and the last refresh note.
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+        if ui
+            .button("Full rebuild")
+            .on_hover_text("Rebuild every tree from the generator now, instead of refreshing only changed trees.")
+            .clicked()
+        {
+            state.full_rebuild();
+            mutated = true;
+        }
+        let note = if state.last_rebuild_note.is_empty() {
+            "Edits rebuild only the trees whose result changes.".to_owned()
+        } else {
+            state.last_rebuild_note.clone()
+        };
+        ui.label(
+            egui::RichText::new(note)
+                .font(theme::caption())
+                .color(theme.palette.text_muted),
+        )
+        .on_hover_text(
+            "Environment, ecosystem, obstacle, age, stage and growth edits refresh only changed trees. Layout, variation, growth multiplier, LOD, billboards, sculpt, materials and season changes need a full rebuild; press Full rebuild any time.",
+        );
+    });
+    mutated
 }
 
 /// The Generation panel for a plant form that is not a tree. The tree zone

@@ -15,6 +15,36 @@ just because the desktop implementation exists.
 - **Browser build** — the wasm/WebGL2 window built by `tools/build-web.sh` and
   deployed to Pages.
 
+## Captured individuals (unreleased)
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Capture a single plant or selected forest tree | **Window → Individuals**, name field, **Capture current plant** / **Capture selected tree**; Forest panel **Capture tree** | `grove individual save`, `--individual-capture N`; MCP `save_individual` / `capture_individual` | Saved files carry full generator values, seed, age, stage, materials and sculpt dabs | Same window and capture code; entries live in tab memory |
+| Library list with thumbnails | Reads `grove_individuals/*.individual.json` and PNG; software preview regenerates missing thumbnails | `grove individual list [--dir]`; MCP `list_individuals` | Versioned JSON (`version: 1`) plus PNG | Same rows from in-tab memory with software preview thumbnails |
+| Open, rename, delete, place back | Row buttons; open loads a single plant; place adds a one-tree species share to the forest | `grove individual open FILE [--out]`; MCP `open_individual`, `rename_individual`, `delete_individual` | Scene files keep `species_id` and `species_name` | Same row actions; no disk writes |
+
+**Verified:** `tests/individuals.rs`, `tests/mcp.rs`, `tests/rough_edges.rs`; shots in `docs/shots/individuals/`. **Not verified:** live browser disk persistence (the browser intentionally keeps entries in tab memory and downloads JSON).
+
+## Selective forest editing (unreleased)
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Pick trees in the viewport | **Select** tool: click, Shift+click, Shift+drag box; highlight overlay; **Clear** | `grove forest select FILE --trees 1,4`; MCP `select_trees` | Selection saves as `selected_trees` in scenes, presets and forest files | Same viewport picking and selection code |
+| Regrow, swap, delete, age | Forest panel selection row and Individuals capture; per-action undo/redo | `grove forest regrow|swap|delete|age`; MCP `regrow_trees`, `swap_trees`, `delete_trees`, `age_trees` | Saved as `tree_actions`; viewport, glTF/GLB/OBJ, atlas and `forest.json` replay the same actions | Same app actions and save paths |
+| Rebuild scope and report | 8 m tiles of the edited trees; status bar and Forest panel show the rebuilt count | Refresh report `tiles` and `trees_rebuilt` in proof tests | `forest.json` trees match the viewport | Same `ForestScene::refresh` code |
+
+**Verified:** `tests/selective_regeneration.rs` (including a headless GPU app pick/select/regrow/swap/delete/undo/redo round trip), `tests/mcp.rs`; shots in `docs/shots/selective-forest/`. **Limit:** layout fields resample the scatter and re-index keys; actions apply to the keys of the new scatter.
+
+## Dynamic environment and incremental growth (unreleased)
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Environment, terrain, sun, temperature, slope, obstacle and ecosystem refresh | Only trees whose result changes rebuild; far trees keep exact mesh bytes; rebuilt count in status bar and Forest panel; **Full rebuild** button | Builds from current forest values; `forest.json` carries the edited fields | Exports match the viewport | Same `ForestScene::refresh` code |
+| Growth updates: age, max age, growth rate, stage, blend, site growth speed | Resolved stage and blend compared per tree; unchanged trees keep mesh bytes; panel hover text and docs name full-rebuild cases | `grove forest age`, `--age`, `--stage`, `--stage-blend`, `--stage-spread`, `--age-spread`; MCP `age_trees` | Exported stage, age and growth speed match the viewport | Same app code |
+| Proof and numbers | `tests/dynamic_environment.rs`, `tests/incremental_growth.rs`; 500-tree age update under 100 ms; `tools/bench_incremental.rs` and `docs/PERFORMANCE.md` | Refresh report `trees_rebuilt` and `ms` | n/a | Same tests and shared generator |
+
+**Verified:** `tests/dynamic_environment.rs`, `tests/incremental_growth.rs`; shots in `docs/shots/dynamic-environment/` and `docs/shots/incremental-growth/`. **Limit:** changing layout, variation, growth multiplier, LOD, billboards, sculpt or materials is a full rebuild; the panel hover text and docs say so.
+
 ## Seasons
 
 | Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
@@ -408,6 +438,10 @@ responses extend it and no copy replaces it.
 ## Related docs
 
 - [`ENVIRONMENT.md`](ENVIRONMENT.md) — terrain, surface, light and obstacle growth controls, files, flags and proofs.
+- [`INDIVIDUALS.md`](INDIVIDUALS.md) — captured individuals library, thumbnails, files, CLI, MCP and proofs.
+- [`SELECTION.md`](SELECTION.md) — forest tree picking, regrow, swap, age, delete, undo/redo, files and proofs.
+- [`DYNAMIC_ENVIRONMENT.md`](DYNAMIC_ENVIRONMENT.md) — incremental environment, obstacle, terrain and ecosystem refresh.
+- [`INCREMENTAL.md`](INCREMENTAL.md) — incremental growth updates, readouts and full-rebuild cases.
 - [`ECOSYSTEMS.md`](ECOSYSTEMS.md) — ecosystem density map, species preferences, competition, canopy layers, Ground cover window, flags and proofs.
 - [`GROWTH.md`](GROWTH.md) — growth stages and blends, GPU wind on the single tree, the glTF growth bake, flags and proofs.
 - [`ROOTS.md`](ROOTS.md) — root controls, profiles, exports, flags and proofs.

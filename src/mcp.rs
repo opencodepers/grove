@@ -259,13 +259,32 @@ impl Server {
             }
             "new_tree" => {
                 let species_path = optional_str(args, "species");
+                let species_library = optional_str(args, "species_library");
                 let preset = optional_str(args, "preset");
                 if species_path.is_some() && preset.is_some() {
                     return Err("Use either preset or species, not both.".to_owned());
                 }
+                if species_library.is_some()
+                    && (species_path.is_some()
+                        || preset.is_some()
+                        || optional_str(args, "preset_file").is_some())
+                {
+                    return Err(
+                        "Use species_library alone, not with preset, preset_file or species."
+                            .to_owned(),
+                    );
+                }
                 let options = scene_options(args)?;
                 let seed = options.seed;
-                let (label, scene) = if let Some(preset_path) = &options.preset_file {
+                let (label, scene) = if let Some(id) = species_library {
+                    let scene = agent::library_scene(&id, &options)?;
+                    let label = if scene.species_name.trim().is_empty() {
+                        id.clone()
+                    } else {
+                        scene.species_name.clone()
+                    };
+                    (label, scene)
+                } else if let Some(preset_path) = &options.preset_file {
                     if species_path.is_some() || preset.is_some() {
                         return Err("Use preset_file alone, not with preset or species.".to_owned());
                     }
@@ -283,11 +302,14 @@ impl Server {
                     agent::apply_scene_options(&mut scene, &options)?;
                     (preset, scene)
                 };
+                let kind = if scene.mode == crate::tree::forest::SceneMode::Forest {
+                    format!("forest of {} trees", scene.forest.count)
+                } else {
+                    scene.params.form.label().to_lowercase()
+                };
                 let mut text = format!(
                     "Created {} {} with seed {}.",
-                    label,
-                    scene.params.form.label().to_lowercase(),
-                    scene.params.seed
+                    label, kind, scene.params.seed
                 );
                 if let Some(out) = optional_str(args, "out") {
                     let path = PathBuf::from(out);
@@ -422,8 +444,265 @@ impl Server {
                 self.scene_path = Some(out.clone());
                 Ok(format!("Saved {}.", out.display()))
             }
+            "list_individuals" => {
+                let dir = optional_str(args, "dir")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(crate::tree::individual::INDIVIDUAL_DIR));
+                let list = crate::tree::individual::saved_individuals(&dir);
+                let mut lines = Vec::new();
+                for (index, saved) in list.iter().enumerate() {
+                    let item = &saved.individual;
+                    lines.push(format!(
+                        "{index}\t{}\t{}\tseed {}\t{}\t{}",
+                        item.name,
+                        item.species_name,
+                        item.variation_seed,
+                        item.age
+                            .map(|age| format!("{age:.0} yr"))
+                            .unwrap_or_else(|| format!("{:?}", item.stage)),
+                        saved.path.display()
+                    ));
+                }
+                if lines.is_empty() {
+                    Ok(format!("No captured individuals in {}.", dir.display()))
+                } else {
+                    Ok(lines.join("\n"))
+                }
+            }
+            "save_individual" | "capture_individual" => {
+                let name =
+                    optional_str(args, "name").unwrap_or_else(|| "Captured individual".to_owned());
+                let dir = optional_str(args, "dir")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(crate::tree::individual::INDIVIDUAL_DIR));
+                let scene = self.scene.as_ref().ok_or_else(|| {
+                    "No tree in memory. Call new_tree or load_scene first.".to_owned()
+                })?;
+                let individual = match optional_u64(args, "tree")? {
+                    Some(index) => {
+                        if !scene.mode.is_forest() {
+                            return Err(
+                                "The tree in memory is not a forest. Add a forest or omit tree."
+                                    .to_owned(),
+                            );
+                        }
+                        agent::capture_tree_from_scene(scene, index as usize, &name)?
+                    }
+                    None => agent::individual_from_scene(scene, &name),
+                };
+                let opened = individual.to_scene();
+                let params = opened.effective_params();
+                let mesh = crate::tree::generator::generate_level(&params, 0, opened.growth);
+                let thumb = crate::preview::render_tree_materials(
+                    &mesh,
+                    &opened.seasonal_materials(),
+                    176,
+                    124,
+                    mesh.bounds,
+                );
+                let path =
+                    crate::tree::individual::save_individual(&dir, &individual, Some(&thumb))?;
+                Ok(format!(
+                    "Saved individual “{}” to {} ({} seed, {} sculpt dabs).",
+                    individual.name,
+                    path.display(),
+                    individual.variation_seed,
+                    individual.params.sculpt.len()
+                ))
+            }
+            "open_individual" => {
+                let (path, _) = resolve_individual(args)?;
+                let individual = crate::tree::individual::load_individual(&path)?;
+                let text = format!(
+                    "Opened “{}”: {} · seed {} · {} sculpt dabs · {}",
+                    individual.name,
+                    if individual.species_name.trim().is_empty() {
+                        "captured plant"
+                    } else {
+                        individual.species_name.as_str()
+                    },
+                    individual.variation_seed,
+                    individual.params.sculpt.len(),
+                    path.display()
+                );
+                self.scene = Some(individual.to_scene());
+                self.scene_path = None;
+                Ok(text)
+            }
+            "rename_individual" => {
+                let new_name =
+                    require_str(args, "new_name").or_else(|_| require_str(args, "newName"))?;
+                let (path, _) = resolve_individual(args)?;
+                let (new_path, individual) =
+                    crate::tree::individual::rename_individual(&path, &new_name)?;
+                Ok(format!(
+                    "Renamed to “{}”: {}",
+                    individual.name,
+                    new_path.display()
+                ))
+            }
+            "delete_individual" => {
+                let (path, _) = resolve_individual(args)?;
+                crate::tree::individual::delete_individual(&path)?;
+                Ok(format!("Deleted {}.", path.display()))
+            }
+            "select_trees" => {
+                let scene = self.scene.as_mut().ok_or_else(|| {
+                    "No tree in memory. Call new_tree or load_scene first.".to_owned()
+                })?;
+                let keys = tree_keys_arg(args, &scene.forest)?;
+                scene.forest.selected_trees = keys.clone();
+                Ok(format!("Selected {} tree(s): {keys:?}.", keys.len()))
+            }
+            "regrow_trees" => {
+                let scene = self.scene.as_mut().ok_or_else(|| {
+                    "No tree in memory. Call new_tree or load_scene first.".to_owned()
+                })?;
+                let keys = tree_keys_arg(args, &scene.forest)?;
+                let seed = optional_u64(args, "seed")?;
+                for (position, key) in keys.iter().enumerate() {
+                    let seed_offset = match seed {
+                        Some(seed) => seed.wrapping_add(position as u64 * 1_000_003 + 1),
+                        None => crate::tree::forest::next_regrow_seed(&scene.forest, *key),
+                    };
+                    scene
+                        .forest
+                        .tree_actions
+                        .push(crate::tree::forest::TreeAction {
+                            tree: *key,
+                            kind: crate::tree::forest::TreeActionKind::Regrow { seed_offset },
+                        });
+                }
+                Ok(format!(
+                    "Regrew {} tree(s) with new seeds. Only those trees change.",
+                    keys.len()
+                ))
+            }
+            "swap_trees" => {
+                let scene = self.scene.as_mut().ok_or_else(|| {
+                    "No tree in memory. Call new_tree or load_scene first.".to_owned()
+                })?;
+                let keys = tree_keys_arg(args, &scene.forest)?;
+                if let Some(id) = optional_str(args, "species_library")
+                    .or_else(|| optional_str(args, "speciesLibrary"))
+                {
+                    let entry = crate::tree::library::find(&id).ok_or_else(|| {
+                        format!("No library species named '{id}'. Use list_species.")
+                    })?;
+                    let definition = entry.species();
+                    let name = definition.name.clone();
+                    let extra = scene
+                        .forest
+                        .tree_actions
+                        .iter()
+                        .filter(|action| {
+                            matches!(
+                                &action.kind,
+                                crate::tree::forest::TreeActionKind::Swap {
+                                    definition: Some(_),
+                                    ..
+                                }
+                            )
+                        })
+                        .count();
+                    let first = scene.forest.species.len().max(1) + extra;
+                    for (offset, key) in keys.iter().enumerate() {
+                        scene
+                            .forest
+                            .tree_actions
+                            .push(crate::tree::forest::TreeAction {
+                                tree: *key,
+                                kind: crate::tree::forest::TreeActionKind::Swap {
+                                    species: first + offset,
+                                    name: name.clone(),
+                                    definition: Some(definition.clone()),
+                                },
+                            });
+                    }
+                    Ok(format!("Swapped {} tree(s) to {name}.", keys.len()))
+                } else if let Some(index) = optional_u64(args, "species_index")
+                    .ok()
+                    .flatten()
+                    .or_else(|| optional_u64(args, "speciesIndex").ok().flatten())
+                    .map(|value| value as usize)
+                    .or_else(|| {
+                        optional_string_or_number(args, "species").map(|value| value as usize)
+                    })
+                {
+                    let entry = scene.forest.species.get(index).ok_or_else(|| {
+                        format!(
+                            "Species index {index} is out of range: the forest lists {} species.",
+                            scene.forest.species.len()
+                        )
+                    })?;
+                    let name = entry.label("Current tree");
+                    for key in &keys {
+                        scene
+                            .forest
+                            .tree_actions
+                            .push(crate::tree::forest::TreeAction {
+                                tree: *key,
+                                kind: crate::tree::forest::TreeActionKind::Swap {
+                                    species: index,
+                                    name: name.clone(),
+                                    definition: None,
+                                },
+                            });
+                    }
+                    Ok(format!("Swapped {} tree(s) to {name}.", keys.len()))
+                } else {
+                    Err("swap_trees needs species_library or species_index.".to_owned())
+                }
+            }
+            "delete_trees" => {
+                let scene = self.scene.as_mut().ok_or_else(|| {
+                    "No tree in memory. Call new_tree or load_scene first.".to_owned()
+                })?;
+                let keys = tree_keys_arg(args, &scene.forest)?;
+                for key in &keys {
+                    scene
+                        .forest
+                        .tree_actions
+                        .push(crate::tree::forest::TreeAction {
+                            tree: *key,
+                            kind: crate::tree::forest::TreeActionKind::Delete,
+                        });
+                }
+                scene
+                    .forest
+                    .selected_trees
+                    .retain(|key| !keys.contains(key));
+                let left = crate::tree::forest::instances(&scene.forest).len();
+                Ok(format!("Deleted {} tree(s); {left} remain.", keys.len()))
+            }
+            "age_trees" => {
+                let scene = self.scene.as_mut().ok_or_else(|| {
+                    "No tree in memory. Call new_tree or load_scene first.".to_owned()
+                })?;
+                let keys = tree_keys_arg(args, &scene.forest)?;
+                let age = match args.get("age") {
+                    None | Some(Value::Null) => None,
+                    Some(_) => Some(crate::tree::growth::clamp_age(
+                        optional_f32(args, "age")?.ok_or_else(|| "Cannot read age.".to_owned())?,
+                        scene.forest.lifespan,
+                    )),
+                };
+                for key in &keys {
+                    scene
+                        .forest
+                        .tree_actions
+                        .push(crate::tree::forest::TreeAction {
+                            tree: *key,
+                            kind: crate::tree::forest::TreeActionKind::Age { age },
+                        });
+                }
+                Ok(match age {
+                    Some(age) => format!("Set {} tree(s) to age {age:.1} years.", keys.len()),
+                    None => format!("Cleared the age override on {} tree(s).", keys.len()),
+                })
+            }
             other => Err(format!(
-                "Unknown tool '{other}'. Use list_presets, list_species, new_tree, set_param, get_params, export, render_preview, load_scene, save_scene, load_species or save_species."
+                "Unknown tool '{other}'. Use list_presets, list_species, new_tree, set_param, get_params, export, render_preview, load_scene, save_scene, load_species, save_species, list_individuals, save_individual, open_individual, rename_individual, delete_individual, select_trees, regrow_trees, swap_trees, delete_trees or age_trees."
             )),
         }
     }
@@ -484,11 +763,101 @@ fn optional_shader_colour(args: &Value, key: &str) -> Result<Option<[f32; 3]>, S
     }
 }
 
+/// Read a list of tree indices (`trees` as "1,4" text or an array) and map
+/// each display index to the stable tree key of the forest.
+fn tree_keys_arg(
+    args: &Value,
+    forest: &crate::tree::forest::ForestParams,
+) -> Result<Vec<u32>, String> {
+    let instances = crate::tree::forest::instances(forest);
+    let mut positions = Vec::new();
+    match args.get("trees").or_else(|| args.get("indices")) {
+        Some(Value::String(text)) => {
+            for part in text.split(|c: char| c == ',' || c.is_whitespace()) {
+                if part.trim().is_empty() {
+                    continue;
+                }
+                positions.push(part.trim().parse::<usize>().map_err(|_| {
+                    format!(
+                        "Cannot read tree index '{part}'. Use whole numbers separated by commas."
+                    )
+                })?);
+            }
+        }
+        Some(Value::Array(items)) => {
+            for item in items {
+                let index = item
+                    .as_u64()
+                    .ok_or_else(|| "Tree indices must be whole numbers.".to_owned())?;
+                positions.push(index as usize);
+            }
+        }
+        _ => {
+            return Err(
+                "Missing argument: trees. Give indices such as \"1,4,7\" or [1,4,7].".to_owned(),
+            );
+        }
+    }
+    if positions.is_empty() {
+        return Err("Give at least one tree index in trees.".to_owned());
+    }
+    let mut keys = Vec::new();
+    for position in positions {
+        let instance = instances.get(position).ok_or_else(|| {
+            format!(
+                "Tree index {position} is out of range: the forest has {} trees (0 to {}).",
+                instances.len(),
+                instances.len().saturating_sub(1)
+            )
+        })?;
+        if !keys.contains(&instance.index) {
+            keys.push(instance.index);
+        }
+    }
+    Ok(keys)
+}
+
+fn optional_string_or_number(args: &Value, key: &str) -> Option<u64> {
+    match args.get(key) {
+        Some(Value::Number(number)) => number.as_u64(),
+        Some(Value::String(text)) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn resolve_individual(args: &Value) -> Result<(PathBuf, PathBuf), String> {
+    let dir = optional_str(args, "dir")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(crate::tree::individual::INDIVIDUAL_DIR));
+    let raw = optional_str(args, "path")
+        .or_else(|| optional_str(args, "name"))
+        .ok_or_else(|| "Missing argument: name or path.".to_owned())?;
+    let direct = PathBuf::from(&raw);
+    if direct.is_file() {
+        return Ok((direct, dir));
+    }
+    let by_slug = crate::tree::individual::path_in(&dir, &raw);
+    if by_slug.is_file() {
+        return Ok((by_slug, dir));
+    }
+    if let Some(saved) = crate::tree::individual::saved_individuals(&dir)
+        .into_iter()
+        .find(|saved| saved.individual.name.eq_ignore_ascii_case(raw.trim()))
+    {
+        return Ok((saved.path, dir));
+    }
+    Err(format!(
+        "No individual file '{raw}' and none named '{raw}' in {}.",
+        dir.display()
+    ))
+}
+
 fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     let mut options = agent::SceneOptions {
         wind: Default::default(),
         environment: Default::default(),
         ecosystem: Default::default(),
+        individual_capture: None,
         seed: optional_u64(args, "seed")?,
         species_library: optional_str(args, "species_library")
             .or(optional_str(args, "speciesLibrary")),
@@ -1689,6 +2058,118 @@ fn tool_list() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": { "out": string_arg("Scene file path to write.") },
+            },
+        }),
+        json!({
+            "name": "list_individuals",
+            "description": "List captured individuals in grove_individuals/ (or dir).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "dir": string_arg("Folder with individual files. Defaults to grove_individuals.") },
+            },
+        }),
+        json!({
+            "name": "save_individual",
+            "description": "Capture the plant in memory, or one tree of the forest in memory by tree index, as a named individual with a software-rendered thumbnail in grove_individuals/.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": string_arg("Name of the captured individual."),
+                    "tree": { "type": "integer", "description": "Tree index in the forest in memory. Omit to capture the single plant." },
+                    "dir": string_arg("Folder for individual files. Defaults to grove_individuals."),
+                },
+            },
+        }),
+        json!({
+            "name": "open_individual",
+            "description": "Open a captured individual as a new plant in memory.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": string_arg("Individual name in the library."),
+                    "path": string_arg("Individual file path, instead of name."),
+                    "dir": string_arg("Folder with individual files. Defaults to grove_individuals."),
+                },
+            },
+        }),
+        json!({
+            "name": "rename_individual",
+            "description": "Rename a captured individual in the library.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": string_arg("Current individual name."),
+                    "new_name": string_arg("New individual name."),
+                    "dir": string_arg("Folder with individual files. Defaults to grove_individuals."),
+                },
+                "required": ["name", "new_name"],
+            },
+        }),
+        json!({
+            "name": "delete_individual",
+            "description": "Delete a captured individual and its thumbnail.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": string_arg("Individual name."),
+                    "path": string_arg("Individual file path, instead of name."),
+                    "dir": string_arg("Folder with individual files. Defaults to grove_individuals."),
+                },
+            },
+        }),
+        json!({
+            "name": "select_trees",
+            "description": "Select forest trees in memory by display index list; the selection saves with the scene.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "trees": { "description": "Tree indices such as \"1,4,7\" or [1,4,7]." } },
+                "required": ["trees"],
+            },
+        }),
+        json!({
+            "name": "regrow_trees",
+            "description": "Regrow the listed trees with new seeds without touching other trees.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "trees": { "description": "Tree indices such as \"1,4,7\" or [1,4,7]." },
+                    "seed": { "type": "integer", "description": "Optional base seed for the new trees." },
+                },
+                "required": ["trees"],
+            },
+        }),
+        json!({
+            "name": "swap_trees",
+            "description": "Swap the listed trees to another species, by species library id or forest species index.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "trees": { "description": "Tree indices such as \"1,4,7\" or [1,4,7]." },
+                    "species_library": string_arg("Species library id, such as oak or birch."),
+                    "species_index": { "type": "integer", "description": "Index in the forest species list." },
+                },
+                "required": ["trees"],
+            },
+        }),
+        json!({
+            "name": "delete_trees",
+            "description": "Delete the listed trees without touching other trees.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "trees": { "description": "Tree indices such as \"1,4,7\" or [1,4,7]." } },
+                "required": ["trees"],
+            },
+        }),
+        json!({
+            "name": "age_trees",
+            "description": "Set or clear the age override on the listed trees.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "trees": { "description": "Tree indices such as \"1,4,7\" or [1,4,7]." },
+                    "age": { "type": ["number", "null"], "description": "Age in years, or null to clear the override." },
+                },
+                "required": ["trees"],
             },
         }),
     ]

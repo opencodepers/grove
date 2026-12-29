@@ -686,6 +686,14 @@ pub(crate) fn tree_primitives(
             "TEXCOORD_3": wind3,
             "TEXCOORD_4": wind4,
         });
+        if !data.colors.is_empty()
+            && data.colors.iter().any(|c| {
+                (c[0] - 1.0).abs() > 1e-4 || (c[1] - 1.0).abs() > 1e-4 || (c[2] - 1.0).abs() > 1e-4
+            })
+        {
+            let colours = push_vec3_values(bin, buffer_views, accessors, &data.colors);
+            attributes["COLOR_0"] = json!(colours);
+        }
         if skinned {
             let joint_accessor = push_joints(
                 bin,
@@ -980,6 +988,11 @@ pub fn forest_obj_text(trees: &[ForestTree], mtl_name: &str) -> String {
     let _ = writeln!(out, "# units: meters, Y up, one object per tree");
     let _ = writeln!(out, "mtllib {mtl_name}");
     let mut vertex_offset = 0u32;
+    let with_colors = trees.iter().any(|tree| {
+        crate::export::obj::mesh_has_tint(&tree.mesh.leaves)
+            || crate::export::obj::mesh_has_tint(&tree.mesh.bark)
+            || crate::export::obj::mesh_has_tint(&tree.mesh.roots)
+    });
     let mut world = TreeMesh::default();
     for (index, tree) in trees.iter().enumerate() {
         compose(
@@ -998,9 +1011,30 @@ pub fn forest_obj_text(trees: &[ForestTree], mtl_name: &str) -> String {
             tree_name_for_age(index, &tree.species_name, tree.age)
         );
         let snow = tree.materials.snow;
-        vertex_offset = write_obj_part(&mut out, "Bark", &world.bark, vertex_offset, snow);
-        vertex_offset = write_obj_part(&mut out, "Bark", &world.roots, vertex_offset, snow);
-        vertex_offset = write_obj_part(&mut out, "Leaves", &world.leaves, vertex_offset, snow);
+        vertex_offset = write_obj_part(
+            &mut out,
+            "Bark",
+            &world.bark,
+            vertex_offset,
+            snow,
+            with_colors,
+        );
+        vertex_offset = write_obj_part(
+            &mut out,
+            "Bark",
+            &world.roots,
+            vertex_offset,
+            snow,
+            with_colors,
+        );
+        vertex_offset = write_obj_part(
+            &mut out,
+            "Leaves",
+            &world.leaves,
+            vertex_offset,
+            snow,
+            with_colors,
+        );
     }
     out
 }
@@ -1011,12 +1045,24 @@ fn write_obj_part(
     data: &MeshData,
     offset: u32,
     snow: f32,
+    with_colors: bool,
 ) -> u32 {
     if data.is_empty() {
         return offset;
     }
-    for p in &data.positions {
-        let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
+    // Leaf and petal cards carry their tint in vertex colours, so an OBJ
+    // reader that keeps `v x y z r g b` shows the petal colours.
+    for (index, p) in data.positions.iter().enumerate() {
+        if with_colors {
+            let c = data.colors.get(index).copied().unwrap_or([1.0, 1.0, 1.0]);
+            let _ = writeln!(
+                out,
+                "v {:.6} {:.6} {:.6} {:.6} {:.6} {:.6}",
+                p[0], p[1], p[2], c[0], c[1], c[2]
+            );
+        } else {
+            let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
+        }
     }
     for uv in &data.uvs {
         let _ = writeln!(out, "vt {:.6} {:.6}", uv[0], 1.0 - uv[1]);

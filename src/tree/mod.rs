@@ -11,6 +11,7 @@ pub mod generator;
 pub mod graph;
 pub mod ground;
 pub mod growth;
+pub mod individual;
 pub mod leaf;
 pub mod leaf_atlas;
 pub mod library;
