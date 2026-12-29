@@ -925,7 +925,11 @@ fn selectable_at(ui: &mut Ui, selected: bool, text: &str) -> Response {
     let c = &t.components.button;
     let d = t.density_scale();
     let enabled = ui.is_enabled();
-    let w = (typography::measure(ui.ctx(), text, TypeRole::Body) + 2.0 * c.pad_x).max(24.0);
+    // The selected state paints in BodyStrong, which is wider: measure both so
+    // the label never truncates when it is selected.
+    let body = typography::measure(ui.ctx(), text, TypeRole::Body);
+    let strong = typography::measure(ui.ctx(), text, TypeRole::BodyStrong);
+    let w = (body.max(strong) + 2.0 * c.pad_x).max(24.0);
     let (rect, _) = ui.allocate_exact_size(vec2(w, d.control_h), Sense::hover());
     let id = ui.next_auto_id();
     ui.skip_ahead_auto_ids(1);

@@ -23,6 +23,7 @@ fn solid(kind: LeafShapeKind) -> LeafSpec {
         fold_degrees: 24.0,
         thickness: 0.004,
         stem: 0.2,
+        custom: None,
     }
 }
 
@@ -49,7 +50,7 @@ fn edge_counts(mesh: &MeshData) -> HashMap<(u32, u32), usize> {
 fn every_shape_writes_a_closed_solid_mesh() {
     for kind in LeafShapeKind::ALL {
         let spec = solid(kind);
-        let mesh = leaf_mesh(spec);
+        let mesh = leaf_mesh(&spec);
         assert!(
             mesh.vertex_count() > 0,
             "{} wrote no vertices",
@@ -128,10 +129,10 @@ fn fold_and_thickness_change_the_mesh() {
     };
     let folded = LeafSpec {
         form: LeafForm::Folded,
-        ..flat
+        ..flat.clone()
     };
-    let flat_mesh = leaf_mesh(flat);
-    let folded_mesh = leaf_mesh(folded);
+    let flat_mesh = leaf_mesh(&flat);
+    let folded_mesh = leaf_mesh(&folded);
     let flat_z = flat_mesh
         .positions
         .iter()
@@ -154,10 +155,10 @@ fn fold_and_thickness_change_the_mesh() {
     };
     let thick = LeafSpec {
         thickness: 0.006,
-        ..thin
+        ..thin.clone()
     };
-    let thin_mesh = leaf_mesh(thin);
-    let thick_mesh = leaf_mesh(thick);
+    let thin_mesh = leaf_mesh(&thin);
+    let thick_mesh = leaf_mesh(&thick);
     assert!(
         thick_mesh.vertex_count() > thin_mesh.vertex_count(),
         "thickness did not add the back surface"

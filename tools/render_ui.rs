@@ -193,6 +193,34 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
                         .to_owned(),
                 );
             }
+            "--leaf-editor" => {
+                options.leaf_editor = true;
+            }
+            "--leaf-preset" => {
+                index += 1;
+                options.leaf_preset = Some(
+                    args.get(index)
+                        .ok_or("--leaf-preset needs a leaf shape, such as maple")?
+                        .to_owned(),
+                );
+            }
+            "--leaf-drawn" => {
+                options.leaf_drawn = true;
+            }
+            "--leaf-texture" => {
+                index += 1;
+                options.leaf_texture = Some(
+                    args.get(index)
+                        .ok_or("--leaf-texture needs a texture: species, classic, veined, gold or frost")?
+                        .to_owned(),
+                );
+            }
+            "--leaf-apply" => {
+                options.leaf_apply = true;
+            }
+            "--leaf-demo-library" => {
+                options.leaf_demo_library = true;
+            }
             "--sculpt" => {
                 options.sculpt = true;
             }

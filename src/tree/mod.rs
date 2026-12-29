@@ -15,6 +15,7 @@ pub mod growth;
 pub mod individual;
 pub mod leaf;
 pub mod leaf_atlas;
+pub mod leaf_shape;
 pub mod library;
 pub mod lod;
 pub mod mesh;

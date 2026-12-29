@@ -56,10 +56,14 @@ The shaders in [`engine/`](engine/) run the same wind maths as the app, on the G
 
 **Try it in your browser:** <https://opencodepers.github.io/grove/>. The same editor, viewport and exporters run in the web build. Project page: <https://opencodepers.github.io/projects/grove.html>.
 
-Version 0.12.0 adds multi-species ecosystem presets, live growth and environment controls with a timeline scrub row, incremental reuse for every former full-rebuild case, and browser Individuals that survive a reload in IndexedDB. Version 0.11.0 added a gallery of saved single plants, click selection and selective regrowth in forests, environment edits that refresh only the trees that change, and faster growth updates. The unreleased batch after 0.12.0 grows the species library from 14 to 36 plants across seven groups and adds a branch editor that hides, moves, scales and swaps picked branches and leaf clusters. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.12.0 adds multi-species ecosystem presets, live growth and environment controls with a timeline scrub row, incremental reuse for every former full-rebuild case, and browser Individuals that survive a reload in IndexedDB. Version 0.11.0 added a gallery of saved single plants, click selection and selective regrowth in forests, environment edits that refresh only the trees that change, and faster growth updates. The unreleased batch after 0.12.0 grows the species library from 14 to 36 plants across seven groups and adds a branch editor that hides, moves, scales and swaps picked branches and leaf clusters and a leaf mesh editor that draws or picks a leaf outline and leaf texture and builds a real leaf mesh from it. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
 ## What is new (unreleased)
+
+![The Grove window with the Leaf mesh editor open on a drawn star leaf with the Veined texture applied to the oak, the built-in shapes atlas, texture swatches and two saved library shapes](docs/shots/leaf-mesh-editor/leaf-editor-drawn-dark-1440x900.png)
+
+- **Leaf mesh editor: draw or pick a leaf outline and texture.** Open it from **Window > Leaf mesh editor** or the **Leaf mesh editor…** button in the **Leaf** page **Shape** header. Draw a closed outline in **Point**, **Curve**, **Lasso** or **Edit** mode on a 316 px canvas, start from any of the eight built-in shapes in the atlas, and pick **Species**, **Classic leaf**, **Veined**, **Gold** or **Frost** for the leaf texture. The editor reads out points, triangles per leaf and leaf area; **Apply to species** builds the real leaf mesh from the outline on the current plant as one undo step (with **Remove custom leaf** and redo), and **Save to library** keeps shapes in `grove_leaves/` on the desktop or browser storage in the web build. `TreeParams.custom_leaf` and the picked texture save in scene and species files and reach the viewport, software render, billboard bake, glTF/GLB, OBJ/MTL and the leaf atlas. Review URLs (`?window=leaf-editor&leaf-drawn=star&leaf-texture=veined&leaf-apply=1`), `render_ui --leaf-editor ...` and `render_leaf_mesh_editor` open a leaf editor state. Proof in `tests/leaf_mesh_editor.rs`; browser smoke in `tests/browser_leaf_mesh_smoke.mjs`; docs in [`docs/LEAF_MESH_EDITOR.md`](docs/LEAF_MESH_EDITOR.md); shots in [`docs/shots/leaf-mesh-editor/`](docs/shots/leaf-mesh-editor/).
 
 ![The Grove window with the Branch editor open on a moved and scaled branch of the oak, with the move and scale sliders and the Undo and Redo buttons](docs/shots/branch-overrides/branch-editor-dark-1440x900.png)
 
@@ -716,6 +720,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **No shadow map.** The ground shadow is a blob, and the viewport has no MSAA.
 - **The Season window previews are desktop only.** The browser build shows the selected season in the viewport and browser exports carry it, and the Growth window draws its stage previews and age strip in the browser, but the Season window there explains that its previews render on the desktop build.
 - **The measurements come from one card.** The frame times are from an Intel Iris Xe. Another GPU will give other numbers.
+- **A custom leaf is one outline per plant.** Every leaf of that plant uses the same drawn outline and one texture preset; the editor takes 3 to 96 points and offers the species texture plus four built-in textures, with no freehand texture painting or arbitrary leaf images. The browser shape library lives in browser storage; the desktop files in `grove_leaves/` move shapes between machines.
 
 ## Contributing
 

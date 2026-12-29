@@ -40,6 +40,18 @@ just because the desktop implementation exists.
 
 **Verified:** `tests/branch_overrides.rs` (6 tests: subtree hide and leaves, exact move and scale, leaf-cluster-only edits, software render, billboard bake, glTF/GLB, OBJ, forest meshes, forest GLB, `forest.json`, scene/species/preset round-trips, app picking with per-action undo/redo) and the browser smoke script. **Limits:** forces run after the overrides, so a force can bend moved wood a little; tube ids belong to the generated structure; a forest tree's LOD can change when a moved branch changes its bounds. Shots in `docs/shots/branch-overrides/` (desktop and `web/` browser, 1440x900 and 1280x800, light and dark).
 
+## Leaf mesh editor (unreleased)
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Draw, pick and edit a leaf outline | **Window > Leaf mesh editor** or **Leaf mesh editor…** on the Leaf page; Point, Curve, Lasso and Edit modes; 3 to 96 points; eight-shape built-in atlas; readout of points, triangles per leaf and % area | Review tool `render_ui --page Leaf --leaf-editor --leaf-preset maple --leaf-drawn --leaf-texture gold --leaf-apply --leaf-demo-library`; screenshot options on `RenderOptions` | n/a | Same window and canvas; `?window=leaf-editor&leaf-drawn=star&leaf-texture=veined&leaf-apply=1&leaf-demo-library=1` opens the state for review |
+| Leaf texture presets | Species, Classic leaf, Veined, Gold and Frost swatches with real thumbnails; a preset sets the species leaf texture at once | `--leaf-texture classic|veined|gold|frost`; saved as `materials.leaf_texture` (`assets/textures/leaf.png` or `builtin:leaf_*`) | Viewport, leaf atlas, software render, OBJ leaf atlas PNG and glTF/GLB resolve the same image through the asset resolver | Same presets, images and material paths |
+| Apply, remove, undo and redo | Apply to species / Remove custom leaf and built-in shape chips are one undo step each with redo | Saved in `TreeParams.custom_leaf` in scene, species and preset files (skipped when absent); clamped on load | Every writer uses the generated leaf mesh, so the custom outline reaches glTF/GLB, OBJ/MTL, billboards and forests through `TreeParams` | Same app code, undo stack and files |
+| Shape library | Save to library, Load and Delete rows in `grove_leaves/<slug>.leaf.json` | Library file `{ "version": 1, "shape": ... }` | n/a | Shape rows restored from the `localStorage` key `grove_leaf_shapes_v1` |
+| Browser smoke proof | n/a | `leaf_shape::smoke_report()` in the desktop test | In-memory GLB differs and grows; atlas pixels differ | `grove_leaf_mesh_smoke_test()` runs the same report; `tests/browser_leaf_mesh_smoke.mjs` checks oak leaf triangles 183,840 → 551,520, 3 other forms, render, GLB, texture and library round trip, then opens the review URL |
+
+**Verified:** `tests/leaf_mesh_editor.rs` (6 tests: custom leaf in viewport, software render, billboard, glTF/GLB, OBJ/MTL, scene and species round-trips; library save/list/replace/delete and bad input; smoke report; distinct texture presets; app apply/texture/undo/redo; saved shape rebuild) and the browser smoke script. **Limits:** one custom leaf per plant; 3 to 96 points; built-in textures only (Classic leaf is the shipped image, Veined, Gold and Frost are generated 128 px images), with no freehand texture painting; leaf size, fold, thickness and stem stay on the Leaf page; forces run on the built leaves; the browser library stays in that browser profile. Shots in `docs/shots/leaf-mesh-editor/` (desktop and `web/` browser, 1440x900 and 1280x800, light and dark).
+
 ## Captured individuals (unreleased)
 
 | Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |

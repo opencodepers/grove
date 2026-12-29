@@ -507,12 +507,12 @@ impl TreeStructure {
             // of every card.
             let leaf_sway = card.sway * leaf_wind.0;
             let leaf_phase = card.phase + leaf_wind.2;
-            if card.mesh || card.shape.is_some() {
-                let kind = card.shape.unwrap_or(self.leaf_spec.kind);
-                let spec = self
-                    .leaf_spec
-                    .with_shape(kind)
-                    .with_size(card.length * lod.card_scale, card.width_ratio);
+            if card.mesh || card.shape.is_some() || self.leaf_spec.has_custom_shape() {
+                let spec = match card.shape {
+                    Some(kind) => self.leaf_spec.clone().with_shape(kind),
+                    None => self.leaf_spec.clone(),
+                }
+                .with_size(card.length * lod.card_scale, card.width_ratio);
                 let (long, short, normal) = basis(
                     card.normal,
                     card.long_hint,
@@ -522,7 +522,7 @@ impl TreeStructure {
                 );
                 append_leaf(
                     &mut leaves,
-                    spec,
+                    &spec,
                     card.center,
                     long,
                     short,
@@ -1413,6 +1413,10 @@ struct Builder<'a> {
     leaves: Vec<LeafCard>,
     branches_left: u32,
     triangles: usize,
+    /// Wood triangles only (branches, caps, fronds, roots). Branch generation
+    /// checks this budget, so a denser leaf mesh (a custom leaf outline) never
+    /// removes branches; leaves have their own share of the total budget.
+    wood_triangles: usize,
     /// Terrain, light and obstacle reactions for this plant.
     env: crate::tree::environment::GrowthEnv,
 }
@@ -1426,12 +1430,19 @@ impl<'a> Builder<'a> {
             leaves: Vec::new(),
             branches_left: MAX_BRANCHES,
             triangles: 0,
+            wood_triangles: 0,
             env: crate::tree::environment::GrowthEnv::new(params),
         }
     }
 
     fn budget_left(&self) -> bool {
         self.triangles < MAX_TRIANGLES
+    }
+
+    /// Branch, frond and root growth checks only the wood budget, so changing
+    /// the leaf mesh never changes the branches a plant grows.
+    fn wood_budget_left(&self) -> bool {
+        self.wood_triangles < MAX_TRIANGLES
     }
 
     fn build(mut self) -> TreeStructure {
@@ -1492,8 +1503,10 @@ impl<'a> Builder<'a> {
         let cap_start = cap_start && caps;
         let cap_end = cap_end && caps;
         let sides = sides.max(3) as usize;
-        self.triangles +=
+        let tube_triangles =
             (spine.len() - 1) * sides * 2 + (cap_start as usize + cap_end as usize) * sides;
+        self.triangles += tube_triangles;
+        self.wood_triangles += tube_triangles;
         // No part of a tree may go below the ground plane: branches that droop
         // far enough are flattened at y = 0.
         let spine: Vec<Vec3> = spine
@@ -1643,7 +1656,7 @@ impl<'a> Builder<'a> {
         let golden_angle = 2.399_963_1_f32;
         let branch_start = p.branch_start.clamp(0.05, 0.95);
         for i in 0..branch_count {
-            if self.branches_left == 0 || !self.budget_left() {
+            if self.branches_left == 0 || !self.wood_budget_left() {
                 break;
             }
             let spread_i = if branch_count > 1 {
@@ -1744,7 +1757,7 @@ impl<'a> Builder<'a> {
         let p = self.params;
         if level > p.levels
             || self.branches_left == 0
-            || !self.budget_left()
+            || !self.wood_budget_left()
             || !length.is_finite()
             || length < 0.02
             || !radius.is_finite()
@@ -2010,6 +2023,18 @@ impl<'a> Builder<'a> {
             .clamp(0.0, 96.0) as u32;
         let mesh_triangles = p.leaf_spec().triangles();
         let card_triangles = p.leaf_shape().triangles();
+        // The generation budget and the leaf placement stay the same as the
+        // species' own leaf mesh when a custom outline is on. A denser custom
+        // leaf may not stop the loop earlier: that would shift the random
+        // stream and change the branches that grow after it.
+        let has_custom = p.leaf_spec().has_custom_shape();
+        let base_mesh_triangles = if has_custom {
+            let mut base = p.leaf_spec();
+            base.custom = None;
+            base.triangles()
+        } else {
+            mesh_triangles
+        };
         for _ in 0..count {
             if !self.budget_left() {
                 return;
@@ -2061,7 +2086,13 @@ impl<'a> Builder<'a> {
             let leaf_phase = phase_start
                 + (phase_end - phase_start) * along
                 + (phase_of(position, p.seed ^ 0x51ED_270B_9C4E_6A11) - std::f32::consts::PI) * 0.5;
-            self.triangles += if mesh { mesh_triangles } else { card_triangles };
+            self.triangles += if has_custom {
+                base_mesh_triangles
+            } else if mesh {
+                mesh_triangles
+            } else {
+                card_triangles
+            };
             self.leaves.push(LeafCard {
                 center: position,
                 normal,

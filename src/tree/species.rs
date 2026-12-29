@@ -980,6 +980,8 @@ pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
     keys.push("environment");
     // Hand-placed branch and leaf-cluster overrides travel with every form.
     keys.push("overrides");
+    // A drawn leaf outline from the leaf-mesh editor travels with every form.
+    keys.push("custom_leaf");
     keys
 }
 

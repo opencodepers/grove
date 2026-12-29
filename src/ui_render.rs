@@ -91,6 +91,18 @@ pub struct RenderOptions {
     pub branch_scale: Option<f32>,
     /// Leaf shape id or label swapped onto the picked leaf cluster.
     pub branch_leaf_shape: Option<String>,
+    /// Open the Leaf mesh editor window.
+    pub leaf_editor: bool,
+    /// Start the editor drawing from a built-in leaf shape, by name.
+    pub leaf_preset: Option<String>,
+    /// Start the editor drawing from the review star outline.
+    pub leaf_drawn: bool,
+    /// Pick a leaf texture preset: species, classic, veined, gold or frost.
+    pub leaf_texture: Option<String>,
+    /// Apply the editor drawing to the current species before the image.
+    pub leaf_apply: bool,
+    /// Show two saved shapes in the editor library list before the image.
+    pub leaf_demo_library: bool,
     /// Turn on the sculpt tool, add a few dabs and show the brush ring.
     pub sculpt: bool,
     /// Sculpt brush mode for the image: push_pull, smooth, pinch or inflate.
@@ -308,6 +320,12 @@ impl Default for RenderOptions {
             branch_offset: None,
             branch_scale: None,
             branch_leaf_shape: None,
+            leaf_editor: false,
+            leaf_preset: None,
+            leaf_drawn: false,
+            leaf_texture: None,
+            leaf_apply: false,
+            leaf_demo_library: false,
             sculpt: false,
             sculpt_mode: None,
             variation_preset: None,
@@ -510,6 +528,46 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if options.branch_tool {
         state.set_tool(crate::app::Tool::Branch);
+    }
+    let open_leaf_editor =
+        options.leaf_editor || options.leaf_preset.is_some() || options.leaf_demo_library;
+    if open_leaf_editor {
+        state.open_leaf_editor();
+    }
+    if options.leaf_drawn {
+        if !state.leaf_editor_open {
+            state.refresh_leaf_library();
+        }
+        state.leaf_editor_open = open_leaf_editor;
+        state.leaf_draft = crate::tree::leaf_shape::review_drawn_shape();
+        state.leaf_draw_mode = crate::tree::leaf_shape::LeafDrawMode::Edit;
+        state.leaf_selected_point = Some(4);
+        state.leaf_editor_status.clear();
+    }
+    if let Some(kind) = options
+        .leaf_preset
+        .as_deref()
+        .and_then(crate::model::LeafShapeKind::parse)
+    {
+        state.load_leaf_builtin(kind);
+    }
+    if let Some(texture) = &options.leaf_texture {
+        state.set_leaf_texture(texture, true);
+    }
+    if options.leaf_demo_library {
+        let mut star = crate::tree::leaf_shape::review_drawn_shape();
+        star.name = "Star leaf".to_owned();
+        star.texture = "gold".to_owned();
+        let mut lance = crate::tree::leaf_shape::CustomLeafShape::from_builtin(
+            crate::model::LeafShapeKind::Lance,
+        );
+        lance.name = "Lance leaf".to_owned();
+        lance.smooth = true;
+        lance.texture = "frost".to_owned();
+        state.leaf_library = vec![star, lance];
+    }
+    if options.leaf_apply {
+        state.apply_leaf_draft();
     }
     if let Some(name) = &options.variation_preset {
         state.refresh_variation_presets();

@@ -112,6 +112,11 @@ path = "tools/render_branch_overrides.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_leaf_mesh_editor"
+path = "tools/render_leaf_mesh_editor.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "render_ui"
 path = "tools/render_ui.rs"
 required-features = ["desktop"]

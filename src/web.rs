@@ -67,7 +67,7 @@ pub fn run() -> Result<(), JsValue> {
                             // smoke test can open a window in a known state:
                             // ?window=species-browser, ?species-library=ID,
                             // ?species-group=ID, ?species-family=NAME,
-                            // ?species-search=TEXT, ?theme=light|dark.
+                            // ?species-search=TEXT, ?page=Leaf, ?theme=light|dark.
                             let param = |key: &str| -> Option<String> {
                                 raw_query
                                     .trim_start_matches('?')
@@ -84,6 +84,10 @@ pub fn run() -> Result<(), JsValue> {
                             if let Some(id) = param("species-library") {
                                 app.state.apply_library_species(&id);
                             }
+                            if param("window").as_deref() == Some("leaf-editor") {
+                                app.state.leaf_editor_open = false;
+                                app.state.open_leaf_editor();
+                            }
                             if let Some(group) = param("species-group") {
                                 app.state.species_group = crate::tree::library::SpeciesGroup::ALL
                                     .into_iter()
@@ -94,6 +98,11 @@ pub fn run() -> Result<(), JsValue> {
                             }
                             if let Some(family) = param("species-family") {
                                 app.state.species_family = Some(family);
+                            }
+                            if let Some(page) = param("page").and_then(|label| {
+                                crate::tree::studio::StudioPage::from_label(&label)
+                            }) {
+                                app.state.studio.page = page;
                             }
                             if let Some(search) = param("species-search") {
                                 app.state.species_search = search;
@@ -149,6 +158,51 @@ pub fn run() -> Result<(), JsValue> {
                                 value == "1" || value.eq_ignore_ascii_case("true")
                             }) {
                                 app.state.set_tool(crate::app::Tool::Branch);
+                            }
+                            // Leaf mesh editor review state: ?window=leaf-editor,
+                            // ?leaf-preset=maple, ?leaf-drawn=star,
+                            // ?leaf-texture=gold, ?leaf-apply=1,
+                            // ?leaf-demo-library=1.
+                            if param("leaf-preset").is_some() {
+                                app.state.leaf_editor_open = false;
+                                app.state.open_leaf_editor();
+                            }
+                            if param("leaf-drawn").as_deref() == Some("star") {
+                                if !app.state.leaf_editor_open {
+                                    app.state.refresh_leaf_library();
+                                }
+                                app.state.leaf_draft =
+                                    crate::tree::leaf_shape::review_drawn_shape();
+                                app.state.leaf_draw_mode =
+                                    crate::tree::leaf_shape::LeafDrawMode::Edit;
+                                app.state.leaf_selected_point = Some(4);
+                                app.state.leaf_editor_status.clear();
+                            }
+                            if let Some(kind) = param("leaf-preset")
+                                .and_then(|name| crate::model::LeafShapeKind::parse(&name))
+                            {
+                                app.state.load_leaf_builtin(kind);
+                            }
+                            if let Some(texture) = param("leaf-texture") {
+                                app.state.set_leaf_texture(&texture, true);
+                            }
+                            if param("leaf-demo-library").as_deref() == Some("1") {
+                                let mut star = crate::tree::leaf_shape::review_drawn_shape();
+                                star.name = "Star leaf".to_owned();
+                                star.texture = "gold".to_owned();
+                                let _ = crate::tree::leaf_shape::save_library(&star);
+                                let mut lance =
+                                    crate::tree::leaf_shape::CustomLeafShape::from_builtin(
+                                        crate::model::LeafShapeKind::Lance,
+                                    );
+                                lance.name = "Lance leaf".to_owned();
+                                lance.smooth = true;
+                                lance.texture = "frost".to_owned();
+                                let _ = crate::tree::leaf_shape::save_library(&lance);
+                                app.state.refresh_leaf_library();
+                            }
+                            if param("leaf-apply").as_deref() == Some("1") {
+                                app.state.apply_leaf_draft();
                             }
                             if param("theme").as_deref() == Some("light") {
                                 app.state
@@ -582,6 +636,14 @@ pub fn species_library_smoke_test() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_branch_overrides_smoke_test")]
 pub fn branch_overrides_smoke_test() -> String {
     crate::tree::overrides::smoke_report()
+}
+
+/// Browser smoke check for the Leaf mesh editor. The browser test calls
+/// `grove_leaf_mesh_smoke_test()` on the wasm module and reads the JSON
+/// summary back.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_leaf_mesh_smoke_test")]
+pub fn leaf_mesh_smoke_test() -> String {
+    crate::tree::leaf_shape::smoke_report()
 }
 
 // ---------------------------------------------------------------------------

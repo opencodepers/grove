@@ -229,7 +229,11 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
         main_tubes,
         roots: crate::tree::roots::build(params),
         leaf_spec: params.leaf_spec(),
-        mesh_leaves: params.leaf_placement == crate::model::LeafPlacement::Mesh,
+        mesh_leaves: params.leaf_placement == crate::model::LeafPlacement::Mesh
+            || params
+                .custom_leaf
+                .as_ref()
+                .is_some_and(crate::tree::leaf_shape::CustomLeafShape::is_usable),
         card_shapes: Vec::new(),
         hidden_tubes: Vec::new(),
     };
@@ -1065,8 +1069,11 @@ impl FormStructure {
             let start = leaves.positions.len();
             let swapped = self.card_shapes.get(card_index).copied().flatten();
             if self.mesh_leaves || swapped.is_some() {
-                let kind = swapped.unwrap_or(self.leaf_spec.kind);
-                let spec = self.leaf_spec.with_shape(kind).with_size(
+                let spec = match swapped {
+                    Some(kind) => self.leaf_spec.clone().with_shape(kind),
+                    None => self.leaf_spec.clone(),
+                }
+                .with_size(
                     card.length * (1.0 + (level as f32) * 0.02),
                     card.width_ratio,
                 );
@@ -1079,7 +1086,7 @@ impl FormStructure {
                 );
                 crate::tree::leaf::append_leaf(
                     &mut leaves,
-                    spec,
+                    &spec,
                     card.center,
                     long,
                     short,

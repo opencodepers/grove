@@ -1808,7 +1808,12 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             ui.add_space(1.0);
             let mut changed = false;
 
-            group(ui, theme, "Shape");
+            let custom_tag = state.params.custom_leaf.as_ref().map(|custom| {
+                format!("Custom: {} · {} pts", custom.name, custom.outline_points())
+            });
+            if group_with_action(ui, theme, "Shape", custom_tag, "Leaf mesh editor…") {
+                state.open_leaf_editor();
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(8.0);
                 for kind in LeafShapeKind::ALL {
@@ -1817,8 +1822,8 @@ fn leaf_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         .on_hover_text(kind.hint())
                         .clicked()
                         && !selected
+                        && state.set_builtin_leaf_shape(kind)
                     {
-                        state.params.leaf_shape_kind = kind;
                         changed = true;
                     }
                 }
@@ -2737,6 +2742,56 @@ fn leaf_field(
 }
 
 /// A group heading inside a page.
+/// A group header with a compact action at the right and an optional status
+/// tag beside it. Returns true when the action was clicked.
+fn group_with_action(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    title: &str,
+    tag: Option<String>,
+    action: &str,
+) -> bool {
+    ui.add_space(9.0);
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(title)
+                .font(theme::body_strong())
+                .color(theme.palette.text_primary),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(8.0);
+            if theme::compact_button(ui, action, false, 116.0)
+                .on_hover_text(
+                    "Draw a custom leaf outline, pick a leaf texture and apply it to this species.",
+                )
+                .clicked()
+            {
+                clicked = true;
+            }
+            if let Some(tag) = &tag {
+                ui.label(
+                    egui::RichText::new(tag)
+                        .font(theme::caption())
+                        .color(theme.palette.text_secondary),
+                );
+            }
+        });
+    });
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(
+        Rect::from_min_max(
+            pos2(line.left() + 10.0, line.top()),
+            pos2(line.right() - 10.0, line.bottom()),
+        ),
+        0.0,
+        theme.palette.border_subtle,
+    );
+    ui.add_space(3.0);
+    clicked
+}
+
 fn group(ui: &mut egui::Ui, theme: &Theme, title: &str) {
     ui.add_space(9.0);
     ui.horizontal(|ui| {

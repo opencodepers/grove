@@ -630,8 +630,8 @@ pub struct AppState {
     /// The zone the Properties panel edits.
     pub(crate) selected_zone: usize,
     /// Scene snapshots for undo and redo.
-    pub(crate) undo: Vec<(TreeParams, GraphDoc)>,
-    pub(crate) redo: Vec<(TreeParams, GraphDoc)>,
+    pub(crate) undo: Vec<(TreeParams, GraphDoc, Materials)>,
+    pub(crate) redo: Vec<(TreeParams, GraphDoc, Materials)>,
     /// The link that is selected, if any.
     pub(crate) selected_link: Option<usize>,
     /// Whether the per-node settings panel is open.
@@ -900,6 +900,17 @@ pub struct AppState {
     pub(crate) individual_thumbnails: Vec<(String, egui::TextureHandle)>,
     pub individual_name: String,
     pub individuals_window: bool,
+    /// Leaf-mesh editor: open state, current drawing and saved library.
+    pub leaf_editor_open: bool,
+    pub leaf_draft: crate::tree::leaf_shape::CustomLeafShape,
+    pub leaf_draw_mode: crate::tree::leaf_shape::LeafDrawMode,
+    pub leaf_selected_point: Option<usize>,
+    pub(crate) leaf_dragging_point: Option<usize>,
+    pub(crate) leaf_lasso: Vec<[f32; 2]>,
+    pub leaf_library: Vec<crate::tree::leaf_shape::CustomLeafShape>,
+    pub leaf_editor_status: String,
+    pub leaf_editor_status_ok: bool,
+    pub(crate) leaf_texture_thumbs: std::collections::HashMap<&'static str, egui::TextureHandle>,
     pub individuals_status: String,
     /// True once the browser asked IndexedDB for stored individuals.
     pub browser_individuals_loaded: bool,
@@ -1337,6 +1348,18 @@ impl AppState {
             individual_thumbnails: Vec::new(),
             individual_name: String::new(),
             individuals_window: false,
+            leaf_editor_open: false,
+            leaf_draft: crate::tree::leaf_shape::CustomLeafShape::from_builtin(
+                crate::model::LeafShapeKind::Maple,
+            ),
+            leaf_draw_mode: crate::tree::leaf_shape::LeafDrawMode::Point,
+            leaf_selected_point: None,
+            leaf_dragging_point: None,
+            leaf_lasso: Vec::new(),
+            leaf_library: Vec::new(),
+            leaf_editor_status: String::new(),
+            leaf_editor_status_ok: true,
+            leaf_texture_thumbs: std::collections::HashMap::new(),
             individuals_status: String::new(),
             browser_individuals_loaded: false,
             swap_species: String::new(),
@@ -3940,6 +3963,255 @@ impl AppState {
     /// leaf.
     pub fn swap_selected_leaf_shape(&mut self, shape: Option<crate::model::LeafShapeKind>) -> bool {
         self.edit_selected_branch(|entry| entry.leaf_shape = shape)
+    }
+
+    /// Open the leaf-mesh editor on the current plant: its saved custom leaf
+    /// when it has one, otherwise the species leaf outline as a start. Loads
+    /// the saved leaf shape library.
+    pub fn open_leaf_editor(&mut self) {
+        self.leaf_editor_open = true;
+        if let Some(custom) = self.params.custom_leaf.clone() {
+            self.leaf_draft = custom.clamped();
+        } else {
+            let texture = self.leaf_draft.texture.clone();
+            self.leaf_draft =
+                crate::tree::leaf_shape::CustomLeafShape::from_builtin(self.params.leaf_shape_kind);
+            self.leaf_draft.texture = texture;
+        }
+        if self.leaf_draft.texture.is_empty() {
+            self.leaf_draft.texture = "species".to_owned();
+        }
+        self.leaf_selected_point = None;
+        self.leaf_dragging_point = None;
+        self.leaf_lasso.clear();
+        self.leaf_editor_status.clear();
+        self.refresh_leaf_library();
+    }
+
+    /// Reload the saved custom leaf library (desktop `grove_leaves/`, browser
+    /// storage).
+    pub fn refresh_leaf_library(&mut self) {
+        self.leaf_library = crate::tree::leaf_shape::list_library();
+    }
+
+    /// Start the drawing again from one of the built-in leaf shapes. Keeps the
+    /// name and the picked texture.
+    pub fn load_leaf_builtin(&mut self, kind: crate::model::LeafShapeKind) {
+        let texture = self.leaf_draft.texture.clone();
+        let name = self.leaf_draft.name.trim().to_owned();
+        // Keep a name the user typed; an automatic "<Shape> leaf" name follows
+        // the shape that was picked.
+        let automatic = name.is_empty()
+            || crate::model::LeafShapeKind::ALL
+                .iter()
+                .any(|shape| name.eq_ignore_ascii_case(&format!("{} leaf", shape.label())));
+        self.leaf_draft = crate::tree::leaf_shape::CustomLeafShape::from_builtin(kind);
+        self.leaf_draft.texture = texture;
+        if !automatic {
+            self.leaf_draft.name = name;
+        }
+        self.leaf_selected_point = None;
+        self.leaf_editor_status.clear();
+    }
+
+    /// Pick the leaf texture for the drawing. A built-in preset switches the
+    /// species leaf material at once, so the viewport, the Leaf atlas and the
+    /// exports show it; `species` keeps the material texture as it is.
+    pub fn set_leaf_texture(&mut self, preset: &str, snapshot: bool) {
+        let id = crate::tree::leaf_shape::texture_preset_by_id(preset)
+            .map(|preset| preset.id)
+            .unwrap_or("species");
+        let path = crate::tree::leaf_shape::texture_asset_path(id);
+        let same_draft = self.leaf_draft.texture == id;
+        let same_material = match path {
+            Some(path) => self.materials.leaf_texture == path,
+            None => true,
+        };
+        if same_draft && same_material {
+            return;
+        }
+        if snapshot {
+            self.snapshot();
+        }
+        self.leaf_draft.texture = id.to_owned();
+        if let Some(path) = path {
+            self.materials.leaf_texture = path.to_owned();
+            self.params_changed();
+            self.rebuild_if_changed();
+        }
+        self.leaf_editor_status = format!(
+            "Leaf texture: {}.",
+            crate::tree::leaf_shape::texture_label(id)
+        );
+        self.leaf_editor_status_ok = true;
+    }
+
+    /// Delete the selected point of the editor drawing. A leaf keeps at least
+    /// three points. Returns true when a point was removed.
+    pub fn delete_selected_leaf_point(&mut self) -> bool {
+        let Some(index) = self.leaf_selected_point else {
+            return false;
+        };
+        if self.leaf_draft.points.len() <= crate::tree::leaf_shape::MIN_POINTS {
+            self.leaf_editor_status =
+                "A leaf needs at least 3 points. Add another point before deleting this one."
+                    .to_owned();
+            self.leaf_editor_status_ok = false;
+            return false;
+        }
+        if index < self.leaf_draft.points.len() {
+            self.leaf_draft.points.remove(index);
+            self.leaf_editor_status = format!("Deleted point {}.", index + 1);
+            self.leaf_editor_status_ok = true;
+        }
+        self.leaf_selected_point = None;
+        self.leaf_dragging_point = None;
+        true
+    }
+
+    /// Apply the drawing in the editor to this species, as one undo step. The
+    /// outline, name and texture save in `TreeParams.custom_leaf`.
+    pub fn apply_leaf_draft(&mut self) -> bool {
+        let shape = self.leaf_draft.clone().clamped();
+        if !shape.is_usable() {
+            self.leaf_editor_status =
+                "Add at least 3 points around a real leaf area before applying.".to_owned();
+            self.leaf_editor_status_ok = false;
+            return false;
+        }
+        if self.params.custom_leaf.as_ref() == Some(&shape) {
+            self.leaf_editor_status =
+                format!("“{}” is already applied to this species.", shape.name);
+            self.leaf_editor_status_ok = true;
+            return false;
+        }
+        self.snapshot();
+        if let Some(path) = crate::tree::leaf_shape::texture_asset_path(&shape.texture) {
+            self.materials.leaf_texture = path.to_owned();
+        }
+        let triangles = {
+            let mut spec = self.params.leaf_spec();
+            spec.custom = Some(std::sync::Arc::new(shape.clone()));
+            spec.triangles()
+        };
+        let summary = format!(
+            "Applied “{}” to this species: {} points, {triangles} triangles per leaf.",
+            shape.name,
+            shape.outline_points()
+        );
+        self.params.custom_leaf = Some(shape.clone());
+        self.leaf_draft = shape;
+        self.params_changed();
+        self.rebuild_if_changed();
+        self.leaf_editor_status = summary.clone();
+        self.leaf_editor_status_ok = true;
+        self.log(LogLevel::Info, summary);
+        true
+    }
+
+    /// Pick a built-in leaf shape for the species. When a custom leaf is on,
+    /// taking it off and switching to the built-in shape is one undo step.
+    pub fn set_builtin_leaf_shape(&mut self, kind: crate::model::LeafShapeKind) -> bool {
+        let had_custom = self.params.custom_leaf.is_some();
+        if self.params.leaf_shape_kind == kind && !had_custom {
+            return false;
+        }
+        if had_custom {
+            self.snapshot();
+            self.params.custom_leaf = None;
+            self.leaf_editor_status =
+                "Removed the custom leaf; this species uses its built-in shape again.".to_owned();
+            self.leaf_editor_status_ok = true;
+        }
+        self.params.leaf_shape_kind = kind;
+        self.params_changed();
+        if had_custom {
+            self.rebuild_if_changed();
+        }
+        true
+    }
+
+    /// Remove the custom leaf from this species and go back to its built-in
+    /// leaf shape, as one undo step.
+    pub fn remove_custom_leaf(&mut self) -> bool {
+        if self.params.custom_leaf.is_none() {
+            return false;
+        }
+        self.snapshot();
+        self.params.custom_leaf = None;
+        self.params_changed();
+        self.rebuild_if_changed();
+        self.leaf_editor_status =
+            "Removed the custom leaf; this species uses its built-in shape again.".to_owned();
+        self.leaf_editor_status_ok = true;
+        true
+    }
+
+    /// Save the drawing in the custom leaf library (desktop `grove_leaves/`,
+    /// browser storage).
+    pub fn save_leaf_to_library(&mut self) -> bool {
+        let shape = self.leaf_draft.clone().clamped();
+        if !shape.is_usable() {
+            self.leaf_editor_status =
+                "Add at least 3 points around a real leaf area before saving.".to_owned();
+            self.leaf_editor_status_ok = false;
+            return false;
+        }
+        match crate::tree::leaf_shape::save_library(&shape) {
+            Ok(where_saved) => {
+                self.leaf_draft = shape;
+                self.refresh_leaf_library();
+                self.leaf_editor_status = format!(
+                    "Saved “{}” · {where_saved} ({} shapes in the library).",
+                    self.leaf_draft.name,
+                    self.leaf_library.len()
+                );
+                self.leaf_editor_status_ok = true;
+                true
+            }
+            Err(error) => {
+                self.leaf_editor_status = error;
+                self.leaf_editor_status_ok = false;
+                false
+            }
+        }
+    }
+
+    /// Load one saved shape from the library into the editor drawing.
+    pub fn load_leaf_from_library(&mut self, name: &str) -> bool {
+        let Some(shape) = self
+            .leaf_library
+            .iter()
+            .find(|shape| shape.name.eq_ignore_ascii_case(name))
+            .cloned()
+        else {
+            return false;
+        };
+        self.leaf_draft = shape;
+        self.leaf_selected_point = None;
+        self.leaf_editor_status = format!(
+            "Loaded “{}” from the library. Apply it to put it on this species.",
+            self.leaf_draft.name
+        );
+        self.leaf_editor_status_ok = true;
+        true
+    }
+
+    /// Delete one saved shape from the library.
+    pub fn delete_leaf_from_library(&mut self, name: &str) -> bool {
+        match crate::tree::leaf_shape::delete_library(name) {
+            Ok(()) => {
+                self.refresh_leaf_library();
+                self.leaf_editor_status = format!("Deleted “{name}” from the library.");
+                self.leaf_editor_status_ok = true;
+                true
+            }
+            Err(error) => {
+                self.leaf_editor_status = error;
+                self.leaf_editor_status_ok = false;
+                false
+            }
+        }
     }
 
     /// Remove the override on the picked branch or leaf cluster.
@@ -6961,8 +7233,11 @@ impl AppState {
 
     /// Take a snapshot before a graph edit, so undo can go back.
     fn snapshot(&mut self) {
-        self.undo
-            .push((self.params.clone(), self.graph_doc.clone()));
+        self.undo.push((
+            self.params.clone(),
+            self.graph_doc.clone(),
+            self.materials.clone(),
+        ));
         if self.undo.len() > 64 {
             self.undo.remove(0);
         }
@@ -8261,14 +8536,18 @@ impl AppState {
             }
             return;
         }
-        let Some((params, doc)) = self.undo.pop() else {
+        let Some((params, doc, materials)) = self.undo.pop() else {
             self.log(LogLevel::Warning, "Nothing to undo.");
             return;
         };
-        self.redo
-            .push((self.params.clone(), self.graph_doc.clone()));
+        self.redo.push((
+            self.params.clone(),
+            self.graph_doc.clone(),
+            self.materials.clone(),
+        ));
         self.params = params;
         self.graph_doc = doc;
+        self.materials = materials;
         self.graph_edit.selected = None;
         self.selected_link = None;
         self.built_params = None;
@@ -8305,14 +8584,18 @@ impl AppState {
             }
             return;
         }
-        let Some((params, doc)) = self.redo.pop() else {
+        let Some((params, doc, materials)) = self.redo.pop() else {
             self.log(LogLevel::Warning, "Nothing to redo.");
             return;
         };
-        self.undo
-            .push((self.params.clone(), self.graph_doc.clone()));
+        self.undo.push((
+            self.params.clone(),
+            self.graph_doc.clone(),
+            self.materials.clone(),
+        ));
         self.params = params;
         self.graph_doc = doc;
+        self.materials = materials;
         self.graph_edit.selected = None;
         self.selected_link = None;
         self.built_params = None;

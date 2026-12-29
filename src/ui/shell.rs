@@ -518,6 +518,15 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             state.species_browser_window = true;
             ui.close();
         }
+        if crate::ui::kit::menu_item(ui, "Leaf mesh editor", "", true)
+            .on_hover_text(
+                "Draw a custom leaf outline, pick its texture and apply it to this species.",
+            )
+            .clicked()
+        {
+            state.open_leaf_editor();
+            ui.close();
+        }
         if crate::ui::kit::menu_item(ui, "Individuals", "", true)
             .on_hover_text("Open the captured individuals library.")
             .clicked()
@@ -1448,6 +1457,7 @@ fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         || state.species_browser_window
         || state.atlas_window
         || state.individuals_window
+        || state.leaf_editor_open
     {
         return;
     }
@@ -2676,6 +2686,38 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         });
         if !open {
             state.species_browser_window = false;
+        }
+    }
+
+    if state.leaf_editor_open {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        let width = 900.0f32.min((screen.width() - 40.0).max(460.0));
+        let height = 660.0f32.min((screen.height() - 90.0).max(420.0));
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Leaf mesh editor")),
+            "Leaf mesh editor",
+            &mut open,
+        )
+        .resizable(true)
+        .width(width)
+        .height(height)
+        .fixed_size([width, height])
+        .pos(pos2(
+            (screen.center().x - width * 0.5).max(12.0),
+            (screen.center().y - height * 0.5).max(36.0),
+        ))
+        .show(&ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("leaf_editor_window")
+                .max_height(height - 36.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    crate::ui::leaf_editor::leaf_mesh_editor_window(ui, state)
+                });
+        });
+        if !open {
+            state.leaf_editor_open = false;
         }
     }
 

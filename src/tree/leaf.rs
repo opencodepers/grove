@@ -6,32 +6,80 @@
 
 use crate::mesh::{MeshData, rotate_axis, safe_normalize};
 use crate::model::{LeafForm, LeafShapeKind};
+use crate::tree::leaf_shape::CustomLeafShape;
 use glam::Vec3;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 thread_local! {
-    /// One unit-sized leaf mesh per shape and finish. Every leaf of a crown is
-    /// the same shape at a different size, so the outline, triangulation and
-    /// normals are built once and only scaled per leaf. This keeps a crown of
-    /// many thousand leaves quick to rebuild while a slider moves.
-    static LEAF_MESH_CACHE: RefCell<HashMap<(u8, u8, u32, u32, u32, u32), MeshData>> =
+    /// One unit-sized leaf mesh per outline and finish. Every leaf of a crown
+    /// is the same shape at a different size, so the outline, triangulation
+    /// and normals are built once and only scaled per leaf. A drawn outline
+    /// keys on a hash of its points, so editing it builds a fresh mesh.
+    static LEAF_MESH_CACHE: RefCell<HashMap<LeafCacheKey, MeshData>> =
         RefCell::new(HashMap::new());
 }
 
-/// The leaf mesh at unit length, cached by shape and finish. Scale the result
-/// by the leaf length to get the real mesh.
-fn unit_leaf_mesh(spec: LeafSpec) -> MeshData {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum LeafCacheKey {
+    Builtin {
+        kind: u8,
+        form: u8,
+        fold: u32,
+        thickness: u32,
+        stem: u32,
+        aspect: u32,
+    },
+    Custom {
+        hash: u64,
+        form: u8,
+        fold: u32,
+        thickness: u32,
+        stem: u32,
+        aspect: u32,
+    },
+}
+
+/// FNV-1a over a drawn outline's points and smoothing flag.
+fn custom_outline_hash(custom: &CustomLeafShape) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut mix = |value: u64| {
+        hash ^= value;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    mix(custom.points.len() as u64);
+    mix(u64::from(custom.smooth));
+    for point in &custom.points {
+        mix(u64::from(point[0].to_bits()));
+        mix(u64::from(point[1].to_bits()));
+    }
+    hash
+}
+
+/// The leaf mesh at unit length, cached by outline and finish. Scale the
+/// result by the leaf length to get the real mesh.
+fn unit_leaf_mesh(spec: &LeafSpec) -> MeshData {
     let length = spec.length.max(1e-6);
     let aspect = (spec.width / length).clamp(0.01, 1.0);
-    let key = (
-        spec.kind as u8,
-        spec.form as u8,
-        spec.fold_degrees.to_bits(),
-        spec.thickness.to_bits(),
-        spec.stem.to_bits(),
-        aspect.to_bits(),
-    );
+    let key = match spec.custom.as_deref().filter(|custom| custom.is_usable()) {
+        Some(custom) => LeafCacheKey::Custom {
+            hash: custom_outline_hash(custom),
+            form: spec.form as u8,
+            fold: spec.fold_degrees.to_bits(),
+            thickness: spec.thickness.to_bits(),
+            stem: spec.stem.to_bits(),
+            aspect: aspect.to_bits(),
+        },
+        None => LeafCacheKey::Builtin {
+            kind: spec.kind as u8,
+            form: spec.form as u8,
+            fold: spec.fold_degrees.to_bits(),
+            thickness: spec.thickness.to_bits(),
+            stem: spec.stem.to_bits(),
+            aspect: aspect.to_bits(),
+        },
+    };
     LEAF_MESH_CACHE.with(|cache| {
         if let Some(mesh) = cache.borrow().get(&key) {
             return mesh.clone();
@@ -39,16 +87,16 @@ fn unit_leaf_mesh(spec: LeafSpec) -> MeshData {
         let unit = LeafSpec {
             length: 1.0,
             width: aspect,
-            ..spec
+            ..spec.clone()
         };
-        let mesh = leaf_mesh(unit);
+        let mesh = leaf_mesh(&unit);
         cache.borrow_mut().insert(key, mesh.clone());
         mesh
     })
 }
 
 /// Everything one leaf mesh needs, in metres and degrees.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LeafSpec {
     pub kind: LeafShapeKind,
     pub form: LeafForm,
@@ -62,28 +110,49 @@ pub struct LeafSpec {
     pub thickness: f32,
     /// Stem length as a fraction of the leaf length. 0 writes no stem.
     pub stem: f32,
+    /// A drawn outline from the leaf-mesh editor. When present and usable it
+    /// replaces the built-in silhouette; `kind` stays the species shape so
+    /// removing the custom leaf returns to it.
+    pub custom: Option<Arc<CustomLeafShape>>,
 }
 
 impl LeafSpec {
-    /// The same leaf in another outline. A hand-placed leaf-cluster override
-    /// uses this to swap the leaf mesh.
-    pub fn with_shape(self, kind: LeafShapeKind) -> Self {
-        Self { kind, ..self }
+    /// The same leaf in another built-in outline. A hand-placed leaf-cluster
+    /// override uses this to swap the leaf mesh; it drops a custom outline so
+    /// the swapped shape is the one that shows.
+    pub fn with_shape(mut self, kind: LeafShapeKind) -> Self {
+        self.kind = kind;
+        self.custom = None;
+        self
     }
 
     /// The same shape at another size. `width_ratio` is width / length.
-    pub fn with_size(self, length: f32, width_ratio: f32) -> Self {
-        Self {
-            length,
-            width: length * width_ratio.clamp(0.01, 1.0),
-            ..self
+    pub fn with_size(mut self, length: f32, width_ratio: f32) -> Self {
+        self.length = length;
+        self.width = length * width_ratio.clamp(0.01, 1.0);
+        self
+    }
+
+    /// True when a usable drawn outline replaces the built-in shape.
+    pub fn has_custom_shape(&self) -> bool {
+        self.custom
+            .as_deref()
+            .is_some_and(CustomLeafShape::is_usable)
+    }
+
+    /// The outline points the mesh is built from: the drawn outline when it
+    /// is usable, otherwise the built-in shape.
+    pub fn outline_points(&self) -> Vec<[f32; 2]> {
+        match self.custom.as_deref().filter(|custom| custom.is_usable()) {
+            Some(custom) => custom.outline(),
+            None => outline(self.kind),
         }
     }
 
     /// Triangles one leaf mesh writes. The generator and the panel both use
     /// this, so the counts always match the mesh.
     pub fn triangles(&self) -> usize {
-        let points = outline(self.kind).len();
+        let points = self.outline_points().len();
         let solid = self.thickness > 1e-5;
         let mut count = points.saturating_sub(2);
         if solid {
@@ -98,7 +167,7 @@ impl LeafSpec {
 
     /// Vertices one leaf mesh writes.
     pub fn vertices(&self) -> usize {
-        let points = outline(self.kind).len();
+        let points = self.outline_points().len();
         let solid = self.thickness > 1e-5;
         let mut count = points;
         if solid {
@@ -259,8 +328,8 @@ pub fn outline(kind: LeafShapeKind) -> Vec<[f32; 2]> {
 
 /// One leaf mesh in local space: x is width, y is length and z is the normal.
 /// The mesh is centred on the leaf, with the stem below the base.
-pub fn leaf_mesh(spec: LeafSpec) -> MeshData {
-    let points = outline(spec.kind);
+pub fn leaf_mesh(spec: &LeafSpec) -> MeshData {
+    let points = spec.outline_points();
     let triangles = triangulate(&points);
     let solid = spec.thickness > 1e-5;
     let half_thickness = spec.thickness.max(0.0) * 0.5;
@@ -335,7 +404,7 @@ pub fn leaf_mesh(spec: LeafSpec) -> MeshData {
 #[allow(clippy::too_many_arguments)]
 pub fn append_leaf(
     target: &mut MeshData,
-    spec: LeafSpec,
+    spec: &LeafSpec,
     center: Vec3,
     long: Vec3,
     short: Vec3,
@@ -420,7 +489,7 @@ fn push_raw(mesh: &mut MeshData, position: Vec3, uv: [f32; 2]) -> u32 {
     index
 }
 
-fn push_stem(mesh: &mut MeshData, spec: LeafSpec) {
+fn push_stem(mesh: &mut MeshData, spec: &LeafSpec) {
     let half_width = (spec.width * 0.06).max(0.002);
     let half_depth = (spec.thickness * 0.5).max(0.001);
     let top = -spec.length * 0.5;

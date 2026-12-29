@@ -47,6 +47,7 @@ fn shapes() -> Result<(), String> {
             fold_degrees: 28.0,
             thickness: 0.006,
             stem: 0.28,
+            custom: None,
         };
         let x = (index as f32 - (kinds.len() as f32 - 1.0) * 0.5) * 0.48;
         let tint = match kind {
@@ -61,7 +62,7 @@ fn shapes() -> Result<(), String> {
         };
         append_leaf(
             &mut leaves,
-            spec,
+            &spec,
             Vec3::new(x, 0.0, 0.0),
             Vec3::Y,
             Vec3::X,
@@ -215,11 +216,12 @@ fn normal_closeup(width: u32, height: u32) -> Result<(), String> {
         fold_degrees: 22.0,
         thickness: 0.02,
         stem: 0.12,
+        custom: None,
     };
     let mut leaves = MeshData::default();
     append_leaf(
         &mut leaves,
-        spec,
+        &spec,
         Vec3::ZERO,
         Vec3::Y,
         Vec3::X,

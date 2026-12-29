@@ -737,6 +737,12 @@ pub struct TreeParams {
         skip_serializing_if = "crate::tree::overrides::BranchOverrides::is_empty"
     )]
     pub overrides: crate::tree::overrides::BranchOverrides,
+    /// A drawn leaf outline from the leaf-mesh editor. When set and usable,
+    /// every real leaf mesh of this plant is built from it instead of the
+    /// built-in shape. Saved in scenes, species and presets; skipped when
+    /// unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_leaf: Option<crate::tree::leaf_shape::CustomLeafShape>,
     /// Procedural roots under the trunk. Off leaves the tree unchanged.
     #[serde(default)]
     pub roots: Roots,
@@ -923,6 +929,7 @@ impl Default for TreeParams {
             prune: crate::tree::zones::Prune::default(),
             knots: crate::tree::zones::Knots::default(),
             overrides: crate::tree::overrides::BranchOverrides::default(),
+            custom_leaf: None,
             roots: Roots::default(),
             sculpt: crate::tree::sculpt::Sculpt::default(),
             environment: crate::tree::environment::Environment::default(),
@@ -1040,6 +1047,10 @@ impl TreeParams {
             level.length = level.length.clamp(0.3, 0.9);
             level.taper = level.taper.clamp(0.0, 1.0);
         }
+        p.custom_leaf = p.custom_leaf.take().and_then(|shape| {
+            let shape = shape.clamped();
+            shape.is_usable().then_some(shape)
+        });
         p.roots = p.roots.clamped();
         p.sculpt = p.sculpt.clamped();
         p.environment = p.environment.clamped();
@@ -1068,6 +1079,12 @@ impl TreeParams {
             fold_degrees: self.leaf_fold_degrees,
             thickness: self.leaf_thickness,
             stem: self.leaf_stem,
+            custom: self
+                .custom_leaf
+                .clone()
+                .map(|shape| shape.clamped())
+                .filter(|shape| shape.is_usable())
+                .map(std::sync::Arc::new),
         }
     }
 

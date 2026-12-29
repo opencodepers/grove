@@ -26,6 +26,9 @@ pub fn register_picked(name: &str, bytes: Vec<u8>) -> String {
 /// Read one asset as bytes. The desktop reads it from disk.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_bytes(path: &str) -> Result<Vec<u8>, String> {
+    if let Some(bytes) = crate::tree::leaf_shape::builtin_texture_png(path) {
+        return Ok(bytes);
+    }
     std::fs::read(path).map_err(|e| format!("Cannot read {path}: {e}"))
 }
 
@@ -35,6 +38,9 @@ pub fn read_bytes(path: &str) -> Result<Vec<u8>, String> {
 pub fn read_bytes(path: &str) -> Result<Vec<u8>, String> {
     let trimmed = path.trim();
     if let Some(bytes) = PICKED.with(|slot| slot.borrow().get(trimmed).cloned()) {
+        return Ok(bytes);
+    }
+    if let Some(bytes) = crate::tree::leaf_shape::builtin_texture_png(trimmed) {
         return Ok(bytes);
     }
     let name = std::path::Path::new(trimmed)
@@ -51,6 +57,9 @@ pub fn read_bytes(path: &str) -> Result<Vec<u8>, String> {
 
 /// Decode an asset path as an RGBA image.
 pub fn read_rgba(path: &str) -> Result<RgbaImage, String> {
+    if let Some(image) = crate::tree::leaf_shape::builtin_texture_image(path) {
+        return Ok(image);
+    }
     let bytes = read_bytes(path)?;
     let image =
         image::load_from_memory(&bytes).map_err(|e| format!("Cannot read image {path}: {e}"))?;
