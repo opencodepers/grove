@@ -52,15 +52,23 @@ pub(crate) fn grove_extras(
     target: crate::tree::shader::ShaderTarget,
 ) -> Option<serde_json::Value> {
     let advanced = materials.has_advanced_response();
+    let snow_load = materials.snow_weight.is_finite() && materials.snow_weight > 1e-6;
     let shader = materials
         .shaders
         .get(target)
         .zip(materials.shader_report(target))
         .map(|(graph, report)| report.to_json(graph));
-    if !advanced && shader.is_none() {
+    if !advanced && shader.is_none() && !snow_load {
         return None;
     }
     let mut grove = serde_json::Map::new();
+    if snow_load {
+        grove.insert(
+            "snow_weight".to_owned(),
+            serde_json::json!(materials.snow_weight),
+        );
+        grove.insert("snow".to_owned(), serde_json::json!(materials.snow));
+    }
     if advanced && let Some(map) = materials_response_json(materials).as_object() {
         for (key, value) in map {
             grove.insert(key.clone(), value.clone());

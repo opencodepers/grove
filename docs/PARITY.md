@@ -460,6 +460,13 @@ responses extend it and no copy replaces it.
 - **Species soil preferences.** `soil` is a site setting on the forest; species entries have no per-species soil preference or tolerance.
 - **Water flow.** The water field is a depth sample across the forest rectangle, not a flow, flood or erosion simulation.
 
+## Snow load (unreleased)
+
+| Feature | Desktop | CLI / MCP | Saved | Browser |
+| --- | --- | --- | --- | --- |
+| Snow load | Generation panel **Snow** row under **Season**: **On**, **Load** slider 0..1 (default 0.6, off by default); weight = season snow amount × load, 0 in summer and at Amount 0; bends bark and leaves down, extra sag on upward-facing leaf cards, heavy snow thins outer leaf clusters; base and roots fixed | `--snow on|off`, `--snow-load F`; MCP `snow`, `snow_on`, `snowOn`, `snow_load`, `snowLoad`; `--snow on` without an explicit season selects winter when the season carries no snow | `TreeParams.snow` skipped when default; scenes and presets round-trip it; species entries carry their own setting | Same controls and shared Rust weight; review URL `?preset=oak&season=winter&snow=1&snow-load=0.8`; wasm export `grove_snow_smoke_test()` |
+| Snow load outputs | Viewport and software preview use the bent mesh and snow cover | glTF/GLB carry the bent geometry, `snow` material and `extras.grove.snow_weight`; OBJ carries `# grove_snow_weight` and `usemtl Snow`; forest GLB/OBJ report the highest weight in the stand | `forest.json` has no per-tree snow field; the plant/species setting and exported geometry carry it | Browser viewport and browser exports use the same mesh and extras |
+
 ## Large-forest performance
 
 | Feature | App path | CLI and MCP | Exports and engine | Parity |

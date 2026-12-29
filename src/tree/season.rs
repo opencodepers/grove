@@ -373,10 +373,13 @@ pub fn seasonal_materials(materials: &Materials, season: Season, amount: f32) ->
     tinted
 }
 
-/// The generator settings with the season's leaf density applied.
+/// The generator settings with the season's leaf density and snow weight
+/// applied. The snow weight is the season's snow amount times the snow load
+/// slider, so it is zero in summer and zero when the load is off.
 pub fn seasonal_params(params: &TreeParams, season: Season, amount: f32) -> TreeParams {
     let mut adjusted = params.clone();
     adjusted.leaf_density = seasonal_leaf_density(params.leaf_density, season, amount);
+    adjusted.snow_weight = params.snow.weight(season, amount);
     adjusted
 }
 

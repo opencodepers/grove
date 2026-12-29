@@ -957,6 +957,7 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         ecosystem: Default::default(),
         competition: Default::default(),
         soil: Default::default(),
+        snow: Default::default(),
         individual_capture: None,
         seed: optional_u64(args, "seed")?,
         species_library: optional_str(args, "species_library")
@@ -1415,6 +1416,15 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         optional_str(args, "soil_quality_map").or_else(|| optional_str(args, "soilQualityMap"));
     options.soil.water_map =
         optional_str(args, "soil_water_map").or_else(|| optional_str(args, "soilWaterMap"));
+    // Snow load: switch and load amount.
+    for key in ["snow", "snow_on", "snowOn"] {
+        if let Some(value) = args.get(key) {
+            options.snow.on = Some(mcp_flag(value, key)?);
+        }
+    }
+    if let Some(value) = optional_f32(args, "snow_load")?.or(optional_f32(args, "snowLoad")?) {
+        options.snow.load = Some(value.clamp(0.0, 1.0));
+    }
     for key in ["eco_exclusions", "ecoExclusions", "exclusions"] {
         if let Some(value) = args.get(key) {
             let items = value
@@ -1900,6 +1910,8 @@ fn tool_list() -> Vec<Value> {
                     "soil_depth_map": { "type": "string", "description": "Greyscale image path for soil depth. Empty uses the seeded field." },
                     "soil_quality_map": { "type": "string", "description": "Greyscale image path for soil quality. Empty uses the seeded field." },
                     "soil_water_map": { "type": "string", "description": "Greyscale image path for the water table. Empty uses the seeded field." },
+                    "snow": { "type": "boolean", "description": "Snow load: snow gathers on upward-facing branches and leaf cards and bends them down. Weight is the season's snow amount times snow_load; 0 in summer. Off by default." },
+                    "snow_load": { "type": "number", "description": "Snow load amount, 0 to 1. 0 keeps the old shape; 1 uses the full season snow." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
@@ -2053,6 +2065,8 @@ fn tool_list() -> Vec<Value> {
                     "soil_depth_map": { "type": "string", "description": "Greyscale image path for soil depth. Empty uses the seeded field." },
                     "soil_quality_map": { "type": "string", "description": "Greyscale image path for soil quality. Empty uses the seeded field." },
                     "soil_water_map": { "type": "string", "description": "Greyscale image path for the water table. Empty uses the seeded field." },
+                    "snow": { "type": "boolean", "description": "Snow load: snow gathers on upward-facing branches and leaf cards and bends them down. Weight is the season's snow amount times snow_load; 0 in summer. Off by default." },
+                    "snow_load": { "type": "number", "description": "Snow load amount, 0 to 1. 0 keeps the old shape; 1 uses the full season snow." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
@@ -2182,6 +2196,8 @@ fn tool_list() -> Vec<Value> {
                     "soil_depth_map": { "type": "string", "description": "Greyscale image path for soil depth. Empty uses the seeded field." },
                     "soil_quality_map": { "type": "string", "description": "Greyscale image path for soil quality. Empty uses the seeded field." },
                     "soil_water_map": { "type": "string", "description": "Greyscale image path for the water table. Empty uses the seeded field." },
+                    "snow": { "type": "boolean", "description": "Snow load: snow gathers on upward-facing branches and leaf cards and bends them down. Weight is the season's snow amount times snow_load; 0 in summer. Off by default." },
+                    "snow_load": { "type": "number", "description": "Snow load amount, 0 to 1. 0 keeps the old shape; 1 uses the full season snow." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),

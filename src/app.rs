@@ -7290,6 +7290,40 @@ impl AppState {
         self.log(LogLevel::Info, format!("Season: {}.", season.label()));
     }
 
+    /// Snow load setting of the current plant.
+    pub fn snow(&self) -> crate::tree::snow::SnowLoad {
+        self.params.snow.clamped()
+    }
+
+    /// Set the snow load switch and amount. The season's snow amount and this
+    /// load give the weight; summer or amount 0 keeps the old geometry.
+    pub fn set_snow_load(&mut self, on: bool, load: f32) {
+        let snow = crate::tree::snow::SnowLoad { on, load }.clamped();
+        let auto_winter = snow.on && self.season_amount > 0.0 && self.season().look().snow <= 0.0;
+        if self.params.snow == snow && !auto_winter {
+            return;
+        }
+        self.params.snow = snow;
+        if auto_winter {
+            // Turning the load on in summer shows winter: snow only exists in
+            // the seasons that carry it.
+            self.sync_season_base();
+            self.season = Season::Winter;
+            self.forest.season = Season::Winter;
+            self.log(LogLevel::Info, "Snow load: season set to Winter.");
+        }
+        self.apply_season_layer();
+        self.rebuild_if_changed();
+        self.log(
+            LogLevel::Info,
+            format!(
+                "Snow load: {} at {:.2}.",
+                if self.params.snow.on { "on" } else { "off" },
+                self.params.snow.load
+            ),
+        );
+    }
+
     /// Blend between the previous season (0) and the selected season (1).
     pub fn set_season_amount(&mut self, amount: f32) {
         let amount = if amount.is_finite() {
@@ -7373,6 +7407,12 @@ impl AppState {
         self.materials.leaf_color = leaf;
         self.materials.bark_color = bark;
         self.materials.snow = crate::tree::season::seasonal_snow(self.season, self.season_amount);
+        let snow_weight = self.params.snow.weight(self.season, self.season_amount);
+        if (self.params.snow_weight - snow_weight).abs() > 1e-6 {
+            self.params.snow_weight = snow_weight;
+            self.built_params = None;
+        }
+        self.materials.snow_weight = snow_weight;
         self.season_applied_leaf = leaf;
         self.season_applied_bark = bark;
         let look = self.season.look_at(self.season_amount);

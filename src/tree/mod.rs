@@ -32,6 +32,7 @@ pub mod scene;
 pub mod sculpt;
 pub mod season;
 pub mod shader;
+pub mod snow;
 pub mod soil;
 pub mod species;
 pub mod studio;

@@ -167,7 +167,14 @@ impl SceneFile {
         let mut seasonal = params.clone();
         seasonal.leaf_density =
             seasonal_leaf_density(params.leaf_density, self.season, self.season_amount);
+        seasonal.snow_weight = params.snow.weight(self.season, self.season_amount);
         seasonal
+    }
+
+    /// The snow load weight the scene uses: the season's snow amount times
+    /// the snow load slider, 0 in summer and 0 when the load is off.
+    pub fn snow_weight(&self) -> f32 {
+        self.params.snow.weight(self.season, self.season_amount)
     }
 
     /// The stage and blend this scene actually builds with: from the saved
@@ -238,7 +245,9 @@ impl SceneFile {
                 .variation
                 .apply_leaf_colour(base.leaf_color, self.variation_index);
         }
-        seasonal_materials(&base, self.season, self.season_amount)
+        let mut tinted = seasonal_materials(&base, self.season, self.season_amount);
+        tinted.snow_weight = self.snow_weight();
+        tinted
     }
 
     /// A copy of the scene with the season applied to its materials and leaf
@@ -248,6 +257,7 @@ impl SceneFile {
         let mut scene = self.clone();
         scene.params.leaf_density =
             seasonal_leaf_density(self.params.leaf_density, self.season, self.season_amount);
+        scene.params.snow_weight = self.snow_weight();
         scene.materials = self.seasonal_materials();
         scene
     }

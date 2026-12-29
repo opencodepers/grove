@@ -867,6 +867,24 @@ fn finish_forest(
     if !animations.is_empty() {
         document["animations"] = json!(animations);
     }
+    // The highest snow load weight carried by any tree in the stand, stated
+    // in extras.grove so tools can read the snow load used.
+    let snow_weight = material_json
+        .iter()
+        .filter_map(|material| material["extras"]["grove"]["snow_weight"].as_f64())
+        .fold(0.0f64, f64::max);
+    if snow_weight > 1e-6 {
+        let snow_cover = material_json
+            .iter()
+            .filter_map(|material| material["extras"]["grove"]["snow"].as_f64())
+            .fold(0.0f64, f64::max);
+        document["extras"] = json!({
+            "grove": {
+                "snow_weight": snow_weight,
+                "snow": snow_cover,
+            }
+        });
+    }
     (document, bin)
 }
 
@@ -986,6 +1004,19 @@ pub fn forest_obj_text(trees: &[ForestTree], mtl_name: &str) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "# Grove forest export");
     let _ = writeln!(out, "# units: meters, Y up, one object per tree");
+    let snow_weight = trees
+        .iter()
+        .map(|tree| {
+            if tree.materials.snow_weight.is_finite() {
+                tree.materials.snow_weight.max(0.0)
+            } else {
+                0.0
+            }
+        })
+        .fold(0.0f32, f32::max);
+    if snow_weight > 1e-6 {
+        let _ = writeln!(out, "# grove_snow_weight {snow_weight:.5}");
+    }
     let _ = writeln!(out, "mtllib {mtl_name}");
     let mut vertex_offset = 0u32;
     let with_colors = trees.iter().any(|tree| {

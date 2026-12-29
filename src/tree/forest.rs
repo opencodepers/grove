@@ -1694,7 +1694,9 @@ fn resolve_species(
         setup.season_amount = amount;
         setup.params.leaf_density =
             crate::tree::season::seasonal_leaf_density(setup.params.leaf_density, season, amount);
+        setup.params.snow_weight = setup.params.snow.weight(season, amount);
         setup.materials = crate::tree::season::seasonal_materials(&setup.materials, season, amount);
+        setup.materials.snow_weight = setup.params.snow_weight;
     };
     let mut setups: Vec<SpeciesSetup> = if forest.species.is_empty() {
         let mut fallback = fallback.clone();

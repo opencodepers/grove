@@ -764,6 +764,17 @@ pub struct TreeParams {
     /// Runtime only: it is not saved and the single tree stands at the origin.
     #[serde(skip)]
     pub place: [f32; 2],
+    /// Snow load: bends branches and leaf cards down from the season's snow
+    /// amount under weight. Off by default.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::snow::SnowLoad::is_default"
+    )]
+    pub snow: crate::tree::snow::SnowLoad,
+    /// Effective snow weight of the current season, 0 in summer and 0 when the
+    /// load is off. Runtime only, filled by the season step.
+    #[serde(skip)]
+    pub snow_weight: f32,
 }
 
 fn default_lod_switch() -> [f32; 3] {
@@ -940,6 +951,8 @@ impl Default for TreeParams {
             sculpt: crate::tree::sculpt::Sculpt::default(),
             environment: crate::tree::environment::Environment::default(),
             place: [0.0, 0.0],
+            snow: crate::tree::snow::SnowLoad::default(),
+            snow_weight: 0.0,
         }
     }
 }
@@ -1314,6 +1327,11 @@ pub struct Materials {
     /// filled from the season, so the base materials keep it at 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub snow: f32,
+    /// Snow load weight used on the geometry for this export, 0 when no snow
+    /// load applies. Runtime only; exporters write it to glTF extras and OBJ
+    /// comments.
+    #[serde(skip)]
+    pub snow_weight: f32,
     /// How much light passes through the leaves, 0 to 1.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub leaf_translucency: f32,
@@ -1404,6 +1422,7 @@ impl Default for Materials {
             leaf_roughness: 1.0,
             season_colors: crate::tree::season::SeasonPalette::default(),
             snow: 0.0,
+            snow_weight: 0.0,
             leaf_translucency: 0.0,
             bark_bump: 0.0,
             bark_wetness: 0.0,

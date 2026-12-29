@@ -799,6 +799,16 @@ fn build_gltf_impl(
         root["skins"] = json!(skins);
         root["animations"] = json!(animations);
     }
+    // State the snow load weight used on the geometry, so viewers and tools
+    // can read it without guessing from the vertices.
+    if materials.snow_weight.is_finite() && materials.snow_weight > 1e-6 {
+        root["extras"] = json!({
+            "grove": {
+                "snow_weight": materials.snow_weight,
+                "snow": materials.snow,
+            }
+        });
+    }
 
     let mut buffer = json!({ "byteLength": bin.len() });
     if let Some(uri) = buffer_uri {

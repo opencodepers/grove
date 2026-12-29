@@ -165,6 +165,30 @@ pub fn run() -> Result<(), JsValue> {
                             if let Some(value) = param("soil-water-map") {
                                 app.state.forest.soil.water_map = value;
                             }
+                            // Single tree snow load: ?snow=1[&snow-load=F][&season=winter].
+                            if let Some(value) = param("season") {
+                                if let Some(season) =
+                                    crate::tree::season::Season::parse(value.trim())
+                                {
+                                    app.state.set_season(season);
+                                }
+                            }
+                            if let Some(value) = query_number("season-amount") {
+                                app.state.set_season_amount(value.clamp(0.0, 1.0));
+                            }
+                            if let Some(value) = param("snow") {
+                                let on = matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "1" | "on" | "true" | "yes"
+                                );
+                                let load = query_number("snow-load")
+                                    .unwrap_or(app.state.snow().load)
+                                    .clamp(0.0, 1.0);
+                                app.state.set_snow_load(on, load);
+                            } else if let Some(value) = query_number("snow-load") {
+                                let load = value.clamp(0.0, 1.0);
+                                app.state.set_snow_load(true, load);
+                            }
                             if let Some(value) = param("soil-preview") {
                                 app.state.forest.soil.preview =
                                     match value.trim().to_ascii_lowercase().as_str() {
@@ -813,6 +837,15 @@ pub fn competition_smoke_test() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_soil_smoke_test")]
 pub fn soil_smoke_test() -> String {
     crate::tree::soil::smoke_report()
+}
+
+/// Browser smoke check for snow load: zero in summer and at season amount 0,
+/// real droop and leaf thinning in winter, software preview difference, GLB
+/// extras and OBJ comment carrying the weight. The browser test calls
+/// `grove_snow_smoke_test()` on the wasm module.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_snow_smoke_test")]
+pub fn snow_smoke_test() -> String {
+    crate::tree::snow::smoke_report()
 }
 
 // ---------------------------------------------------------------------------

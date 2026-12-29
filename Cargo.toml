@@ -236,6 +236,11 @@ name = "render_soil"
 path = "tools/render_soil.rs"
 required-features = ["desktop"]
 
+[[bin]]
+name = "render_snow"
+path = "tools/render_snow.rs"
+required-features = ["desktop"]
+
 [dependencies]
 opencodepers-ui = { git = "https://github.com/opencodepers/opencodepers-ui", tag = "v0.2.0" }
 eframe = { version = "0.38", default-features = false, features = [

@@ -1232,11 +1232,14 @@ pub fn generate(params: &TreeParams) -> TreeMesh {
 pub fn generate_grown(params: &TreeParams, growth: f32) -> TreeMesh {
     let params = params.clamped();
     if !params.form.is_tree() {
-        return forms::generate_level(&params, 0, growth);
+        let mut mesh = forms::generate_level(&params, 0, growth);
+        crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
+        return mesh;
     }
     let structure = build_structure(&params, growth);
     let mut mesh = structure.mesh(&LodSettings::full(&params), 0);
     crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+    crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
     mesh
 }
 
@@ -1251,12 +1254,15 @@ pub fn generate_lods(params: &TreeParams, count: u32) -> Vec<TreeMesh> {
 pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMesh {
     let params = params.clamped();
     if !params.form.is_tree() {
-        return forms::generate_level(&params, level, growth);
+        let mut mesh = forms::generate_level(&params, level, growth);
+        crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
+        return mesh;
     }
     let structure = build_structure(&params, growth);
     let level = level.min(LOD_COUNT as usize - 1);
     let mut mesh = structure.mesh(&LodSettings::for_level(level, &params), level as u32);
     crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+    crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
     mesh
 }
 
@@ -1264,7 +1270,13 @@ pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMes
 pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<TreeMesh> {
     let params = params.clamped();
     if !params.form.is_tree() {
-        return forms::generate_lods(&params, count, growth);
+        return forms::generate_lods(&params, count, growth)
+            .into_iter()
+            .map(|mut mesh| {
+                crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
+                mesh
+            })
+            .collect();
     }
     let structure = build_structure(&params, growth);
     let count = count.clamp(1, LOD_COUNT);
@@ -1272,6 +1284,7 @@ pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<
         .map(|level| {
             let mut mesh = structure.mesh(&LodSettings::for_level(level as usize, &params), level);
             crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+            crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
             mesh
         })
         .collect()
@@ -1283,7 +1296,13 @@ pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<
 pub fn generate_game_lods(params: &TreeParams, growth: f32, drop: f32) -> Vec<TreeMesh> {
     let params = params.clamped();
     if !params.form.is_tree() {
-        return forms::generate_game_lods(&params, growth, drop);
+        return forms::generate_game_lods(&params, growth, drop)
+            .into_iter()
+            .map(|mut mesh| {
+                crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
+                mesh
+            })
+            .collect();
     }
     let structure = build_structure(&params, growth);
     (0..3)
@@ -1293,6 +1312,7 @@ pub fn generate_game_lods(params: &TreeParams, growth: f32, drop: f32) -> Vec<Tr
                 level as u32,
             );
             crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+            crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
             mesh
         })
         .collect()

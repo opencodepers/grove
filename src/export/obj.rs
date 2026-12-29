@@ -48,7 +48,13 @@ pub fn export_obj_scene(
         Some(name)
     };
 
-    let obj = obj_text_scene_with_snow(mesh, props, &mtl_name, materials.snow);
+    let obj = obj_text_scene_with_snow_load(
+        mesh,
+        props,
+        &mtl_name,
+        materials.snow,
+        materials.snow_weight,
+    );
     fs::write(path, obj).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     let mut mtl = mtl_text_with_snow(
         materials,
@@ -120,9 +126,26 @@ pub fn obj_text_scene_with_snow(
     mtl_name: &str,
     snow: f32,
 ) -> String {
+    obj_text_scene_with_snow_load(mesh, props, mtl_name, snow, 0.0)
+}
+
+/// The OBJ text of the scene with a snow amount and the snow load weight the
+/// geometry was bent with. The weight is written as a comment so tools can
+/// read it.
+pub fn obj_text_scene_with_snow_load(
+    mesh: &TreeMesh,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
+    mtl_name: &str,
+    snow: f32,
+    snow_weight: f32,
+) -> String {
     let mut out = String::with_capacity(mesh.vertex_count() * 64);
     let _ = writeln!(out, "# Grove tree export");
     let _ = writeln!(out, "# units: meters, Y up");
+    if snow_weight.is_finite() && snow_weight > 1e-6 {
+        let _ = writeln!(out, "# grove_snow_weight {snow_weight:.5}");
+        let _ = writeln!(out, "# grove_snow {snow:.5}");
+    }
     let _ = writeln!(out, "mtllib {mtl_name}");
 
     let mut offset = 0u32;

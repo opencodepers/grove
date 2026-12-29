@@ -2265,6 +2265,57 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
     ui.add_space(3.0);
 }
 
+/// The Snow row of the Generation panel, next to the Season row: the snow
+/// load switch and the load amount. The weight is the season's snow amount
+/// times this load, so it is 0 in summer and at season Amount 0.
+fn snow_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(
+            egui::RichText::new("Snow")
+                .font(theme::micro())
+                .color(theme.palette.text_muted),
+        );
+        let snow = state.snow();
+        let mut on = snow.on;
+        if crate::ui::kit::checkbox(ui, &mut on, "On")
+            .on_hover_text(
+                "Snow load: snow gathers on upward-facing branches and leaf cards and bends them down under its weight. Heavy snow droops the crown and thins the outer leaves. The weight is the season's snow amount times Load, so it is 0 in summer.",
+            )
+            .changed()
+        {
+            state.set_snow_load(on, snow.load);
+        }
+        let label_width = text_width(ui, "Load", 10.0);
+        let value_width = text_width(ui, "0.00", 10.0);
+        ui.spacing_mut().slider_width =
+            (ui.available_width() - label_width - value_width - 24.0).clamp(40.0, 150.0);
+        let mut load = state.snow().load;
+        ui.label(
+            egui::RichText::new("Load")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        let response =
+            crate::ui::kit::slider_inline(ui, &mut load, 0.0..=1.0, ui.spacing().slider_width)
+                .on_hover_text(
+                    "How much of the season's snow becomes weight on the geometry, 0 to 1. 0 keeps the old shape; 1 uses the full season snow. The weight is 0 in summer and when season Amount is 0.",
+                );
+        if response.changed() {
+            let on_now = state.snow().on;
+            state.set_snow_load(on_now, load);
+        }
+        ui.label(
+            egui::RichText::new(format!("{:.2}", state.snow().load))
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+    });
+    ui.add_space(3.0);
+}
+
 /// The Growth row of the Generation panel: the five stages as a segmented
 /// control, the blend slider to the next older stage, the Growth window
 /// button and, in Forest mode, the stage spread slider.
@@ -3499,6 +3550,8 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         // The Season and Growth rows work in both modes and every plant
         // form, so they are always one click away.
         season_row(ui, &theme, state);
+        ui.add_space(2.0);
+        snow_row(ui, &theme, state);
         ui.add_space(2.0);
         growth_row(ui, &theme, state);
         ui.add_space(2.0);

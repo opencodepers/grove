@@ -209,6 +209,21 @@ with `depth`, `quality`, `water_table`, `growth_speed`, `height_factor`,
 `leaf_density` and `stopped`. Review URL:
 `?mode=forest&soil=1&soil-seed=41&soil-scale=18&soil-depth-min=0.08&soil-depth-max=1.8&soil-quality-min=0.2&soil-quality-max=0.9&soil-water-min=0.35&soil-water-max=2.2&soil-preview=quality&forest-count=10&forest-width=20&forest-depth=20&forest-age=42&forest-seed=41`.
 
+## Snow load flags
+
+Snow load is off by default. `--snow on` bends branches and leaf cards down
+by the season's snow amount times the load; the weight is 0 in summer and at
+season Amount 0. Without an explicit `--season` or `--season-amount`,
+`--snow on` selects winter when the current season carries no snow.
+
+| Flag | MCP | Range | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `--snow on|off` | `snow`, `snow_on`, `snowOn` | on / off | off | Turn the snow load on. |
+| `--snow-load F` | `snow_load`, `snowLoad` | 0..1 | 0.6 | How much of the season's snow becomes weight on the geometry. |
+
+glTF/GLB files state the weight in `extras.grove.snow_weight`; OBJ files
+write `# grove_snow_weight` in the header.
+
 ## Worked example: an oak from seed 42
 
 Make the oak, change its height and spread, export a GLB and render a preview:

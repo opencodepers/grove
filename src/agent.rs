@@ -123,6 +123,7 @@ pub fn usage() -> String {
         "         --forest-density N, --forest-spacing M, --forest-cluster 0..1, --forest-cluster-size M, --forest-tilt DEG,
          --competition on|off, --competition-strength F, --competition-shading F, --competition-die-out F, --competition-tolerance F",
         "         --soil on|off, --soil-seed N, --soil-scale M, --soil-depth-min F, --soil-depth-max F, --soil-quality-min F, --soil-quality-max F, --soil-water-min F, --soil-water-max F, --soil-depth-map PATH, --soil-quality-map PATH, --soil-water-map PATH",
+        "         --snow on|off, --snow-load F (0..1; weight is season snow times load, 0 in summer)",
         "         shader options: --shader-preset bark|leaf|snow, --shader-graph FILE, --shader-target bark|leaf|snow,",
         "         --shader-colour R,G,B, --shader-roughness 0..1, --shader-noise 0..1 (export report lists every drop)",
         "         root options: --roots on|off, --root-tap-count N, --root-tap-angle DEG, --root-tap-taper 0..1,",
@@ -247,6 +248,7 @@ impl Parsed {
                 && !is_ecosystem_option(name)
                 && !is_competition_option(name)
                 && !is_soil_option(name)
+                && !is_snow_option(name)
             {
                 return Err(format!("Unknown option --{name}."));
             }
@@ -1484,6 +1486,34 @@ fn is_soil_option(name: &str) -> bool {
         )
 }
 
+/// True for the snow load options: `snow` and `snow-load`.
+fn is_snow_option(name: &str) -> bool {
+    matches!(name, "snow" | "snow-load")
+}
+
+/// Snow load overrides from the command line or MCP.
+#[derive(Clone, Debug, Default)]
+pub struct SnowOverrides {
+    pub on: Option<bool>,
+    pub load: Option<f32>,
+}
+
+impl SnowOverrides {
+    pub fn is_set(&self) -> bool {
+        self.on.is_some() || self.load.is_some()
+    }
+
+    pub fn apply(&self, snow: &mut crate::tree::snow::SnowLoad) {
+        if let Some(value) = self.on {
+            snow.on = value;
+        }
+        if let Some(value) = self.load {
+            snow.load = value.clamp(0.0, 1.0);
+        }
+        *snow = snow.clamped();
+    }
+}
+
 /// Soil and water field overrides from the command line or MCP.
 #[derive(Clone, Debug, Default)]
 pub struct SoilOverrides {
@@ -2070,6 +2100,8 @@ pub struct SceneOptions {
     pub competition: CompetitionOverrides,
     /// Soil and water field overrides (depth, quality, water table, maps).
     pub soil: SoilOverrides,
+    /// Snow load overrides (switch and load amount).
+    pub snow: SnowOverrides,
     /// Capture one forest tree by its tree index and turn it into a single
     /// plant scene, as `--individual-capture <tree index>`.
     pub individual_capture: Option<usize>,
@@ -2533,6 +2565,18 @@ impl SceneOptions {
         options.soil.depth_map = parsed.option("soil-depth-map").map(str::to_owned);
         options.soil.quality_map = parsed.option("soil-quality-map").map(str::to_owned);
         options.soil.water_map = parsed.option("soil-water-map").map(str::to_owned);
+        if let Some(value) = parsed.option("snow") {
+            options.snow.on = Some(parse_on_off(value, "snow")?);
+        }
+        if let Some(value) = parsed.option("snow-load") {
+            let load = parse_f32(value, "snow-load")?;
+            if !(0.0..=1.0).contains(&load) {
+                return Err(format!(
+                    "Cannot read --snow-load '{value}'. Use a number from 0 to 1."
+                ));
+            }
+            options.snow.load = Some(load);
+        }
         for value in parsed.options_all("eco-exclude-circle") {
             let parts: Vec<&str> = value.split(',').map(str::trim).collect();
             if parts.len() != 3 {
@@ -3005,6 +3049,21 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         scene.forest.soil = soil.clamped();
         if options.forest != Some(false) {
             scene.mode = SceneMode::Forest;
+        }
+    }
+    if options.snow.is_set() {
+        let mut snow = scene.params.snow.clamped();
+        options.snow.apply(&mut snow);
+        scene.params.snow = snow;
+        // Turning the load on without an explicit season selects winter when
+        // the current season carries no snow, as the panel does.
+        if snow.on
+            && options.season.is_none()
+            && options.season_amount.is_none()
+            && scene.season.look().snow <= 0.0
+        {
+            scene.season = crate::tree::season::Season::Winter;
+            scene.forest.season = crate::tree::season::Season::Winter;
         }
     }
     if options.roots.is_set() {

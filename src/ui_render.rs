@@ -157,6 +157,8 @@ pub struct RenderOptions {
     pub competition: Option<crate::tree::competition::Competition>,
     /// Soil and water field applied to the forest before the image is drawn.
     pub soil: Option<crate::tree::soil::SoilWater>,
+    /// Snow load applied to the plant before the image is drawn.
+    pub snow: Option<crate::tree::snow::SnowLoad>,
     /// Show saved demo presets in the library list.
     pub preset_library: bool,
     /// Load a reusable library preset by name before the image is drawn.
@@ -340,6 +342,7 @@ impl Default for RenderOptions {
             forest_age: None,
             competition: None,
             soil: None,
+            snow: None,
             species: None,
             species_window: false,
             species_browser: false,
@@ -970,6 +973,9 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if let Some(amount) = options.season_amount {
         state.set_season_amount(amount);
+    }
+    if let Some(snow) = options.snow {
+        state.set_snow_load(snow.on, snow.load);
     }
     state.season_window = options.season_window;
     if let Some(stage) = options.stage {
