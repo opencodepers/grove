@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0 - 2026-12-29
+
+### Added
+
+- **Multi-species ecosystem presets.** Five built-in presets (**Oak woodland**, **Hedgerow**, **Birch stand**, **Meadow edge**, **Conifer slope**) with shares, canopy, understory, shrub and ground layers, clustering, exclusions and a site fit on light, slope and moisture. Edit the mix or the site fit and save a named preset in `grove_ecosystems/`. The preset, ecosystem settings and per-species light and layer save in scenes, presets and `forest.json` and reach exports. CLI `grove ecosystem list|save|build`; MCP `list_ecosystems`, `save_ecosystem`, `build_ecosystem`. Docs: [`docs/ECOSYSTEMS.md`](docs/ECOSYSTEMS.md).
+- **Live growth and site conditions.** A **Live growth** window with **Age**, **Max age**, **Growth rate**, **Light**, **Moisture**, **Nutrients**, **Temperature** and **Slope limit**. Sliders preview at once and settle on release. The growth scrub row has **Play growth**, **Pause growth** and **Step** with an age track, and **Age spread** gives a forest mixed ages. Proof tests in `tests/live_growth.rs`; docs in [`docs/GROWTH.md`](docs/GROWTH.md).
+- **Incremental updates for every former full-rebuild case.** Layout, variation, growth multiplier, LOD, billboard, sculpt, material and season changes reuse stored generator output where they can; a wholesale change runs one full pass and says so in the status bar. A 500-tree test fails if the incremental path is more than 20 percent slower than a full rebuild. Numbers in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md); docs in [`docs/INCREMENTAL.md`](docs/INCREMENTAL.md).
+- **Browser Individuals survive a reload.** Captured individuals store in IndexedDB with a localStorage mirror and fallback, so after a reload you can list, open, rename, delete and place them back, and import or export the whole library as one file. Smoke script `tests/browser_individuals_smoke.mjs`; docs in [`docs/INDIVIDUALS.md`](docs/INDIVIDUALS.md).
+
 ## Unreleased
 
 ### Added
