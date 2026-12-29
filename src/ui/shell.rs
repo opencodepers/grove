@@ -1668,14 +1668,11 @@ fn branch_pick_marker(ui: &mut egui::Ui, state: &AppState, rect: Rect, point: [f
         return;
     }
     let accent = state.theme.tokens.components.viewport.accent;
+    let halo = state.theme.tokens.core.scrim;
     let painter = ui.painter();
-    painter.circle_stroke(
-        center,
-        14.0,
-        Stroke::new(4.0, Color32::from_black_alpha(150)),
-    );
+    painter.circle_stroke(center, 14.0, Stroke::new(4.0, theme::with_alpha(halo, 150)));
     painter.circle_stroke(center, 14.0, Stroke::new(2.0, accent));
-    painter.circle_filled(center, 3.0, Color32::from_black_alpha(180));
+    painter.circle_filled(center, 3.0, theme::with_alpha(halo, 180));
     painter.circle_filled(center, 2.0, accent);
 }
 

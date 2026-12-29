@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use eframe::egui;
-use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Vec2};
+use egui::{Pos2, Rect, Stroke, StrokeKind, Vec2};
 
 use crate::app::AppState;
 use crate::model::LeafShapeKind;
@@ -487,7 +487,7 @@ fn draw_texture_swatch(
         texture.id(),
         rect.shrink(3.0),
         Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-        Color32::WHITE,
+        theme::IMAGE_TINT,
     );
     let border = if selected {
         Stroke::new(2.0, theme.palette.accent_default)
