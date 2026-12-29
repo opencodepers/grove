@@ -1425,6 +1425,8 @@ impl AppState {
                     shade: 0.0,
                     survival: 1.0,
                     competition_speed: 1.0,
+                    soil_height: 1.0,
+                    soil_leaf: 1.0,
                 },
                 level: 0,
                 mesh: meshes[index as usize].clone(),

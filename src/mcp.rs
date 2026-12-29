@@ -956,6 +956,7 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         environment: Default::default(),
         ecosystem: Default::default(),
         competition: Default::default(),
+        soil: Default::default(),
         individual_capture: None,
         seed: optional_u64(args, "seed")?,
         species_library: optional_str(args, "species_library")
@@ -1368,6 +1369,52 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
             *slot = Some(value);
         }
     }
+    // Soil and water fields under the forest.
+    for key in ["soil", "soil_on", "soilOn"] {
+        if let Some(value) = args.get(key) {
+            options.soil.on = Some(mcp_flag(value, key)?);
+        }
+    }
+    if let Some(value) = optional_u64(args, "soil_seed")?.or(optional_u64(args, "soilSeed")?) {
+        options.soil.seed = Some(value);
+    }
+    for (keys, slot) in [
+        (["soil_scale", "soilScale"], &mut options.soil.scale),
+        (
+            ["soil_depth_min", "soilDepthMin"],
+            &mut options.soil.depth_min,
+        ),
+        (
+            ["soil_depth_max", "soilDepthMax"],
+            &mut options.soil.depth_max,
+        ),
+        (
+            ["soil_quality_min", "soilQualityMin"],
+            &mut options.soil.quality_min,
+        ),
+        (
+            ["soil_quality_max", "soilQualityMax"],
+            &mut options.soil.quality_max,
+        ),
+        (
+            ["soil_water_min", "soilWaterMin"],
+            &mut options.soil.water_min,
+        ),
+        (
+            ["soil_water_max", "soilWaterMax"],
+            &mut options.soil.water_max,
+        ),
+    ] {
+        if let Some(value) = optional_f32(args, keys[0])?.or(optional_f32(args, keys[1])?) {
+            *slot = Some(value);
+        }
+    }
+    options.soil.depth_map =
+        optional_str(args, "soil_depth_map").or_else(|| optional_str(args, "soilDepthMap"));
+    options.soil.quality_map =
+        optional_str(args, "soil_quality_map").or_else(|| optional_str(args, "soilQualityMap"));
+    options.soil.water_map =
+        optional_str(args, "soil_water_map").or_else(|| optional_str(args, "soilWaterMap"));
     for key in ["eco_exclusions", "ecoExclusions", "exclusions"] {
         if let Some(value) = args.get(key) {
             let items = value
@@ -1841,6 +1888,18 @@ fn tool_list() -> Vec<Value> {
                     "competition_shading": { "type": "number", "description": "How strongly close same-layer neighbours shade each other, 0 to 1." },
                     "competition_die_out": { "type": "number", "description": "Shade a tree can take before it dies out, 0 to 1. 1 turns die-out off." },
                     "competition_tolerance": { "type": "number", "description": "Default species shade tolerance, 0 (intolerant) to 1 (tolerant)." },
+                    "soil": { "type": "boolean", "description": "Soil and water fields under the forest: depth, quality and water table shape growth, height and leaf density. Off by default." },
+                    "soil_seed": { "type": "integer", "description": "Seed of the procedural soil field." },
+                    "soil_scale": { "type": "number", "description": "Feature size of the procedural soil field, 4 to 200 metres." },
+                    "soil_depth_min": { "type": "number", "description": "Shallowest soil depth in metres, 0.05 to 3." },
+                    "soil_depth_max": { "type": "number", "description": "Deepest soil depth in metres, 0.05 to 3." },
+                    "soil_quality_min": { "type": "number", "description": "Poorest soil quality, 0 to 1." },
+                    "soil_quality_max": { "type": "number", "description": "Richest soil quality, 0 to 1." },
+                    "soil_water_min": { "type": "number", "description": "Shallowest water table in metres below ground, 0 to 5." },
+                    "soil_water_max": { "type": "number", "description": "Deepest water table in metres below ground, 0 to 5." },
+                    "soil_depth_map": { "type": "string", "description": "Greyscale image path for soil depth. Empty uses the seeded field." },
+                    "soil_quality_map": { "type": "string", "description": "Greyscale image path for soil quality. Empty uses the seeded field." },
+                    "soil_water_map": { "type": "string", "description": "Greyscale image path for the water table. Empty uses the seeded field." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
@@ -1982,6 +2041,18 @@ fn tool_list() -> Vec<Value> {
                     "competition_shading": { "type": "number", "description": "How strongly close same-layer neighbours shade each other, 0 to 1." },
                     "competition_die_out": { "type": "number", "description": "Shade a tree can take before it dies out, 0 to 1. 1 turns die-out off." },
                     "competition_tolerance": { "type": "number", "description": "Default species shade tolerance, 0 (intolerant) to 1 (tolerant)." },
+                    "soil": { "type": "boolean", "description": "Soil and water fields under the forest: depth, quality and water table shape growth, height and leaf density. Off by default." },
+                    "soil_seed": { "type": "integer", "description": "Seed of the procedural soil field." },
+                    "soil_scale": { "type": "number", "description": "Feature size of the procedural soil field, 4 to 200 metres." },
+                    "soil_depth_min": { "type": "number", "description": "Shallowest soil depth in metres, 0.05 to 3." },
+                    "soil_depth_max": { "type": "number", "description": "Deepest soil depth in metres, 0.05 to 3." },
+                    "soil_quality_min": { "type": "number", "description": "Poorest soil quality, 0 to 1." },
+                    "soil_quality_max": { "type": "number", "description": "Richest soil quality, 0 to 1." },
+                    "soil_water_min": { "type": "number", "description": "Shallowest water table in metres below ground, 0 to 5." },
+                    "soil_water_max": { "type": "number", "description": "Deepest water table in metres below ground, 0 to 5." },
+                    "soil_depth_map": { "type": "string", "description": "Greyscale image path for soil depth. Empty uses the seeded field." },
+                    "soil_quality_map": { "type": "string", "description": "Greyscale image path for soil quality. Empty uses the seeded field." },
+                    "soil_water_map": { "type": "string", "description": "Greyscale image path for the water table. Empty uses the seeded field." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
@@ -2099,6 +2170,18 @@ fn tool_list() -> Vec<Value> {
                     "competition_shading": { "type": "number", "description": "How strongly close same-layer neighbours shade each other, 0 to 1." },
                     "competition_die_out": { "type": "number", "description": "Shade a tree can take before it dies out, 0 to 1. 1 turns die-out off." },
                     "competition_tolerance": { "type": "number", "description": "Default species shade tolerance, 0 (intolerant) to 1 (tolerant)." },
+                    "soil": { "type": "boolean", "description": "Soil and water fields under the forest: depth, quality and water table shape growth, height and leaf density. Off by default." },
+                    "soil_seed": { "type": "integer", "description": "Seed of the procedural soil field." },
+                    "soil_scale": { "type": "number", "description": "Feature size of the procedural soil field, 4 to 200 metres." },
+                    "soil_depth_min": { "type": "number", "description": "Shallowest soil depth in metres, 0.05 to 3." },
+                    "soil_depth_max": { "type": "number", "description": "Deepest soil depth in metres, 0.05 to 3." },
+                    "soil_quality_min": { "type": "number", "description": "Poorest soil quality, 0 to 1." },
+                    "soil_quality_max": { "type": "number", "description": "Richest soil quality, 0 to 1." },
+                    "soil_water_min": { "type": "number", "description": "Shallowest water table in metres below ground, 0 to 5." },
+                    "soil_water_max": { "type": "number", "description": "Deepest water table in metres below ground, 0 to 5." },
+                    "soil_depth_map": { "type": "string", "description": "Greyscale image path for soil depth. Empty uses the seeded field." },
+                    "soil_quality_map": { "type": "string", "description": "Greyscale image path for soil quality. Empty uses the seeded field." },
+                    "soil_water_map": { "type": "string", "description": "Greyscale image path for the water table. Empty uses the seeded field." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),

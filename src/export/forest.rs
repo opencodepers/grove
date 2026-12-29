@@ -1117,6 +1117,7 @@ pub fn forest_json_text_with(
     trees: &[ForestTree],
 ) -> Result<String, String> {
     let forest = forest.clamped();
+    let soil_field = crate::tree::soil::SoilField::from_forest(&forest);
     let entries: Vec<Value> = trees
         .iter()
         .enumerate()
@@ -1164,6 +1165,19 @@ pub fn forest_json_text_with(
             if (tree.growth_speed - 1.0).abs() > 1e-3 {
                 entry["growth_speed"] = json!(tree.growth_speed);
             }
+            if forest.soil.on {
+                let sample = soil_field.sample(instance.position[0], instance.position[1]);
+                let response = soil_field.response(instance.position[0], instance.position[1]);
+                entry["soil"] = json!({
+                    "depth": sample.depth,
+                    "quality": sample.quality,
+                    "water_table": sample.water_table,
+                    "growth_speed": response.speed,
+                    "height_factor": instance.soil_height,
+                    "leaf_density": instance.soil_leaf,
+                    "stopped": response.stopped,
+                });
+            }
             if !tree.overrides.is_empty() {
                 entry["overrides"] = json!(tree.overrides);
             }
@@ -1190,7 +1204,7 @@ pub fn forest_json_text_with(
             .get(instance.species as usize)
             .map(|entry| entry.label("Current tree"))
             .unwrap_or_else(|| "current".to_owned());
-        entries.push(json!({
+        let mut dead = json!({
             "name": tree_name_for_age(instance.index as usize, &species, None),
             "species": species,
             "position": [instance.position[0], instance.ground_height, instance.position[1]],
@@ -1201,7 +1215,21 @@ pub fn forest_json_text_with(
             "seed_offset": instance.seed_offset,
             "survival": false,
             "shade": instance.shade,
-        }));
+        });
+        if forest.soil.on {
+            let sample = soil_field.sample(instance.position[0], instance.position[1]);
+            let response = soil_field.response(instance.position[0], instance.position[1]);
+            dead["soil"] = json!({
+                "depth": sample.depth,
+                "quality": sample.quality,
+                "water_table": sample.water_table,
+                "growth_speed": response.speed,
+                "height_factor": instance.soil_height,
+                "leaf_density": instance.soil_leaf,
+                "stopped": response.stopped,
+            });
+        }
+        entries.push(dead);
     }
     let first = trees.first();
     let season = first.map(|tree| tree.season).unwrap_or_default();
@@ -1230,6 +1258,9 @@ pub fn forest_json_text_with(
         "forest": forest,
         "trees": entries,
     });
+    if forest.soil.on {
+        document["soil"] = json!(forest.soil);
+    }
     if let Some(age) = forest.age {
         document["age"] = json!(age);
     }

@@ -186,6 +186,29 @@ root `survivors` and `competition`, and every scatter tree carries `survival`
 and `shade` (dead trees keep `survival: false`). Review URL:
 `?mode=forest&competition=1&competition-strength=0.85&competition-shading=0.9&competition-die-out=0.2&forest-count=24&forest-width=26&forest-depth=26&forest-spacing=0.55&forest-age=45&forest-seed=41`.
 
+## Soil and water flags
+
+Soil and water fields are off by default. The flags work on `new`, `export`,
+`render`, `atlas` and MCP `new_tree`, `export`, `render_preview`, and any of
+them switches the scene to Forest mode.
+
+| Flag | MCP (snake_case) | Range | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `--soil on|off` | `soil` | on / off | off | Turn the soil and water field on. |
+| `--soil-seed N` | `soil_seed` | integer | 7 | Seed of the procedural field. Image maps ignore it. |
+| `--soil-scale M` | `soil_scale` | 4..200 | 28 | Feature size of the procedural field, in metres. |
+| `--soil-depth-min F` / `--soil-depth-max F` | `soil_depth_min` / `soil_depth_max` | 0.05..3 | 0.25 / 1.8 | Soil depth range, in metres. |
+| `--soil-quality-min F` / `--soil-quality-max F` | `soil_quality_min` / `soil_quality_max` | 0..1 | 0.25 / 0.9 | Soil quality range. |
+| `--soil-water-min F` / `--soil-water-max F` | `soil_water_min` / `soil_water_max` | 0..5 | 0.35 / 2.4 | Water table depth range below ground, in metres. Shallow is wet. |
+| `--soil-depth-map PATH` | `soil_depth_map` | path | empty | Greyscale depth map (black shallow, white deep). |
+| `--soil-quality-map PATH` | `soil_quality_map` | path | empty | Greyscale quality map (black poor, white rich). |
+| `--soil-water-map PATH` | `soil_water_map` | path | empty | Greyscale water table map (black shallow/wet, white deep/dry). |
+
+`forest.json` gains a root `soil` block and, on every tree, a `soil` object
+with `depth`, `quality`, `water_table`, `growth_speed`, `height_factor`,
+`leaf_density` and `stopped`. Review URL:
+`?mode=forest&soil=1&soil-seed=41&soil-scale=18&soil-depth-min=0.08&soil-depth-max=1.8&soil-quality-min=0.2&soil-quality-max=0.9&soil-water-min=0.35&soil-water-max=2.2&soil-preview=quality&forest-count=10&forest-width=20&forest-depth=20&forest-age=42&forest-seed=41`.
+
 ## Worked example: an oak from seed 42
 
 Make the oak, change its height and spread, export a GLB and render a preview:

@@ -3343,6 +3343,62 @@ fn individuals_window(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
+/// Draw a coloured heat map of a forest field: `columns` cells across the
+/// area, dark for 0 and bright for 1, with the same colours as the viewport
+/// heat maps. Shared by the Ground cover window density map and the small
+/// Soil and water preview in the Forest panel. Returns the painted rectangle.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_field_grid(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    width: f32,
+    depth: f32,
+    columns: usize,
+    desired_width: f32,
+    height: f32,
+    sample: impl Fn(f32, f32) -> f32,
+) -> egui::Rect {
+    let width = width.max(0.1);
+    let depth = depth.max(0.1);
+    let columns = columns.max(4);
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(desired_width.max(40.0), height.max(24.0)),
+        Sense::hover(),
+    );
+    let painter = ui.painter_at(rect);
+    let viewport = theme.tokens.components.viewport;
+    painter.rect_filled(rect, 3.0, viewport.heat_bg);
+    let rows = ((columns as f32 * depth / width).round() as usize).clamp(8, 96);
+    let cell_w = rect.width() / columns as f32;
+    let cell_h = rect.height() / rows as f32;
+    let low = viewport.heat_low;
+    let high = viewport.heat_high;
+    for row in 0..rows {
+        for column in 0..columns {
+            let x = -width * 0.5 + (column as f32 + 0.5) / columns as f32 * width;
+            let z = -depth * 0.5 + (row as f32 + 0.5) / rows as f32 * depth;
+            let value = sample(x, z).clamp(0.0, 1.0);
+            let colour = theme::mix(low, high, value);
+            let min = pos2(
+                rect.left() + column as f32 * cell_w,
+                rect.top() + row as f32 * cell_h,
+            );
+            painter.rect_filled(
+                egui::Rect::from_min_size(min, vec2(cell_w + 0.5, cell_h + 0.5)),
+                0.0,
+                colour,
+            );
+        }
+    }
+    painter.rect_stroke(
+        rect,
+        3.0,
+        Stroke::new(1.0, theme.palette.border_strong),
+        egui::StrokeKind::Inside,
+    );
+    rect
+}
+
 /// The Growth window: the same species at Seedling, Sapling, Young, Mature
 /// and Old side by side. Every picture comes from the real viewport pipeline
 /// at the current tree, materials and season, so the stage changes the real
@@ -3360,37 +3416,17 @@ fn ground_cover_window(ui: &mut egui::Ui, state: &mut AppState) {
     let width = forest.width.max(0.1);
     let depth = forest.depth.max(0.1);
     let side = 340.0f32;
-    let (rect, _) = ui.allocate_exact_size(
-        vec2(side, side * (depth / width).clamp(0.35, 1.0)),
-        Sense::hover(),
+    let rect = draw_field_grid(
+        ui,
+        &theme,
+        width,
+        depth,
+        48,
+        side,
+        side * (depth / width).clamp(0.35, 1.0),
+        |x, z| field.density_at(x, z),
     );
     let painter = ui.painter_at(rect);
-    let viewport = theme.tokens.components.viewport;
-    painter.rect_filled(rect, 3.0, viewport.heat_bg);
-    // Density map: 48 columns across the area.
-    let columns = 48usize;
-    let rows = ((columns as f32 * depth / width).round() as usize).clamp(8, 96);
-    let cell_w = rect.width() / columns as f32;
-    let cell_h = rect.height() / rows as f32;
-    let low = viewport.heat_low;
-    let high = viewport.heat_high;
-    for row in 0..rows {
-        for column in 0..columns {
-            let x = -width * 0.5 + (column as f32 + 0.5) / columns as f32 * width;
-            let z = -depth * 0.5 + (row as f32 + 0.5) / rows as f32 * depth;
-            let density = field.density_at(x, z).clamp(0.0, 1.0);
-            let colour = theme::mix(low, high, density);
-            let min = pos2(
-                rect.left() + column as f32 * cell_w,
-                rect.top() + row as f32 * cell_h,
-            );
-            painter.rect_filled(
-                egui::Rect::from_min_size(min, vec2(cell_w + 0.5, cell_h + 0.5)),
-                0.0,
-                colour,
-            );
-        }
-    }
     // Trees, coloured by canopy layer.
     let mut counts = [0usize; 4];
     for (position, layer) in &trees {

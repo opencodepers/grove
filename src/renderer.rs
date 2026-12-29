@@ -174,7 +174,23 @@ impl GpuInstance {
         let m = glam::Mat3::from_quat(rotation) * instance.scale;
         let origin = instance.origin();
         let seed_phase = (instance.seed_offset % 997) as f32 / 997.0;
-        let (shape, shape2) = shape_for(instance.seed_offset, instance.index, height);
+        let (mut shape, shape2) = shape_for(instance.seed_offset, instance.index, height);
+        // Soil lowers a tree's height and narrows its crown a little. The
+        // viewport shares one mesh per group, so leaf thinning is baked into
+        // the per-tree LOD meshes, exports, previews and billboards, while the
+        // instanced viewport shows the smaller crown.
+        let soil_height = if instance.soil_height.is_finite() {
+            instance.soil_height.clamp(0.2, 1.2)
+        } else {
+            1.0
+        };
+        let soil_leaf = if instance.soil_leaf.is_finite() {
+            instance.soil_leaf.clamp(0.2, 1.0)
+        } else {
+            1.0
+        };
+        shape[0] *= soil_height;
+        shape[1] *= (0.15 + 0.35 * soil_height + 0.5 * soil_leaf).clamp(0.3, 1.0);
         Self {
             rows: [
                 [m.x_axis.x, m.y_axis.x, m.z_axis.x, origin.x],
@@ -1080,6 +1096,8 @@ impl SceneRenderer {
                 shade: 0.0,
                 survival: 1.0,
                 competition_speed: 1.0,
+                soil_height: 1.0,
+                soil_leaf: 1.0,
             }],
         };
         self.single_group = Some(GpuForestGroup::new(

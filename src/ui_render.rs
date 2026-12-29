@@ -155,6 +155,8 @@ pub struct RenderOptions {
     pub forest_age: Option<f32>,
     /// Competition over time applied to the forest before the image is drawn.
     pub competition: Option<crate::tree::competition::Competition>,
+    /// Soil and water field applied to the forest before the image is drawn.
+    pub soil: Option<crate::tree::soil::SoilWater>,
     /// Show saved demo presets in the library list.
     pub preset_library: bool,
     /// Load a reusable library preset by name before the image is drawn.
@@ -337,6 +339,7 @@ impl Default for RenderOptions {
             forest_seed: None,
             forest_age: None,
             competition: None,
+            soil: None,
             species: None,
             species_window: false,
             species_browser: false,
@@ -616,6 +619,7 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
             forest.hill_scale = 46.0;
             forest.slope_max = 34.0;
         }
+        let mut requested_age = None;
         {
             let forest = state.forest_mut();
             if !options.forest_species.is_empty() {
@@ -666,11 +670,20 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
             }
             if let Some(age) = options.forest_age {
                 forest.age = Some(age);
+                // The Forest panel Age slider and rebuild use state.age, so the
+                // image matches the age the options ask for.
+                requested_age = Some(age);
             }
             if let Some(competition) = options.competition.clone() {
                 forest.competition = competition;
             }
+            if let Some(soil) = options.soil.clone() {
+                forest.soil = soil;
+            }
             *forest = forest.clamped();
+        }
+        if let Some(age) = requested_age {
+            state.age = Some(age);
         }
         state.set_scene_mode(crate::tree::forest::SceneMode::Forest);
     }

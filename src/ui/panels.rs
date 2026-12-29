@@ -1685,6 +1685,205 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     );
                 }
             }
+            forest_heading(ui, &theme, "SOIL & WATER");
+            {
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    if crate::ui::kit::checkbox(ui, &mut forest.soil.on, "On")
+                        .on_hover_text(
+                            "Give the ground a soil depth, soil quality and water table field. Shallow, poor or dry ground slows growth, lowers the final height, thins the leaves and can stop a tree. Off keeps growth and shape unchanged.",
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    ui.label(
+                        egui::RichText::new("Soil & water under the forest")
+                            .font(theme::caption())
+                            .color(theme.palette.text_secondary),
+                    );
+                });
+                if forest.soil.on {
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Seed")
+                                .font(theme::caption())
+                                .color(theme.palette.text_secondary),
+                        );
+                        let mut text = forest.soil.seed.to_string();
+                        if theme::text_field(ui, &mut text, 84.0, "soil seed").changed()
+                            && let Ok(value) = text.trim().parse::<u64>()
+                        {
+                            forest.soil.seed = value;
+                            changed = true;
+                        }
+                        if theme::button(ui, "New", 48.0).clicked() {
+                            forest.soil.seed = forest.soil.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                            changed = true;
+                        }
+                    });
+                    changed |= ground_slider(
+                        ui,
+                        &theme,
+                        "Scale",
+                        &mut forest.soil.scale,
+                        *crate::tree::soil::SCALE_RANGE.start()
+                            ..=*crate::tree::soil::SCALE_RANGE.end(),
+                        0,
+                        "Feature size of the seeded soil field, in metres.",
+                    );
+                    changed |= ground_slider(
+                        ui,
+                        &theme,
+                        "Depth min",
+                        &mut forest.soil.depth_min,
+                        *crate::tree::soil::DEPTH_RANGE.start()
+                            ..=*crate::tree::soil::DEPTH_RANGE.end(),
+                        2,
+                        "Shallowest soil depth, in metres. Below 0.25 m growth slows; below 0.1 m it stops.",
+                    );
+                    changed |= ground_slider(
+                        ui,
+                        &theme,
+                        "Depth max",
+                        &mut forest.soil.depth_max,
+                        *crate::tree::soil::DEPTH_RANGE.start()
+                            ..=*crate::tree::soil::DEPTH_RANGE.end(),
+                        2,
+                        "Deepest soil depth, in metres.",
+                    );
+                    changed |= ground_slider(
+                        ui,
+                        &theme,
+                        "Quality min",
+                        &mut forest.soil.quality_min,
+                        0.0..=1.0,
+                        2,
+                        "Poorest soil quality, 0 to 1.",
+                    );
+                    changed |= ground_slider(
+                        ui,
+                        &theme,
+                        "Quality max",
+                        &mut forest.soil.quality_max,
+                        0.0..=1.0,
+                        2,
+                        "Richest soil quality, 0 to 1.",
+                    );
+                    changed |= ground_slider(
+                        ui,
+                        &theme,
+                        "Water min",
+                        &mut forest.soil.water_min,
+                        *crate::tree::soil::WATER_RANGE.start()
+                            ..=*crate::tree::soil::WATER_RANGE.end(),
+                        2,
+                        "Shallowest water table, in metres below ground. Shallow is wet.",
+                    );
+                    changed |= ground_slider(
+                        ui,
+                        &theme,
+                        "Water max",
+                        &mut forest.soil.water_max,
+                        *crate::tree::soil::WATER_RANGE.start()
+                            ..=*crate::tree::soil::WATER_RANGE.end(),
+                        2,
+                        "Deepest water table, in metres below ground. Past 1.2 m the ground is dry; past 2.5 m growth stops.",
+                    );
+                    for (label, path, hint) in [
+                        (
+                            "Depth map",
+                            &mut forest.soil.depth_map,
+                            "Greyscale image path for soil depth. Black is the shallowest depth, white the deepest. Empty uses the seeded field.",
+                        ),
+                        (
+                            "Quality map",
+                            &mut forest.soil.quality_map,
+                            "Greyscale image path for soil quality. Black is the poorest, white the richest. Empty uses the seeded field.",
+                        ),
+                        (
+                            "Water map",
+                            &mut forest.soil.water_map,
+                            "Greyscale image path for the water table. Black is the shallowest (wettest), white the deepest (driest). Empty uses the seeded field.",
+                        ),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new(label)
+                                    .font(theme::micro())
+                                    .color(theme.palette.text_secondary),
+                            );
+                            if crate::ui::kit::text_field_with(
+                                ui,
+                                path,
+                                crate::ui::kit::TextInputOptions::new((ui.available_width() - 8.0).max(60.0)),
+                            )
+                            .on_hover_text(hint)
+                            .changed()
+                            {
+                                changed = true;
+                            }
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Preview")
+                                .font(theme::micro())
+                                .color(theme.palette.text_secondary),
+                        );
+                        for preview in crate::tree::soil::SoilPreview::ALL {
+                            if theme::compact_button(ui, preview.label(), forest.soil.preview == preview, 52.0)
+                                .clicked()
+                                && forest.soil.preview != preview
+                            {
+                                forest.soil.preview = preview;
+                                changed = true;
+                            }
+                        }
+                    });
+                    // Reuse the Ground cover density map drawing for the small
+                    // field preview: red is 0 and green is 1, like the density
+                    // map. Water is 1 when the water table is shallow and wet.
+                    let field = crate::tree::soil::SoilField::from_forest(&forest);
+                    let preview = forest.soil.preview;
+                    let desired = (ui.available_width() - 8.0).clamp(120.0, 300.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        crate::ui::shell::draw_field_grid(
+                            ui,
+                            &theme,
+                            forest.width,
+                            forest.depth,
+                            24,
+                            desired,
+                            48.0,
+                            |x, z| field.preview_value(x, z, preview),
+                        );
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(4.0);
+                        let caption = match preview {
+                            crate::tree::soil::SoilPreview::Depth => {
+                                "Soil depth map: red 0 (shallow) to green 1 (deep)."
+                            }
+                            crate::tree::soil::SoilPreview::Quality => {
+                                "Soil quality map: red 0 (poor) to green 1 (rich)."
+                            }
+                            crate::tree::soil::SoilPreview::Water => {
+                                "Water table map: red 0 (deep, dry) to green 1 (shallow, wet)."
+                            }
+                        };
+                        ui.label(
+                            egui::RichText::new(caption)
+                                .font(theme::micro())
+                                .color(theme.palette.text_secondary),
+                        );
+                    });
+                }
+            }
             forest_heading(ui, &theme, "EXPORT");
             ui.horizontal(|ui| {
                 ui.label(

@@ -634,6 +634,8 @@ fn instanced_forest_bakes_per_tree_shape_variation_into_instances() {
         shade: 0.0,
         survival: 1.0,
         competition_speed: 1.0,
+        soil_height: 1.0,
+        soil_leaf: 1.0,
     };
     let group = grove::renderer::ForestGroup {
         name: "variation test".to_owned(),

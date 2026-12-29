@@ -122,6 +122,7 @@ pub fn usage() -> String {
         "         mixed forest: --forest-species FILE[:SHARE] (repeat), --forest-file FILE,",
         "         --forest-density N, --forest-spacing M, --forest-cluster 0..1, --forest-cluster-size M, --forest-tilt DEG,
          --competition on|off, --competition-strength F, --competition-shading F, --competition-die-out F, --competition-tolerance F",
+        "         --soil on|off, --soil-seed N, --soil-scale M, --soil-depth-min F, --soil-depth-max F, --soil-quality-min F, --soil-quality-max F, --soil-water-min F, --soil-water-max F, --soil-depth-map PATH, --soil-quality-map PATH, --soil-water-map PATH",
         "         shader options: --shader-preset bark|leaf|snow, --shader-graph FILE, --shader-target bark|leaf|snow,",
         "         --shader-colour R,G,B, --shader-roughness 0..1, --shader-noise 0..1 (export report lists every drop)",
         "         root options: --roots on|off, --root-tap-count N, --root-tap-angle DEG, --root-tap-taper 0..1,",
@@ -245,6 +246,7 @@ impl Parsed {
                 && !is_environment_option(name)
                 && !is_ecosystem_option(name)
                 && !is_competition_option(name)
+                && !is_soil_option(name)
             {
                 return Err(format!("Unknown option --{name}."));
             }
@@ -1463,6 +1465,98 @@ fn is_competition_option(name: &str) -> bool {
         )
 }
 
+/// True for the soil and water options: `soil` and `soil-*`.
+fn is_soil_option(name: &str) -> bool {
+    name == "soil"
+        || matches!(
+            name,
+            "soil-seed"
+                | "soil-scale"
+                | "soil-depth-min"
+                | "soil-depth-max"
+                | "soil-quality-min"
+                | "soil-quality-max"
+                | "soil-water-min"
+                | "soil-water-max"
+                | "soil-depth-map"
+                | "soil-quality-map"
+                | "soil-water-map"
+        )
+}
+
+/// Soil and water field overrides from the command line or MCP.
+#[derive(Clone, Debug, Default)]
+pub struct SoilOverrides {
+    pub on: Option<bool>,
+    pub seed: Option<u64>,
+    pub scale: Option<f32>,
+    pub depth_min: Option<f32>,
+    pub depth_max: Option<f32>,
+    pub quality_min: Option<f32>,
+    pub quality_max: Option<f32>,
+    pub water_min: Option<f32>,
+    pub water_max: Option<f32>,
+    pub depth_map: Option<String>,
+    pub quality_map: Option<String>,
+    pub water_map: Option<String>,
+}
+
+impl SoilOverrides {
+    pub fn is_set(&self) -> bool {
+        self.on.is_some()
+            || self.seed.is_some()
+            || self.scale.is_some()
+            || self.depth_min.is_some()
+            || self.depth_max.is_some()
+            || self.quality_min.is_some()
+            || self.quality_max.is_some()
+            || self.water_min.is_some()
+            || self.water_max.is_some()
+            || self.depth_map.is_some()
+            || self.quality_map.is_some()
+            || self.water_map.is_some()
+    }
+
+    pub fn apply(&self, soil: &mut crate::tree::soil::SoilWater) {
+        if let Some(value) = self.on {
+            soil.on = value;
+        }
+        if let Some(value) = self.seed {
+            soil.seed = value;
+        }
+        if let Some(value) = self.scale {
+            soil.scale = value;
+        }
+        if let Some(value) = self.depth_min {
+            soil.depth_min = value;
+        }
+        if let Some(value) = self.depth_max {
+            soil.depth_max = value;
+        }
+        if let Some(value) = self.quality_min {
+            soil.quality_min = value;
+        }
+        if let Some(value) = self.quality_max {
+            soil.quality_max = value;
+        }
+        if let Some(value) = self.water_min {
+            soil.water_min = value;
+        }
+        if let Some(value) = self.water_max {
+            soil.water_max = value;
+        }
+        if let Some(value) = &self.depth_map {
+            soil.depth_map = value.clone();
+        }
+        if let Some(value) = &self.quality_map {
+            soil.quality_map = value.clone();
+        }
+        if let Some(value) = &self.water_map {
+            soil.water_map = value.clone();
+        }
+    }
+}
+
 /// Read an on/off option value.
 fn parse_on_off(value: &str, name: &str) -> Result<bool, String> {
     match value.trim().to_ascii_lowercase().as_str() {
@@ -1974,6 +2068,8 @@ pub struct SceneOptions {
     pub ecosystem: EcosystemOverrides,
     /// Competition over time overrides.
     pub competition: CompetitionOverrides,
+    /// Soil and water field overrides (depth, quality, water table, maps).
+    pub soil: SoilOverrides,
     /// Capture one forest tree by its tree index and turn it into a single
     /// plant scene, as `--individual-capture <tree index>`.
     pub individual_capture: Option<usize>,
@@ -2415,6 +2511,28 @@ impl SceneOptions {
                 *slot = Some(parse_f32(value, key)?);
             }
         }
+        if let Some(value) = parsed.option("soil") {
+            options.soil.on = Some(parse_on_off(value, "soil")?);
+        }
+        if let Some(value) = parsed.option("soil-seed") {
+            options.soil.seed = Some(parse_u64(value, "soil-seed")?);
+        }
+        for (key, slot) in [
+            ("soil-scale", &mut options.soil.scale),
+            ("soil-depth-min", &mut options.soil.depth_min),
+            ("soil-depth-max", &mut options.soil.depth_max),
+            ("soil-quality-min", &mut options.soil.quality_min),
+            ("soil-quality-max", &mut options.soil.quality_max),
+            ("soil-water-min", &mut options.soil.water_min),
+            ("soil-water-max", &mut options.soil.water_max),
+        ] {
+            if let Some(value) = parsed.option(key) {
+                *slot = Some(parse_f32(value, key)?);
+            }
+        }
+        options.soil.depth_map = parsed.option("soil-depth-map").map(str::to_owned);
+        options.soil.quality_map = parsed.option("soil-quality-map").map(str::to_owned);
+        options.soil.water_map = parsed.option("soil-water-map").map(str::to_owned);
         for value in parsed.options_all("eco-exclude-circle") {
             let parts: Vec<&str> = value.split(',').map(str::trim).collect();
             if parts.len() != 3 {
@@ -2877,6 +2995,14 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         let mut competition = scene.forest.competition.clamped();
         options.competition.apply(&mut competition);
         scene.forest.competition = competition.clamped();
+        if options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
+    }
+    if options.soil.is_set() {
+        let mut soil = scene.forest.soil.clamped();
+        options.soil.apply(&mut soil);
+        scene.forest.soil = soil.clamped();
         if options.forest != Some(false) {
             scene.mode = SceneMode::Forest;
         }

@@ -86,7 +86,8 @@ pub fn run() -> Result<(), JsValue> {
                             };
                             let forest_mode = param("mode").as_deref() == Some("forest")
                                 || param("forest").as_deref() == Some("1")
-                                || param("competition").is_some();
+                                || param("competition").is_some()
+                                || param("soil").is_some();
                             if let Some(value) = query_number("forest-count") {
                                 app.state.forest.count = value.round().max(1.0) as u32;
                             }
@@ -124,6 +125,53 @@ pub fn run() -> Result<(), JsValue> {
                             }
                             if let Some(value) = query_number("competition-tolerance") {
                                 app.state.forest.competition.tolerance = value;
+                            }
+                            // Soil and water review state: ?soil=1 opens Forest with
+                            // soil on, with the field set from the query.
+                            if let Some(value) = param("soil") {
+                                app.state.forest.soil.on =
+                                    !matches!(value.trim(), "0" | "off" | "false");
+                            }
+                            if let Some(value) = query_number("soil-seed") {
+                                app.state.forest.soil.seed = value.max(0.0).round() as u64;
+                            }
+                            if let Some(value) = query_number("soil-scale") {
+                                app.state.forest.soil.scale = value;
+                            }
+                            if let Some(value) = query_number("soil-depth-min") {
+                                app.state.forest.soil.depth_min = value;
+                            }
+                            if let Some(value) = query_number("soil-depth-max") {
+                                app.state.forest.soil.depth_max = value;
+                            }
+                            if let Some(value) = query_number("soil-quality-min") {
+                                app.state.forest.soil.quality_min = value;
+                            }
+                            if let Some(value) = query_number("soil-quality-max") {
+                                app.state.forest.soil.quality_max = value;
+                            }
+                            if let Some(value) = query_number("soil-water-min") {
+                                app.state.forest.soil.water_min = value;
+                            }
+                            if let Some(value) = query_number("soil-water-max") {
+                                app.state.forest.soil.water_max = value;
+                            }
+                            if let Some(value) = param("soil-depth-map") {
+                                app.state.forest.soil.depth_map = value;
+                            }
+                            if let Some(value) = param("soil-quality-map") {
+                                app.state.forest.soil.quality_map = value;
+                            }
+                            if let Some(value) = param("soil-water-map") {
+                                app.state.forest.soil.water_map = value;
+                            }
+                            if let Some(value) = param("soil-preview") {
+                                app.state.forest.soil.preview =
+                                    match value.trim().to_ascii_lowercase().as_str() {
+                                        "quality" => crate::tree::soil::SoilPreview::Quality,
+                                        "water" => crate::tree::soil::SoilPreview::Water,
+                                        _ => crate::tree::soil::SoilPreview::Depth,
+                                    };
                             }
                             app.state.forest = app.state.forest.clamped();
                             // Switch after the stand values are in place: switching
@@ -756,6 +804,15 @@ pub fn habit_smoke_test() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_competition_smoke_test")]
 pub fn competition_smoke_test() -> String {
     crate::tree::competition::smoke_report()
+}
+
+/// Browser smoke check for the soil and water fields: deterministic field,
+/// shallow and dry ground smaller with thinned leaves, forest.json per-tree
+/// soil, GLB and software preview differences. The browser test calls
+/// `grove_soil_smoke_test()` on the wasm module.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_soil_smoke_test")]
+pub fn soil_smoke_test() -> String {
+    crate::tree::soil::smoke_report()
 }
 
 // ---------------------------------------------------------------------------

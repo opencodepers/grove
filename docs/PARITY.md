@@ -443,6 +443,23 @@ responses extend it and no copy replaces it.
 - **Final dead-tree data.** `forest.json` writes each dead tree's final shade and
   survival, not the year it died.
 
+## Soil and water fields (unreleased)
+
+| Capability | Desktop app | CLI, headless and MCP | Exports and files | Browser build |
+| --- | --- | --- | --- | --- |
+| Soil and water field | Forest panel **SOIL & WATER**: **On**, **Seed** + **New**, **Scale**, **Depth min/max**, **Quality min/max**, **Water min/max**, **Depth / Quality / Water map** path fields, **Preview** tabs and a small heat map reusing `draw_field_grid` from the Ground cover window | `--soil on|off`, `--soil-seed`, `--soil-scale`, `--soil-depth-min/max`, `--soil-quality-min/max`, `--soil-water-min/max`, `--soil-depth-map`, `--soil-quality-map`, `--soil-water-map`; MCP `soil`, `soil_seed`, `soil_scale`, `soil_depth_min/max`, `soil_quality_min/max`, `soil_water_min/max`, `soil_depth_map`, `soil_quality_map`, `soil_water_map` | Saved in `ForestParams.soil`, skipped when default; scenes, presets and forest files round-trip it; image maps are desktop file paths, missing or empty maps fall back to the seeded field | Same controls and shared Rust field; review URL `?mode=forest&soil=1&soil-seed=...&soil-preview=quality&...`; wasm export `grove_soil_smoke_test()` |
+| Growth and shape response | Shallow (under 0.25 m), poor or dry (water table over 0.6 m) ground slows growth, lowers final height and thins whole leaf clusters; past 0.08 m depth or 2.5 m water table the tree stops at 0.04 speed, 0.3 height and 0.25 leaves; deep rich wet ground stays full | `grove render` previews the shaped forest; `grove new` saves the soil block | Per-tree LOD meshes, software preview, billboards and glTF/GLB carry scaled, leaf-thinned geometry; `forest.json` writes root `soil` and per-tree `soil` (`depth`, `quality`, `water_table`, `growth_speed`, `height_factor`, `leaf_density`, `stopped`); instanced viewport applies height and crown width per instance and does not drop leaf cards | `tests/browser_soil_water_smoke.mjs` calls the wasm smoke report (determinism, stopped/reduced trees, leaf thinning, software pixels, GLB, `forest.json`) and opens review URLs with clamping |
+| Roots on terrain | Soil does not touch root placement; roots stay on the heightfield and around obstacles | `--soil` with `--forest-ground heightfield` | `tests/soil_water.rs::roots_follow_the_terrain_with_soil_on` checks ground height, non-empty roots and root vertices below the trunk base | Shared Rust code |
+
+- `tests/soil_water.rs` covers 8 proving tests and `src/tree/soil.rs` has 5 unit tests; `docs/SOIL_WATER.md` records controls, response rules, files, flags and proofs.
+
+### What is not verified here
+
+- **Instanced leaf-card thinning.** The instanced viewport shares one mesh per species and LOD, so soil shows there as a lower height and narrower crown; individual leaf-cluster thinning is in the per-tree LOD meshes, previews, billboards and exports.
+- **Browser image maps.** The browser build reads empty map paths and falls back to the seeded procedural field; image maps are read from desktop paths.
+- **Species soil preferences.** `soil` is a site setting on the forest; species entries have no per-species soil preference or tolerance.
+- **Water flow.** The water field is a depth sample across the forest rectangle, not a flow, flood or erosion simulation.
+
 ## Large-forest performance
 
 | Feature | App path | CLI and MCP | Exports and engine | Parity |

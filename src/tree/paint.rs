@@ -341,6 +341,8 @@ fn stroke_trees(
             shade: 0.0,
             survival: 1.0,
             competition_speed: 1.0,
+            soil_height: 1.0,
+            soil_leaf: 1.0,
         };
         out.entry(tile_key(position)).or_default().push(tree);
     }

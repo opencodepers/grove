@@ -439,6 +439,13 @@ pub struct ForestParams {
         skip_serializing_if = "crate::tree::competition::Competition::is_default"
     )]
     pub competition: crate::tree::competition::Competition,
+    /// Soil and water fields under the forest: depth, quality and water table
+    /// from a seeded field or image maps. Off by default.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::soil::SoilWater::is_default"
+    )]
+    pub soil: crate::tree::soil::SoilWater,
     /// Stable keys of the trees selected in the viewport. Saved with the
     /// forest so a scene, preset or forest file reopens the selection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -496,6 +503,7 @@ impl Default for ForestParams {
             environment: crate::tree::environment::Environment::default(),
             ecosystem: crate::tree::ecosystem::Ecosystem::default(),
             competition: crate::tree::competition::Competition::default(),
+            soil: crate::tree::soil::SoilWater::default(),
             selected_trees: Vec::new(),
             tree_actions: Vec::new(),
         }
@@ -646,6 +654,7 @@ impl ForestParams {
             environment: self.environment.clamped(),
             ecosystem: self.ecosystem.clamped(),
             competition: self.competition.clamped(),
+            soil: self.soil.clamped(),
             selected_trees: self.selected_trees.clone(),
             tree_actions: self.tree_actions.clone(),
         }
@@ -674,6 +683,8 @@ impl ForestParams {
         right.ecosystem = crate::tree::ecosystem::Ecosystem::default();
         left.competition = crate::tree::competition::Competition::default();
         right.competition = crate::tree::competition::Competition::default();
+        left.soil = crate::tree::soil::SoilWater::default();
+        right.soil = crate::tree::soil::SoilWater::default();
         left.selected_trees.clear();
         right.selected_trees.clear();
         left.tree_actions.clear();
@@ -774,6 +785,10 @@ pub struct TreeInstance {
     pub survival: f32,
     /// Competition growth factor at the end of the run, 0.1 to 1.
     pub competition_speed: f32,
+    /// Height factor from the soil field, 0.3 to 1. 1 when soil is off.
+    pub soil_height: f32,
+    /// Leaf density factor from the soil field, 0.25 to 1. 1 when soil is off.
+    pub soil_leaf: f32,
 }
 
 impl TreeInstance {
@@ -1202,6 +1217,8 @@ pub(crate) fn scatter_instances(forest: &ForestParams) -> Vec<TreeInstance> {
                 shade: 0.0,
                 survival: 1.0,
                 competition_speed: 1.0,
+                soil_height: 1.0,
+                soil_leaf: 1.0,
             });
             break;
         }
@@ -1260,6 +1277,16 @@ pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
         }
     }
     apply_competition(&forest, &mut out);
+    // Soil and water shape every tree that still stands. Dead trees keep
+    // neutral factors; the export skips them anyway.
+    if forest.soil.on {
+        let field = crate::tree::soil::SoilField::from_forest(&forest);
+        for tree in &mut out {
+            let response = field.response(tree.position[0], tree.position[1]);
+            tree.soil_height = response.height;
+            tree.soil_leaf = response.leaf;
+        }
+    }
     out
 }
 
@@ -1811,25 +1838,38 @@ fn forest_site_speeds(
     let env_on = forest.environment.on;
     let eco_on = forest.ecosystem.on;
     let comp_on = forest.competition.on;
+    let soil_on = forest.soil.on;
     if !env_on && !eco_on && !any_site {
-        if !comp_on {
+        if !comp_on && !soil_on {
             return neutral;
         }
+        let field = crate::tree::soil::SoilField::from_forest(forest);
+        let soil_speed = |instance: &TreeInstance| {
+            if soil_on {
+                field
+                    .response(instance.position[0], instance.position[1])
+                    .speed
+            } else {
+                1.0
+            }
+        };
         return instances
             .iter()
             .map(|instance| {
+                let comp = if comp_on && instance.competition_speed.is_finite() {
+                    instance.competition_speed.clamp(0.05, 1.5)
+                } else {
+                    1.0
+                };
                 (
                     instance.index,
-                    if instance.competition_speed.is_finite() {
-                        instance.competition_speed.clamp(0.05, 1.5)
-                    } else {
-                        1.0
-                    },
+                    (comp * soil_speed(instance)).clamp(0.04, 1.5),
                 )
             })
             .collect();
     }
     let eco = crate::tree::ecosystem::EcosystemField::from_forest(forest);
+    let soil_field = crate::tree::soil::SoilField::from_forest(forest);
     let site_env = forest.environment.clamped();
     // Neighbours within this radius shade and crowd the tree.
     let radius = (forest.spacing * 3.0).clamp(5.0, 12.0);
@@ -1902,7 +1942,15 @@ fn forest_site_speeds(
         } else {
             1.0
         };
-        speeds.insert(instance.index, site_speed * comp_speed);
+        let soil_speed = if soil_on {
+            soil_field.response(x, z).speed
+        } else {
+            1.0
+        };
+        speeds.insert(
+            instance.index,
+            (site_speed * comp_speed * soil_speed).clamp(0.04, 1.5),
+        );
     }
     speeds
 }
@@ -2018,7 +2066,91 @@ fn build_species_tree(
         obstacle.center[0] -= instance.position[0];
         obstacle.center[1] -= instance.position[1];
     }
-    generator::generate_level(&staged, level, growth)
+    let mut mesh = generator::generate_level(&staged, level, growth);
+    apply_soil_shape(
+        &mut mesh,
+        instance.soil_height,
+        instance.soil_leaf,
+        instance.tree_seed(setup.params.seed, forest_seed),
+    );
+    mesh
+}
+
+/// Shape one built tree from its soil factors: scale the above-ground height
+/// (and a little of the spread) and thin whole leaf clusters below the leaf
+/// density factor. Roots stay on the ground. A tree with neutral factors is
+/// left untouched.
+fn apply_soil_shape(mesh: &mut TreeMesh, height: f32, leaf: f32, seed: u64) {
+    let height = if height.is_finite() {
+        height.clamp(0.2, 1.2)
+    } else {
+        1.0
+    };
+    let leaf = if leaf.is_finite() {
+        leaf.clamp(0.05, 1.0)
+    } else {
+        1.0
+    };
+    if (height - 1.0).abs() < 1e-4 && (leaf - 1.0).abs() < 1e-4 {
+        return;
+    }
+    if (height - 1.0).abs() >= 1e-4 {
+        let width = 0.65 + 0.35 * height;
+        for part in [&mut mesh.bark, &mut mesh.leaves] {
+            for point in &mut part.positions {
+                point[0] *= width;
+                point[1] *= height;
+                point[2] *= width;
+            }
+            for normal in &mut part.normals {
+                normal[0] /= width;
+                normal[1] /= height;
+                normal[2] /= width;
+                let length =
+                    (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+                if length > 1e-6 {
+                    normal[0] /= length;
+                    normal[1] /= length;
+                    normal[2] /= length;
+                }
+            }
+            for pivot in &mut part.pivots {
+                pivot[0] *= width;
+                pivot[1] *= height;
+                pivot[2] *= width;
+            }
+        }
+        mesh.bounds =
+            crate::tree::mesh::Bounds::from_meshes(&[&mesh.bark, &mesh.roots, &mesh.leaves]);
+    }
+    if leaf < 0.999 && mesh.leaves.indices.len() >= 3 {
+        let tubes_empty = mesh.leaf_tube.is_empty();
+        let mut kept = Vec::with_capacity(mesh.leaves.indices.len());
+        for (triangle, tri) in mesh.leaves.indices.chunks_exact(3).enumerate() {
+            let key = if tubes_empty {
+                triangle as u64
+            } else {
+                mesh.leaf_tube
+                    .get(tri[0] as usize)
+                    .copied()
+                    .unwrap_or(triangle as u32) as u64
+            };
+            let mut hash = key
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(seed.wrapping_mul(0xBF58_476D_1CE4_E5B9));
+            hash ^= hash >> 30;
+            hash = hash.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            hash ^= hash >> 27;
+            let roll = (hash >> 40) as f32 / 16_777_216.0;
+            if roll <= leaf {
+                kept.extend_from_slice(tri);
+            }
+        }
+        // Never thin a tree out of all its leaves.
+        if kept.len() >= 3 {
+            mesh.leaves.indices = kept;
+        }
+    }
 }
 
 /// Choose the level and mesh of one tree from the camera and its species
@@ -2853,6 +2985,8 @@ impl ForestScene {
             if !wholesale && let Some(index) = slot_index {
                 let entry = old_slots[index].as_ref().expect("checked above");
                 let old = &entry.tree;
+                let soil_same = (old.instance.soil_height - instance.soil_height).abs() < 1e-4
+                    && (old.instance.soil_leaf - instance.soil_leaf).abs() < 1e-4;
                 let old_species_index =
                     (old.instance.species as usize).min(old_species.len().saturating_sub(1));
                 let geometry_same = old.instance.position == instance.position
@@ -2896,7 +3030,7 @@ impl ForestScene {
                     let stage_same = old.stage == stage
                         && (old.stage_blend - stage_blend).abs() < 1e-5
                         && ages_same;
-                    if level_same && old_effect == new_effect && stage_same {
+                    if level_same && old_effect == new_effect && stage_same && soil_same {
                         reuse_slot = Some(index);
                     }
                 }
@@ -3555,6 +3689,8 @@ impl ForestScene {
                     shade: 0.0,
                     survival: 1.0,
                     competition_speed: 1.0,
+                    soil_height: 1.0,
+                    soil_leaf: 1.0,
                 };
                 let (bark, leaves, cards) = if is_billboard {
                     let cards = billboard
