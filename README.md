@@ -56,10 +56,10 @@ The shaders in [`engine/`](engine/) run the same wind maths as the app, on the G
 
 **Try it in your browser:** <https://opencodepers.github.io/grove/>. The same editor, viewport and exporters run in the web build. Project page: <https://opencodepers.github.io/projects/grove.html>.
 
-Version 0.10.0. It adds a species library of fourteen plants with a Species browser, genetic variation between plants with saveable presets, sculpt brushes for trunks and branches, and a `grove batch` command line mode that builds many jobs with no window. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.11.0. It adds a gallery of saved single plants, click selection and selective regrowth in forests, environment edits that refresh only the trees that change, and faster growth updates. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
-## What is new (unreleased)
+## What is in 0.11.0
 
 - **Captured individuals gallery.** Capture the single plant or a selected forest tree into a named Individuals library with a real-generator software thumbnail. Open, edit, rename, delete or place an entry back into a forest; files are versioned JSON in `grove_individuals/`. CLI `grove individual save|list|open`, `--individual-capture N`, MCP `save_individual`, `list_individuals`, `open_individual`, `rename_individual`, `delete_individual`; the browser keeps entries in the tab. Docs in [`docs/INDIVIDUALS.md`](docs/INDIVIDUALS.md).
 - **Selective forest editing.** Pick trees with click, Shift+click or Shift+drag, then regrow with a new seed, swap species, set an age override or delete only those trees. Edits rebuild the 8 m tiles that hold them and report the count; undo and redo work per action; selection and actions save in scenes, presets, forest files and `forest.json`, and exports match the viewport. CLI `grove forest regrow|swap|delete|age|select`, MCP `select_trees`, `regrow_trees`, `swap_trees`, `delete_trees`, `age_trees`. Docs in [`docs/SELECTION.md`](docs/SELECTION.md).
