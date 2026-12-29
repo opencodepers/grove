@@ -56,20 +56,31 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 
 ## Next
 
-Nothing is scheduled for the next release. Open work is under **Later** below.
+The next batches work down the unchecked items under **Later**, in file order, three to five items at a time. Each item is done only when it has a proof test, desktop and browser support, updated docs and screenshots at 1440x900 and 1280x800 in light and dark.
 
 ## Later
 
 ### Species and procedural generation
 
+- [ ] **Species library to full parity size.** Grow the library from fourteen to at least thirty built-in species across trees, palms, shrubs, climbers, grasses, ground plants and flowers (for example beech, maple, elm, chestnut, spruce, fir, larch, cedar, cypress, juniper, olive, magnolia, bamboo, ivy, bramble, reeds, thistle, bluebell). Each species has its own branching habit, leaf mesh, colours, season response and proof test. Done when every new species builds in the viewport, the software render, exports and the browser, and the Species browser lists them with thumbnails.
+- [ ] **Hand-placed branch and leaf overrides.** A branch editor that lets a user pick any generated branch or leaf cluster, hide it, move it, scale it, or swap its leaf mesh, with the override saved in the scene and respected by exports. Done when overrides survive reload, affect the viewport, render and glTF/OBJ output, and have proof tests.
+- [ ] **Leaf card and frond meshes from the app.** Draw or pick a leaf outline and a leaf texture in a small leaf-mesh editor, build a real leaf mesh from it, and use it on any species, with an atlas of the built-in shapes. Done when a custom leaf shape reaches the viewport, render, exports and the browser.
+- [ ] **More procedural forces.** Gravity droop, wind-swept lean, pruned and pollarded forms, hedgerow cut and topiary shapes as generator controls with proof tests, viewport and export parity.
 
 ### Environmental and adaptive growth
+
+- [ ] **Competition over time.** Fast and slow growers compete for light in a stand: a time-stepped simulation that grows a forest from seed to a chosen year, thins shaded trees and records the age of each tree. Done when a 30-year run of a mixed stand on a small grid is deterministic from the seed, reaches the viewport within a few seconds, and has proof tests.
+- [ ] **Soil and water fields.** A water table, drainage and soil depth field that feeds moisture and nutrient availability beyond the current point sample, with a debug map view. Done when fields save in scenes and forest files, reach growth speed and have proof tests.
+- [ ] **Snow load and winter damage.** Snow accumulates on upward-facing branches and leaf cards from the season snow amount and bends thin branches under its weight. Done when it is visible in the viewport, software render and exports, and covered by tests.
 
 - [x] Dynamic environmental updates when surrounding objects are moved, added or removed. Done: incremental `ForestScene::refresh` rebuilds only trees whose environment result changes, with a rebuilt count and a **Full rebuild** button. Docs in `docs/DYNAMIC_ENVIRONMENT.md`; proof in `tests/dynamic_environment.rs`; shots in `docs/shots/dynamic-environment/`.
 - [x] Incremental growth updates, regenerating affected areas without rebuilding entire plants unnecessarily. Done: age, max age, growth rate, stage, blend and site growth speed reuse stored generator output when the resolved stage and blend stay the same; a three-tree age change in a 500-tree forest is under 100 ms. Layout, variation, growth multiplier, LOD, billboard, sculpt, material and season now reuse stored generator output where they can; a wholesale change runs one full pass and says so in the status bar, and a 500-tree test fails if the incremental path is slower than a full rebuild by more than 20 percent. Docs in `docs/INCREMENTAL.md`; proof in `tests/incremental_growth.rs`, `tests/dynamic_environment.rs` and `tests/incremental_cases.rs`; numbers in `docs/PERFORMANCE.md`; shots in `docs/shots/incremental-growth/`.
 
 ### Ecosystems and forest generation
 
+- [ ] **Streaming large forests.** Tile-based loading so a 100 km² forest with tens of thousands of trees draws and edits smoothly: only visible tiles hold meshes, edits touch one tile and the export streams tile by tile. Done when a measured 20,000-tree run holds interactive frame times, with numbers in `docs/PERFORMANCE.md` and proof tests.
+- [ ] **Forest painting of ground cover.** Paint ground species (grass, flowers, ferns) on the same brush as trees, with erase and falloff, saved and replayed like tree strokes. Done when strokes round-trip through `forest.json`, draw in the viewport and the browser, and have proof tests.
+- [ ] **Ecosystem timeline.** Run a whole ecosystem through years with growth, spread, seed fall and die-off, and scrub it like the growth timeline. Done when a 50-year scrub of a mixed preset is deterministic from the seed and proven by tests.
 - [x] Multi-species ecosystem generation, combining different procedural species into complete environments. Done: five built-in ecosystem presets with species shares, canopy/understory/shrub/ground layers, clustering, exclusions and a light/slope/moisture site fit; editable, saveable, seed-deterministic, saved in scenes, presets and `forest.json`, reached by CLI and MCP. Docs in `docs/ECOSYSTEMS.md`; proof in `tests/ecosystem_presets.rs`; presets shots in `docs/shots/ecosystems/`.
 
 ### Vegetation editing and interaction
@@ -80,10 +91,21 @@ Nothing is scheduled for the next release. Open work is under **Later** below.
 
 ### Materials and appearance
 
+- [ ] **Baked ambient occlusion and normal maps.** Bake per-tree vertex AO and a tangent-space normal map from bark relief and leaf cards at a chosen resolution, write them beside the export and reference them from the glTF material. Done when the baked maps show in the viewport and the browser, and have proof tests.
+- [ ] **Shader node editor depth.** More nodes (Voronoi, Curl, Object Info, AO, Wind, Season) and exact glTF export for more paths, with the bake report naming every dropped node. Done when the new nodes draw live in the viewport, the software preview, the billboard bake and the browser.
+- [ ] **Material variants per LOD.** Different materials or texture resolutions for each LOD level, so the far LOD can use a cheaper palette. Done when variants save in species, scenes and forest files, reach exports and have proof tests.
+
 ### Animation and performance
+
+- [ ] **Baked wind and growth clips in the browser.** Export wind and growth animation from the web build with the same skin and clip data as the desktop. Done when a browser export of a 20-tree forest loads in a glTF viewer with both clips and a proof test checks the clip data.
+- [ ] **Instanced LOD crossfade.** Blend between LOD levels over a short distance band instead of a hard switch, so trees do not pop as the camera moves. Done when the blend is visible in the viewport and the browser, with before/after numbers in `docs/PERFORMANCE.md`.
+- [ ] **GPU side seasonal transition.** Animate autumn to winter from a snow and leaf-drop value on the GPU in the viewport and exported shaders, matching the CPU season tints. Done when viewport and exported shader samples agree within a small tolerance in a proof test.
 
 ### Automation and extensibility
 
+- [ ] **Full MCP and CLI coverage.** Every editor action in the UI has an MCP tool and a CLI command with the same fields, checked by a test that fails when a new UI action has no tool. Done when the coverage test passes and `docs/AI.md` lists every tool.
+- [ ] **Python scripting.** A scripting console that drives Grove's editor actions with the same commands as the CLI, with a script runner in the app and scripts saved in project presets. Done when a sample script builds and exports a forest in both the desktop and browser builds.
+- [ ] **Extensible vegetation forms.** A documented plugin form interface so a new plant form (vine, cactus, coral-like or crop) can be added without editing the generator core, with one example form. Done when the example form builds, exports and passes proof tests.
 - Extensible generation systems for future vegetation types and procedural behaviours.
 
 ## Not planned
