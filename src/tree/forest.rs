@@ -132,6 +132,13 @@ pub struct ForestSpecies {
     /// the full range.
     #[serde(default)]
     pub moisture_range: [f32; 2],
+    /// Preferred site light range `[min, max]` from 0 to 1. Neutral is the
+    /// full range.
+    #[serde(default)]
+    pub light_range: [f32; 2],
+    /// Optional canopy layer assignment. None derives the layer from height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<crate::tree::ecosystem_preset::EcosystemLayer>,
 }
 
 impl Default for ForestSpecies {
@@ -153,6 +160,8 @@ impl Default for ForestSpecies {
             elevation_range: crate::tree::ecosystem::NEUTRAL_ELEVATION,
             slope_range: crate::tree::ecosystem::NEUTRAL_SLOPE,
             moisture_range: crate::tree::ecosystem::NEUTRAL_MOISTURE,
+            light_range: crate::tree::ecosystem::NEUTRAL_LIGHT,
+            layer: None,
         }
     }
 }
@@ -248,6 +257,12 @@ impl ForestSpecies {
                 let high = finite(self.moisture_range[1], 1.0).clamp(0.0, 1.0);
                 [low.min(high), low.max(high)]
             },
+            light_range: {
+                let low = finite(self.light_range[0], 0.0).clamp(0.0, 1.0);
+                let high = finite(self.light_range[1], 1.0).clamp(0.0, 1.0);
+                [low.min(high), low.max(high)]
+            },
+            layer: self.layer,
         }
     }
 
@@ -1096,10 +1111,11 @@ pub(crate) fn scatter_instances(forest: &ForestParams) -> Vec<TreeInstance> {
                         if entry.share <= 0.0 {
                             continue;
                         }
-                        if eco.fits(
+                        if eco.fits_with_light(
                             entry.elevation_range,
                             entry.slope_range,
                             entry.moisture_range,
+                            entry.light_range,
                             x,
                             z,
                         ) {
@@ -1681,6 +1697,7 @@ fn forest_site_speeds(
         return neutral;
     }
     let eco = crate::tree::ecosystem::EcosystemField::from_forest(forest);
+    let site_env = forest.environment.clamped();
     // Neighbours within this radius shade and crowd the tree.
     let radius = (forest.spacing * 3.0).clamp(5.0, 12.0);
     let radius_sq = radius * radius;
@@ -1742,6 +1759,9 @@ fn forest_site_speeds(
             crowding: (crowding / 5.0).clamp(0.0, 1.0),
             temperature,
             soil,
+            light: site_env.light,
+            site_moisture: site_env.moisture,
+            nutrients: site_env.nutrients,
         };
         speeds.insert(
             instance.index,
@@ -1929,16 +1949,23 @@ struct OldTreeSlot {
 /// builds. The environment and the root obstacles are compared per tree, so
 /// moving one obstacle or editing one site value does not mark every tree
 /// as changed.
-fn setup_shape_eq(a: &SpeciesSetup, b: &SpeciesSetup) -> bool {
+/// Shape only: the generated mesh inputs of a species, ignoring the render
+/// settings (materials, season, LOD cap, billboard switch).
+fn species_mesh_shape_eq(a: &SpeciesSetup, b: &SpeciesSetup) -> bool {
     a.name == b.name
-        && a.lod == b.lod
-        && a.billboards == b.billboards
-        && a.materials == b.materials
-        && a.season == b.season
-        && (a.season_amount - b.season_amount).abs() < 1e-6
-        // Stage, blend, age, lifespan and growth rate are compared through the
-        // resolved stage and blend of each tree, so a value that does not
-        // change the resolved result never forces a rebuild.
+        && a.variation.map(|(value, _)| value) == b.variation.map(|(value, _)| value)
+        && params_shape_eq(&a.params, &b.params)
+}
+
+fn setup_shape_eq(a: &SpeciesSetup, b: &SpeciesSetup) -> bool {
+    // Materials and season only change the stored look of a tree, never its
+    // generated mesh, so a material or season edit reuses every built mesh.
+    // Stage, blend, age, lifespan and growth rate are compared through the
+    // resolved stage and blend of each tree, so a value that does not change
+    // the resolved result never forces a rebuild.
+    // LOD cap and billboard switch are handled per tree by the level check,
+    // so trees that keep their level reuse their stored mesh.
+    a.name == b.name
         && a.variation.map(|(value, _)| value) == b.variation.map(|(value, _)| value)
         && params_shape_eq(&a.params, &b.params)
 }
@@ -2158,6 +2185,27 @@ impl ForestScene {
         let started = Instant::now();
         let forest = forest.clamped();
         let instances = instances(&forest);
+        let species = resolve_species(params, materials, &forest, variation, apply_global_to_base);
+        Self::build_full_resolved(
+            params, &forest, instances, species, variation, growth, camera, billboards, started,
+        )
+    }
+
+    /// The body of a full build, with the instance list and species setups
+    /// already resolved. The refresh path reuses the ones it computed for its
+    /// wholesale check, so a wholesale change costs no more than a full build.
+    #[allow(clippy::too_many_arguments)]
+    fn build_full_resolved(
+        params: &TreeParams,
+        forest: &ForestParams,
+        instances: Vec<TreeInstance>,
+        species: Vec<SpeciesSetup>,
+        variation: Option<&ForestVariation>,
+        growth: f32,
+        camera: &ForestCamera,
+        billboards: &[Option<Billboard>],
+        started: Instant,
+    ) -> Self {
         let staged_base =
             crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
         let height = generator::generate_level(&staged_base, 0, growth)
@@ -2165,8 +2213,7 @@ impl ForestScene {
             .size()
             .y
             .max(0.5);
-        let species = resolve_species(params, materials, &forest, variation, apply_global_to_base);
-        let speeds = forest_site_speeds(&forest, &species, &instances);
+        let speeds = forest_site_speeds(forest, &species, &instances);
         let mut trees = Vec::with_capacity(instances.len());
         for instance in instances {
             let raw_level = camera.level_for(
@@ -2177,7 +2224,7 @@ impl ForestScene {
             let setup = &species[index];
             let billboard = billboard_for(billboards, index);
             let speed = site_speed(&speeds, instance.index);
-            let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index, speed);
+            let ((stage, stage_blend), age) = resolved_stage(setup, forest, instance.index, speed);
             let (level, mesh) = choose_tree(
                 setup,
                 forest.seed,
@@ -2206,7 +2253,7 @@ impl ForestScene {
             });
         }
         Self::from_trees(
-            forest,
+            forest.clone(),
             growth,
             trees,
             billboards.to_vec(),
@@ -2526,7 +2573,73 @@ impl ForestScene {
         let started = Instant::now();
         let forest = forest.clamped();
         let instance_list = instances(&forest);
+        let growth_same = (self.growth - growth).abs() < 1e-6;
+        let variation_same = self.variation == variation.copied();
+        // Cheap up-front checks for a wholesale change: a new growth
+        // multiplier, a variation change, a moved layout or a species shape
+        // change. These skip reuse planning and run the same full pass as a
+        // fresh build, so the incremental path is never slower.
+        let old_by_key: HashMap<(u32, u64), &ForestTree> = self
+            .trees
+            .iter()
+            .map(|tree| ((tree.instance.index, tree.instance.seed_offset), tree))
+            .collect();
+        let geometry_matches = instance_list
+            .iter()
+            .filter(|instance| {
+                old_by_key
+                    .get(&(instance.index, instance.seed_offset))
+                    .is_some_and(|old| {
+                        let old = &old.instance;
+                        old.position == instance.position
+                            && old.rotation_degrees == instance.rotation_degrees
+                            && old.scale == instance.scale
+                            && old.species == instance.species
+                            && old.tint == instance.tint
+                            && old.tilt_degrees == instance.tilt_degrees
+                            && (old.ground_height - instance.ground_height).abs() < 1e-4
+                    })
+            })
+            .count();
+        let layout_wholesale =
+            !instance_list.is_empty() && geometry_matches * 100 < instance_list.len() * 35;
         let species = resolve_species(params, materials, &forest, variation, true);
+        let all_shapes_differ = !species.is_empty()
+            && self.species.len() == species.len()
+            && self
+                .species
+                .iter()
+                .zip(species.iter())
+                .all(|(old, new)| !species_mesh_shape_eq(old, new));
+        if !growth_same || !variation_same || layout_wholesale || all_shapes_differ {
+            let billboards = self.billboards.clone();
+            let tiles = instance_list
+                .iter()
+                .map(|instance| crate::tree::paint::tile_key(instance.position))
+                .collect::<BTreeSet<_>>()
+                .len();
+            let trees_rebuilt = instance_list.len();
+            let fresh = ForestScene::build_full_resolved(
+                params,
+                &forest,
+                instance_list,
+                species,
+                variation,
+                growth,
+                camera,
+                &billboards,
+                started,
+            );
+            *self = fresh;
+            let ms = started.elapsed().as_secs_f64() * 1000.0;
+            self.build_ms = ms;
+            return TileRebuild {
+                tiles,
+                trees_rebuilt,
+                ms,
+                full_pass: true,
+            };
+        }
         let speeds = forest_site_speeds(&forest, &species, &instance_list);
         let old_species = std::mem::take(&mut self.species);
         let old_trees = std::mem::take(&mut self.trees);
@@ -2554,27 +2667,44 @@ impl ForestScene {
             }
         }
         let species_count = species.len().max(1);
-        let mut trees = Vec::with_capacity(instance_list.len());
-        let mut posed = Vec::with_capacity(instance_list.len());
-        let mut caches = Vec::with_capacity(instance_list.len());
-        let mut cache = Vec::with_capacity(instance_list.len());
-        let mut tiles: BTreeSet<(i32, i32)> = BTreeSet::new();
-        let mut rebuilt = 0usize;
-        let mut local_height: Option<f32> = None;
-        for instance in instance_list {
+        struct Decision {
+            instance: TreeInstance,
+            setup_index: usize,
+            stage: crate::tree::growth::GrowthStage,
+            stage_blend: f32,
+            age: Option<f32>,
+            materials: Materials,
+            speed: f32,
+            reuse: Option<usize>,
+        }
+        let mut wholesale = false;
+        // The reference height the rebuild path uses for LOD decisions. Compute
+        // it once so the reuse check asks for exactly the same level.
+        let reference_height = {
+            let staged =
+                crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
+            Some(
+                generator::generate_level(&staged, 0, growth)
+                    .bounds
+                    .size()
+                    .y
+                    .max(0.5),
+            )
+        };
+        let mut decisions: Vec<Decision> = Vec::with_capacity(instance_list.len());
+        for instance in &instance_list {
             let setup_index = (instance.species as usize).min(species_count - 1);
             let setup = &species[setup_index];
-            let billboard = billboard_for(&self.billboards, setup_index);
             let speed = site_speed(&speeds, instance.index);
             let ((stage, stage_blend), age) = resolved_stage(setup, &forest, instance.index, speed);
-            let tree_materials_now = tree_materials(setup, forest.seed, &instance, variation);
+            let tree_materials_now = tree_materials(setup, forest.seed, instance, variation);
             let key = (instance.index, instance.seed_offset);
             let slot_index = key_map
                 .get(&key)
                 .copied()
                 .filter(|&index| old_slots[index].is_some());
-            let mut reuse = false;
-            if let Some(index) = slot_index {
+            let mut reuse_slot = None;
+            if !wholesale && let Some(index) = slot_index {
                 let entry = old_slots[index].as_ref().expect("checked above");
                 let old = &entry.tree;
                 let old_species_index =
@@ -2587,10 +2717,25 @@ impl ForestScene {
                     && old.instance.tilt_degrees == instance.tilt_degrees
                     && (old.instance.ground_height - instance.ground_height).abs() < 1e-4;
                 if geometry_same
+                    && growth_same
+                    && variation_same
                     && let Some(old_setup) = old_species.get(old_species_index)
                     && setup_shape_eq(old_setup, setup)
                 {
-                    let mut reach = old.mesh.bounds.size().y * old.instance.scale + 2.0;
+                    // LOD and billboard changes: keep the generator output only
+                    // when the level this camera asks for is the level the tree
+                    // already shows.
+                    let height = reference_height.unwrap_or(0.5);
+                    let distance = camera.distance_to(instance, height);
+                    let raw = camera.level_for(distance, height * instance.scale);
+                    let uses_billboard = raw >= BILLBOARD_LEVEL && setup.billboards;
+                    let desired = if uses_billboard {
+                        BILLBOARD_LEVEL
+                    } else {
+                        raw.min(setup.lod as usize).min(LOD_COUNT as usize - 1)
+                    };
+                    let level_same = old.level == desired;
+                    let mut reach = height * old.instance.scale + 2.0;
                     let roots = setup.params.roots.clamped();
                     if roots.on {
                         reach = reach.max(roots.spread * 2.5 + 4.0);
@@ -2602,18 +2747,59 @@ impl ForestScene {
                         (None, None) => true,
                         _ => false,
                     };
-                    let values_same = old.stage == stage
+                    let stage_same = old.stage == stage
                         && (old.stage_blend - stage_blend).abs() < 1e-5
-                        && ages_same
-                        && old.materials == tree_materials_now
-                        && old.species_name == setup.name
-                        && old.season == setup.season
-                        && (old.season_amount - setup.season_amount).abs() < 1e-6;
-                    reuse = old_effect == new_effect && values_same;
+                        && ages_same;
+                    if level_same && old_effect == new_effect && stage_same {
+                        reuse_slot = Some(index);
+                    }
                 }
             }
-            if reuse {
-                let index = slot_index.expect("reuse needs a slot");
+            decisions.push(Decision {
+                instance: *instance,
+                setup_index,
+                stage,
+                stage_blend,
+                age,
+                materials: tree_materials_now,
+                speed,
+                reuse: reuse_slot,
+            });
+        }
+        // A wholesale change is cheaper as one full pass than as hundreds of
+        // single-tree rebuilds plus the reuse bookkeeping. Say so in the report
+        // so the status bar can tell the user.
+        let total = decisions.len();
+        let would_rebuild = decisions
+            .iter()
+            .filter(|decision| decision.reuse.is_none())
+            .count();
+        // From four fifths up, per-tree rebuild bookkeeping costs more than a
+        // clean full pass; below that, reuse still saves real work.
+        wholesale = wholesale || (total > 0 && would_rebuild * 100 >= total * 80);
+        if wholesale {
+            for decision in &mut decisions {
+                decision.reuse = None;
+            }
+        }
+        let mut trees = Vec::with_capacity(total);
+        let mut posed = Vec::with_capacity(total);
+        let mut caches = Vec::with_capacity(total);
+        let mut cache = Vec::with_capacity(total);
+        let mut tiles: BTreeSet<(i32, i32)> = BTreeSet::new();
+        let mut rebuilt = 0usize;
+        let mut local_height: Option<f32> = None;
+        for decision in decisions {
+            let instance = decision.instance;
+            let setup_index = decision.setup_index;
+            let setup = &species[setup_index];
+            let billboard = billboard_for(&self.billboards, setup_index);
+            let stage = decision.stage;
+            let stage_blend = decision.stage_blend;
+            let age = decision.age;
+            let speed = decision.speed;
+            let tree_materials_now = decision.materials;
+            if let Some(index) = decision.reuse {
                 let entry = old_slots[index].take().expect("checked above");
                 let mut tree = entry.tree;
                 tree.instance = instance;
@@ -2632,19 +2818,26 @@ impl ForestScene {
                 trees.push(tree);
                 continue;
             }
-            if let Some(index) = slot_index {
+            let key = (instance.index, instance.seed_offset);
+            if let Some(index) = key_map
+                .get(&key)
+                .copied()
+                .filter(|&index| old_slots.get(index).is_some_and(Option::is_some))
+            {
                 old_slots[index] = None;
                 old_posed[index] = None;
                 old_caches[index] = None;
             }
             let height = *local_height.get_or_insert_with(|| {
-                let staged =
-                    crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
-                generator::generate_level(&staged, 0, growth)
-                    .bounds
-                    .size()
-                    .y
-                    .max(0.5)
+                reference_height.unwrap_or_else(|| {
+                    let staged =
+                        crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
+                    generator::generate_level(&staged, 0, growth)
+                        .bounds
+                        .size()
+                        .y
+                        .max(0.5)
+                })
             });
             let raw_level = camera.level_for(
                 camera.distance_to(&instance, height),
@@ -2701,7 +2894,14 @@ impl ForestScene {
             tiles: tiles.len(),
             trees_rebuilt: rebuilt,
             ms,
+            full_pass: wholesale,
         }
+    }
+
+    /// Replace the baked billboards after a billboard setting change, then
+    /// let `refresh` swap only the far trees that show them.
+    pub fn set_billboards(&mut self, billboards: Vec<Option<Billboard>>) {
+        self.billboards = billboards;
     }
 
     /// Capture one built tree as a saved individual, with the varied
@@ -2893,22 +3093,63 @@ impl ForestScene {
     pub fn layers(&self) -> Vec<crate::tree::ecosystem::CanopyLayer> {
         self.trees
             .iter()
-            .map(|tree| crate::tree::ecosystem::CanopyLayer::for_height(tree_height(tree)))
+            .map(|tree| {
+                let entry = self.forest.species.get(tree.instance.species as usize);
+                match entry.and_then(|entry| entry.layer) {
+                    Some(crate::tree::ecosystem_preset::EcosystemLayer::Canopy) => {
+                        crate::tree::ecosystem::CanopyLayer::Canopy
+                    }
+                    Some(crate::tree::ecosystem_preset::EcosystemLayer::Understory)
+                    | Some(crate::tree::ecosystem_preset::EcosystemLayer::Shrub) => {
+                        crate::tree::ecosystem::CanopyLayer::Understory
+                    }
+                    Some(crate::tree::ecosystem_preset::EcosystemLayer::Ground) => {
+                        crate::tree::ecosystem::CanopyLayer::Ground
+                    }
+                    None => crate::tree::ecosystem::CanopyLayer::for_height(tree_height(tree)),
+                }
+            })
             .collect()
     }
 
     /// How many trees stand in each canopy layer: Emergent, Canopy,
-    /// Understory and Ground, in that order.
+    /// Understory and Ground, in that order. A species entry with an
+    /// ecosystem layer keeps that layer.
     pub fn layer_counts(&self) -> [usize; 4] {
         let mut counts = [0usize; 4];
-        for tree in &self.trees {
-            let layer = crate::tree::ecosystem::CanopyLayer::for_height(tree_height(tree));
+        for layer in self.layers() {
             match layer {
                 crate::tree::ecosystem::CanopyLayer::Emergent => counts[0] += 1,
                 crate::tree::ecosystem::CanopyLayer::Canopy => counts[1] += 1,
                 crate::tree::ecosystem::CanopyLayer::Understory => counts[2] += 1,
                 crate::tree::ecosystem::CanopyLayer::Ground => counts[3] += 1,
             }
+        }
+        counts
+    }
+
+    /// Species counts by ecosystem mix layer: canopy, understory, shrub and
+    /// ground, from the scatter layer stored on each species entry.
+    pub fn ecosystem_layer_counts(&self) -> [usize; 4] {
+        use crate::tree::ecosystem_preset::EcosystemLayer;
+        let mut counts = [0usize; 4];
+        for tree in &self.trees {
+            let layer = self
+                .forest
+                .species
+                .get(tree.instance.species as usize)
+                .and_then(|entry| entry.layer)
+                .unwrap_or_else(|| {
+                    EcosystemLayer::from_canopy(crate::tree::ecosystem::CanopyLayer::for_height(
+                        tree_height(tree),
+                    ))
+                });
+            counts[match layer {
+                EcosystemLayer::Canopy => 0,
+                EcosystemLayer::Understory => 1,
+                EcosystemLayer::Shrub => 2,
+                EcosystemLayer::Ground => 3,
+            }] += 1;
         }
         counts
     }
@@ -3338,6 +3579,7 @@ impl ForestScene {
             tiles: touched.len(),
             trees_rebuilt,
             ms: started.elapsed().as_secs_f64() * 1000.0,
+            full_pass: trees_rebuilt > 0 && trees_rebuilt >= self.trees.len(),
         }
     }
 
@@ -3462,6 +3704,8 @@ pub struct TileRebuild {
     pub tiles: usize,
     pub trees_rebuilt: usize,
     pub ms: f64,
+    /// True when the change was wholesale and this pass rebuilt every tree.
+    pub full_pass: bool,
 }
 
 /// Concatenate two meshes of the same tree, keeping every wind channel so the

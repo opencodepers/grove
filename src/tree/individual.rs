@@ -247,6 +247,63 @@ pub fn load_individual(path: &Path) -> Result<IndividualFile, String> {
     IndividualFile::from_json(&text)
 }
 
+/// A whole Individuals library as one portable file: every captured individual
+/// in a versioned JSON bundle for export and import.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IndividualLibrary {
+    /// Bundle format marker.
+    #[serde(default = "default_library_format")]
+    pub format: String,
+    #[serde(default = "default_library_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub individuals: Vec<IndividualFile>,
+}
+
+fn default_library_format() -> String {
+    "grove-individuals".to_owned()
+}
+
+fn default_library_version() -> u32 {
+    1
+}
+
+impl Default for IndividualLibrary {
+    fn default() -> Self {
+        Self {
+            format: default_library_format(),
+            version: 1,
+            individuals: Vec::new(),
+        }
+    }
+}
+
+impl IndividualLibrary {
+    pub fn from_individuals(individuals: &[IndividualFile]) -> Self {
+        Self {
+            format: default_library_format(),
+            version: 1,
+            individuals: individuals.to_vec(),
+        }
+    }
+
+    pub fn to_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self).map_err(|error| error.to_string())
+    }
+
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let library: Self = serde_json::from_str(text)
+            .map_err(|error| format!("Not a Grove individuals library file: {error}"))?;
+        if library.version > 1 {
+            return Err(format!(
+                "Individuals library version {} is newer than this build supports.",
+                library.version
+            ));
+        }
+        Ok(library)
+    }
+}
+
 /// One individual file found on disk.
 #[derive(Clone, Debug)]
 pub struct SavedIndividual {

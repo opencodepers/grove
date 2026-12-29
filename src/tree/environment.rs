@@ -164,6 +164,12 @@ pub struct Environment {
     pub sun_elevation: f32,
     /// Bend the trunk and branches around the root obstacle list.
     pub obstacle_bend: bool,
+    /// Site light level, 0 (deep shade) to 1 (full sun). 0.5 is neutral.
+    pub light: f32,
+    /// Site ground moisture, 0 (dry) to 1 (wet). 0.5 is neutral.
+    pub moisture: f32,
+    /// Site nutrient level, 0 (poor) to 1 (rich). 0.5 is neutral.
+    pub nutrients: f32,
 }
 
 impl Default for Environment {
@@ -187,6 +193,9 @@ impl Default for Environment {
             sun_azimuth: 120.0,
             sun_elevation: 45.0,
             obstacle_bend: true,
+            light: 0.5,
+            moisture: 0.5,
+            nutrients: 0.5,
         }
     }
 }
@@ -216,6 +225,9 @@ impl Environment {
             sun_azimuth: finite(self.sun_azimuth, 120.0).rem_euclid(360.0),
             sun_elevation: finite(self.sun_elevation, 45.0).clamp(-10.0, 90.0),
             obstacle_bend: self.obstacle_bend,
+            light: finite(self.light, 0.5).clamp(0.0, 1.0),
+            moisture: finite(self.moisture, 0.5).clamp(0.0, 1.0),
+            nutrients: finite(self.nutrients, 0.5).clamp(0.0, 1.0),
         }
     }
 

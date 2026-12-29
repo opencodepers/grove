@@ -19,11 +19,11 @@ just because the desktop implementation exists.
 
 | Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
 | --- | --- | --- | --- | --- |
-| Capture a single plant or selected forest tree | **Window → Individuals**, name field, **Capture current plant** / **Capture selected tree**; Forest panel **Capture tree** | `grove individual save`, `--individual-capture N`; MCP `save_individual` / `capture_individual` | Saved files carry full generator values, seed, age, stage, materials and sculpt dabs | Same window and capture code; entries live in tab memory |
-| Library list with thumbnails | Reads `grove_individuals/*.individual.json` and PNG; software preview regenerates missing thumbnails | `grove individual list [--dir]`; MCP `list_individuals` | Versioned JSON (`version: 1`) plus PNG | Same rows from in-tab memory with software preview thumbnails |
-| Open, rename, delete, place back | Row buttons; open loads a single plant; place adds a one-tree species share to the forest | `grove individual open FILE [--out]`; MCP `open_individual`, `rename_individual`, `delete_individual` | Scene files keep `species_id` and `species_name` | Same row actions; no disk writes |
+| Capture a single plant or selected forest tree | **Window → Individuals**, name field, **Capture current plant** / **Capture selected tree**; Forest panel **Capture tree** | `grove individual save`, `--individual-capture N`; MCP `save_individual` / `capture_individual` | Saved files carry full generator values, seed, age, stage, materials and sculpt dabs | Same window and capture code; entries store in IndexedDB (`grove_individuals_db`) with a localStorage mirror and fallback, so they survive a reload |
+| Library list with thumbnails | Reads `grove_individuals/*.individual.json` and PNG; software preview regenerates missing thumbnails | `grove individual list [--dir]`; MCP `list_individuals` | Versioned JSON (`version: 1`) plus PNG | Same rows restored from IndexedDB or the localStorage fallback, with software preview thumbnails |
+| Open, rename, delete, place back | Row buttons; open loads a single plant; place adds a one-tree species share to the forest | `grove individual open FILE [--out]`; MCP `open_individual`, `rename_individual`, `delete_individual` | Scene files keep `species_id` and `species_name` | Same row actions, saved to IndexedDB; **Export library** and **Import library** move the whole library as one `.library.json` file |
 
-**Verified:** `tests/individuals.rs`, `tests/mcp.rs`, `tests/rough_edges.rs`; shots in `docs/shots/individuals/`. **Not verified:** live browser disk persistence (the browser intentionally keeps entries in tab memory and downloads JSON).
+**Verified:** `tests/individuals.rs`, `tests/individual_library.rs`, `tests/mcp.rs`, `tests/rough_edges.rs`; browser smoke in `tests/browser_individuals_smoke.mjs` (save, reload, list, open, rename, place, library file and localStorage fallback in the built wasm app); shots in `docs/shots/individuals/`. **Limit:** browser entries stay in that browser profile, not on disk; use Export library and Import library to move them.
 
 ## Selective forest editing (unreleased)
 
@@ -43,7 +43,7 @@ just because the desktop implementation exists.
 | Growth updates: age, max age, growth rate, stage, blend, site growth speed | Resolved stage and blend compared per tree; unchanged trees keep mesh bytes; panel hover text and docs name full-rebuild cases | `grove forest age`, `--age`, `--stage`, `--stage-blend`, `--stage-spread`, `--age-spread`; MCP `age_trees` | Exported stage, age and growth speed match the viewport | Same app code |
 | Proof and numbers | `tests/dynamic_environment.rs`, `tests/incremental_growth.rs`; 500-tree age update under 100 ms; `tools/bench_incremental.rs` and `docs/PERFORMANCE.md` | Refresh report `trees_rebuilt` and `ms` | n/a | Same tests and shared generator |
 
-**Verified:** `tests/dynamic_environment.rs`, `tests/incremental_growth.rs`; shots in `docs/shots/dynamic-environment/` and `docs/shots/incremental-growth/`. **Limit:** changing layout, variation, growth multiplier, LOD, billboards, sculpt or materials is a full rebuild; the panel hover text and docs say so.
+**Verified:** `tests/dynamic_environment.rs`, `tests/incremental_growth.rs`, `tests/incremental_cases.rs`; shots in `docs/shots/dynamic-environment/` and `docs/shots/incremental-growth/`. **Behaviour:** layout, variation and growth multiplier changes run one full pass and report **Full pass (wholesale change)**; LOD, billboard, sculpt, material and season reuse stored generator output where they can (a wholesale season pass runs one full pass); the 500-tree `tests/incremental_cases.rs` fails if the incremental path is slower than a full rebuild by more than 20 percent.
 
 ## Seasons
 

@@ -1130,6 +1130,11 @@ pub fn forest_json_text_with(
             } else {
                 tree.species_name.clone()
             };
+            let layer = forest
+                .species
+                .get(instance.species as usize)
+                .and_then(|entry| entry.layer)
+                .map(|layer| layer.id());
             let mut entry = json!({
                 "name": tree_name_for_age(index, &tree.species_name, tree.age),
                 "species": species,
@@ -1148,6 +1153,9 @@ pub fn forest_json_text_with(
                 "stage": tree.stage.id(),
                 "stage_blend": tree.stage_blend,
             });
+            if let Some(layer) = layer {
+                entry["layer"] = json!(layer);
+            }
             if let Some(age) = tree.age {
                 entry["age"] = json!(age);
             }
@@ -1178,6 +1186,7 @@ pub fn forest_json_text_with(
         "growth_rate": forest.growth_rate,
         "paint": forest.paint,
         "paint_strokes": forest.paint_strokes,
+        "ecosystem": forest.ecosystem,
         "forest": forest,
         "trees": entries,
     });

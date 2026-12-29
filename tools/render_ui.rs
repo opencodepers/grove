@@ -58,7 +58,8 @@ fn print_help() {
          \x20         [--atlas-preview] [--export-folder DIR]\n\
          \x20         [--season NAME] [--season-amount F] [--season-window]\n\
          \x20         [--stage NAME] [--stage-blend F] [--stage-spread F] [--age-spread LOW HIGH]\n\
-         \x20         [--growth-window] [--props-open]\n\
+         \x20         [--growth-window] [--props-open] [--ecosystem-preset NAME]\n\
+         \x20         [--live-growth-window] [--live-edit-age YEARS]\n\
          \x20         [--density dense|comfortable] [--workbench] [--settings-screen]\n\
          \x20         [--settings-demo] [--use-settings] [--reset-settings]\n\
          \x20         [--settings-category appearance|colour|shape|spacing|components]\n\
@@ -229,6 +230,26 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             }
             "--individuals-window" => {
                 options.individuals_window = true;
+            }
+            "--ecosystem-preset" => {
+                index += 1;
+                options.ecosystem_preset = Some(
+                    args.get(index)
+                        .ok_or("--ecosystem-preset needs a preset name")?
+                        .to_owned(),
+                );
+            }
+            "--live-growth-window" => {
+                options.live_growth_window = true;
+            }
+            "--live-edit-age" => {
+                index += 1;
+                let value = args.get(index).ok_or("--live-edit-age needs years")?;
+                options.live_edit_age = Some(
+                    value
+                        .parse::<f32>()
+                        .map_err(|_| format!("{value} is not an age in years"))?,
+                );
             }
             "--seed-individuals" => {
                 ui_render::seed_demo_individuals()?;

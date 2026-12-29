@@ -712,6 +712,7 @@ fn ecosystems_save_in_forest_files_forest_json_cli_and_mcp() {
             },
         ],
         spacing: 1.5,
+        ..Ecosystem::default()
     };
     let mut low = species("Low oak");
     low.elevation_range = [-5.0, 2.0];

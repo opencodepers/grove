@@ -125,6 +125,10 @@ pub struct Ecosystem {
     /// Competition spacing floor in metres: trees closer than this thin out.
     /// 0 turns competition off.
     pub spacing: f32,
+    /// Lowest site light (0 to 1) a tree may stand in.
+    pub light_min: f32,
+    /// Highest site light (0 to 1) a tree may stand in.
+    pub light_max: f32,
 }
 
 impl Default for Ecosystem {
@@ -140,6 +144,8 @@ impl Default for Ecosystem {
             mask: String::new(),
             exclusions: Vec::new(),
             spacing: 0.0,
+            light_min: 0.0,
+            light_max: 1.0,
         }
     }
 }
@@ -165,6 +171,11 @@ impl Ecosystem {
         if moisture_max < moisture_min {
             std::mem::swap(&mut moisture_min, &mut moisture_max);
         }
+        let mut light_min = finite(self.light_min, 0.0).clamp(0.0, 1.0);
+        let mut light_max = finite(self.light_max, 1.0).clamp(0.0, 1.0);
+        if light_max < light_min {
+            std::mem::swap(&mut light_min, &mut light_max);
+        }
         Self {
             on: self.on,
             elevation_min,
@@ -181,6 +192,8 @@ impl Ecosystem {
                 .map(Exclusion::clamped)
                 .collect(),
             spacing: finite(self.spacing, 0.0).clamp(*Self::SPACING.start(), *Self::SPACING.end()),
+            light_min,
+            light_max,
         }
     }
 
@@ -196,7 +209,9 @@ impl Ecosystem {
                 && value.moisture_map.is_empty()
                 && value.mask.is_empty()
                 && value.exclusions.is_empty()
-                && value.spacing <= 0.0)
+                && value.spacing <= 0.0
+                && value.light_min <= 0.0
+                && value.light_max >= 1.0)
     }
 }
 
@@ -204,6 +219,12 @@ impl Ecosystem {
 pub const NEUTRAL_ELEVATION: [f32; 2] = [-1000.0, 1000.0];
 pub const NEUTRAL_SLOPE: [f32; 2] = [0.0, 90.0];
 pub const NEUTRAL_MOISTURE: [f32; 2] = [0.0, 1.0];
+pub const NEUTRAL_LIGHT: [f32; 2] = [0.0, 1.0];
+
+/// True when a light preference range is the neutral full range.
+pub fn light_pref_active(light: [f32; 2]) -> bool {
+    light[0] > NEUTRAL_LIGHT[0] + 1e-4 || light[1] < NEUTRAL_LIGHT[1] - 1e-4
+}
 
 /// True when a species preference range is the neutral full range.
 pub fn prefs_are_neutral(elevation: [f32; 2], slope: [f32; 2], moisture: [f32; 2]) -> bool {
@@ -298,6 +319,7 @@ pub struct EcosystemField {
     mask: Option<ScalarMap>,
     map_size: f32,
     seed: u64,
+    sun: glam::Vec3,
     /// True when any species carries a preference narrower than neutral.
     species_prefs: bool,
 }
@@ -327,12 +349,13 @@ impl EcosystemField {
             mask: ScalarMap::load(&forest.ecosystem.mask),
             map_size: env.map_size.max(2.0),
             seed: forest.seed,
+            sun: env.sun_direction(),
             species_prefs: forest.species.iter().any(|entry| {
                 !prefs_are_neutral(
                     entry.elevation_range,
                     entry.slope_range,
                     entry.moisture_range,
-                )
+                ) || light_pref_active(entry.light_range)
             }),
         }
     }
@@ -356,6 +379,12 @@ impl EcosystemField {
     /// Ground slope at `x`, `z`, in degrees.
     pub fn slope(&self, x: f32, z: f32) -> f32 {
         self.terrain.slope_degrees(x, z)
+    }
+
+    /// Site light at `x`, `z`, 0 (shaded) to 1 (full sun): the sun exposure of
+    /// the terrain surface along the environment sun direction.
+    pub fn light(&self, x: f32, z: f32) -> f32 {
+        self.terrain.sun_exposure(x, z, self.sun).clamp(0.0, 1.0)
     }
 
     /// Ground slope at a point in degrees.
@@ -428,6 +457,10 @@ impl EcosystemField {
         {
             return 0.0;
         }
+        let light = self.light(x, z);
+        if light < self.settings.light_min - 1e-3 || light > self.settings.light_max + 1e-3 {
+            return 0.0;
+        }
         self.mask_value(x, z).clamp(0.0, 1.0)
     }
 
@@ -442,6 +475,27 @@ impl EcosystemField {
         x: f32,
         z: f32,
     ) -> bool {
+        self.fits_with_light(
+            elevation_range,
+            slope_range,
+            moisture_range,
+            NEUTRAL_LIGHT,
+            x,
+            z,
+        )
+    }
+
+    /// True when a species with these preferences, including its site light
+    /// range, fits at `x`, `z`.
+    pub fn fits_with_light(
+        &self,
+        elevation_range: [f32; 2],
+        slope_range: [f32; 2],
+        moisture_range: [f32; 2],
+        light_range: [f32; 2],
+        x: f32,
+        z: f32,
+    ) -> bool {
         let elevation = self.elevation(x, z);
         if elevation < elevation_range[0] - 1e-3 || elevation > elevation_range[1] + 1e-3 {
             return false;
@@ -451,7 +505,11 @@ impl EcosystemField {
             return false;
         }
         let moisture = self.moisture(x, z);
-        moisture >= moisture_range[0] - 1e-3 && moisture <= moisture_range[1] + 1e-3
+        if moisture < moisture_range[0] - 1e-3 || moisture > moisture_range[1] + 1e-3 {
+            return false;
+        }
+        let light = self.light(x, z);
+        light >= light_range[0] - 1e-3 && light <= light_range[1] + 1e-3
     }
 }
 

@@ -619,6 +619,12 @@ pub struct SiteClimate {
     /// Soil or ground type at the site. Soil is best, then sand, rock and
     /// snow.
     pub soil: crate::tree::environment::SurfaceKind,
+    /// Site light level, 0 (deep shade) to 1 (full sun). 0.5 is neutral.
+    pub light: f32,
+    /// Site moisture slider level, 0 (dry) to 1 (wet). 0.5 is neutral.
+    pub site_moisture: f32,
+    /// Site nutrient level, 0 (poor) to 1 (rich). 0.5 is neutral.
+    pub nutrients: f32,
 }
 
 impl Default for SiteClimate {
@@ -632,6 +638,9 @@ impl Default for SiteClimate {
             crowding: 0.0,
             temperature: 15.0,
             soil: crate::tree::environment::SurfaceKind::Soil,
+            light: 0.5,
+            site_moisture: 0.5,
+            nutrients: 0.5,
         }
     }
 }
@@ -649,7 +658,7 @@ impl SiteClimate {
     }
 }
 
-/// The growth speed of a site, from about 0.1 to 1: steep slopes, shade, dry
+/// The growth speed of a site, from 0.1 to 1.5: steep slopes, shade, dry
 /// or wet soil, weak sun, crowding, cold or hot air and poor soil each slow
 /// growth. A flat sunny site at 15 C with good soil moisture and room to grow
 /// is 1. Never faster than 1.
@@ -690,14 +699,23 @@ pub fn site_growth_speed(site: &SiteClimate) -> f32 {
         crate::tree::environment::SurfaceKind::Rock => 0.55,
         crate::tree::environment::SurfaceKind::Snow => 0.45,
     };
+    // Site condition controls: the middle of each slider is neutral (1.0),
+    // the poor end slows growth to about half and the rich end speeds it up.
+    let level = |value: f32| (0.55 + 0.90 * finite(value, 0.5).clamp(0.0, 1.0)).clamp(0.45, 1.45);
+    let light_factor = level(site.light);
+    let moisture_level_factor = level(site.site_moisture);
+    let nutrient_factor = level(site.nutrients);
     (slope_factor
         * sun_factor
         * shade_factor
         * moisture_factor
         * crowding_factor
         * temperature_factor
-        * soil_factor)
-        .clamp(0.10, 1.0)
+        * soil_factor
+        * light_factor
+        * moisture_level_factor
+        * nutrient_factor)
+        .clamp(0.10, 1.5)
 }
 
 /// The stage and blend at an age on a site with `speed`: the age is scaled by
@@ -710,7 +728,7 @@ pub fn adaptive_age_to_stage(
     speed: f32,
 ) -> (GrowthStage, f32) {
     let speed = if speed.is_finite() {
-        speed.clamp(0.05, 1.0)
+        speed.clamp(0.05, 1.5)
     } else {
         1.0
     };
@@ -744,6 +762,9 @@ pub fn single_site_growth_speed(
         sun,
         temperature: env.temperature,
         soil: terrain.surface(place[0], place[1]),
+        light: env.light,
+        site_moisture: env.moisture,
+        nutrients: env.nutrients,
         ..SiteClimate::default()
     };
     site_growth_speed(&site)

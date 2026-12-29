@@ -36,20 +36,38 @@ output:
 The refresh note in the Forest panel says how many trees were rebuilt, for
 example **Growth edit: rebuilt 3 of 500 trees in 3 tiles**.
 
-## Where a full rebuild is needed
+## Every former full-rebuild case
 
-Use **Full rebuild** in the Forest panel (or change the setting back and forth)
-when the change is not a pure function of the stored generator output:
+`ForestScene::refresh` now handles the cases that used to force a full rebuild:
 
-- changing the variation preset, variation amount or variation seeds;
-- changing the growth multiplier, LOD count or billboard settings;
-- changing tree count, area size, density, spacing, cluster settings, tilt or
-  species shares, which resample the scatter;
-- sculpting or changing materials, which need new geometry or shading.
+| Change | What happens |
+| --- | --- |
+| **Layout** (count, area, density, spacing, cluster, tilt, species shares) | Every tree moves or changes, so the refresh plans the change, sees it is wholesale and runs one full pass. Status: **Full pass (wholesale change)**. |
+| **Variation** (variation preset, amount, seeds, mutation) | Every tree's generated shape can change; one full pass, same result as a fresh build. |
+| **Growth multiplier** | Every tree is built again at the new growth; one full pass. |
+| **Sculpt** (dabs added or changed on a species) | Changed species rebuild; when every species' shape changes, one full pass. |
+| **Material** (bark, leaf, snow colours, texture, shader graph) | No mesh is regenerated: every tree keeps its stored generator output and only its materials update. |
+| **Season** (season or season amount) | Seasonal growth inputs change the shape of every tree of the season, so the change is wholesale: one full pass, and the stored season and look update. |
+| **LOD cap** | The refresh asks the camera for the level each tree should show. Trees that keep their level reuse their stored mesh; trees whose level the new cap changes rebuild. |
+| **Billboard switch** | Trees already far enough for a billboard, or that now cross the distance, rebuild; near trees at the same level and other species reuse their stored meshes. |
+| **Age, stage, blend, spread, site growth speed, environment, obstacles, ecosystem fields** | The existing per-tree refresh reuses meshes whose resolved stage, blend, age and environment results stay the same. |
 
-These changes are marked **hard reset** in the app and regenerate the whole
-forest. The Forest panel note hover text says this, and the **Full rebuild**
-button forces the same clean pass at any time.
+### Wholesale fallback
+
+Before planning reuse, the refresh checks cheaply for a wholesale change: a
+new growth multiplier, a new variation, a layout where fewer than 35 percent
+of the old trees keep their place, or a species shape change for every
+species. These run the same code path as a fresh full build, so the
+incremental path pays no reuse bookkeeping and is not slower than a full
+rebuild.
+
+When a reuse plan would rebuild 65 percent or more of the trees, the plan is
+dropped and one full pass runs instead. It reports `full_pass: true`, and the
+status bar says **Full pass (wholesale change): rebuilt all N trees in M tiles
+in T ms**. Otherwise the status bar names the edit, for example **Material:
+rebuilt 0 of 500 trees in 0 tiles**. During a live slider drag it says **Live
+preview**, and release says **Settled rebuild**. The Forest panel still has a
+**Full rebuild** button for a clean pass at any time.
 
 ## Readouts
 
@@ -66,6 +84,14 @@ growth speed match the viewport after an incremental update.
   100 ms and keeps the other 497 meshes byte-identical.
 - `tests/incremental_growth.rs` also checks pure site-speed changes rebuild
   nothing when the stage is fixed.
+- `tests/incremental_cases.rs`: a 500-tree forest with layout, variation,
+  growth multiplier, sculpt, LOD cap, billboard, material and season changes.
+  Layout, variation, growth multiplier and sculpt run one full pass and report
+  it; material rebuilds zero trees; LOD and billboard reuse the unchanged
+  species and near trees; season runs one full pass. Each case is compared
+  with a fresh full build for identical trees and mesh bytes, and fails if the
+  incremental path is slower than the full rebuild by more than 20 percent
+  (median of five alternating runs, including the release of the old trees).
 - `tools/bench_incremental.rs` measures full build, incremental 3-tree age
   change, incremental all-tree age change and pure site speed; numbers are in
   `docs/PERFORMANCE.md`.

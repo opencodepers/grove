@@ -139,6 +139,13 @@ pub struct RenderOptions {
     /// Open the individuals library window. Combine with the demo individuals
     /// so the library list shows real entries with software thumbnails.
     pub individuals_window: bool,
+    /// Load an ecosystem preset by name before the image is drawn.
+    pub ecosystem_preset: Option<String>,
+    /// Open the Live growth window.
+    pub live_growth_window: bool,
+    /// Apply a live age preview after the first layout pass, so the image
+    /// shows the Live preview note and the viewport at that age.
+    pub live_edit_age: Option<f32>,
     /// Select these stable forest tree keys before the first pass.
     pub forest_select: Vec<u32>,
     /// Run one selective forest action after the first pass: regrow, swap,
@@ -306,6 +313,9 @@ impl Default for RenderOptions {
             growth_rate: None,
             growth_window: false,
             individuals_window: false,
+            ecosystem_preset: None,
+            live_growth_window: false,
+            live_edit_age: None,
             forest_select: Vec::new(),
             forest_action: None,
             forest_env_edit: false,
@@ -493,6 +503,11 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         }
         state.set_scene_mode(crate::tree::forest::SceneMode::Forest);
     }
+    if let Some(name) = &options.ecosystem_preset {
+        state.refresh_ecosystem_presets();
+        state.load_ecosystem_preset(name)?;
+    }
+    state.live_growth_window = options.live_growth_window;
     if let Some(env) = options.environment.clone() {
         state.set_environment(env);
     }
@@ -862,6 +877,10 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     });
     // Apply one live edit between the passes, so the draw pass shows the
     // incremental rebuild note, the new tree meshes and the new selection.
+    if let Some(age) = options.live_edit_age {
+        state.begin_live_edit();
+        state.preview_control(crate::app::LiveControl::Age, age);
+    }
     if let Some(action) = options.forest_action.as_deref() {
         match action {
             "regrow" => {

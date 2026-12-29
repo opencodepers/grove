@@ -185,6 +185,11 @@ required-features = ["desktop"]
 name = "render_ecosystems"
 path = "tools/render_ecosystems.rs"
 required-features = ["desktop"]
+[[bin]]
+name = "render_ecosystem_presets"
+path = "tools/render_ecosystem_presets.rs"
+required-features = ["desktop"]
+
 
 [[bin]]
 name = "render_growth_bake"

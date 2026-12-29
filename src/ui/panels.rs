@@ -849,6 +849,55 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                                     )
                                     .changed();
                             });
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Light")
+                                        .font(theme::micro())
+                                        .color(theme.palette.text_secondary),
+                                );
+                                changed |= ui
+                                    .add(
+                                        crate::ui::kit::Number::new(&mut entry.light_range[0])
+                                            .speed(0.01)
+                                            .range(0.0..=1.0)
+                                            .prefix("min "),
+                                    )
+                                    .on_hover_text("Lowest sun exposure this species fits, 0 is deep shade and 1 is full sun.")
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        crate::ui::kit::Number::new(&mut entry.light_range[1])
+                                            .speed(0.01)
+                                            .range(0.0..=1.0)
+                                            .prefix("max "),
+                                    )
+                                    .on_hover_text("Highest sun exposure this species fits, 0 is deep shade and 1 is full sun.")
+                                    .changed();
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                use crate::tree::ecosystem_preset::EcosystemLayer;
+                                ui.label(
+                                    egui::RichText::new("Layer")
+                                        .font(theme::micro())
+                                        .color(theme.palette.text_secondary),
+                                );
+                                let layers: [(Option<EcosystemLayer>, &str, &str); 5] = [
+                                    (None, "Auto", "No layer label; the layer follows tree height."),
+                                    (Some(EcosystemLayer::Canopy), "Canopy", "Tall canopy tree layer."),
+                                    (Some(EcosystemLayer::Understory), "Under", "Understory tree layer below the canopy."),
+                                    (Some(EcosystemLayer::Shrub), "Shrub", "Shrub layer."),
+                                    (Some(EcosystemLayer::Ground), "Ground", "Ground cover layer."),
+                                ];
+                                for (layer, label, hint) in layers {
+                                    if crate::ui::kit::selectable_label(ui, entry.layer == layer, label)
+                                        .on_hover_text(hint)
+                                        .clicked()
+                                    {
+                                        entry.layer = layer;
+                                        changed = true;
+                                    }
+                                }
+                            });
                         });
                     }
                 }
@@ -1163,6 +1212,92 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
             );
 
             forest_heading(ui, &theme, "ECOSYSTEM");
+            {
+                // Multi-species ecosystem presets: pick one, Load to build the
+                // whole forest, edit the mix and site fit below, Save to keep it.
+                let names: Vec<String> = state
+                    .ecosystem_presets
+                    .iter()
+                    .map(|item| item.preset.name.clone())
+                    .collect();
+                let mut pick = state.ecosystem_selected.min(names.len().saturating_sub(1));
+                let current = names.get(pick).cloned().unwrap_or_default();
+                let mut action = 0u8;
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(4.0);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(
+                        egui::RichText::new("Preset")
+                            .font(theme::micro())
+                            .color(theme.palette.text_secondary),
+                    );
+                    egui::ComboBox::from_id_salt("ecosystem_preset")
+                        .width(170.0)
+                        .selected_text(current.clone())
+                        .show_ui(ui, |ui| {
+                            for (index, name) in names.iter().enumerate() {
+                                let builtin = state
+                                    .ecosystem_presets
+                                    .get(index)
+                                    .is_some_and(|item| item.builtin);
+                                let label = if builtin {
+                                    name.clone()
+                                } else {
+                                    format!("{name} (saved)")
+                                };
+                                if ui.selectable_label(index == pick, label).clicked() {
+                                    pick = index;
+                                }
+                            }
+                        });
+                    if pick != state.ecosystem_selected {
+                        state.ecosystem_selected = pick;
+                        if let Some(name) = names.get(pick) {
+                            state.ecosystem_preset_name = name.clone();
+                        }
+                    }
+                    if theme::compact_button(ui, "Load", false, 44.0)
+                        .on_hover_text(
+                            "Build the complete multi-species forest from this preset. The same preset and seed always give the same forest.",
+                        )
+                        .clicked()
+                    {
+                        action = 1;
+                    }
+                    if theme::compact_button(ui, "Save", false, 44.0)
+                        .on_hover_text(
+                            "Save the current species mix, layers, clustering, exclusions and site fit as an editable ecosystem preset.",
+                        )
+                        .clicked()
+                    {
+                        action = 2;
+                    }
+                });
+                if action == 1 {
+                    let name = names.get(pick).cloned().unwrap_or_default();
+                    if let Err(error) = state.load_ecosystem_preset(&name) {
+                        state.ecosystem_status = error.clone();
+                        state.status.error(error);
+                    }
+                } else if action == 2 {
+                    state.forest = forest.clamped();
+                    let name = state.ecosystem_preset_name.clone();
+                    if let Err(error) = state.save_ecosystem_preset(Some(&name)) {
+                        state.ecosystem_status = error.clone();
+                        state.status.error(error);
+                    }
+                }
+                if !state.ecosystem_status.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(9.0);
+                        ui.label(
+                            egui::RichText::new(state.ecosystem_status.clone())
+                                .font(theme::micro())
+                                .color(theme.palette.text_secondary),
+                        );
+                    });
+                }
+            }
             ui.horizontal_wrapped(|ui| {
                 if crate::ui::kit::checkbox(ui, &mut forest.ecosystem.on, "Ecosystem")
                     .on_hover_text(
@@ -1722,7 +1857,7 @@ fn tree_selection_controls(ui: &mut egui::Ui, state: &mut AppState, theme: &Them
                 .color(theme.palette.text_muted),
         )
         .on_hover_text(
-            "Environment, ecosystem, obstacle, age, stage and growth edits refresh only changed trees. Layout, variation, growth multiplier, LOD, billboards, sculpt, materials and season changes need a full rebuild; press Full rebuild any time.",
+            "Environment, ecosystem, obstacle, age, stage and growth edits refresh only changed trees. Layout, variation and growth multiplier changes do one full pass. LOD, billboard, sculpt, material and season changes reuse stored generator output where they can, and do one full pass when a wholesale change is cheaper; press Full rebuild any time.",
         );
     });
     mutated
@@ -1974,7 +2109,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui.add_space(6.0);
         let mut rate = state.growth_rate;
         ui.label(
-            egui::RichText::new("Rate")
+            egui::RichText::new("Growth rate")
                 .font(theme::micro())
                 .color(theme.palette.text_secondary),
         );
@@ -1986,7 +2121,7 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                     .fixed_decimals(2)
                     .suffix("×")
                     .width(58.0)
-                    .label("Rate"),
+                    .label("Growth rate"),
             )
             .on_hover_text("Growth rate: 1 is the standard age curve. Higher reaches every stage earlier in life, lower later.");
         if rate_response.changed() {
@@ -2005,7 +2140,13 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             super::typography::TypeRole::BodyStrong,
         ) + 2.0 * crate::ui::kit::theme(ui).components.button.pad_x
             + 4.0;
-        let fixed = label_width + value_width + window_width + 20.0;
+        let live_width = super::typography::measure(
+            ui.ctx(),
+            "Live growth",
+            super::typography::TypeRole::BodyStrong,
+        ) + 2.0 * crate::ui::kit::theme(ui).components.button.pad_x
+            + 4.0;
+        let fixed = label_width + value_width + window_width + live_width + 24.0;
         ui.spacing_mut().slider_width = (ui.available_width() - fixed).clamp(40.0, 150.0);
         let mut blend = state.stage_blend();
         ui.label(
@@ -2034,6 +2175,14 @@ fn growth_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             .clicked()
         {
             state.growth_window = !state.growth_window;
+        }
+        if theme::compact_button(ui, "Live growth", state.live_growth_window, live_width)
+            .on_hover_text(
+                "Age, Max age, Growth rate and site conditions (Light, Moisture, Nutrients, Temperature, Slope limit) with a live viewport preview and a settled rebuild on release.",
+            )
+            .clicked()
+        {
+            state.live_growth_window = !state.live_growth_window;
         }
     });
     if state.scene_mode().is_forest() {
@@ -2775,6 +2924,33 @@ fn environment_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 changed = true;
             }
         });
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Light level",
+            &mut env.light,
+            0.0..=1.0,
+            2,
+            "Site light: 0 is deep shade, 1 is full sun, 0.5 is neutral. Low light slows growth.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Moisture",
+            &mut env.moisture,
+            0.0..=1.0,
+            2,
+            "Site moisture: 0 is dry, 1 is wet, 0.5 is neutral. Poor moisture slows growth.",
+        );
+        changed |= ground_slider(
+            ui,
+            theme,
+            "Nutrients",
+            &mut env.nutrients,
+            0.0..=1.0,
+            2,
+            "Site nutrients: 0 is poor, 1 is rich, 0.5 is neutral. Poor soil slows growth.",
+        );
         changed |= ground_slider(
             ui,
             theme,

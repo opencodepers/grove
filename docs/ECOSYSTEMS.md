@@ -1,5 +1,86 @@
 # Ecosystems and natural distribution
 
+## Multi-species ecosystem presets
+
+One ecosystem preset builds a complete stand from several species at once.
+`EcosystemPreset` (`src/tree/ecosystem_preset.rs`) stores a seed, area size,
+density, spacing, clustering, tilt, terrain hills, the environment site
+conditions, an `Ecosystem` block and a species **mix**. Each mix entry has:
+
+| Field | Meaning |
+| --- | --- |
+| `species` | Species library id, such as `oak`, `hawthorn` or `meadow_grass`. |
+| `share` | Relative share of the mix, 0 to 1000. Shares are normalised. |
+| `layer` | Layer tag: `canopy`, `understory`, `shrub` or `ground`. |
+| `scale_min`, `scale_max` | Size range of the trees of this species. |
+| `light_range` | Sun exposure band the species fits, 0 (deep shade) to 1 (full sun). |
+| `slope_range` | Ground slope band in degrees the species fits. |
+| `moisture_range` | Soil moisture band the species fits, 0 to 1. |
+| `lod`, `billboards`, `tint` | Render settings for the species. |
+| `definition` | Embedded species definition, so the preset needs no files elsewhere. |
+
+`EcosystemPreset::build(seed)` returns a `ForestParams` ready for the forest
+scene. Overrides passed to `build(Some(seed))` replace the preset seed. The
+same seed and preset always give the same trees.
+
+### Built-in presets
+
+`ecosystem_preset::builtin_presets()` ships five presets:
+
+| Preset | What it builds |
+| --- | --- |
+| **Oak woodland** | Open mature oak, beech and ash canopy with hawthorn and hazel below, meadow grass, wild garlic and foxglove on the ground, a hilly floor and a sunny clearing cut out by an exclusion circle. |
+| **Hedgerow** | A long narrow hedgerow: willow and birch standards over hawthorn, hazel and gorse, with grasses and flowers at the foot and a gap cut out by a rectangle. |
+| **Birch stand** | A bright pioneer birch stand on rolling ground with a few Scots pines, a hawthorn and hazel layer, ferns and grass, and a circular clearing. |
+| **Meadow edge** | An open meadow with scattered birch and hawthorn at its edge, gorse shrubs and a rich grass, wild garlic and foxglove ground layer around a rectangular open area. |
+| **Conifer slope** | Scots pine on a hill slope with birch in the hollows, gorse, ferns and grass, sorted by light, slope and moisture with a slope limit and a circular clearing. |
+
+### In the app
+
+The **ECOSYSTEM** section of the Forest panel has the **Preset** combo box
+(built-ins first, then saved presets marked `(saved)`), a name field, **Load**
+and **Save**, and a status line. **Load** builds the whole forest, switches to
+Forest mode, sets the scene seed and growth values, and reports the tree and
+species count. **Save** writes the current forest as
+`grove_ecosystems/<slug>.ecosystem.json` on the desktop, or adds it to the tab
+list and downloads the file in the browser.
+
+Edit the mix in the species rows of the Forest panel: **Share**, **Scale**,
+**LOD**, **Billboards**, **Tint**, **Elev**, **Slope**, **Moist**, **Light**
+and **Layer** (**Auto**, **Canopy**, **Under**, **Shrub**, **Ground**). Edit
+the **ECOSYSTEM** settings below for exclusions, competition spacing and the
+site fit, then press **Save**. The layer tags are separate from the height
+layers of the Ground cover window: a tree's `ForestSpecies::layer` is its place
+in the preset mix, while the height layer comes from its final height.
+
+### Files
+
+- Saved presets live in `grove_ecosystems/<slug>.ecosystem.json` and are
+  versioned JSON (`version: 1`) with the full mix and embedded species.
+- Scenes, reusable presets and forest files carry the resulting
+  `ForestParams`: `forest.species[]` with `share`, `layer`, `light_range`,
+  `elevation_range`, `slope_range`, `moisture_range`, and `forest.ecosystem`.
+- `forest.json` exports the per-tree `layer` and the top-level `ecosystem`
+  block so exported forest data keeps the preset settings.
+- Old files without these fields load with neutral defaults (`layer: null`,
+  `light_range: [0, 1]`).
+
+### CLI and MCP
+
+- `grove ecosystem list` lists the built-ins and saved presets in
+  `grove_ecosystems/` with their mix summary.
+- `grove ecosystem save` saves a preset from flags: `--name`, `--seed`,
+  `--density`, `--cluster-strength`, `--cluster-size`, `--spacing`,
+  `--eco-spacing`, `--width`, `--depth`, repeated `--eco-exclude-circle` and
+  `--eco-exclude-rect`, and repeated `--species ID:SHARE:LAYER`. Use `--from`
+  with a scene or forest file, or `--preset NAME`, to start from an existing
+  forest or preset. `--out FILE` writes an exact path.
+- `grove ecosystem build` builds a saved or built-in preset: `--dir`,
+  `--seed`, `--out` and `--name`.
+- MCP: `list_ecosystems`, `save_ecosystem` and `build_ecosystem`.
+
+## Natural distribution
+
 Forest mode can distribute trees like a landscape rather than a grid: an
 elevation band, a slope limit, a moisture map, exclusion areas and a
 distribution mask combine into one density map that the existing cluster and
@@ -8,12 +89,15 @@ moisture ranges, so a mixed forest sorts species onto the ground where they
 fit. A competition spacing floor thins crowded trees, and every tree gets a
 canopy layer from its height for layered forest structure.
 
-Code: `src/tree/ecosystem.rs` (`Ecosystem`, `Exclusion`, `EcosystemField`,
+Code: `src/tree/ecosystem_preset.rs` (presets and mix),
+`src/tree/ecosystem.rs` (`Ecosystem`, `Exclusion`, `EcosystemField`,
 `thin_competition`, `CanopyLayer`), `src/tree/forest.rs` (`scatter_instances`,
 `ForestSpecies` preferences, `layers`, `layer_counts`), `src/ui/panels.rs`
 (Forest panel Ecosystem section), `src/ui/shell.rs` (Ground cover window).
-Screenshots: `docs/shots/ecosystems/` (1440x900 and 1280x800) plus
-`scene.json`. Tool: `cargo run --release --bin render_ecosystems`.
+Screenshots: `docs/shots/ecosystems/` (1440x900 and 1280x800), with
+`presets-<theme>-<size>.png` for the preset picker and Oak woodland, plus
+`scene.json`. Tools: `cargo run --release --bin render_ecosystems` and
+`cargo run --release --bin render_ecosystem_presets`.
 
 ## Settings
 
@@ -28,6 +112,8 @@ old forests scatter exactly as before.
 | Slope limit | `slope_limit` | 0 to 90 deg | 90 | Steepest ground slope a tree may stand on. |
 | Moisture min | `moisture_min` | 0 to 1 | 0 | Driest ground a tree may stand on. |
 | Moisture max | `moisture_max` | 0 to 1 | 1 | Wettest ground a tree may stand on. |
+| Light min | `light_min` | 0 to 1 | 0 | Darkest sun exposure a tree may stand on; 0 is deep shade, 1 full sun. |
+| Light max | `light_max` | 0 to 1 | 1 | Brightest sun exposure a tree may stand on. |
 | Moisture map | `moisture_map` | image path | empty | Greyscale moisture map; empty uses a seeded field. |
 | Mask | `mask` | image path | empty | Distribution mask: white allows, black removes, grey is a density chance. |
 | Exclusions | `exclusions` | up to 32 areas | empty | Circles (`center`, `radius`) and rectangles (`center`, `size`) where no tree lands. |
@@ -36,10 +122,11 @@ old forests scatter exactly as before.
 Elevation ranges swap if reversed; moisture is clamped to 0..1.
 
 **Per-species preferences** (`ForestSpecies`): `elevation_range` (default
-`[-1000, 1000]`), `slope_range` (default `[0, 90]`) and `moisture_range`
-(default `[0, 1]`). When all entries are neutral the scatter takes the old
-exact path. In the Forest panel, the species edit block has **Elev**, **Slope**
-and **Moist** min/max rows.
+`[-1000, 1000]`), `slope_range` (default `[0, 90]`), `moisture_range` (default
+`[0, 1]`), `light_range` (default `[0, 1]`) and the optional mix `layer`
+(`None` or `Canopy`, `Understory`, `Shrub`, `Ground`). When all entries are
+neutral the scatter takes the old exact path. In the Forest panel, the species
+edit block has **Elev**, **Slope**, **Moist**, **Light** and **Layer** rows.
 
 The Forest panel's **ECOSYSTEM** section has **Ecosystem** and **Terrain
 growth** switches and the **Ground cover** button, then **Elevation** min/max,
@@ -80,12 +167,13 @@ or any species preference is narrower than neutral) each candidate attempt
 also:
 
 1. must pass `ground_allows` (exclusions, slope limit, elevation band);
-2. with the ecosystem on, must pass the general moisture band, and passes the
+2. with the ecosystem on, must pass the general moisture band and the light
+   band (`light_min` to `light_max` on `terrain.sun_exposure`), and passes the
    mask with chance `mask_value(x, z)` (values at or above 0.999 always pass);
 3. when the species list is not empty, picks a species by share among the
-   entries whose own `elevation_range`, `slope_range` and `moisture_range` fit
-   at that place; a place where no species fits is skipped and another spot is
-   tried.
+   entries whose own `elevation_range`, `slope_range`, `moisture_range` and
+   `light_range` fit at that place (`fits_with_light`); a place where no
+   species fits is skipped and another spot is tried.
 
 Because a candidate that fails tries another spot (up to 64 attempts), trees
 are placed on allowed ground where it exists rather than dropped; a fully
@@ -141,6 +229,13 @@ the ecosystem is off the density is 1 everywhere and the window says so.
 
 ## Proof tests
 
+`tests/ecosystem_presets.rs` (9 tests): built-in preset names and mixes, the
+layer tags, every built-in building a forest with the expected species, the
+same seed giving the same trees, light and slope site fit sorting the mix,
+exclusions and clustering, save and load round trip of a preset, scene and
+`forest.json` carrying the preset data, and CLI `ecosystem list|save|build`
+plus the MCP tools.
+
 `tests/ecosystems.rs` (8 tests):
 
 - `the_neutral_ecosystem_keeps_the_old_scatter`: neutral defaults, an open
@@ -177,3 +272,9 @@ the ecosystem is off the density is 1 everywhere and the window says so.
 - A failed attempt retries elsewhere, so a partial mask or exclusion band
   moves trees rather than reducing the requested count, unless the allowed
   area is too small for the attempts.
+- Presets embed species definitions and cannot load a new local species file in
+  the browser; the layer tag on a mix entry labels the mix and does not change
+  the height-based canopy layer of the Ground cover window.
+- The light band reads the terrain sun exposure; with the terrain flat and the
+  sun height high the exposure is nearly uniform, so light sorting is strongest
+  on hilly presets such as Conifer slope.

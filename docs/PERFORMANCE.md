@@ -258,3 +258,44 @@ The proof tests in `tests/incremental_growth.rs` and
 `tests/dynamic_environment.rs` run the same scenarios as tests (including
 byte-identical checks for untouched trees and the obstacle-move counts); the
 benchmark binary is only for these numbers.
+
+## Incremental updates for layout, variation, LOD, billboard, sculpt, material and season
+
+Measured by `tests/incremental_cases.rs` (unreleased batch) on the Freebuff
+cloud build machine, 500 trees over 110 x 90 m, a wide camera (eye 0, 14, 78,
+fov 55, LOD cap 4), light generator shape (two branch levels, two children per
+split, three radial segments, two steps per branch, leaf density 0.1). The
+numbers are from the debug test binary (`CARGO_PROFILE_DEV_DEBUG=0`, debug
+optimisation off) on a shared machine, so absolute milliseconds are much
+larger than a release build and move by tens of percent between runs. Each
+value is the median of five runs, alternating which path runs first, and both
+paths include releasing the old 500-tree scene. Ratios, rebuilt counts and
+the 20 percent guard are the point.
+
+| Change (500 trees) | Full rebuild | Incremental refresh | Trees rebuilt | Full pass |
+| --- | --- | --- | --- | --- |
+| Material (bark colour) | 131.64 ms | 4.66 ms | 0 | no |
+| Billboard switch on one species (2-species stand) | 182.07 ms | 11.37 ms | 22 | no |
+| Season to Winter (whole stand) | 75.29 ms | 69.31 ms | 500 | yes |
+| Layout (cluster strength 0.55, size 16) | 151.96 ms | 150.81 ms | 500 | yes |
+| Variation (trunk, crown, branch ranges, random seeds) | 106.70 ms | 123.52 ms | 500 | yes |
+| Growth multiplier 1.0 to 0.6 | 120.02 ms | 87.18 ms | 500 | yes |
+| Sculpt dab on the species | 142.89 ms | 149.57 ms | 500 | yes |
+| LOD cap 3 to 0 on one species (2-species stand) | 200.57 ms | 109.78 ms | 250 | no |
+
+Notes:
+
+- A material edit regenerates no mesh: all 500 trees keep their exact
+  generator output and only the stored bark colour changes.
+- Billboard and LOD reuse the unchanged species and every tree whose level
+  stays the same; only trees that cross a level or billboard boundary rebuild.
+- Layout, variation, growth multiplier and sculpt are wholesale changes, so
+  they skip reuse planning and run the same full-build path as a fresh build.
+  In this run the four wholesale rows sit within 16 percent of the full
+  rebuild, and the test fails above 20 percent.
+- Season changes the seasonal leaf density for every tree, so the plan would
+  rebuild all 500 and falls back to one full pass. The status bar reports
+  **Full pass (wholesale change)**.
+- The test fails when the incremental time is more than 1.2 times the full
+  rebuild time for any of these cases. A wholesale fallback also triggers
+  when 80 percent or more of the trees would rebuild.

@@ -20,12 +20,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The command names the agent interface answers to.
-pub const COMMANDS: [&str; 13] = [
+pub const COMMANDS: [&str; 14] = [
     "presets",
     "preset",
     "species",
     "variation",
     "individual",
+    "ecosystem",
     "forest",
     "new",
     "set",
@@ -153,6 +154,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
         "species" => cmd_species(args),
         "variation" => cmd_variation(args),
         "individual" => cmd_individual(args),
+        "ecosystem" => cmd_ecosystem(args),
         "forest" => cmd_forest(args),
         "new" => cmd_new(args),
         "set" => cmd_set(args),
@@ -715,6 +717,286 @@ fn cmd_individual(args: &[String]) -> Result<(), String> {
         }
         other => Err(format!(
             "Unknown individual action '{other}'. Use list, save or open."
+        )),
+    }
+}
+
+/// `grove ecosystem list|save|build`.
+fn cmd_ecosystem(args: &[String]) -> Result<(), String> {
+    use crate::tree::ecosystem::Exclusion;
+    use crate::tree::ecosystem_preset::{
+        self, ECOSYSTEM_DIR, EcosystemLayer, EcosystemMix, EcosystemPreset,
+    };
+    let Some(action) = args.get(1).map(String::as_str) else {
+        return Err("ecosystem needs list, save or build. Try `grove ecosystem list`.".to_owned());
+    };
+    let parsed = parse_args(&args[2..])?;
+    match action {
+        "list" => {
+            parsed.reject_unknown(&["dir"])?;
+            let dir = parsed
+                .option("dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(ECOSYSTEM_DIR));
+            let presets = ecosystem_preset::all_presets(&dir);
+            for item in &presets {
+                println!(
+                    "{}\t{}\t{} trees/100m2\t{}\t{}",
+                    item.preset.name,
+                    if item.builtin { "built-in" } else { "saved" },
+                    item.preset.density,
+                    item.preset.mix_summary(),
+                    item.path
+                        .as_ref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_default()
+                );
+            }
+            Ok(())
+        }
+        "save" => {
+            parsed.reject_unknown(&[
+                "dir",
+                "name",
+                "seed",
+                "from",
+                "forest",
+                "scene",
+                "preset",
+                "species",
+                "density",
+                "cluster-strength",
+                "cluster-size",
+                "spacing",
+                "eco-spacing",
+                "width",
+                "depth",
+                "eco-exclude-circle",
+                "eco-exclude-rect",
+            ])?;
+            let Some(out) = parsed.positionals.first() else {
+                return Err(
+                    "ecosystem save needs an output file: `grove ecosystem save my.ecosystem.json`."
+                        .to_owned(),
+                );
+            };
+            let source_forest = parsed
+                .option("forest")
+                .or_else(|| parsed.option("scene"))
+                .or_else(|| parsed.option("from"));
+            let default_name = Path::new(out)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("ecosystem")
+                .trim_end_matches(ecosystem_preset::PRESET_SUFFIX)
+                .replace('_', " ");
+            let mut preset = if let Some(path) = source_forest {
+                let forest = if let Ok(scene) = crate::tree::scene::load_scene(Path::new(path)) {
+                    scene.forest
+                } else {
+                    load_forest_file(Path::new(path))?
+                };
+                EcosystemPreset::from_forest(&default_name, &forest)
+            } else if let Some(name) = parsed.option("preset") {
+                ecosystem_preset::find_preset(name, Path::new(ECOSYSTEM_DIR))?
+            } else {
+                ecosystem_preset::builtin("Oak woodland")
+                    .ok_or_else(|| "No built-in ecosystem presets.".to_owned())?
+            };
+            if let Some(name) = parsed.option("name") {
+                preset.name = name.to_owned();
+            } else if source_forest.is_some() {
+                preset.name = default_name;
+            }
+            if let Some(value) = parsed.option("seed") {
+                preset.seed = parse_u64(value, "seed")?;
+            }
+            if let Some(value) = parsed.option("density") {
+                preset.density = parse_f32(value, "density")?;
+            }
+            if let Some(value) = parsed.option("cluster-strength") {
+                preset.cluster_strength = parse_f32(value, "cluster-strength")?;
+            }
+            if let Some(value) = parsed.option("cluster-size") {
+                preset.cluster_size = parse_f32(value, "cluster-size")?;
+            }
+            if let Some(value) = parsed.option("spacing") {
+                preset.spacing = parse_f32(value, "spacing")?;
+            }
+            if let Some(value) = parsed.option("width") {
+                preset.width = parse_f32(value, "width")?;
+            }
+            if let Some(value) = parsed.option("depth") {
+                preset.depth = parse_f32(value, "depth")?;
+            }
+            if let Some(value) = parsed.option("eco-spacing") {
+                preset.ecosystem.spacing = parse_f32(value, "eco-spacing")?;
+            }
+            for value in parsed.options_all("eco-exclude-circle") {
+                let parts: Vec<f32> = value
+                    .split(',')
+                    .map(|part| part.trim().parse::<f32>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| {
+                        format!("Cannot read --eco-exclude-circle '{value}'. Use X,Z,R.")
+                    })?;
+                if parts.len() != 3 {
+                    return Err(format!("--eco-exclude-circle '{value}' needs X,Z,R."));
+                }
+                preset.ecosystem.exclusions.push(Exclusion::Circle {
+                    center: [parts[0], parts[1]],
+                    radius: parts[2],
+                });
+            }
+            for value in parsed.options_all("eco-exclude-rect") {
+                let parts: Vec<f32> = value
+                    .split(',')
+                    .map(|part| part.trim().parse::<f32>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| {
+                        format!("Cannot read --eco-exclude-rect '{value}'. Use X,Z,W,D.")
+                    })?;
+                if parts.len() != 4 {
+                    return Err(format!("--eco-exclude-rect '{value}' needs X,Z,W,D."));
+                }
+                preset.ecosystem.exclusions.push(Exclusion::Rect {
+                    center: [parts[0], parts[1]],
+                    size: [parts[2], parts[3]],
+                });
+            }
+            let species_overrides = parsed.options_all("species");
+            if !species_overrides.is_empty() {
+                let mut mix = Vec::new();
+                for value in species_overrides {
+                    for item in value.split(',') {
+                        let item = item.trim();
+                        if item.is_empty() {
+                            continue;
+                        }
+                        let mut parts = item.split(':');
+                        let id = parts.next().unwrap_or("").trim();
+                        if crate::tree::library::find(id).is_none() && !Path::new(id).is_file() {
+                            return Err(format!(
+                                "Unknown species '{id}'. Use a library id such as oak, birch or meadow_grass."
+                            ));
+                        }
+                        let share = match parts.next() {
+                            Some(text) => parse_f32(text, "species share")?,
+                            None => 1.0,
+                        };
+                        let layer = match parts.next() {
+                            Some(text) => EcosystemLayer::parse(text).ok_or_else(|| {
+                                format!(
+                                    "Unknown layer '{text}'. Use canopy, understory, shrub or ground."
+                                )
+                            })?,
+                            None => EcosystemLayer::Canopy,
+                        };
+                        let mut entry = EcosystemMix {
+                            species: id.to_owned(),
+                            layer,
+                            share,
+                            ..EcosystemMix::default()
+                        };
+                        if let Some(found) = crate::tree::library::find(id) {
+                            entry.name = found.name.to_owned();
+                        }
+                        match layer {
+                            EcosystemLayer::Canopy => {}
+                            EcosystemLayer::Understory => {
+                                entry.scale_min = 0.45;
+                                entry.scale_max = 0.75;
+                            }
+                            EcosystemLayer::Shrub => {
+                                entry.scale_min = 0.4;
+                                entry.scale_max = 0.65;
+                            }
+                            EcosystemLayer::Ground => {
+                                entry.scale_min = 0.5;
+                                entry.scale_max = 0.9;
+                            }
+                        }
+                        mix.push(entry);
+                    }
+                }
+                preset.mix = mix;
+            }
+            let preset = preset.clamped();
+            let out_path = Path::new(out);
+            ecosystem_preset::save_preset_to_path(out_path, &preset)?;
+            println!(
+                "Saved ecosystem preset “{}” to {} ({} species: {}).",
+                preset.name,
+                out_path.display(),
+                preset.mix.len(),
+                preset.mix_summary()
+            );
+            Ok(())
+        }
+        "build" => {
+            parsed.reject_unknown(&["dir", "seed", "out", "name"])?;
+            let Some(query) = parsed.positionals.first() else {
+                return Err(
+                    "ecosystem build needs a preset name or file: `grove ecosystem build \"Oak woodland\" --out forest.json`."
+                        .to_owned(),
+                );
+            };
+            let dir = parsed
+                .option("dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(ECOSYSTEM_DIR));
+            let mut preset = ecosystem_preset::find_preset(query, &dir)?;
+            if let Some(name) = parsed.option("name") {
+                preset.name = name.to_owned();
+            }
+            let seed = parsed
+                .option("seed")
+                .map(|value| parse_u64(value, "seed"))
+                .transpose()?;
+            let forest = preset.build(seed)?;
+            let instances = crate::tree::forest::instances(&forest);
+            if let Some(out) = parsed.option("out") {
+                let mut scene = SceneFile::new(
+                    TreeParams::default(),
+                    crate::model::Materials::default(),
+                    crate::model::Wind::default(),
+                    crate::lod::LOD_COUNT,
+                    1.0,
+                );
+                scene.mode = crate::tree::forest::SceneMode::Forest;
+                scene.forest = forest.clone();
+                let path = Path::new(out);
+                if let Some(parent) = path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                {
+                    fs::create_dir_all(parent)
+                        .map_err(|error| format!("Cannot create {}: {error}", parent.display()))?;
+                }
+                fs::write(path, scene.to_json()?)
+                    .map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
+                println!(
+                    "Built ecosystem “{}” with seed {}: {} trees across {} species, saved to {}.",
+                    preset.name,
+                    forest.seed,
+                    instances.len(),
+                    forest.species.len(),
+                    path.display()
+                );
+            } else {
+                println!(
+                    "Built ecosystem “{}” with seed {}: {} trees across {} species ({}).",
+                    preset.name,
+                    forest.seed,
+                    instances.len(),
+                    forest.species.len(),
+                    preset.mix_summary()
+                );
+            }
+            Ok(())
+        }
+        other => Err(format!(
+            "Unknown ecosystem command '{other}'. Use ecosystem list, save or build."
         )),
     }
 }

@@ -476,6 +476,62 @@ same baked GLB.
   browser app (`oak-browser-<theme>-<size>.png`), the headless render
   (`oak-render-1440x900.png`) and `scene.json`.
 
+## Live growth controls and the growth scrub row (unreleased)
+
+The **Live growth** window (the button beside **Growth window** in the Growth
+row of the Generation panel) puts every growth and site control in one place:
+
+| Row | Value | What it changes |
+| --- | --- | --- |
+| **Age** | years, 0 to max age | Plant age on the age curve; sets the stage and blend. |
+| **Max age** | years | Species lifespan: the age at which Old begins. |
+| **Growth rate** | 0.05 to 10 | How fast the age curve reaches old age. |
+| **Light** | 0 to 1 | Sun exposure of the site; 0.5 is neutral, brighter sites grow faster. |
+| **Moisture** | 0 to 1 | Soil moisture of the site; 0.5 is neutral. |
+| **Nutrients** | 0 to 1 | Soil nutrients of the site; 0.5 is neutral. |
+| **Temperature** | degrees C | Air temperature; 15 C is neutral, cold and hot sites grow slower. |
+| **Slope limit** | degrees | Steepest slope that still grows; past it growth stops. |
+
+While a slider or field is moving, the viewport previews the change at once
+through the incremental refresh path. The Forest panel note reads **Live
+preview** and a preview counter increments. When the drag or edit is released,
+the app runs a settled rebuild and the note reads **Settled rebuild**, with
+the tree count and time. Every row writes a real value: Age, Max age and
+Growth rate also reach the Generation panel and file fields; Light, Moisture,
+Nutrients and Temperature live on `Environment`; Slope limit is
+`Environment::slope_limit`.
+
+The **growth scrub row** at the bottom centre of the viewport has **Play
+growth**, **Pause growth** and **Step** buttons beside the age track:
+
+- **Play growth** walks the age from seed (0) to old age (max age) on the
+  timeline, one preview step per tick, and restarts from seed when already at
+  the end.
+- **Pause growth** stops playback and settles the current age.
+- **Step** moves to the next stage boundary (Sapling, Young, Mature, Old), then
+  through tenths of the lifespan, and wraps to seed after old age.
+
+**Age spread** (Youngest age to Oldest age) gives each forest tree its own age
+from the forest seed, so one stand shows saplings next to old trees. Per
+species, the age is clamped to that species' own lifespan: an age slider at
+150 years grows a 320-year oak at 150 years and a 120-year hawthorn at 120
+years.
+
+Proof: `tests/live_growth.rs`:
+
+- `sliders_preview_live_then_settle_and_every_control_is_wired` moves each
+  control, checks the live preview updates the scene before release, checks
+  the preview and settled notes, and checks every site value changes a real
+  growth factor.
+- `growth_scrub_plays_pauses_steps_and_age_spread_mixes_ages` plays, pauses
+  and steps the timeline, and checks Age spread gives a range of ages.
+- `live_growth_window_and_scrub_controls_are_on_screen` uses the real UI and
+  checks Play growth, Pause growth, Step, Live growth, Growth rate, Max age,
+  Nutrients, Moisture and Slope limit are on screen and Step moves the age.
+
+Screenshots: `docs/shots/live-growth/live-growth-<theme>-<size>.png` at
+1440x900 and 1280x800, light and dark.
+
 ## Incremental growth updates (unreleased)
 
 Age, maximum age, growth rate, stage, stage blend and site growth speed now

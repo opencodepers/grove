@@ -3,6 +3,7 @@
 
 pub mod billboard;
 pub mod ecosystem;
+pub mod ecosystem_preset;
 pub mod environment;
 pub mod forest;
 pub mod forest_report;

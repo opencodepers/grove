@@ -10,12 +10,14 @@ thread_local! {
     static RUNNER: RefCell<Option<eframe::WebRunner>> = const { RefCell::new(None) };
     static PICKED: RefCell<Vec<Picked>> = const { RefCell::new(Vec::new()) };
     static REPAINT: RefCell<Option<eframe::egui::Context>> = const { RefCell::new(None) };
+    static LOADED_INDIVIDUALS: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// One file the browser picker returned.
 pub enum Picked {
     Scene { name: String, text: String },
     Texture { name: String, bytes: Vec<u8> },
+    IndividualLibrary { name: String, text: String },
 }
 
 /// Mount the Grove window on the page. Called by the wasm entry point in
@@ -85,7 +87,7 @@ fn fail(message: &str) {
     }
 }
 
-fn pick_file(accept: &str, texture: bool) {
+fn pick_file(accept: &str, kind: PickKind) {
     let Some(window) = web_sys::window() else {
         return;
     };
@@ -116,29 +118,37 @@ fn pick_file(accept: &str, texture: bool) {
             return;
         };
         let name = file.name();
-        if texture {
-            let promise = file.array_buffer();
-            wasm_bindgen_futures::spawn_local(async move {
-                if let Ok(value) = wasm_bindgen_futures::JsFuture::from(promise).await {
-                    let bytes = js_sys::Uint8Array::new(&value).to_vec();
-                    PICKED.with(|slot| {
-                        slot.borrow_mut().push(Picked::Texture { name, bytes });
-                    });
-                    repaint();
-                }
-            });
-        } else {
-            let promise = file.text();
-            wasm_bindgen_futures::spawn_local(async move {
-                if let Ok(value) = wasm_bindgen_futures::JsFuture::from(promise).await
-                    && let Some(text) = value.as_string()
-                {
-                    PICKED.with(|slot| {
-                        slot.borrow_mut().push(Picked::Scene { name, text });
-                    });
-                    repaint();
-                }
-            });
+        match kind {
+            PickKind::Texture => {
+                let promise = file.array_buffer();
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Ok(value) = wasm_bindgen_futures::JsFuture::from(promise).await {
+                        let bytes = js_sys::Uint8Array::new(&value).to_vec();
+                        PICKED.with(|slot| {
+                            slot.borrow_mut().push(Picked::Texture { name, bytes });
+                        });
+                        repaint();
+                    }
+                });
+            }
+            PickKind::Scene | PickKind::Library => {
+                let library = matches!(kind, PickKind::Library);
+                let promise = file.text();
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Ok(value) = wasm_bindgen_futures::JsFuture::from(promise).await
+                        && let Some(text) = value.as_string()
+                    {
+                        PICKED.with(|slot| {
+                            slot.borrow_mut().push(if library {
+                                Picked::IndividualLibrary { name, text }
+                            } else {
+                                Picked::Scene { name, text }
+                            });
+                        });
+                        repaint();
+                    }
+                });
+            }
         }
         // Remove the input after the picker closes so the page stays clean.
         let cleanup = input.clone();
@@ -157,14 +167,177 @@ fn repaint() {
     });
 }
 
+#[derive(Clone, Copy)]
+enum PickKind {
+    Scene,
+    Texture,
+    Library,
+}
+
+// IndexedDB store for captured individuals, with a localStorage fallback. The
+// same functions mirror every write into localStorage so a reload restores the
+// library even when IndexedDB is blocked (private windows, old browsers).
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+const GROVE_IDB_DB = 'grove_individuals_db';
+const GROVE_IDB_STORE = 'individuals';
+const GROVE_LS_KEY = 'grove_individuals_library_v1';
+function groveLsRead() {
+  try { return JSON.parse(window.localStorage.getItem(GROVE_LS_KEY) || '{}') || {}; }
+  catch (e) { return {}; }
+}
+function groveLsWrite(map) {
+  try { window.localStorage.setItem(GROVE_LS_KEY, JSON.stringify(map)); return true; }
+  catch (e) { return false; }
+}
+function groveOpenDb() {
+  return new Promise((resolve, reject) => {
+    let request;
+    try { request = window.indexedDB.open(GROVE_IDB_DB, 1); }
+    catch (e) { reject(e); return; }
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(GROVE_IDB_STORE)) {
+        db.createObjectStore(GROVE_IDB_STORE, { keyPath: 'name' });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('IndexedDB open failed'));
+    request.onblocked = () => reject(new Error('IndexedDB blocked'));
+  });
+}
+async function groveIdbRows() {
+  const db = await groveOpenDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(GROVE_IDB_STORE, 'readonly');
+      const request = tx.objectStore(GROVE_IDB_STORE).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error || new Error('IndexedDB read failed'));
+    });
+  } finally {
+    try { db.close(); } catch (e) {}
+  }
+}
+export function grove_idb_load() {
+  return (async () => {
+    let rows = [];
+    try { rows = await groveIdbRows(); } catch (e) { rows = []; }
+    const map = groveLsRead();
+    if (rows.length === 0) {
+      const keys = Object.keys(map);
+      return JSON.stringify(keys.map((key) => [key, map[key]]));
+    }
+    if (Object.keys(map).length === 0) {
+      const mirror = {};
+      for (const row of rows) { mirror[row.name] = row.json; }
+      groveLsWrite(mirror);
+    }
+    return JSON.stringify(rows.map((row) => [row.name, row.json]));
+  })();
+}
+export function grove_idb_put(name, json) {
+  return (async () => {
+    const map = groveLsRead();
+    map[name] = json;
+    groveLsWrite(map);
+    try {
+      const db = await groveOpenDb();
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(GROVE_IDB_STORE, 'readwrite');
+          tx.objectStore(GROVE_IDB_STORE).put({ name, json });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
+          tx.onabort = () => reject(tx.error || new Error('IndexedDB write aborted'));
+        });
+      } finally {
+        try { db.close(); } catch (e) {}
+      }
+    } catch (e) {}
+    return true;
+  })();
+}
+export function grove_idb_remove(name) {
+  return (async () => {
+    const map = groveLsRead();
+    delete map[name];
+    groveLsWrite(map);
+    try {
+      const db = await groveOpenDb();
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(GROVE_IDB_STORE, 'readwrite');
+          tx.objectStore(GROVE_IDB_STORE).delete(name);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IndexedDB delete failed'));
+        });
+      } finally {
+        try { db.close(); } catch (e) {}
+      }
+    } catch (e) {}
+    return true;
+  })();
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(js_name = grove_idb_load)]
+    fn grove_idb_load() -> js_sys::Promise;
+    #[wasm_bindgen(js_name = grove_idb_put)]
+    fn grove_idb_put(name: &str, json: &str) -> js_sys::Promise;
+    #[wasm_bindgen(js_name = grove_idb_remove)]
+    fn grove_idb_remove(name: &str) -> js_sys::Promise;
+}
+
+/// Start loading the captured individuals from IndexedDB (localStorage
+/// fallback). The JSON arrives through [`take_loaded_individuals`] on a later
+/// frame.
+pub fn load_individual_library() {
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Ok(value) = wasm_bindgen_futures::JsFuture::from(grove_idb_load()).await
+            && let Some(text) = value.as_string()
+        {
+            LOADED_INDIVIDUALS.with(|slot| *slot.borrow_mut() = Some(text));
+            repaint();
+        }
+    });
+}
+
+/// Take the loaded individuals JSON, when the store answered since the last
+/// call. Each item is `[name, json]`.
+pub fn take_loaded_individuals() -> Option<String> {
+    LOADED_INDIVIDUALS.with(|slot| slot.borrow_mut().take())
+}
+
+/// Save one captured individual to IndexedDB and the localStorage fallback.
+pub fn store_individual(name: &str, json: &str) {
+    let name = name.to_owned();
+    let json = json.to_owned();
+    wasm_bindgen_futures::spawn_local(async move {
+        let _ = wasm_bindgen_futures::JsFuture::from(grove_idb_put(&name, &json)).await;
+    });
+}
+
+/// Remove one captured individual from IndexedDB and the localStorage fallback.
+pub fn remove_individual(name: &str) {
+    let name = name.to_owned();
+    wasm_bindgen_futures::spawn_local(async move {
+        let _ = wasm_bindgen_futures::JsFuture::from(grove_idb_remove(&name)).await;
+    });
+}
+
 /// Open the browser file picker for a scene JSON file.
 pub fn pick_scene_file() {
-    pick_file(".json,application/json", false);
+    pick_file(".json,application/json", PickKind::Scene);
 }
 
 /// Open the browser file picker for a texture image.
 pub fn pick_texture_file() {
-    pick_file("image/png,image/jpeg", true);
+    pick_file("image/png,image/jpeg", PickKind::Texture);
+}
+
+/// Open the browser file picker for an exported individuals library file.
+pub fn pick_individual_library_file() {
+    pick_file(".json,application/json", PickKind::Library);
 }
 
 /// Take every file the browser picker returned since the last call.
@@ -298,4 +471,172 @@ pub fn shader_smoke_check() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_shader_smoke_test")]
 pub fn shader_smoke_test() -> String {
     shader_smoke_check()
+}
+
+// ---------------------------------------------------------------------------
+// Browser smoke-test exports for the Individuals library. `tests/
+// browser_individuals_smoke.mjs` calls these on the built wasm module, reloads
+// the page, and calls the verify step. They use the same IndexedDB bridge,
+// individual JSON and library functions as the app.
+// ---------------------------------------------------------------------------
+
+/// Build two real captured individuals and store them in IndexedDB (and its
+/// localStorage mirror). Returns JSON: `{ ok, saved: [names] }`.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_individuals_smoke_save")]
+pub async fn individuals_smoke_save() -> String {
+    use crate::tree::individual::IndividualFile;
+    let mut names = Vec::new();
+    for (id, label, name, seed) in [
+        ("oak", "English Oak", "Smoke oak", 17u64),
+        ("birch", "Silver Birch", "Smoke birch", 23u64),
+    ] {
+        let Some(preset) = crate::presets::find_builtin(id) else {
+            return serde_json::json!({ "ok": false, "error": format!("missing preset {id}") })
+                .to_string();
+        };
+        let mut params = preset.params.clone();
+        params.seed = seed;
+        let individual = IndividualFile::capture(
+            name,
+            Some(id.to_owned()),
+            label,
+            seed,
+            Some(36.0),
+            crate::tree::growth::default_lifespan(),
+            1.0,
+            crate::tree::growth::GrowthStage::Young,
+            0.25,
+            1.0,
+            params,
+            crate::model::Materials::default(),
+        );
+        match individual.to_json() {
+            Ok(json) => {
+                let _ =
+                    wasm_bindgen_futures::JsFuture::from(grove_idb_put(&individual.name, &json))
+                        .await;
+                names.push(individual.name);
+            }
+            Err(error) => {
+                return serde_json::json!({ "ok": false, "error": error }).to_string();
+            }
+        }
+    }
+    serde_json::json!({ "ok": true, "saved": names }).to_string()
+}
+
+async fn smoke_rows() -> Result<Vec<(String, String)>, String> {
+    let value = wasm_bindgen_futures::JsFuture::from(grove_idb_load())
+        .await
+        .map_err(|error| format!("IndexedDB load failed: {error:?}"))?;
+    let text = value
+        .as_string()
+        .ok_or_else(|| "IndexedDB load returned no text".to_owned())?;
+    serde_json::from_str::<Vec<(String, String)>>(&text)
+        .map_err(|error| format!("IndexedDB rows are not valid JSON: {error}"))
+}
+
+/// After the page reload: list, open, rename, place, export/import and delete
+/// the stored individuals through the same functions the app uses, then read
+/// the store again. Returns JSON with each step's result.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_individuals_smoke_verify")]
+pub async fn individuals_smoke_verify() -> String {
+    use crate::tree::individual::{IndividualFile, IndividualLibrary};
+    let run = async {
+        let rows = smoke_rows().await?;
+        let mut individuals: Vec<IndividualFile> = rows
+            .iter()
+            .filter_map(|(_, json)| IndividualFile::from_json(json).ok())
+            .collect();
+        individuals.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        });
+        let listed: Vec<String> = individuals.iter().map(|item| item.name.clone()).collect();
+        if !listed.iter().any(|name| name == "Smoke oak")
+            || !listed.iter().any(|name| name == "Smoke birch")
+        {
+            return Err(format!("reload list is missing entries: {listed:?}"));
+        }
+
+        // Open: build the same scene the Open button loads.
+        let opened = individuals
+            .iter()
+            .find(|item| item.name == "Smoke oak")
+            .cloned()
+            .ok_or("Smoke oak is not listed")?;
+        let scene = opened.to_scene();
+        let opened_seed = scene.params.seed;
+        let opened_age = opened.age;
+        let opened_stage = opened.stage;
+
+        // Rename: remove the old row and store the new row, like the app.
+        let mut renamed = opened.clone();
+        renamed.set_name("Smoke oak renamed");
+        let _ = wasm_bindgen_futures::JsFuture::from(grove_idb_remove(&opened.name)).await;
+        let json = renamed.to_json()?;
+        let _ = wasm_bindgen_futures::JsFuture::from(grove_idb_put(&renamed.name, &json)).await;
+        let renamed_rows = smoke_rows().await?;
+        let renamed_list: Vec<String> = renamed_rows
+            .iter()
+            .filter_map(|(_, json)| IndividualFile::from_json(json).ok())
+            .map(|item| item.name)
+            .collect();
+
+        // Place back: the same species entry the Place button adds.
+        let placed = individuals
+            .iter()
+            .find(|item| item.name == "Smoke birch")
+            .cloned()
+            .ok_or("Smoke birch is not listed")?;
+        let mut definition = crate::species::SpeciesFile::from_plant(
+            placed.name.clone(),
+            &placed.params,
+            &placed.materials,
+        );
+        definition.variation = crate::species::Variation::default();
+        definition.stage = placed.stage;
+        definition.stage_blend = placed.stage_blend;
+        definition.lifespan = placed.lifespan;
+        definition.growth_rate = placed.growth_rate;
+        let entry = crate::tree::forest::ForestSpecies::from_definition(definition, 1.0);
+        let placed_name = entry.label("Current tree");
+        let placed_share = entry.share;
+
+        // Whole-library file export and import.
+        let library = IndividualLibrary::from_individuals(&individuals);
+        let library_file = library.to_json()?;
+        let reimported = IndividualLibrary::from_json(&library_file)?;
+        let library_count = reimported.individuals.len();
+
+        // Delete the renamed row and read the store one last time.
+        let _ = wasm_bindgen_futures::JsFuture::from(grove_idb_remove(&renamed.name)).await;
+        let final_rows = smoke_rows().await?;
+        let final_list: Vec<String> = final_rows
+            .iter()
+            .filter_map(|(_, json)| IndividualFile::from_json(json).ok())
+            .map(|item| item.name)
+            .collect();
+
+        Ok::<serde_json::Value, String>(serde_json::json!({
+            "ok": true,
+            "listed": listed,
+            "opened": {
+                "name": opened.name,
+                "seed": opened_seed,
+                "age": opened_age,
+                "stage": format!("{opened_stage:?}"),
+                "params_form": format!("{:?}", scene.params.form),
+            },
+            "renamed_list": renamed_list,
+            "placed": { "name": placed_name, "share": placed_share },
+            "library_file": { "bytes": library_file.len(), "count": library_count },
+            "final_list": final_list,
+        }))
+    };
+    match run.await {
+        Ok(value) => value.to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error }).to_string(),
+    }
 }

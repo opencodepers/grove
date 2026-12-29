@@ -63,6 +63,7 @@ fn ecosystem() -> Ecosystem {
             },
         ],
         spacing: 2.0,
+        ..Ecosystem::default()
     }
 }
 

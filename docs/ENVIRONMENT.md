@@ -32,6 +32,9 @@ Screenshots: `docs/shots/environment/` (1440x900 and 1280x800) plus
 | Sun azimuth | `sun_azimuth` | 0 to 360 deg | 120 | Sun compass direction; 0 is +X, 90 is +Z. |
 | Sun height | `sun_elevation` | -10 to 90 deg | 45 | Sun height above the horizon. |
 | Branch obstacles | `obstacle_bend` | on / off | on | Bend the trunk and branches around the root obstacle list. |
+| Light level | `light` | 0 to 1 | 0.5 | Site sun exposure for growth speed; 0.5 is neutral, brighter grows faster. |
+| Moisture | `moisture` | 0 to 1 | 0.5 | Site soil moisture for growth speed; 0.5 is neutral. |
+| Nutrients | `nutrients` | 0 to 1 | 0.5 | Site soil nutrients for growth speed; 0.5 is neutral. |
 
 The Generation panel has an **Environment** checkbox on the **Roots** row
 (off by default; it adds no height when off, so the node graph keeps its
@@ -129,6 +132,16 @@ MCP (`new_tree`, `export`, `render_preview`, `preset_save`): `environment`,
 `env_sand_level`, `env_slope_limit`, `env_temperature`, `env_snow_shorten`, `env_light`,
 `env_light_strength`, `env_sun_azimuth`, `env_sun_elevation`,
 `env_obstacle_bend` (camelCase spellings are accepted too).
+
+The **Live growth** window puts **Light**, **Moisture**, **Nutrients**,
+**Temperature** and **Slope limit** beside **Age**, **Max age** and **Growth
+rate**. Slider moves preview the change in the viewport at once and release
+settles the rebuild; see [`GROWTH.md`](GROWTH.md) for the live preview and the
+growth scrub row. Light, moisture and nutrients scale growth speed by
+`0.55 + 0.9 * value` (0.5 gives 1.0, 1 gives 1.45, 0 gives 0.55), and
+temperature keeps its cold/hot curve with a 0.10 to 1.5 overall clamp. The
+same fields live in `Environment`, so scenes, species, presets, forest files
+and `forest.json` carry them.
 
 ## Proof tests
 

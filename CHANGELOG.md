@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Multi-species ecosystem presets.** One ecosystem preset builds a whole stand from several species at once, with shares, layers (canopy, understory, shrub, ground), clustering, exclusions and a site fit that uses light, slope and moisture. Built-in presets: Oak woodland, Hedgerow, Birch stand, Meadow edge and Conifer slope. Presets are editable in the Forest panel, save as `grove_ecosystems/<slug>.ecosystem.json`, embed their species definitions, and the same seed gives the same trees. Ecosystem settings and per-species light and layer save in scenes, presets and `forest.json`, and reach exports. CLI `grove ecosystem list|save|build`; MCP `list_ecosystems`, `save_ecosystem`, `build_ecosystem`. Docs: [`docs/ECOSYSTEMS.md`](docs/ECOSYSTEMS.md).
+- **Live growth and environment controls.** The **Live growth** window puts Age, Max age and Growth rate beside the site conditions Light, Moisture, Nutrients, Temperature and Slope limit. Slider moves update the viewport at once with a **Live preview** note; releasing settles a rebuild with a **Settled rebuild** note. The viewport growth scrub row has **Play**, **Pause** and **Step** and walks seed to old age on the timeline, and Age spread gives the forest mixed ages. Proof tests in `tests/live_growth.rs`; shots in `docs/shots/live-growth/`.
+- **Incremental updates for every former full-rebuild case.** Layout, variation, growth multiplier, LOD, billboard, sculpt, material and season changes reuse stored generator output where they can. A wholesale change (including a new layout, variation or growth multiplier, or when 65 percent or more of the trees would rebuild) runs one full pass and the status bar says **Full pass (wholesale change)**. A 500-tree test fails if the incremental path is slower than the full rebuild by more than 20 percent; measured numbers are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
+- **Browser Individuals survive a reload.** Captured individuals store in IndexedDB (database `grove_individuals_db`, store `individuals`) with a localStorage mirror and fallback. List, open, rename, delete and place back work after a page reload, and the whole library imports and exports as one file. Still local-first with no account. Browser smoke test in `tests/browser_individuals_smoke.mjs`; docs in [`docs/INDIVIDUALS.md`](docs/INDIVIDUALS.md).
+
 ## 0.11.0 - 2026-12-29
 
 ### Added

@@ -426,6 +426,45 @@ impl Default for ShowAids {
     }
 }
 
+/// A control the Live growth window can drag with a live preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveControl {
+    Age,
+    MaxAge,
+    GrowthRate,
+    Light,
+    Moisture,
+    Nutrients,
+    Temperature,
+    SlopeLimit,
+}
+
+impl LiveControl {
+    pub const ALL: [LiveControl; 8] = [
+        LiveControl::Age,
+        LiveControl::MaxAge,
+        LiveControl::GrowthRate,
+        LiveControl::Light,
+        LiveControl::Moisture,
+        LiveControl::Nutrients,
+        LiveControl::Temperature,
+        LiveControl::SlopeLimit,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LiveControl::Age => "Age",
+            LiveControl::MaxAge => "Max age",
+            LiveControl::GrowthRate => "Growth rate",
+            LiveControl::Light => "Light",
+            LiveControl::Moisture => "Moisture",
+            LiveControl::Nutrients => "Nutrients",
+            LiveControl::Temperature => "Temperature",
+            LiveControl::SlopeLimit => "Slope limit",
+        }
+    }
+}
+
 pub struct AppState {
     pub(crate) render_state: RenderState,
     /// Whether the wind wizard window is open.
@@ -678,6 +717,25 @@ pub struct AppState {
     pub growth_rate: f32,
     /// The Growth window with the same species at all five stages.
     pub growth_window: bool,
+    /// Whether the floating Live growth window is open.
+    pub live_growth_window: bool,
+    /// Built-in and saved ecosystem presets for the Forest panel.
+    pub ecosystem_presets: Vec<crate::tree::ecosystem_preset::NamedPreset>,
+    /// Index of the chosen ecosystem preset in `ecosystem_presets`.
+    pub ecosystem_selected: usize,
+    /// Name used when saving the current forest as an ecosystem preset.
+    pub ecosystem_preset_name: String,
+    /// Last ecosystem load or save message.
+    pub ecosystem_status: String,
+    /// True while a growth or site slider is being dragged: each move gives a
+    /// live viewport preview, then release does a settled rebuild.
+    pub live_edit: bool,
+    /// Number of live preview updates since start, for proof tests.
+    pub live_preview_frames: u32,
+    /// Number of settled rebuilds after a slider drag, for proof tests.
+    pub settled_rebuilds: u32,
+    /// True while the growth scrub row plays seed to old age.
+    pub growth_playing: bool,
     /// The Ground cover window with the ecosystem density map and the canopy
     /// layers of the forest.
     pub ground_cover_window: bool,
@@ -833,6 +891,8 @@ pub struct AppState {
     pub individual_name: String,
     pub individuals_window: bool,
     pub individuals_status: String,
+    /// True once the browser asked IndexedDB for stored individuals.
+    pub browser_individuals_loaded: bool,
     /// Species target chosen in the selection panel: `None` means a species
     /// entry of the forest list, `Some(id)` a library species.
     pub swap_species: String,
@@ -1175,6 +1235,17 @@ impl AppState {
             lifespan: preset_lifespan,
             growth_rate: preset_growth_rate,
             growth_window: false,
+            live_growth_window: false,
+            ecosystem_presets: crate::tree::ecosystem_preset::all_presets(Path::new(
+                crate::tree::ecosystem_preset::ECOSYSTEM_DIR,
+            )),
+            ecosystem_selected: 0,
+            ecosystem_preset_name: "Oak woodland".to_owned(),
+            ecosystem_status: String::new(),
+            live_edit: false,
+            live_preview_frames: 0,
+            settled_rebuilds: 0,
+            growth_playing: false,
             ground_cover_window: false,
             generation_scroll: None,
             forest_controls_scroll: None,
@@ -1254,6 +1325,7 @@ impl AppState {
             individual_name: String::new(),
             individuals_window: false,
             individuals_status: String::new(),
+            browser_individuals_loaded: false,
             swap_species: String::new(),
             selected_age: 0.0,
             individual_rename: None,
@@ -1525,7 +1597,9 @@ impl AppState {
             individual_offset: self.variation_index,
         };
         let forest = self.forest.clone();
-        let reason = if built.tree_actions != forest.tree_actions {
+        let reason = if self.live_edit {
+            "Live preview"
+        } else if built.tree_actions != forest.tree_actions {
             let added = forest
                 .tree_actions
                 .get(built.tree_actions.len()..)
@@ -1582,10 +1656,22 @@ impl AppState {
         );
         self.generation_ms = report.ms;
         self.last_rebuilt_trees = rebuilt;
-        self.last_rebuild_note = format!(
-            "{reason}: rebuilt {} of {} trees in {} tiles",
-            rebuilt, total, tiles
-        );
+        self.last_rebuild_note = if reason == "Live preview" {
+            format!("Live preview: rebuilt {rebuilt} of {total} trees in {tiles} tiles")
+        } else if report.full_pass {
+            format!(
+                "Full pass (wholesale change): rebuilt all {} trees in {} tiles in {:.1} ms",
+                total, tiles, report.ms
+            )
+        } else {
+            format!(
+                "{reason}: rebuilt {} of {} trees in {} tiles",
+                rebuilt, total, tiles
+            )
+        };
+        let billboard_settings = self.billboard_settings();
+        self.built_forest_billboard =
+            Some((billboard_settings.views, billboard_settings.atlas_size));
         self.forest_tiles = self.forest_scene.as_ref().map(|scene| {
             crate::tree::paint::tiles_from_instances(scene.trees.iter().map(|tree| tree.instance))
         });
@@ -1742,13 +1828,38 @@ impl AppState {
         // their built meshes. A layout change, variation change, growth
         // factor, LOD count or billboard setting still does a full rebuild.
         let force_full = std::mem::take(&mut self.force_full_rebuild);
-        let hard_reset = force_full
-            || layout_stale
-            || self.built_variation != Some(key_variation)
-            || self.built_growth != Some(self.growth)
-            || self.built_lod_count != Some(self.lod_count)
-            || self.built_forest_billboard
-                != Some((billboard_settings.views, billboard_settings.atlas_size));
+        let forest_billboard_key = (billboard_settings.views, billboard_settings.atlas_size);
+        let billboards_stale = self.built_forest_billboard != Some(forest_billboard_key);
+        let hard_reset = force_full;
+        let fresh_billboards = if !hard_reset && billboards_stale {
+            let base_params = self.season_base_params();
+            let base_materials = self.season_base_materials();
+            let sources = crate::tree::forest::species_billboard_sources(
+                &base_params,
+                &base_materials,
+                &self.forest,
+                self.growth,
+            );
+            Some(
+                sources
+                    .iter()
+                    .map(|(_, mesh, materials)| {
+                        crate::billboard::bake_with_settings(
+                            mesh,
+                            materials,
+                            self.params.billboard_planes,
+                            billboard_settings,
+                        )
+                        .ok()
+                    })
+                    .collect::<Vec<Option<crate::billboard::Billboard>>>(),
+            )
+        } else {
+            None
+        };
+        if let (Some(scene), Some(billboards)) = (self.forest_scene.as_mut(), fresh_billboards) {
+            scene.set_billboards(billboards);
+        }
         if !hard_reset
             && self.forest_scene.is_some()
             && let Some(built) = self.built_forest.clone()
@@ -1788,7 +1899,13 @@ impl AppState {
                 || built.season != self.forest.season
                 || (built.season_amount - self.forest.season_amount).abs() > 1e-6
                 || built.ground_layer != self.forest.ground_layer
-                || built.selected_trees != self.forest.selected_trees;
+                || built.selected_trees != self.forest.selected_trees
+                || layout_stale
+                || self.built_variation != Some(key_variation)
+                || self.built_growth != Some(self.growth)
+                || self.built_lod_count != Some(self.lod_count)
+                || billboards_stale
+                || built != self.forest;
             if changed
                 && self
                     .refresh_forest_incremental(&camera, &effective, &built)
@@ -2591,11 +2708,232 @@ impl AppState {
                     .cmp(&b.individual.name.to_ascii_lowercase())
             });
             self.individual_thumbnails.clear();
-            self.individuals_status =
-                format!("Captured “{name}” in this tab's Individuals library.");
+            let json = self.individuals[self
+                .individuals
+                .iter()
+                .position(|saved| saved.individual.name == name)
+                .unwrap_or(0)]
+            .individual
+            .to_json()?;
+            crate::web::store_individual(&name, &json);
+            self.individuals_status = format!(
+                "Captured “{name}” in the browser library (IndexedDB, localStorage fallback)."
+            );
         }
         self.log(LogLevel::Info, self.individuals_status.clone());
         Ok(name)
+    }
+
+    /// The whole Individuals library as a portable JSON bundle.
+    pub fn individuals_library_json(&self) -> Result<String, String> {
+        let library = crate::tree::individual::IndividualLibrary::from_individuals(
+            &self
+                .individuals
+                .iter()
+                .map(|saved| saved.individual.clone())
+                .collect::<Vec<_>>(),
+        );
+        library.to_json()
+    }
+
+    /// Import individuals from a library JSON bundle, merging by name.
+    /// Returns how many individuals the file held.
+    pub fn import_individuals_json(&mut self, text: &str) -> Result<usize, String> {
+        let library = crate::tree::individual::IndividualLibrary::from_json(text)?;
+        let count = library.individuals.len();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = Path::new(crate::tree::individual::INDIVIDUAL_DIR);
+            for individual in &library.individuals {
+                crate::tree::individual::save_individual(dir, individual, None)?;
+            }
+            self.refresh_individuals();
+            self.individuals_status =
+                format!("Imported {count} individuals into {}.", dir.display());
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            for individual in &library.individuals {
+                let name = individual.name.clone();
+                let path = PathBuf::from(crate::tree::individual::path_in(
+                    Path::new(crate::tree::individual::INDIVIDUAL_DIR),
+                    &name,
+                ));
+                self.individuals
+                    .retain(|saved| saved.individual.name != name);
+                self.individuals
+                    .push(crate::tree::individual::SavedIndividual {
+                        path,
+                        individual: individual.clone(),
+                    });
+                if let Ok(json) = individual.to_json() {
+                    crate::web::store_individual(&name, &json);
+                }
+            }
+            self.individuals.sort_by(|a, b| {
+                a.individual
+                    .name
+                    .to_ascii_lowercase()
+                    .cmp(&b.individual.name.to_ascii_lowercase())
+            });
+            self.individual_thumbnails.clear();
+            self.individuals_status = format!(
+                "Imported {count} individuals into the browser library (IndexedDB, localStorage fallback)."
+            );
+        }
+        self.log(LogLevel::Info, self.individuals_status.clone());
+        Ok(count)
+    }
+
+    /// Write the whole Individuals library to a file. Returns how many
+    /// individuals it holds.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn export_individuals_library_file(&mut self, path: &Path) -> Result<usize, String> {
+        let count = self.individuals.len();
+        let json = self.individuals_library_json()?;
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("Cannot make {}: {error}", parent.display()))?;
+        }
+        std::fs::write(path, json)
+            .map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
+        self.individuals_status = format!("Exported {count} individuals to {}.", path.display());
+        Ok(count)
+    }
+
+    /// Import a whole Individuals library file. Returns how many individuals
+    /// the file held.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn import_individuals_library_file(&mut self, path: &Path) -> Result<usize, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+        self.import_individuals_json(&text)
+    }
+
+    /// Export the whole library as a file: a save dialog on the desktop, a
+    /// browser download in the browser.
+    pub fn export_individuals_library_ui(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(path) = rfd::FileDialog::new()
+                .set_file_name("grove_individuals.library.json")
+                .add_filter("Grove individuals library", &["json"])
+                .save_file()
+            else {
+                return;
+            };
+            match self.export_individuals_library_file(&path) {
+                Ok(count) => {
+                    let line = format!("Exported {count} individuals to {}.", path.display());
+                    self.status.ok(line.clone());
+                    self.log(LogLevel::Info, line);
+                }
+                Err(error) => {
+                    self.status.error(error.clone());
+                    self.individuals_status = error;
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let outcome = self.individuals_library_json().and_then(|json| {
+                crate::web::download(
+                    "grove_individuals.library.json",
+                    "application/json",
+                    json.as_bytes(),
+                )
+            });
+            match outcome {
+                Ok(()) => {
+                    let line = format!(
+                        "Exported {} individuals: downloaded grove_individuals.library.json.",
+                        self.individuals.len()
+                    );
+                    self.individuals_status = line.clone();
+                    self.status.ok(line);
+                }
+                Err(error) => {
+                    self.status.error(error.clone());
+                    self.individuals_status = error;
+                }
+            }
+        }
+    }
+
+    /// Import a library file: a file dialog on the desktop, the file picker
+    /// in the browser.
+    pub fn import_individuals_library_ui(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Grove individuals library", &["json"])
+                .pick_file()
+            else {
+                return;
+            };
+            match self.import_individuals_library_file(&path) {
+                Ok(count) => {
+                    let line = format!("Imported {count} individuals from {}.", path.display());
+                    self.status.ok(line.clone());
+                    self.individuals_status = line.clone();
+                    self.log(LogLevel::Info, line);
+                }
+                Err(error) => {
+                    self.status.error(error.clone());
+                    self.individuals_status = error;
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web::pick_individual_library_file();
+            self.individuals_status =
+                "Choose a Grove individuals library file to import.".to_owned();
+        }
+    }
+
+    /// Apply the JSON that IndexedDB (or its localStorage fallback) returned
+    /// for the stored library on page start.
+    #[cfg(target_arch = "wasm32")]
+    pub fn apply_loaded_individuals(&mut self, text: &str) {
+        let Ok(rows) = serde_json::from_str::<Vec<(String, String)>>(text) else {
+            return;
+        };
+        let mut loaded = Vec::new();
+        for (name, json) in rows {
+            if let Ok(individual) = crate::tree::individual::IndividualFile::from_json(&json) {
+                let path = PathBuf::from(crate::tree::individual::path_in(
+                    Path::new(crate::tree::individual::INDIVIDUAL_DIR),
+                    &name,
+                ));
+                loaded.push(crate::tree::individual::SavedIndividual { path, individual });
+            }
+        }
+        for saved in &self.individuals {
+            if !loaded
+                .iter()
+                .any(|item| item.individual.name == saved.individual.name)
+            {
+                loaded.push(saved.clone());
+            }
+        }
+        loaded.sort_by(|a, b| {
+            a.individual
+                .name
+                .to_ascii_lowercase()
+                .cmp(&b.individual.name.to_ascii_lowercase())
+        });
+        let count = loaded.len();
+        self.individuals = loaded;
+        self.individual_thumbnails.clear();
+        if count > 0 {
+            self.individuals_status = format!(
+                "Restored {count} individuals from browser storage (IndexedDB, localStorage fallback)."
+            );
+        }
     }
 
     /// Open a saved individual as a new plant.
@@ -2625,6 +2963,7 @@ impl AppState {
         }
         #[cfg(target_arch = "wasm32")]
         {
+            let old_name = saved.individual.name.clone();
             let mut individual = saved.individual.clone();
             individual.set_name(new_name);
             self.individuals[index].individual = individual.clone();
@@ -2632,7 +2971,17 @@ impl AppState {
                 Path::new(crate::tree::individual::INDIVIDUAL_DIR),
                 &individual.name,
             ));
+            self.individuals.sort_by(|a, b| {
+                a.individual
+                    .name
+                    .to_ascii_lowercase()
+                    .cmp(&b.individual.name.to_ascii_lowercase())
+            });
             self.individual_thumbnails.clear();
+            crate::web::remove_individual(&old_name);
+            if let Ok(json) = individual.to_json() {
+                crate::web::store_individual(&individual.name, &json);
+            }
             self.individuals_status = format!("Renamed to “{}”.", individual.name);
         }
         Ok(())
@@ -2653,6 +3002,7 @@ impl AppState {
         {
             self.individuals.remove(index);
             self.individual_thumbnails.clear();
+            crate::web::remove_individual(&name);
         }
         self.individuals_status = format!("Deleted “{name}”.");
         Ok(())
@@ -2754,6 +3104,21 @@ impl AppState {
 
     /// Run the timeline clock and the growth preview for one frame.
     pub(crate) fn advance_timeline(&mut self, ui: &egui::Ui) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if !self.browser_individuals_loaded {
+                self.browser_individuals_loaded = true;
+                crate::web::load_individual_library();
+            }
+            if let Some(text) = crate::web::take_loaded_individuals() {
+                self.apply_loaded_individuals(&text);
+            }
+        }
+        if self.growth_playing {
+            let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
+            self.tick_growth_playback(dt);
+            ui.ctx().request_repaint();
+        }
         if !self.timeline.playing {
             return;
         }
@@ -2915,6 +3280,136 @@ impl AppState {
                 .cmp(&b.preset.name.to_ascii_lowercase())
         });
         self.variation_presets = list;
+    }
+
+    /// Reload built-in and saved ecosystem presets.
+    pub fn refresh_ecosystem_presets(&mut self) {
+        self.ecosystem_presets = crate::tree::ecosystem_preset::all_presets(Path::new(
+            crate::tree::ecosystem_preset::ECOSYSTEM_DIR,
+        ));
+        if self.ecosystem_selected >= self.ecosystem_presets.len() {
+            self.ecosystem_selected = 0;
+        }
+    }
+
+    /// Build a complete multi-species forest from an ecosystem preset and
+    /// switch to Forest mode. The same preset and seed give the same forest.
+    pub fn load_ecosystem_preset(&mut self, name: &str) -> Result<(), String> {
+        use crate::tree::ecosystem_preset;
+        let preset = self
+            .ecosystem_presets
+            .iter()
+            .find(|item| item.preset.name.eq_ignore_ascii_case(name.trim()))
+            .map(|item| item.preset.clone())
+            .map(Ok)
+            .unwrap_or_else(|| {
+                ecosystem_preset::find_preset(name, Path::new(ecosystem_preset::ECOSYSTEM_DIR))
+            })?;
+        let forest = preset.build(None)?;
+        self.snapshot();
+        if !self.scene_mode.is_forest() {
+            self.set_scene_mode(crate::tree::forest::SceneMode::Forest);
+        }
+        self.season = forest.season;
+        self.season_amount = forest.season_amount;
+        self.stage = forest.stage;
+        self.stage_blend = forest.stage_blend;
+        self.stage_spread = forest.stage_spread;
+        self.age = forest.age;
+        self.lifespan = forest.lifespan;
+        self.growth_rate = forest.growth_rate;
+        self.params.environment = forest.environment.clone();
+        self.params.seed = forest.seed;
+        self.forest = forest;
+        self.built_forest = None;
+        self.built_params = None;
+        self.force_full_rebuild = true;
+        self.rebuild_if_changed();
+        self.ecosystem_preset_name = preset.name.clone();
+        if let Some(index) = self
+            .ecosystem_presets
+            .iter()
+            .position(|item| item.preset.name == preset.name)
+        {
+            self.ecosystem_selected = index;
+        }
+        let trees = self.forest_scene.as_ref().map_or(0, |scene| scene.len());
+        self.ecosystem_status = format!(
+            "Loaded ecosystem “{}”: {} trees, {} species.",
+            preset.name,
+            trees,
+            self.forest.species.len()
+        );
+        self.status.ok(self.ecosystem_status.clone());
+        self.log(LogLevel::Info, self.ecosystem_status.clone());
+        Ok(())
+    }
+
+    /// Save the current forest as an editable ecosystem preset. On the desktop
+    /// this writes `grove_ecosystems/<slug>.ecosystem.json`; in the browser it
+    /// adds the preset to the tab list and downloads the file.
+    pub fn save_ecosystem_preset(&mut self, name: Option<&str>) -> Result<(), String> {
+        use crate::tree::ecosystem_preset::{self, EcosystemPreset};
+        let name = name
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(self.ecosystem_preset_name.trim());
+        if name.is_empty() {
+            return Err("Type a name for the ecosystem preset first.".to_owned());
+        }
+        self.forest.season = self.season;
+        self.forest.season_amount = self.season_amount;
+        self.forest.stage = self.stage;
+        self.forest.stage_blend = self.stage_blend;
+        self.forest.stage_spread = self.stage_spread;
+        self.forest.age = self.age;
+        self.forest.lifespan = self.lifespan;
+        self.forest.growth_rate = self.growth_rate;
+        let mut preset = EcosystemPreset::from_forest(name, &self.forest);
+        preset.name = name.to_owned();
+        preset.seed = self.forest.seed;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path =
+                ecosystem_preset::save_preset(Path::new(ecosystem_preset::ECOSYSTEM_DIR), &preset)?;
+            self.refresh_ecosystem_presets();
+            self.ecosystem_status = format!(
+                "Saved ecosystem preset “{}” to {}.",
+                preset.name,
+                path.display()
+            );
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let file = ecosystem_preset::file_name(&preset.name);
+            let json = preset.to_json()?;
+            self.ecosystem_presets
+                .retain(|item| item.preset.name != preset.name);
+            self.ecosystem_presets.push(ecosystem_preset::NamedPreset {
+                preset: preset.clone(),
+                builtin: false,
+                path: Some(PathBuf::from(format!(
+                    "{}/{}",
+                    ecosystem_preset::ECOSYSTEM_DIR,
+                    file
+                ))),
+            });
+            let _ = crate::web::download(&file, "application/json", json.as_bytes());
+            self.ecosystem_status = format!(
+                "Saved ecosystem preset “{}” in this tab and downloaded {}.",
+                preset.name, file
+            );
+        }
+        self.ecosystem_preset_name = preset.name.clone();
+        if let Some(index) = self
+            .ecosystem_presets
+            .iter()
+            .position(|item| item.preset.name == preset.name)
+        {
+            self.ecosystem_selected = index;
+        }
+        self.status.ok(self.ecosystem_status.clone());
+        Ok(())
     }
 
     /// Save the current variation under a name. On the desktop this writes
@@ -6393,7 +6888,6 @@ impl AppState {
         self.age = Some(age);
         self.forest.age = Some(age);
         self.built_params = None;
-        self.built_forest = None;
         self.rebuild_if_changed();
         self.log(LogLevel::Info, format!("Growth stage: {}.", stage.label()));
     }
@@ -6421,7 +6915,6 @@ impl AppState {
             self.forest.age = Some(age);
         }
         self.built_params = None;
-        self.built_forest = None;
         self.rebuild_if_changed();
     }
 
@@ -6449,7 +6942,6 @@ impl AppState {
         self.forest.stage = stage;
         self.forest.stage_blend = blend;
         self.built_params = None;
-        self.built_forest = None;
         self.rebuild_if_changed();
         self.log(
             LogLevel::Info,
@@ -6483,7 +6975,6 @@ impl AppState {
             self.forest.stage_blend = blend;
         }
         self.built_params = None;
-        self.built_forest = None;
         self.rebuild_if_changed();
     }
 
@@ -6505,7 +6996,6 @@ impl AppState {
             self.forest.stage_blend = blend;
         }
         self.built_params = None;
-        self.built_forest = None;
         self.rebuild_if_changed();
     }
 
@@ -6522,7 +7012,6 @@ impl AppState {
         }
         self.stage_spread = amount;
         self.forest.stage_spread = amount;
-        self.built_forest = None;
         self.rebuild_if_changed();
     }
 
@@ -6546,7 +7035,6 @@ impl AppState {
         }
         self.snapshot();
         self.forest.age_spread = spread;
-        self.built_forest = None;
         self.rebuild_if_changed();
         self.log(
             LogLevel::Info,
@@ -6555,6 +7043,213 @@ impl AppState {
                 None => "Age spread off.".to_owned(),
             },
         );
+    }
+
+    /// The environment of the current mode: the forest site environment in
+    /// Forest mode, else the single-tree environment.
+    pub fn live_environment(&self) -> crate::tree::environment::Environment {
+        if self.scene_mode.is_forest() {
+            self.forest.environment.clamped()
+        } else {
+            self.params.environment.clamped()
+        }
+    }
+
+    /// The current value of a Live growth control.
+    pub fn live_control_value(&self, control: LiveControl) -> f32 {
+        let env = self.live_environment();
+        match control {
+            LiveControl::Age => self.age(),
+            LiveControl::MaxAge => self.age_max(),
+            LiveControl::GrowthRate => self.growth_rate,
+            LiveControl::Light => env.light,
+            LiveControl::Moisture => env.moisture,
+            LiveControl::Nutrients => env.nutrients,
+            LiveControl::Temperature => env.temperature,
+            LiveControl::SlopeLimit => env.slope_limit,
+        }
+    }
+
+    /// Start a live slider drag. The viewport previews on every change until
+    /// [`AppState::settle_live_edit`] runs on release.
+    pub fn begin_live_edit(&mut self) {
+        self.live_edit = true;
+    }
+
+    /// Apply one live slider value and update the viewport immediately. The
+    /// tree and forest go through the incremental refresh path, which reuses
+    /// stored generator output for unchanged trees. Release calls
+    /// [`AppState::settle_live_edit`] for the settled rebuild.
+    pub fn preview_control(&mut self, control: LiveControl, value: f32) {
+        let value = if value.is_finite() { value } else { 0.0 };
+        self.live_edit = true;
+        match control {
+            LiveControl::Age => {
+                let years = crate::tree::growth::clamp_age(value, self.lifespan);
+                let (stage, blend) =
+                    crate::tree::growth::age_to_stage(years, self.lifespan, self.growth_rate);
+                self.age = Some(years);
+                self.stage = stage;
+                self.stage_blend = blend;
+                self.forest.age = Some(years);
+                self.forest.age_spread = None;
+                self.forest.stage = stage;
+                self.forest.stage_blend = blend;
+                self.built_params = None;
+                self.rebuild_if_changed();
+            }
+            LiveControl::MaxAge => {
+                let years = crate::tree::growth::clamp_lifespan(value);
+                self.lifespan = years;
+                self.forest.lifespan = years;
+                if let Some(age) = self.age {
+                    let age = crate::tree::growth::clamp_age(age, years);
+                    let (stage, blend) =
+                        crate::tree::growth::age_to_stage(age, years, self.growth_rate);
+                    self.age = Some(age);
+                    self.stage = stage;
+                    self.stage_blend = blend;
+                    self.forest.age = Some(age);
+                    self.forest.stage = stage;
+                    self.forest.stage_blend = blend;
+                }
+                self.built_params = None;
+                self.rebuild_if_changed();
+            }
+            LiveControl::GrowthRate => {
+                let rate = crate::tree::growth::clamp_growth_rate(value);
+                self.growth_rate = rate;
+                self.forest.growth_rate = rate;
+                if let Some(age) = self.age {
+                    let (stage, blend) =
+                        crate::tree::growth::age_to_stage(age, self.lifespan, rate);
+                    self.stage = stage;
+                    self.stage_blend = blend;
+                    self.forest.stage = stage;
+                    self.forest.stage_blend = blend;
+                }
+                self.built_params = None;
+                self.rebuild_if_changed();
+            }
+            LiveControl::Light
+            | LiveControl::Moisture
+            | LiveControl::Nutrients
+            | LiveControl::Temperature
+            | LiveControl::SlopeLimit => {
+                let mut env = self.live_environment();
+                match control {
+                    LiveControl::Light => env.light = value,
+                    LiveControl::Moisture => env.moisture = value,
+                    LiveControl::Nutrients => env.nutrients = value,
+                    LiveControl::Temperature => env.temperature = value,
+                    LiveControl::SlopeLimit => env.slope_limit = value,
+                    _ => {}
+                }
+                let env = env.clamped();
+                self.params.environment = env.clone();
+                self.forest.environment = env;
+                self.selected_preset = None;
+                self.selected_species = None;
+                self.built_params = None;
+                self.rebuild_if_changed();
+            }
+        }
+        self.live_preview_frames = self.live_preview_frames.saturating_add(1);
+    }
+
+    /// Finish a slider drag with one settled rebuild. Does nothing when no
+    /// live edit is running.
+    pub fn settle_live_edit(&mut self) {
+        if !self.live_edit {
+            return;
+        }
+        self.live_edit = false;
+        self.snapshot();
+        if self.scene_mode.is_forest() {
+            self.force_full_rebuild = true;
+        }
+        self.built_params = None;
+        self.rebuild_if_changed();
+        self.settled_rebuilds = self.settled_rebuilds.saturating_add(1);
+        let trees = self.forest_scene.as_ref().map_or(0, |scene| scene.len());
+        self.last_rebuild_note = if self.scene_mode.is_forest() {
+            format!(
+                "Settled rebuild: {trees} trees in {:.1} ms",
+                self.generation_ms
+            )
+        } else {
+            format!("Settled rebuild: {:.1} ms", self.generation_ms)
+        };
+    }
+
+    /// True while the growth scrub row plays.
+    pub fn growth_playing(&self) -> bool {
+        self.growth_playing
+    }
+
+    /// Start or stop the growth timeline. Playing walks the age from seed (0)
+    /// to old age (max age) and previews each step in the viewport.
+    pub fn set_growth_playing(&mut self, playing: bool) {
+        if playing && self.age() >= self.age_max() - 1e-3 {
+            // Play from the start again when the timeline is already at the end.
+            self.preview_control(LiveControl::Age, 0.0);
+        }
+        self.growth_playing = playing;
+        if !playing {
+            self.settle_live_edit();
+        } else {
+            self.live_edit = true;
+        }
+    }
+
+    /// Step the growth timeline forward to the next stage (or the next tenth
+    /// of the lifespan when already at Old). Wraps to seed after old age.
+    pub fn step_growth_age(&mut self) {
+        self.growth_playing = false;
+        let max_age = self.age_max().max(1.0);
+        let age = self.age();
+        let mut next = max_age;
+        let mut found = false;
+        for stage in [
+            crate::tree::growth::GrowthStage::Sapling,
+            crate::tree::growth::GrowthStage::Young,
+            crate::tree::growth::GrowthStage::Mature,
+            crate::tree::growth::GrowthStage::Old,
+        ] {
+            let (start, _) = crate::tree::growth::stage_age_range(stage, max_age, self.growth_rate);
+            if start > age + 1e-2 {
+                next = start;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            next = if age >= max_age - max_age * 0.05 {
+                0.0
+            } else {
+                (age + max_age * 0.1).min(max_age)
+            };
+        }
+        self.live_edit = true;
+        self.preview_control(LiveControl::Age, next);
+        self.settle_live_edit();
+    }
+
+    /// Advance the growth timeline by `dt` seconds while it plays: seed to old
+    /// age over twelve seconds.
+    pub fn tick_growth_playback(&mut self, dt: f32) {
+        if !self.growth_playing {
+            return;
+        }
+        let dt = dt.clamp(0.0, 0.1);
+        let max_age = self.age_max().max(1.0);
+        let delta = dt * (max_age / 12.0);
+        let next = (self.age() + delta).min(max_age);
+        self.preview_control(LiveControl::Age, next);
+        if next >= max_age - 1e-3 {
+            self.growth_playing = false;
+            self.settle_live_edit();
+        }
     }
 
     /// The procedural root settings of the current tree.
@@ -7472,6 +8167,20 @@ impl AppState {
                             let line = format!("Cannot open {name}: {error}");
                             self.status.error(line.clone());
                             self.log(LogLevel::Warning, line);
+                        }
+                    }
+                }
+                crate::web::Picked::IndividualLibrary { name, text } => {
+                    match self.import_individuals_json(&text) {
+                        Ok(count) => {
+                            let line = format!("Imported {count} individuals from {name}.");
+                            self.individuals_status = line.clone();
+                            self.status.ok(line);
+                        }
+                        Err(error) => {
+                            let line = format!("Cannot import {name}: {error}");
+                            self.individuals_status = line.clone();
+                            self.status.error(line);
                         }
                     }
                 }

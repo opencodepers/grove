@@ -1428,7 +1428,7 @@ fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         return;
     }
     let theme = state.theme;
-    let bar_width = (rect.width() - 40.0).clamp(220.0, 460.0);
+    let bar_width = (rect.width() - 40.0).clamp(300.0, 560.0);
     let bottom = if state.show.stats {
         STATUS_H + 12.0
     } else {
@@ -1452,16 +1452,35 @@ fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     let inner = bar_width - 22.0;
                     ui.set_width(inner);
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.spacing_mut().item_spacing.x = 5.0;
                         let max_age = state.age_max().max(1.0);
                         let age = state.age();
                         let readout = format!("{age:.0} yr · {}", state.stage().label());
-                        ui.label(
-                            egui::RichText::new("Age")
-                                .font(theme::micro())
-                                .color(theme.palette.text_secondary),
-                        );
-                        let track_width = (inner - 24.0 - 24.0 - 112.0).max(60.0);
+                        let playing = state.growth_playing();
+                        if theme::compact_button(ui, "Play growth", playing, 88.0)
+                            .on_hover_text("Play growth from seed to old age on the timeline.")
+                            .clicked()
+                        {
+                            state.set_growth_playing(true);
+                        }
+                        if theme::compact_button(
+                            ui,
+                            "Pause growth",
+                            !playing && state.live_edit,
+                            92.0,
+                        )
+                        .on_hover_text("Pause growth playback and settle the current age.")
+                            .clicked()
+                        {
+                            state.set_growth_playing(false);
+                        }
+                        if theme::compact_button(ui, "Step", false, 40.0)
+                            .on_hover_text("Step growth to the next stage (or the next tenth of the lifespan).")
+                            .clicked()
+                        {
+                            state.step_growth_age();
+                        }
+                        let track_width = (inner - 242.0).max(60.0);
                         let (track, response) = ui.allocate_exact_size(
                             vec2(track_width, 18.0),
                             egui::Sense::click_and_drag(),
@@ -1510,21 +1529,27 @@ fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                             ],
                             Stroke::new(2.0, theme.palette.accent_default),
                         );
+                        if response.drag_started() || response.clicked() {
+                            state.begin_live_edit();
+                        }
                         if (response.dragged() || response.clicked())
                             && let Some(pointer) = response.interact_pointer_pos()
                         {
                             let f = ((pointer.x - track_rect.left()) / track_rect.width())
                                 .clamp(0.0, 1.0);
                             let target = f * max_age;
-                            if (target - age).abs() > 1e-3 {
-                                state.set_age(target);
+                            if (target - age).abs() > 1e-3 || state.live_edit {
+                                state.preview_control(crate::app::LiveControl::Age, target);
                             }
+                        }
+                        if response.drag_stopped() || response.clicked() {
+                            state.settle_live_edit();
                         }
                         response.widget_info(|| {
                             egui::WidgetInfo::slider(true, fraction as f64, "Age scrub")
                         });
                         response.on_hover_text(
-                            "Drag to scrub the age in years. The tree follows the age curve from Seedling to Old.",
+                            "Drag to scrub the age in years with a live preview. Release settles the rebuild. The tree follows the age curve from Seedling to Old.",
                         );
                         ui.label(
                             egui::RichText::new(readout)
@@ -2526,6 +2551,23 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
+    if state.live_growth_window {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Live growth")),
+            "Live growth",
+            &mut open,
+        )
+        .resizable(false)
+        .width(336.0)
+        .pos(pos2((screen.max.x - 360.0).max(320.0), 86.0))
+        .show(&ctx, |ui| live_growth_window(ui, state));
+        if !open {
+            state.live_growth_window = false;
+        }
+    }
+
     if state.ground_cover_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
@@ -2993,6 +3035,20 @@ fn individuals_window(ui: &mut egui::Ui, state: &mut AppState) {
         {
             state.refresh_individuals();
         }
+        if ui
+            .button("Export library")
+            .on_hover_text("Save the whole Individuals library as one portable JSON file.")
+            .clicked()
+        {
+            state.export_individuals_library_ui();
+        }
+        if ui
+            .button("Import library")
+            .on_hover_text("Merge individuals from an exported library file into this library.")
+            .clicked()
+        {
+            state.import_individuals_library_ui();
+        }
     });
     let hint = if forest_mode {
         "In Forest mode, use Select: click a tree, Shift+click to add trees, or Shift+drag a box. Capture saves the named tree."
@@ -3006,7 +3062,7 @@ fn individuals_window(ui: &mut egui::Ui, state: &mut AppState) {
     );
     ui.label(
         egui::RichText::new(if state.individuals_status.is_empty() {
-            "Files are versioned JSON in grove_individuals/ with a PNG thumbnail. The browser keeps them in this tab."
+            "Files are versioned JSON in grove_individuals/ with a PNG thumbnail. The browser stores them in IndexedDB (localStorage fallback), local-first with no account."
         } else {
             state.individuals_status.as_str()
         })
@@ -3329,6 +3385,116 @@ fn ground_cover_window(ui: &mut egui::Ui, state: &mut AppState) {
             egui::RichText::new("Ecosystem is off: the density is 1 everywhere and only layers show. Turn Ecosystem on in the Forest panel for the density map.")
                 .font(theme::micro())
                 .color(theme.palette.text_secondary),
+        );
+    }
+}
+
+/// The Live growth window: age, max age, growth rate and the site
+/// conditions. Every row is a slider with a live viewport preview while it
+/// moves and a settled rebuild when it is released.
+fn live_growth_window(ui: &mut egui::Ui, state: &mut AppState) {
+    use crate::app::LiveControl;
+    let theme = state.theme;
+    ui.label(
+        egui::RichText::new("Live growth and site conditions")
+            .font(theme::title())
+            .color(theme.palette.text_primary),
+    );
+    ui.label(
+        egui::RichText::new(
+            "Drag a slider: the viewport previews each step. Release: Grove does a settled rebuild. Max age is the lifespan where the tree reaches Old.",
+        )
+        .font(theme::caption())
+        .color(theme.palette.text_secondary),
+    );
+    ui.add_space(4.0);
+    for control in LiveControl::ALL {
+        if matches!(
+            control,
+            LiveControl::Light
+                | LiveControl::Moisture
+                | LiveControl::Nutrients
+                | LiveControl::Temperature
+                | LiveControl::SlopeLimit
+        ) && control == LiveControl::Light
+        {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("Site conditions")
+                    .font(theme::micro())
+                    .color(theme.palette.text_muted),
+            );
+        }
+        let value = state.live_control_value(control);
+        let (range, decimals, suffix) = match control {
+            LiveControl::Age => (0.0..=state.age_max().max(1.0), 0, " yr"),
+            LiveControl::MaxAge => (1.0..=5000.0, 0, " yr"),
+            LiveControl::GrowthRate => (0.05..=10.0, 2, "×"),
+            LiveControl::Light | LiveControl::Moisture | LiveControl::Nutrients => {
+                (0.0..=1.0, 2, "")
+            }
+            LiveControl::Temperature => (-30.0..=45.0, 0, " °C"),
+            LiveControl::SlopeLimit => (2.0..=90.0, 0, "°"),
+        };
+        let mut shown = value;
+        ui.horizontal(|ui| {
+            ui.set_width(304.0);
+            ui.label(
+                egui::RichText::new(control.label())
+                    .font(theme::micro())
+                    .color(theme.palette.text_secondary),
+            );
+            let slider =
+                crate::ui::kit::slider_inline(ui, &mut shown, range, (304.0_f32 - 150.0).max(80.0));
+            ui.label(
+                egui::RichText::new(format!("{shown:.*}{suffix}", decimals as usize))
+                    .font(theme::micro())
+                    .color(theme.palette.text_primary),
+            );
+            if slider.drag_started() {
+                state.begin_live_edit();
+            }
+            if slider.changed() {
+                state.preview_control(control, shown);
+            }
+            if slider.drag_stopped() {
+                state.settle_live_edit();
+            }
+            let hint = match control {
+                LiveControl::Age => "Age in years, from seed (0) to Max age.",
+                LiveControl::MaxAge => "Lifespan in years: the age the tree reaches Old.",
+                LiveControl::GrowthRate => {
+                    "How fast the tree moves along the age curve; 1 is standard."
+                }
+                LiveControl::Light => "Site light: 0 is deep shade, 1 is full sun, 0.5 is neutral.",
+                LiveControl::Moisture => "Site moisture: 0 is dry, 1 is wet, 0.5 is neutral.",
+                LiveControl::Nutrients => "Site nutrients: 0 is poor, 1 is rich, 0.5 is neutral.",
+                LiveControl::Temperature => "Air temperature in degrees Celsius; 15 °C is neutral.",
+                LiveControl::SlopeLimit => {
+                    "Slope where growth stops, in degrees; gentler slopes slow growth sooner."
+                }
+            };
+            slider.on_hover_text(hint);
+        });
+    }
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new(format!(
+            "Live preview moves: {} · settled rebuilds: {}",
+            state.live_preview_frames, state.settled_rebuilds
+        ))
+        .font(theme::micro())
+        .color(theme.palette.text_muted),
+    );
+    if let Some(scene) = &state.forest_scene {
+        let layers = scene.ecosystem_layer_counts();
+        ui.label(
+            egui::RichText::new(format!(
+                "Layers: canopy {} · understory {} · shrub {} · ground {}",
+                layers[0], layers[1], layers[2], layers[3]
+            ))
+            .font(theme::micro())
+            .color(theme.palette.text_muted),
         );
     }
 }

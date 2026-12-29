@@ -469,6 +469,104 @@ impl Server {
                     Ok(lines.join("\n"))
                 }
             }
+            "list_ecosystems" => {
+                let dir = optional_str(args, "dir")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(crate::tree::ecosystem_preset::ECOSYSTEM_DIR));
+                let list = crate::tree::ecosystem_preset::all_presets(&dir);
+                let lines: Vec<String> = list
+                    .iter()
+                    .map(|item| {
+                        format!(
+                            "{}\t{}\t{}\t{}",
+                            item.preset.name,
+                            if item.builtin { "built-in" } else { "saved" },
+                            item.preset.description,
+                            item.preset.mix_summary()
+                        )
+                    })
+                    .collect();
+                Ok(lines.join("\n"))
+            }
+            "save_ecosystem" => {
+                let dir = optional_str(args, "dir")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(crate::tree::ecosystem_preset::ECOSYSTEM_DIR));
+                let mut preset = if let Some(name) = optional_str(args, "preset") {
+                    crate::tree::ecosystem_preset::find_preset(&name, &dir)?
+                } else if let Some(scene) = &self.scene {
+                    let name =
+                        optional_str(args, "name").unwrap_or_else(|| "Custom ecosystem".to_owned());
+                    crate::tree::ecosystem_preset::EcosystemPreset::from_forest(
+                        &name,
+                        &scene.forest,
+                    )
+                } else {
+                    crate::tree::ecosystem_preset::builtin("Oak woodland")
+                        .ok_or_else(|| "No built-in ecosystem presets.".to_owned())?
+                };
+                if let Some(name) = optional_str(args, "name") {
+                    preset.name = name;
+                }
+                if let Some(seed) = optional_u64(args, "seed")? {
+                    preset.seed = seed;
+                }
+                let saved = if let Some(out) = optional_str(args, "out") {
+                    let path = PathBuf::from(out);
+                    crate::tree::ecosystem_preset::save_preset_to_path(&path, &preset)?;
+                    path
+                } else {
+                    crate::tree::ecosystem_preset::save_preset(&dir, &preset)?
+                };
+                Ok(format!(
+                    "Saved ecosystem preset “{}” to {} ({} species: {}).",
+                    preset.name,
+                    saved.display(),
+                    preset.mix.len(),
+                    preset.mix_summary()
+                ))
+            }
+            "build_ecosystem" => {
+                let query = optional_str(args, "preset")
+                    .or_else(|| optional_str(args, "name"))
+                    .ok_or_else(|| "Missing argument: preset.".to_owned())?;
+                let dir = optional_str(args, "dir")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(crate::tree::ecosystem_preset::ECOSYSTEM_DIR));
+                let preset = crate::tree::ecosystem_preset::find_preset(&query, &dir)?;
+                let seed = optional_u64(args, "seed")?;
+                let forest = preset.build(seed)?;
+                let count = crate::tree::forest::instances(&forest).len();
+                let mut scene = SceneFile::new(
+                    crate::model::TreeParams::default(),
+                    crate::model::Materials::default(),
+                    crate::model::Wind::default(),
+                    crate::lod::LOD_COUNT,
+                    1.0,
+                );
+                scene.mode = crate::tree::forest::SceneMode::Forest;
+                scene.forest = forest.clone();
+                let out = if let Some(out) =
+                    optional_str(args, "out").or_else(|| optional_str(args, "path"))
+                {
+                    let path = PathBuf::from(out);
+                    agent::save_to(&path, &scene)?;
+                    self.scene_path = Some(path.clone());
+                    format!(", saved to {}", path.display())
+                } else {
+                    String::new()
+                };
+                self.scene = Some(scene);
+                Ok(format!(
+                    "Built ecosystem “{}” with seed {}: {} trees across {} species ({}){}.",
+                    preset.name,
+                    forest.seed,
+                    count,
+                    forest.species.len(),
+                    preset.mix_summary(),
+                    out
+                ))
+            }
             "save_individual" | "capture_individual" => {
                 let name =
                     optional_str(args, "name").unwrap_or_else(|| "Captured individual".to_owned());
@@ -702,7 +800,7 @@ impl Server {
                 })
             }
             other => Err(format!(
-                "Unknown tool '{other}'. Use list_presets, list_species, new_tree, set_param, get_params, export, render_preview, load_scene, save_scene, load_species, save_species, list_individuals, save_individual, open_individual, rename_individual, delete_individual, select_trees, regrow_trees, swap_trees, delete_trees or age_trees."
+                "Unknown tool '{other}'. Use list_presets, list_species, new_tree, set_param, get_params, export, render_preview, load_scene, save_scene, load_species, save_species, list_individuals, save_individual, open_individual, rename_individual, delete_individual, list_ecosystems, save_ecosystem, build_ecosystem, select_trees, regrow_trees, swap_trees, delete_trees or age_trees."
             )),
         }
     }
@@ -2066,6 +2164,42 @@ fn tool_list() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": { "dir": string_arg("Folder with individual files. Defaults to grove_individuals.") },
+            },
+        }),
+        json!({
+            "name": "list_ecosystems",
+            "description": "List built-in and saved multi-species ecosystem presets (Oak woodland, Hedgerow, Birch stand, Meadow edge, Conifer slope).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "dir": string_arg("Folder with saved ecosystem presets. Defaults to grove_ecosystems.") },
+            },
+        }),
+        json!({
+            "name": "save_ecosystem",
+            "description": "Save an ecosystem preset (from a built-in, or from the forest in memory) to grove_ecosystems/ or an exact out path.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": string_arg("Preset display name."),
+                    "preset": string_arg("Start from this built-in or saved preset."),
+                    "seed": { "type": "integer", "description": "Optional scatter seed override." },
+                    "dir": string_arg("Folder for saved presets. Defaults to grove_ecosystems."),
+                    "out": string_arg("Exact output file path."),
+                },
+            },
+        }),
+        json!({
+            "name": "build_ecosystem",
+            "description": "Build a complete multi-species forest from an ecosystem preset into the scene in memory, optionally saving the scene to out.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "preset": string_arg("Preset name, slug or file path."),
+                    "seed": { "type": "integer", "description": "Optional scatter seed override." },
+                    "dir": string_arg("Folder with saved presets. Defaults to grove_ecosystems."),
+                    "out": string_arg("Optional scene file to save."),
+                },
+                "required": ["preset"],
             },
         }),
         json!({
