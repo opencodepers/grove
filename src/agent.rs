@@ -3942,6 +3942,16 @@ pub fn set_param(params: &mut TreeParams, key: &str, value: &str) -> Result<Stri
                 _ => return Err(format!("Cannot set {key}: use cards, crossed or mesh.")),
             };
         }
+        "habit_gravity_droop" | "gravity_droop" => params.habit.gravity_droop = number(key)?,
+        "habit_wind_sweep" | "wind_sweep" => params.habit.wind_sweep = number(key)?,
+        "habit_wind_direction" | "wind_direction" => params.habit.wind_direction = number(key)?,
+        "habit_clip" | "clip_form" => {
+            params.habit.clip = crate::tree::habit::ClipForm::parse(value).ok_or_else(|| {
+                format!("Cannot set {key}: use none, pollard, hedge, ball, cone or cube.")
+            })?;
+        }
+        "habit_clip_height" | "clip_height" => params.habit.clip_height = number(key)?,
+        "habit_clip_radius" | "clip_radius" => params.habit.clip_radius = number(key)?,
         "leaf_shape_kind" => {
             params.leaf_shape_kind = match value.to_ascii_lowercase().as_str() {
                 "oval" => LeafShapeKind::Oval,
@@ -4035,6 +4045,12 @@ fn alias(key: &str) -> String {
         "lod.billboard_planes" | "billboard.planes" => "billboard_planes",
         "lod.cast_shadow" | "cast_shadow" => "cast_shadow",
         "branch_droop" => "branch_droop",
+        "force.droop" | "habit.droop" | "habit.gravity_droop" => "habit_gravity_droop",
+        "force.wind" | "habit.wind" | "habit.wind_sweep" | "wind.sweep" => "habit_wind_sweep",
+        "habit.wind_direction" | "habit.direction" | "wind.direction" => "habit_wind_direction",
+        "habit.clip" | "habit.form" | "clip" => "habit_clip",
+        "habit.height" | "habit.clip_height" | "clip.height" => "habit_clip_height",
+        "habit.radius" | "habit.clip_radius" | "clip.radius" => "habit_clip_radius",
         _ => return lower,
     };
     mapped.to_owned()

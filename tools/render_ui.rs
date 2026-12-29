@@ -639,6 +639,50 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
                     .parse::<f32>()
                     .map_err(|_| format!("{value} is not a height"))?;
             }
+            "--habit-droop" => {
+                index += 1;
+                let value = args.get(index).ok_or("--habit-droop needs a number")?;
+                options.habit_droop = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("{value} is not a number"))?;
+            }
+            "--habit-wind" => {
+                index += 1;
+                let value = args.get(index).ok_or("--habit-wind needs a number")?;
+                options.habit_wind = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("{value} is not a number"))?;
+            }
+            "--habit-wind-dir" => {
+                index += 1;
+                let value = args.get(index).ok_or("--habit-wind-dir needs degrees")?;
+                options.habit_wind_direction = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("{value} is not a number"))?;
+            }
+            "--habit-clip" => {
+                index += 1;
+                let value = args.get(index).ok_or("--habit-clip needs a form")?;
+                options.habit_clip = Some(value.clone());
+            }
+            "--habit-height" => {
+                index += 1;
+                let value = args.get(index).ok_or("--habit-height needs metres")?;
+                options.habit_height = Some(
+                    value
+                        .parse::<f32>()
+                        .map_err(|_| format!("{value} is not a number"))?,
+                );
+            }
+            "--habit-radius" => {
+                index += 1;
+                let value = args.get(index).ok_or("--habit-radius needs metres")?;
+                options.habit_radius = Some(
+                    value
+                        .parse::<f32>()
+                        .map_err(|_| format!("{value} is not a number"))?,
+                );
+            }
             "--rules" => options.demo_rules = true,
             "--spacing" => {
                 index += 1;

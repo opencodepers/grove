@@ -56,10 +56,14 @@ The shaders in [`engine/`](engine/) run the same wind maths as the app, on the G
 
 **Try it in your browser:** <https://opencodepers.github.io/grove/>. The same editor, viewport and exporters run in the web build. Project page: <https://opencodepers.github.io/projects/grove.html>.
 
-Version 0.12.0 adds multi-species ecosystem presets, live growth and environment controls with a timeline scrub row, incremental reuse for every former full-rebuild case, and browser Individuals that survive a reload in IndexedDB. Version 0.11.0 added a gallery of saved single plants, click selection and selective regrowth in forests, environment edits that refresh only the trees that change, and faster growth updates. The unreleased batch after 0.12.0 grows the species library from 14 to 36 plants across seven groups and adds a branch editor that hides, moves, scales and swaps picked branches and leaf clusters and a leaf mesh editor that draws or picks a leaf outline and leaf texture and builds a real leaf mesh from it. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.12.0 adds multi-species ecosystem presets, live growth and environment controls with a timeline scrub row, incremental reuse for every former full-rebuild case, and browser Individuals that survive a reload in IndexedDB. Version 0.11.0 added a gallery of saved single plants, click selection and selective regrowth in forests, environment edits that refresh only the trees that change, and faster growth updates. The unreleased batch after 0.12.0 grows the species library from 14 to 36 plants across seven groups, adds a branch editor that hides, moves, scales and swaps picked branches and leaf clusters, a leaf mesh editor that draws or picks a leaf outline and leaf texture and builds a real leaf mesh from it, and procedural habit controls: gravity droop, wind-swept lean, a pollard cut, a hedgerow cut and topiary ball, cone and cube shapes. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
 ## What is new (unreleased)
+
+![The Grove window with the Habit section in Properties and the oak clipped into a topiary ball on a bare stem](docs/shots/procedural-forces/habit-ball-dark-1440x900.png)
+
+- **More procedural forces: gravity droop, wind-swept lean and clipped habit forms.** The **Habit** section in **Properties** sets **Gravity droop** (0 to 1, outer branches and leaves hang down), **Wind sweep** (0 to 1), **Wind dir** (0 to 360 degrees) and a **Clip form**: **None**, **Pollard**, **Hedge**, **Ball**, **Cone** or **Cube**, with **Cut height** / **Hedge height** / **Stem height** (0.6 to 12 m) and **Half width** / **Clip radius** (0.3 to 6 m). Pollard cuts the trunk and regrows a dense head, the hedge clips the plant into a leafy box, and the topiary shapes clip the crown into a ball, cone or cube on a bare stem. `TreeParams.habit` is skipped when empty, round-trips in scene, species and preset files, and the shaped mesh reaches the viewport, software render, billboard bake, glTF/GLB, OBJ/MTL and forest meshes. Each edit is one undo step. `set_param` keys are `habit_gravity_droop`, `habit_wind_sweep`, `habit_wind_direction`, `habit_clip`, `habit_clip_height` and `habit_clip_radius` with `habit.droop`, `force.wind` and `habit.clip` style aliases. Review URLs (`?species-library=oak&habit-clip=ball&habit-height=1.2&habit-radius=1.4`), `render_ui --habit-...` and `render_procedural_forces` open a habit state. Proof in `tests/procedural_forces.rs`; browser smoke in `tests/browser_forces_smoke.mjs`; docs in [`docs/PROCEDURAL_FORCES.md`](docs/PROCEDURAL_FORCES.md); shots in [`docs/shots/procedural-forces/`](docs/shots/procedural-forces/).
 
 ![The Grove window with the Leaf mesh editor open on a drawn star leaf with the Veined texture applied to the oak, the built-in shapes atlas, texture swatches and two saved library shapes](docs/shots/leaf-mesh-editor/leaf-editor-drawn-dark-1440x900.png)
 
@@ -326,6 +330,8 @@ Each force has a switch, a strength and a curve by height, which weights the for
 | Knot size | 0.02 to 0.6 m | Sets the length of that stub. |
 
 ![The Pruning, Knots and Resolution sections](docs/images/readme/pruning-knots.png)
+
+**Habit** sits between **Forces** and **Pruning** in **Properties**. **Gravity droop** (0 to 1) lowers the outer crown and leaves the centre and trunk. **Wind sweep** (0 to 1) leans the trunk and flags the crown in the **Wind dir** direction (0 to 360 degrees). **Clip form** cuts the plant into **Pollard** (a cut trunk with a regrown head), **Hedge** (a leafy box) or a topiary **Ball**, **Cone** or **Cube** on a bare stem; the height row (0.6 to 12 m) and radius row (0.3 to 6 m) change their labels to match the form. The controls shape the generated mesh, so every output follows. Details and measurements are in [`docs/PROCEDURAL_FORCES.md`](docs/PROCEDURAL_FORCES.md); shots in [`docs/shots/procedural-forces/`](docs/shots/procedural-forces/).
 
 ## Resolution and levels of detail
 
@@ -721,6 +727,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the full roadmap. The next items ar
 - **The Season window previews are desktop only.** The browser build shows the selected season in the viewport and browser exports carry it, and the Growth window draws its stage previews and age strip in the browser, but the Season window there explains that its previews render on the desktop build.
 - **The measurements come from one card.** The frame times are from an Intel Iris Xe. Another GPU will give other numbers.
 - **A custom leaf is one outline per plant.** Every leaf of that plant uses the same drawn outline and one texture preset; the editor takes 3 to 96 points and offers the species texture plus four built-in textures, with no freehand texture painting or arbitrary leaf images. The browser shape library lives in browser storage; the desktop files in `grove_leaves/` move shapes between machines.
+- **Habit controls are a baked pose and a cut of the current plant.** Gravity droop and wind sweep shape the generated mesh once at build time; the Wind window and wind bake still animate it separately, and the habit controls add no gusts. The clip forms cut the current species' crown into the shape and do not grow a dedicated hedge or topiary species; leaf cards at very thin tips shrink and clipped branch wood is drawn as thin twigs.
 
 ## Contributing
 

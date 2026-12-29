@@ -204,6 +204,46 @@ pub fn run() -> Result<(), JsValue> {
                             if param("leaf-apply").as_deref() == Some("1") {
                                 app.state.apply_leaf_draft();
                             }
+                            // Habit review state: ?habit-droop=0.85,
+                            // ?habit-wind=0.8, ?habit-wind-dir=30,
+                            // ?habit-clip=ball, ?habit-height=1.2,
+                            // ?habit-radius=1.4.
+                            let habit = &mut app.state.params.habit;
+                            let before_habit = habit.clone();
+                            if let Some(value) =
+                                param("habit-droop").and_then(|value| value.parse::<f32>().ok())
+                            {
+                                habit.gravity_droop = value;
+                            }
+                            if let Some(value) =
+                                param("habit-wind").and_then(|value| value.parse::<f32>().ok())
+                            {
+                                habit.wind_sweep = value;
+                            }
+                            if let Some(value) =
+                                param("habit-wind-dir").and_then(|value| value.parse::<f32>().ok())
+                            {
+                                habit.wind_direction = value;
+                            }
+                            if let Some(form) = param("habit-clip")
+                                .and_then(|value| crate::tree::habit::ClipForm::parse(&value))
+                            {
+                                habit.clip = form;
+                            }
+                            if let Some(value) =
+                                param("habit-height").and_then(|value| value.parse::<f32>().ok())
+                            {
+                                habit.clip_height = value;
+                            }
+                            if let Some(value) =
+                                param("habit-radius").and_then(|value| value.parse::<f32>().ok())
+                            {
+                                habit.clip_radius = value;
+                            }
+                            if app.state.params.habit != before_habit {
+                                app.state.params.habit = app.state.params.habit.clamped();
+                                app.state.params_changed();
+                            }
                             if param("theme").as_deref() == Some("light") {
                                 app.state
                                     .set_theme_mode(&cc.egui_ctx, crate::theme::ThemeMode::Light);
@@ -644,6 +684,14 @@ pub fn branch_overrides_smoke_test() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_leaf_mesh_smoke_test")]
 pub fn leaf_mesh_smoke_test() -> String {
     crate::tree::leaf_shape::smoke_report()
+}
+
+/// Browser smoke check for the procedural habit controls: gravity droop,
+/// wind-swept lean and the five clipped forms. The browser test calls
+/// `grove_habit_smoke_test()` on the wasm module and reads the JSON back.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_habit_smoke_test")]
+pub fn habit_smoke_test() -> String {
+    crate::tree::habit::smoke_report()
 }
 
 // ---------------------------------------------------------------------------

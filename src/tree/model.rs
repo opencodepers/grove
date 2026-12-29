@@ -730,6 +730,11 @@ pub struct TreeParams {
     /// Knots add a stub where a branch was pruned.
     #[serde(default)]
     pub knots: crate::tree::zones::Knots,
+    /// Procedural habit controls: gravity droop, wind-swept lean and the
+    /// clipped form (pollard, hedge, ball, cone or cube). Default keeps the
+    /// plant unchanged.
+    #[serde(default, skip_serializing_if = "crate::tree::habit::Habit::is_default")]
+    pub habit: crate::tree::habit::Habit,
     /// Hand-placed branch and leaf-cluster overrides. Empty for a plant with
     /// no hand edits, and skipped in saved files then.
     #[serde(
@@ -928,6 +933,7 @@ impl Default for TreeParams {
             forces: crate::tree::zones::Forces::default(),
             prune: crate::tree::zones::Prune::default(),
             knots: crate::tree::zones::Knots::default(),
+            habit: crate::tree::habit::Habit::default(),
             overrides: crate::tree::overrides::BranchOverrides::default(),
             custom_leaf: None,
             roots: Roots::default(),
@@ -979,6 +985,7 @@ impl TreeParams {
         p.prune.height = p.prune.height.clamp(0.0, 30.0);
         p.prune.radius = p.prune.radius.clamp(0.0, 1.0);
         p.knots.size = p.knots.size.clamp(0.02, 0.6);
+        p.habit = std::mem::take(&mut p.habit).clamped();
         for entry in &mut p.overrides.entries {
             let taken = std::mem::take(entry);
             *entry = taken.sanitized();

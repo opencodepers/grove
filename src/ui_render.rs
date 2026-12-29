@@ -52,6 +52,18 @@ pub struct RenderOptions {
     pub gravity: bool,
     /// Turn the pruning on at this height, in metres. 0 keeps it off.
     pub prune_height: f32,
+    /// Gravity droop for the image, 0 keeps it off.
+    pub habit_droop: f32,
+    /// Wind-swept lean for the image, 0 keeps it off.
+    pub habit_wind: f32,
+    /// Wind sweep direction in degrees.
+    pub habit_wind_direction: f32,
+    /// Clipped habit form: none, pollard, hedge, ball, cone or cube.
+    pub habit_clip: Option<String>,
+    /// Clip height in metres.
+    pub habit_height: Option<f32>,
+    /// Clip radius in metres.
+    pub habit_radius: Option<f32>,
     /// Open the node settings under the node graph.
     pub settings: bool,
     /// Open the Wind panel, so the image shows every wind control.
@@ -301,6 +313,12 @@ impl Default for RenderOptions {
             properties_scroll: 0.0,
             gravity: false,
             prune_height: 0.0,
+            habit_droop: 0.0,
+            habit_wind: 0.0,
+            habit_wind_direction: 0.0,
+            habit_clip: None,
+            habit_height: None,
+            habit_radius: None,
             settings: false,
             wind_panel: false,
             wind_time: 0.0,
@@ -760,6 +778,23 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.params_mut().prune.on = true;
         state.params_mut().prune.height = options.prune_height;
         state.params_mut().prune.radius = 0.0;
+    }
+    if options.habit_droop > 0.0 {
+        state.params_mut().habit.gravity_droop = options.habit_droop;
+    }
+    if options.habit_wind > 0.0 {
+        state.params_mut().habit.wind_sweep = options.habit_wind;
+    }
+    state.params_mut().habit.wind_direction = options.habit_wind_direction;
+    if let Some(name) = &options.habit_clip {
+        state.params_mut().habit.clip = crate::tree::habit::ClipForm::parse(name)
+            .ok_or_else(|| format!("No clipped habit form named {name}."))?;
+    }
+    if let Some(height) = options.habit_height {
+        state.params_mut().habit.clip_height = height;
+    }
+    if let Some(radius) = options.habit_radius {
+        state.params_mut().habit.clip_radius = radius;
     }
     state.timeline.time = options.wind_time.max(0.0);
     state.output_scroll = options.output_scroll;

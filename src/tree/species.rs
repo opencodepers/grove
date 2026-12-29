@@ -879,6 +879,7 @@ const TREE_KEYS: &[&str] = &[
     "forces",
     "prune",
     "knots",
+    "habit",
     "roots",
 ];
 

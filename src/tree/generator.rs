@@ -315,6 +315,185 @@ impl TreeStructure {
         }
     }
 
+    /// Shape the built tree with the habit controls. A clipped form trims the
+    /// trunk, branches and leaves into its volume (or cuts a pollard head),
+    /// then gravity droop and the wind sweep move the result. Tube indices
+    /// stay the same, so overrides, knots and picking keep their targets.
+    fn apply_habit(&mut self, habit: &crate::tree::habit::Habit) {
+        use crate::tree::habit::{ClipForm, ClipVolume};
+        if !habit.is_active() {
+            return;
+        }
+        if habit.clip == ClipForm::Pollard {
+            let cut = habit.clip_height.clamp(0.6, 12.0);
+            for tube in &mut self.tubes {
+                if tube.parent.is_some() || tube.level != 0 {
+                    continue;
+                }
+                // Cut the trunk at the height and swell the top into a knuckle
+                // that carries the regrowth.
+                let head = (cut * 0.45).max(0.2);
+                for (point, radius) in tube.spine.iter_mut().zip(tube.radii.iter_mut()) {
+                    point.y = point.y.min(cut);
+                    let weight = ((point.y - (cut - head)) / head).clamp(0.0, 1.0);
+                    if weight > 0.0 {
+                        *radius *= 1.0 + 0.38 * weight * weight;
+                    }
+                }
+            }
+        } else if let Some(volume) =
+            ClipVolume::new(habit.clip, habit.clip_height, habit.clip_radius)
+        {
+            let bottom = volume.bottom();
+            let mut dropped = vec![false; self.tubes.len()];
+            let mut heir = vec![usize::MAX; self.tubes.len()];
+            for index in 0..self.tubes.len() {
+                let parent = self.tubes[index].parent;
+                if parent.is_some_and(|parent| dropped[parent]) {
+                    dropped[index] = true;
+                    heir[index] = parent.map(|p| heir[p]).unwrap_or(usize::MAX);
+                    continue;
+                }
+                if parent.is_none() && self.tubes[index].level == 0 {
+                    // The trunk and stems stay below the clipped crown; the
+                    // part inside or above the volume is projected into it.
+                    let tube = &mut self.tubes[index];
+                    for (point, radius) in tube.spine.iter_mut().zip(tube.radii.iter_mut()) {
+                        let above = point.y >= bottom;
+                        if above || habit.clip == ClipForm::Hedge {
+                            let before = *radius;
+                            *point = volume.project_inset(*point, before);
+                            *radius = before.min(volume.clearance(*point)).max(0.002);
+                        }
+                    }
+                    heir[index] = index;
+                    continue;
+                }
+                let tube = &mut self.tubes[index];
+                let base = tube.spine.first().copied().unwrap_or(Vec3::ZERO);
+                let base_inside = volume.contains(base, 0.06);
+                for (point, radius) in tube.spine.iter_mut().zip(tube.radii.iter_mut()) {
+                    let before = *radius;
+                    *point = volume.project_inset(*point, before);
+                    // Clipped branch wood thins to twigs under the leaf shell,
+                    // so no thick limb cuts across the clipped face.
+                    *radius = (before.min(volume.clearance(*point)) * 0.3).max(0.002);
+                }
+                let first = tube.spine[0];
+                let span = tube
+                    .spine
+                    .iter()
+                    .map(|point| point.distance(first))
+                    .fold(0.0f32, f32::max);
+                if !base_inside || span < 0.02 {
+                    // The branch starts outside the clip: the cut removes its
+                    // wood, while its leaves still fill the clipped surface.
+                    dropped[index] = true;
+                    heir[index] = parent.map(|p| heir[p]).unwrap_or(usize::MAX);
+                } else {
+                    heir[index] = index;
+                }
+            }
+            // Leaves fill the clipped volume right up to its surface: a card
+            // outside is pulled just inside, and a card that does not fit is
+            // shortened, so the clipped silhouette is crisp and dense.
+            self.leaves.retain_mut(|card| {
+                let parent = if dropped.get(card.parent).copied().unwrap_or(false) {
+                    heir.get(card.parent).copied().unwrap_or(usize::MAX)
+                } else {
+                    card.parent
+                };
+                if parent == usize::MAX || dropped.get(parent).copied().unwrap_or(false) {
+                    return false;
+                }
+                card.parent = parent;
+                if habit.clip != ClipForm::Hedge && card.center.y < bottom - 0.02 {
+                    return false;
+                }
+                let mut center = card.center;
+                let mut length = card.length;
+                // A full card reaches about 0.82 lengths from its center,
+                // including its stem. When the card is too close to the
+                // surface, move its center inward first so the leaf keeps its
+                // size and fills the shell; only shrink it where the volume
+                // is too thin for the full card.
+                let margin = length * 0.82;
+                if volume.clearance(center) + 1e-3 < margin {
+                    center = volume.project_inset(center, margin);
+                    let inside = volume.clearance(center);
+                    if inside + 1e-3 < margin {
+                        length = length.min(inside / 0.82);
+                    }
+                }
+                if length < 0.04 {
+                    return false;
+                }
+                if habit.clip == ClipForm::Hedge {
+                    // Keep the ground row of the hedge above the ground plane.
+                    center.y = center.y.max(length * 0.82);
+                }
+                card.center = center;
+                card.length = length;
+                true
+            });
+            // Drop the tubes that fell outside the clip and keep the parent
+            // links and leaf parents on the new tube indices.
+            let mut map = vec![usize::MAX; self.tubes.len()];
+            let mut kept = Vec::with_capacity(self.tubes.len());
+            let mut hidden = Vec::with_capacity(self.tubes.len());
+            for (index, mut tube) in std::mem::take(&mut self.tubes).into_iter().enumerate() {
+                if dropped[index] {
+                    continue;
+                }
+                let new_index = kept.len();
+                map[index] = new_index;
+                tube.parent = tube.parent.and_then(|parent| {
+                    map.get(parent)
+                        .copied()
+                        .filter(|mapped| *mapped != usize::MAX)
+                });
+                hidden.push(self.hidden_tubes.get(index).copied().unwrap_or(false));
+                kept.push(tube);
+            }
+            self.tubes = kept;
+            self.hidden_tubes = hidden;
+            for card in &mut self.leaves {
+                if let Some(mapped) = map
+                    .get(card.parent)
+                    .copied()
+                    .filter(|mapped| *mapped != usize::MAX)
+                {
+                    card.parent = mapped;
+                }
+            }
+        }
+        if habit.gravity_droop > 1e-4 || habit.wind_sweep > 1e-4 {
+            let height = self
+                .tubes
+                .iter()
+                .flat_map(|tube| tube.spine.iter())
+                .map(|point| point.y)
+                .fold(0.0f32, f32::max);
+            let reach = self
+                .tubes
+                .iter()
+                .flat_map(|tube| tube.spine.iter())
+                .map(|point| point.x.hypot(point.z))
+                .fold(0.0f32, f32::max);
+            for tube in &mut self.tubes {
+                for point in &mut tube.spine {
+                    *point = habit.displace(*point, height, reach);
+                }
+            }
+            for card in &mut self.leaves {
+                let mut center = habit.displace(card.center, height, reach);
+                center.y = center.y.max(card.length * 0.82);
+                card.center = center;
+                card.pivot = habit.displace(card.pivot, height, reach);
+            }
+        }
+    }
+
     fn mesh(&self, lod: &LodSettings, lod_index: u32) -> TreeMesh {
         self.mesh_with_stats(lod, lod_index).0
     }
@@ -1284,11 +1463,16 @@ fn build_structure(params: &TreeParams, growth: f32) -> TreeStructure {
         scaled.place = params.place;
         scaled_params = Some(scaled);
     }
-    let effective = scaled_params.as_ref().unwrap_or(params);
+    let env_effective = scaled_params.as_ref().unwrap_or(params);
+    // A clipped habit grows its base plant at the clip's size first, then
+    // trims the built structure into the shape.
+    let shaped_owned = env_effective.habit.shaped_params(env_effective);
+    let effective = shaped_owned.as_ref().unwrap_or(env_effective);
     let mut structure = Builder::new(effective).build();
     structure.apply_growth(growth);
     structure.prune_and_knot();
     structure.apply_overrides();
+    structure.apply_habit(&env_effective.habit);
     let growth_scale = 0.35 + 0.65 * growth.clamp(0.0, 1.0);
     structure.root_tubes = crate::tree::roots::build(effective)
         .into_iter()

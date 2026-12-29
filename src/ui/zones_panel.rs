@@ -9,6 +9,7 @@ use super::panels::{CurveAction, count_row, curve_widget, section_title};
 use crate::app::{AppState, LogLevel};
 use crate::theme;
 use crate::theme::Theme;
+use crate::tree::habit::ClipForm;
 use crate::tree::zones::{Force, ZoneCurve, ZoneKind, flat_curve};
 use eframe::egui;
 
@@ -668,6 +669,120 @@ pub(super) fn forces_and_pruning(ui: &mut egui::Ui, theme: &Theme, state: &mut A
             &mut started,
             &mut changed,
         );
+    }
+
+    section_title(ui, theme, "Habit");
+    {
+        let habit = &mut state.params.habit;
+        value_row(
+            ui,
+            theme,
+            "Gravity droop",
+            &mut habit.gravity_droop,
+            0.0..=1.0,
+            0.01,
+            "",
+            &mut started,
+            &mut changed,
+        );
+        value_row(
+            ui,
+            theme,
+            "Wind sweep",
+            &mut habit.wind_sweep,
+            0.0..=1.0,
+            0.01,
+            "",
+            &mut started,
+            &mut changed,
+        );
+        value_row(
+            ui,
+            theme,
+            "Wind dir",
+            &mut habit.wind_direction,
+            0.0..=360.0,
+            1.0,
+            "°",
+            &mut started,
+            &mut changed,
+        );
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new("Clip form")
+                    .font(theme::caption())
+                    .color(theme.palette.text_secondary),
+            );
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            ui.add_space(10.0);
+            for form in ClipForm::ALL {
+                let selected = habit.clip == form;
+                let width = match form {
+                    ClipForm::None => 46.0,
+                    ClipForm::Pollard => 62.0,
+                    ClipForm::Hedge => 54.0,
+                    ClipForm::Ball => 44.0,
+                    ClipForm::Cone => 46.0,
+                    ClipForm::Cube => 46.0,
+                };
+                if theme::compact_button(ui, form.label(), selected, width)
+                    .on_hover_text(form.hint())
+                    .clicked()
+                    && !selected
+                {
+                    habit.clip = form;
+                    started = true;
+                    changed = true;
+                }
+            }
+        });
+        if habit.clip != ClipForm::None {
+            ui.label(
+                egui::RichText::new(habit.clip.hint())
+                    .font(theme::caption())
+                    .color(theme.palette.text_disabled),
+            );
+        }
+        if habit.clip.uses_height() {
+            let label = if habit.clip == ClipForm::Pollard {
+                "Cut height"
+            } else if habit.clip == ClipForm::Hedge {
+                "Hedge height"
+            } else {
+                "Stem height"
+            };
+            value_row(
+                ui,
+                theme,
+                label,
+                &mut habit.clip_height,
+                0.6..=12.0,
+                0.05,
+                " m",
+                &mut started,
+                &mut changed,
+            );
+        }
+        if habit.clip.uses_radius() {
+            value_row(
+                ui,
+                theme,
+                if habit.clip == ClipForm::Hedge {
+                    "Half width"
+                } else {
+                    "Clip radius"
+                },
+                &mut habit.clip_radius,
+                0.3..=6.0,
+                0.05,
+                " m",
+                &mut started,
+                &mut changed,
+            );
+        }
     }
 
     section_title(ui, theme, "Pruning");
