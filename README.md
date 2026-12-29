@@ -48,8 +48,15 @@ The shaders in [`engine/`](engine/) run the same wind maths as the app, on the G
 
 **Try it in your browser:** <https://opencodepers.github.io/grove/>. The same editor, viewport and exporters run in the web build. Project page: <https://opencodepers.github.io/projects/grove.html>.
 
-Version 0.9.0. It gives the oak a lush, mature English oak look (about 14 m tall, a wide dense crown of small oak leaves, shaded canopy, leaf translucency and bark colour and roughness detail), adds grass tufts and rock props around the tree base, rounds off adaptive growth with air temperature and soil type, bakes growth into forest glTF/GLB exports and draws the Growth window previews in the browser. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.10.0. It adds a species library of fourteen plants with a Species browser, genetic variation between plants with saveable presets, sculpt brushes for trunks and branches, and a `grove batch` command line mode that builds many jobs with no window. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
+
+## What is in 0.10.0
+
+- **Species library and plant families.** A **Species** browser with search, family filters, thumbnails from the real generator and a live preview, holding fourteen built-in plants: seven trees, three shrubs, three grasses and ground plants and one flower. New plant forms `shrub`, `ground` and `flower` build in the viewport, the headless render, glTF/GLB/OBJ exports and the browser build. See [`README.md`](#species-library-and-plant-families) and the screenshots in [`docs/shots/library/`](docs/shots/library/).
+- **Genetic variation and named presets.** Variation amount, crown spread, leaf colour and mutation sit beside the seed. Named presets save, load, edit and delete, and forests and the instanced viewport show four real shape and colour variants per species and LOD. See the screenshots in [`docs/shots/variation-presets/`](docs/shots/variation-presets/).
+- **Sculpting on trunks and branches.** Push/Pull, Smooth, Pinch and Inflate brushes with radius, strength, falloff, symmetry and mirror. A brush ring follows the cursor, each drag is one undo step, and dabs save in the scene and reach the viewport, the render, the exports and the browser build. See the screenshots in [`docs/shots/sculpt/`](docs/shots/sculpt/).
+- **Command line batch mode.** `grove batch <manifest.json>` builds and exports species, scenes and populations with no window, in parallel, with progress lines, a summary and errors that name each failed job. See the samples in `examples/batch/` and the transcript in [`docs/shots/batch/`](docs/shots/batch/).
 
 ## What is in 0.9.0
 
