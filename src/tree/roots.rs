@@ -286,9 +286,11 @@ pub fn build(params: &TreeParams) -> Vec<RootTube> {
     }
     let roots = params.roots.clamped();
     match params.form {
-        PlantForm::Grass | PlantForm::Fern => build_fibrous_mat(params, &roots),
+        PlantForm::Grass | PlantForm::Fern | PlantForm::Ground | PlantForm::Flower => {
+            build_fibrous_mat(params, &roots)
+        }
         PlantForm::Palm => build_full(params, &roots, true),
-        PlantForm::Tree | PlantForm::Bush => build_full(params, &roots, false),
+        PlantForm::Tree | PlantForm::Bush | PlantForm::Shrub => build_full(params, &roots, false),
     }
 }
 

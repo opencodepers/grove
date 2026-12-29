@@ -42,6 +42,7 @@ fn oak_species() -> SpeciesFile {
         foliage_size: 0.20,
         lean: 0.30,
         twist: 0.25,
+        ..Variation::default()
     };
     species.seed = SeedBehaviour {
         mode: SeedMode::Random,
@@ -459,4 +460,319 @@ fn cli_takes_variation_seed_and_individual_for_one_plant_and_forest() {
         agent::tree_for(&scene_b).bark.positions
     );
     let _ = stdout(&output);
+}
+
+#[test]
+fn amount_scales_every_range_and_zero_makes_identical_copies() {
+    let base = oak_species().params();
+    let mut variation = oak_species().variation;
+    variation.seed = 777;
+    variation.amount = 0.0;
+    let fixed = variation.apply_individual(&base, SeedMode::Fixed, 3);
+    assert!((fixed.trunk_height - base.trunk_height).abs() < 1e-5);
+    assert_eq!(fixed.split_angle, base.split_angle);
+    assert_eq!(fixed.spread, base.spread);
+
+    variation.amount = 0.5;
+    let half = variation.apply_individual(&base, SeedMode::Fixed, 3);
+    variation.amount = 1.0;
+    let full = variation.apply_individual(&base, SeedMode::Fixed, 3);
+    variation.amount = 2.0;
+    let double = variation.apply_individual(&base, SeedMode::Fixed, 3);
+    let half_dev = (half.trunk_height - base.trunk_height).abs();
+    let full_dev = (full.trunk_height - base.trunk_height).abs();
+    let double_dev = (double.trunk_height - base.trunk_height).abs();
+    assert!(full_dev > 1e-4, "amount 1 should vary the height");
+    assert!(
+        half_dev < full_dev,
+        "half amount should vary less than full"
+    );
+    assert!(
+        double_dev > full_dev,
+        "double amount should vary more than full"
+    );
+    assert!(full.spread >= 0.0 && full.spread <= 1.0);
+}
+
+#[test]
+fn leaf_colour_and_mutation_are_reproducible_and_visible() {
+    let species = oak_species();
+    let mut variation = species.variation;
+    variation.seed = 4242;
+    variation.leaf_color = 0.25;
+    variation.mutation = 0.1;
+    let base_colour = species.materials.leaf_color;
+    let first = variation.apply_leaf_colour(base_colour, 5);
+    let again = variation.apply_leaf_colour(base_colour, 5);
+    let other = variation.apply_leaf_colour(base_colour, 6);
+    assert_eq!(
+        first, again,
+        "leaf colour must repeat for the same seed and plant"
+    );
+    assert_ne!(
+        first, other,
+        "different plants should differ in leaf colour"
+    );
+    assert_ne!(first, base_colour);
+
+    // Mutation changes geometry, stays bounded and repeats exactly.
+    let base = species.params();
+    let mut plain = variation;
+    plain.mutation = 0.0;
+    let plain_params = variation.apply_individual(&base, SeedMode::Random, 2);
+    let mutated = {
+        let mut grown = variation;
+        grown.mutation = 0.15;
+        grown.apply_individual(&base, SeedMode::Random, 2)
+    };
+    let confirm = variation.apply_individual(&base, SeedMode::Random, 2);
+    assert_eq!(plain_params.seed, mutated.seed);
+    assert_eq!(confirm.trunk_height, plain_params.trunk_height);
+    let mut changed = false;
+    for index in 0..12u64 {
+        let a = plain.apply_individual(&base, SeedMode::Random, index);
+        let b = mutated_variation_for(mutated_variation(&variation), &base, index);
+        if (a.split_angle - b.split_angle).abs() > 1e-3
+            || (a.branch_droop - b.branch_droop).abs() > 1e-3
+            || (a.gnarl - b.gnarl).abs() > 1e-3
+            || (a.trunk_height - b.trunk_height).abs() > 1e-3
+        {
+            changed = true;
+            break;
+        }
+    }
+    assert!(
+        changed,
+        "mutation should change at least one plant in a group"
+    );
+    assert!((mutated.gnarl - base.gnarl).abs() < 0.6);
+}
+
+fn mutated_variation(variation: &Variation) -> Variation {
+    let mut copy = *variation;
+    copy.mutation = 0.15;
+    copy
+}
+
+fn mutated_variation_for(
+    variation: Variation,
+    base: &grove::model::TreeParams,
+    index: u64,
+) -> grove::model::TreeParams {
+    variation.apply_individual(base, SeedMode::Random, index)
+}
+
+#[test]
+fn variation_presets_save_edit_load_and_reuse_in_a_scene() {
+    use grove::tree::variation_preset::{self, VariationPreset};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut variation = oak_species().variation;
+    variation.seed = 9001;
+    variation.amount = 1.2;
+    variation.crown_spread = 0.2;
+    variation.leaf_color = 0.22;
+    variation.mutation = 0.07;
+    let preset = VariationPreset::new("Wide grove", variation);
+    let path = variation_preset::path_in(dir.path(), "Wide grove");
+    variation_preset::save_preset(&path, &preset).expect("save preset");
+    assert!(path.exists());
+    let saved = variation_preset::saved_presets(dir.path());
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].preset.name, "Wide grove");
+    assert_eq!(saved[0].preset.variation, variation.clamped());
+
+    // Edit the preset: change the amount and the mutation, save again.
+    let mut edited = saved[0].preset.clone();
+    edited.variation.amount = 0.8;
+    edited.variation.mutation = 0.12;
+    variation_preset::save_preset(&path, &edited).expect("update preset");
+    let loaded = variation_preset::load_preset(&path).expect("load preset");
+    assert_eq!(loaded.variation.amount, 0.8);
+    assert_eq!(loaded.variation.mutation, 0.12);
+    assert_eq!(variation_preset::saved_presets(dir.path()).len(), 1);
+
+    // Reuse the preset in a scene: the scene keeps both the name and values.
+    let mut scene = agent::library_scene("oak", &Default::default()).expect("oak scene");
+    scene.variation = loaded.variation;
+    scene.variation_preset = Some(loaded.name.clone());
+    scene.seed_mode = SeedMode::Random;
+    let json = scene.to_json().expect("scene json");
+    let reopened = SceneFile::from_json(&json).expect("reopen scene");
+    assert_eq!(reopened.variation_preset.as_deref(), Some("Wide grove"));
+    assert_eq!(reopened.variation, loaded.variation.clamped());
+    let trees: Vec<_> = (0..4)
+        .map(|index| {
+            reopened
+                .variation
+                .apply_individual(&reopened.params, reopened.seed_mode, index)
+        })
+        .collect();
+    for pair in trees.windows(2) {
+        assert_ne!(pair[0].seed, pair[1].seed);
+        assert_ne!(pair[0].trunk_height, pair[1].trunk_height);
+    }
+
+    variation_preset::delete_preset(&path).expect("delete preset");
+    assert!(variation_preset::saved_presets(dir.path()).is_empty());
+}
+
+#[test]
+fn forests_and_the_instanced_viewport_show_real_shape_and_colour_variation() {
+    use glam::Vec3;
+    use grove::tree::forest::{ForestCamera, ForestSpecies};
+    let species = grove::tree::library::build_species("scots_pine").expect("pine");
+    let mut params = species.individual_params(0);
+    params.levels = 2;
+    params.branch_count = 10;
+    let mut variation = species.variation;
+    variation.seed = 4242;
+    variation.amount = 1.3;
+    variation.leaf_color = 0.3;
+    variation.mutation = 0.12;
+    let forest = ForestParams {
+        count: 10,
+        width: 22.0,
+        depth: 16.0,
+        spacing: 0.0,
+        cluster_strength: 0.0,
+        seed: 5,
+        species: vec![ForestSpecies::from_definition(species.clone(), 100.0)],
+        ..ForestParams::default()
+    };
+    let settings = ForestVariation {
+        variation,
+        seed_mode: SeedMode::Random,
+        individual_offset: 0,
+    };
+    let camera = ForestCamera::new(Vec3::new(0.0, 9.0, 42.0), 42.0, &params, 2);
+    let scene = ForestScene::build_with_variation_and_materials(
+        &params,
+        &species.materials,
+        &forest,
+        &settings,
+        1.0,
+        &camera,
+        &[None],
+    );
+    assert_eq!(scene.trees.len(), 10);
+
+    // Neighbouring trees differ in bark shape, not just in scale or rotation.
+    let mut shape_hashes = std::collections::BTreeSet::new();
+    for tree in &scene.trees {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for position in &tree.mesh.bark.positions {
+            for channel in position {
+                hash = (hash ^ u64::from(channel.to_bits())).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        shape_hashes.insert(hash);
+    }
+    assert!(
+        shape_hashes.len() >= 5,
+        "ten varied pine trees made only {} distinct shapes",
+        shape_hashes.len()
+    );
+
+    // Per-tree leaf colour differs as well.
+    let colours: std::collections::BTreeSet<[u32; 3]> = scene
+        .trees
+        .iter()
+        .map(|tree| tree.materials.leaf_color.map(f32::to_bits))
+        .collect();
+    assert!(
+        colours.len() >= 5,
+        "leaf colours did not vary: {}",
+        colours.len()
+    );
+
+    // The instanced viewport splits each species into shape variants with
+    // their own canonical mesh and materials, so it is not one shape repeated.
+    let groups = scene.instance_groups(camera.eye);
+    let variant_groups: Vec<_> = groups
+        .iter()
+        .filter(|group| group.view == 0 && group.level != grove::tree::forest::BILLBOARD_LEVEL)
+        .collect();
+    assert!(
+        variant_groups.len() >= 2,
+        "instanced forest should have several shape variants, got {}",
+        variant_groups.len()
+    );
+    let group_colours: std::collections::BTreeSet<[u32; 3]> = variant_groups
+        .iter()
+        .map(|group| group.materials.leaf_color.map(f32::to_bits))
+        .collect();
+    assert!(
+        group_colours.len() >= 2,
+        "instanced groups share one leaf colour"
+    );
+    let mut meshes = std::collections::BTreeSet::new();
+    for group in &variant_groups {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for position in &group.bark.positions {
+            for channel in position {
+                hash = (hash ^ u64::from(channel.to_bits())).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        meshes.insert(hash);
+    }
+    assert!(
+        meshes.len() >= 2,
+        "instanced groups share one canonical shape"
+    );
+}
+
+#[test]
+fn the_command_line_lists_and_saves_variation_presets_and_applies_them() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let preset_path = dir.path().join("wide_grove.variation.json");
+    let output = grove(&[
+        "variation",
+        "save",
+        preset_path.to_str().expect("path"),
+        "--name",
+        "Wide grove",
+        "--summary",
+        "Wide varied trees",
+        "--species-library",
+        "oak",
+        "--amount",
+        "1.4",
+        "--mutation",
+        "0.09",
+        "--crown-spread",
+        "0.21",
+        "--leaf-color",
+        "0.25",
+        "--variation-seed",
+        "321",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let saved = grove::tree::variation_preset::load_preset(&preset_path).expect("preset file");
+    assert_eq!(saved.name, "Wide grove");
+    assert_eq!(saved.variation.seed, 321);
+    assert_eq!(saved.variation.amount, 1.4);
+    assert_eq!(saved.variation.mutation, 0.09);
+    assert_eq!(saved.variation.crown_spread, 0.21);
+    assert_eq!(saved.variation.leaf_color, 0.25);
+
+    let list = grove(&["variation", "list"]);
+    assert!(list.status.success(), "{}", stderr(&list));
+    assert!(stdout(&list).contains("Woodland mix"), "{}", stdout(&list));
+
+    let scene_path = dir.path().join("scene.json");
+    let output = grove(&[
+        "new",
+        "--species-library",
+        "birch",
+        "--variation-file",
+        preset_path.to_str().expect("path"),
+        "--out",
+        scene_path.to_str().expect("path"),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let scene = grove::scene::load_scene(&scene_path).expect("scene");
+    assert_eq!(scene.params.form, PlantForm::Tree);
+    assert_eq!(scene.variation_preset.as_deref(), Some("Wide grove"));
+    assert_eq!(scene.variation, saved.variation.clamped());
+    assert_eq!(scene.seed_mode, SeedMode::Random);
 }

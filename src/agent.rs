@@ -20,16 +20,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The command names the agent interface answers to.
-pub const COMMANDS: [&str; 9] = [
+pub const COMMANDS: [&str; 11] = [
     "presets",
     "preset",
     "species",
+    "variation",
     "new",
     "set",
     "export",
     "atlas",
     "render",
     "import-lods",
+    "batch",
 ];
 
 /// Run the CLI or MCP server when the arguments ask for it. Returns the exit
@@ -77,6 +79,13 @@ pub fn usage() -> String {
         "  grove species list                     List built-in and saved species",
         "  grove species save oak.species.json --preset oak --name \"Meadow oak\"",
         "  grove species save my.species.json --scene tree.json",
+        "  grove species save oak.species.json --species-library oak          Save a library species as a species file",
+        "  grove species list --library                 List the built-in species library with groups",
+        "  grove variation list                         List named variation presets (grove_variations and examples)",
+        "  grove variation save my.variation.json --name \"Wide grove\" --species oak.species.json --amount 1.2 --mutation 0.08",
+        "  grove new --species-library scots_pine --out pine.json",
+        "         variation options: --variation-preset NAME, --variation-file FILE, --variation-amount N,",
+        "         --crown-spread N, --leaf-color N, --mutation N",
         "  grove new --species examples/species/meadow_oak.species.json --out tree.json",
         "  grove new --preset oak --seed 42 --out tree.json",
         "  grove set tree.json trunk.height=12 seed=7",
@@ -85,6 +94,9 @@ pub fn usage() -> String {
         "  grove render tree.json --out oak.png --size 1280x800 --mode lit",
         "  grove import-lods lod.json --engine unity --out GroveLodGroup.cs",
         "         engines: unity, unreal",
+        "  grove batch manifest.json            Build and export every job in a JSON manifest, in parallel",
+        "         jobs: kind species (species file or preset), scene (scene JSON), population (species list,",
+        "         count, width, depth, seed); outputs resolve relative to the manifest folder",
         "  grove export tree.json --format glb --out oak.glb --wind-bake on --wind-seconds 4 --wind-fps 30",
         "         glTF wind bake options: --wind-bake on|off, --wind-seconds, --wind-fps",
         "         billboard options: --billboard-views 1|4|8, --billboard-atlas 512|1024|2048",
@@ -127,12 +139,14 @@ fn run_cli(args: &[String]) -> Result<(), String> {
         "presets" => cmd_presets(args),
         "preset" => cmd_preset(args),
         "species" => cmd_species(args),
+        "variation" => cmd_variation(args),
         "new" => cmd_new(args),
         "set" => cmd_set(args),
         "export" => cmd_export(args),
         "atlas" => cmd_atlas(args),
         "render" => cmd_render(args),
         "import-lods" => cmd_import_lods(args),
+        "batch" => cmd_batch(&args[1..]),
         other => Err(format!("Unknown command '{other}'.")),
     }
 }
@@ -155,7 +169,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
             if let Some((key, value)) = flag.split_once('=') {
                 parsed.options.push((key.to_owned(), value.to_owned()));
                 index += 1;
-            } else if flag == "forest"
+            } else if (flag == "forest" || flag == "library")
                 && args.get(index + 1).is_none_or(|next| {
                     next.starts_with("--")
                         || !matches!(
@@ -164,8 +178,8 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
                         )
                 })
             {
-                // `--forest` alone means on; `--forest on` and `--forest off`
-                // also work.
+                // `--forest` and `--library` alone mean on; an explicit
+                // on/off value also works.
                 parsed.options.push((flag.to_owned(), "on".to_owned()));
                 index += 1;
             } else {
@@ -250,9 +264,20 @@ fn cmd_species(args: &[String]) -> Result<(), String> {
 
 fn cmd_species_list(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(args)?;
-    parsed.reject_unknown(&["dir"])?;
+    parsed.reject_unknown(&["dir", "library"])?;
     if !parsed.positionals.is_empty() {
-        return Err("species list takes no arguments, or --dir <folder>.".to_owned());
+        return Err(
+            "species list takes no arguments, or --dir <folder>, or --library on.".to_owned(),
+        );
+    }
+    if let Some(value) = parsed.option("library")
+        && matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "on" | "true" | "1" | "yes"
+        )
+    {
+        print!("{}", crate::tree::library::list_text());
+        return Ok(());
     }
     let extra = parsed.option("dir").map(PathBuf::from);
     println!("{}", species::list_text(extra.as_deref()));
@@ -269,6 +294,14 @@ fn cmd_species_save(args: &[String]) -> Result<(), String> {
         "name",
         "seed-mode",
         "variation-seed",
+        "species-library",
+        "variation-preset",
+        "variation-file",
+        "variation-amount",
+        "crown-spread",
+        "leaf-color",
+        "leaf-colour",
+        "mutation",
     ])?;
     let Some(path) = parsed.positionals.first() else {
         return Err(
@@ -284,12 +317,39 @@ fn cmd_species_save(args: &[String]) -> Result<(), String> {
         Some(value) => Some(parse_u64(value, "seed")?),
         None => None,
     };
-    let sources = ["preset", "scene", "species"]
+    let sources = ["preset", "scene", "species", "species-library"]
         .iter()
         .filter(|name| parsed.option(name).is_some())
         .count();
     if sources > 1 {
-        return Err("Use one of --preset, --scene or --species, not more than one.".to_owned());
+        return Err(
+            "Use one of --preset, --scene, --species or --species-library, not more than one."
+                .to_owned(),
+        );
+    }
+    if let Some(id) = parsed.option("species-library") {
+        let options = SceneOptions::from_parsed(&parsed)?;
+        let entry = crate::tree::library::find(id).ok_or_else(|| {
+            format!("No library species named '{id}'. Use `grove species list --library`.")
+        })?;
+        let mut species = entry.species();
+        let scene = library_scene(entry.id, &options)?;
+        species.variation = scene.variation;
+        species.set_seed_mode(scene.seed_mode, scene.params.seed);
+        if let Some(name) = parsed
+            .option("name")
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            species.name = name.to_owned();
+        }
+        species::save_species_file(&out, &species)?;
+        println!(
+            "Saved library species “{}” to {}.",
+            species.name,
+            out.display()
+        );
+        return Ok(());
     }
     let (fallback_name, mut params, materials) = if let Some(scene_path) = parsed.option("scene") {
         let scene = scene::load_scene(Path::new(scene_path))?;
@@ -351,6 +411,188 @@ fn cmd_species_save(args: &[String]) -> Result<(), String> {
         out.display()
     );
     Ok(())
+}
+
+/// `grove variation list` and `grove variation save`.
+fn cmd_variation(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(&args[1..])?;
+    let Some(action) = parsed.positionals.first().map(String::as_str) else {
+        return Err(
+            "variation needs an action: `grove variation list` or `grove variation save out.variation.json`."
+                .to_owned(),
+        );
+    };
+    match action {
+        "list" => {
+            parsed.reject_unknown(&["dir"])?;
+            let dir = parsed
+                .option("dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(crate::tree::variation_preset::VARIATION_DIR));
+            let mut list = crate::tree::variation_preset::saved_presets(&dir);
+            for saved in crate::tree::variation_preset::saved_presets(Path::new(
+                crate::tree::variation_preset::EXAMPLE_DIR,
+            )) {
+                if !list
+                    .iter()
+                    .any(|entry| entry.preset.name == saved.preset.name)
+                {
+                    list.push(saved);
+                }
+            }
+            if list.is_empty() {
+                println!(
+                    "No variation presets. Save one with `grove variation save out.variation.json --name NAME`."
+                );
+            }
+            for saved in &list {
+                let v = &saved.preset.variation;
+                println!(
+                    "{:<18} {}  seed {} · amount {:.2} · height {:.2} · crown {:.2} · leaf colour {:.2} · mutation {:.2}",
+                    saved.preset.name,
+                    saved.path.display(),
+                    v.seed,
+                    v.amount,
+                    v.trunk_height,
+                    v.crown_spread,
+                    v.leaf_color,
+                    v.mutation
+                );
+            }
+            Ok(())
+        }
+        "save" => {
+            parsed.reject_unknown(&[
+                "name",
+                "summary",
+                "species",
+                "scene",
+                "preset",
+                "species-library",
+                "seed",
+                "variation-seed",
+                "seed-mode",
+                "individual",
+                "amount",
+                "height",
+                "radius",
+                "crown-spread",
+                "branch-angle",
+                "branch-count",
+                "foliage-size",
+                "leaf-color",
+                "leaf-colour",
+                "lean",
+                "twist",
+                "mutation",
+            ])?;
+            let out = match parsed.positionals.get(1) {
+                Some(path) => PathBuf::from(path),
+                None => return Err(
+                    "variation save needs an output file, for example: grove variation save my.variation.json --name \"Wide grove\""
+                        .to_owned(),
+                ),
+            };
+            let mut variation = if let Some(path) = parsed.option("species") {
+                let species = species::load_any_species_file(Path::new(path))?;
+                species.variation
+            } else if let Some(path) = parsed.option("scene") {
+                scene::load_scene(Path::new(path))?.variation
+            } else if let Some(id) = parsed.option("species-library") {
+                let entry = crate::tree::library::find(id).ok_or_else(|| {
+                    format!("No library species named '{id}'. Use `grove species list --library`.")
+                })?;
+                entry.species().variation
+            } else {
+                let mut variation = crate::species::Variation::small();
+                variation.seed = 1;
+                variation
+            };
+            if let Some(value) = parsed.option("amount") {
+                variation.amount = parse_f32(value, "amount")?;
+            }
+            let leaf_colour = parsed
+                .option("leaf-color")
+                .or_else(|| parsed.option("leaf-colour"));
+            for (key, value, slot) in [
+                (
+                    "height",
+                    parsed.option("height"),
+                    &mut variation.trunk_height,
+                ),
+                (
+                    "radius",
+                    parsed.option("radius"),
+                    &mut variation.trunk_radius,
+                ),
+                (
+                    "crown-spread",
+                    parsed.option("crown-spread"),
+                    &mut variation.crown_spread,
+                ),
+                (
+                    "branch-angle",
+                    parsed.option("branch-angle"),
+                    &mut variation.branch_angle,
+                ),
+                (
+                    "branch-count",
+                    parsed.option("branch-count"),
+                    &mut variation.branch_count,
+                ),
+                (
+                    "foliage-size",
+                    parsed.option("foliage-size"),
+                    &mut variation.foliage_size,
+                ),
+                ("leaf-color", leaf_colour, &mut variation.leaf_color),
+                ("lean", parsed.option("lean"), &mut variation.lean),
+                ("twist", parsed.option("twist"), &mut variation.twist),
+                (
+                    "mutation",
+                    parsed.option("mutation"),
+                    &mut variation.mutation,
+                ),
+            ] {
+                if let Some(value) = value {
+                    *slot = parse_f32(value, key)?;
+                }
+            }
+            if let Some(seed) = parsed
+                .option("variation-seed")
+                .or_else(|| parsed.option("seed"))
+            {
+                variation.seed = parse_u64(seed, "variation-seed")?;
+            }
+            let name = parsed
+                .option("name")
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    out.file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("Untitled variation")
+                        .replace(['_', '-'], " ")
+                });
+            let mut preset = crate::tree::variation_preset::VariationPreset::new(name, variation);
+            if let Some(summary) = parsed.option("summary") {
+                preset.summary = summary.trim().to_owned();
+            }
+            crate::tree::variation_preset::save_preset(&out, &preset)?;
+            println!(
+                "Saved variation preset “{}” (seed {}, amount {:.2}) to {}.",
+                preset.name,
+                preset.variation.seed,
+                preset.variation.amount,
+                out.display()
+            );
+            Ok(())
+        }
+        other => Err(format!(
+            "Unknown variation action '{other}'. Use list or save."
+        )),
+    }
 }
 
 fn scene_name(path: &str) -> String {
@@ -795,6 +1037,20 @@ impl RootOverrides {
 pub struct SceneOptions {
     /// Overrides the base seed of the plant.
     pub seed: Option<u64>,
+    /// Builds the plant from the built-in species library.
+    pub species_library: Option<String>,
+    /// Applies a named variation preset from grove_variations or examples.
+    pub variation_preset: Option<String>,
+    /// Applies a variation preset from a file.
+    pub variation_file: Option<String>,
+    /// Overrides the variation amount (scales every range).
+    pub variation_amount: Option<f32>,
+    /// Overrides the crown spread range.
+    pub crown_spread: Option<f32>,
+    /// Overrides the leaf colour range.
+    pub leaf_color: Option<f32>,
+    /// Overrides the mutation amount.
+    pub mutation: Option<f32>,
     /// Overrides the whole-plant variation seed.
     pub variation_seed: Option<u64>,
     /// The individual plant index. In Forest mode it is the forest offset.
@@ -905,6 +1161,26 @@ impl SceneOptions {
         }
         if let Some(value) = parsed.option("variation-seed") {
             options.variation_seed = Some(parse_u64(value, "variation-seed")?);
+        }
+        options.species_library = parsed.option("species-library").map(str::to_owned);
+        options.variation_preset = parsed.option("variation-preset").map(str::to_owned);
+        options.variation_file = parsed.option("variation-file").map(str::to_owned);
+        for (key, slot) in [
+            ("variation-amount", &mut options.variation_amount),
+            ("crown-spread", &mut options.crown_spread),
+            ("leaf-color", &mut options.leaf_color),
+            ("mutation", &mut options.mutation),
+        ] {
+            let value = if key == "leaf-color" {
+                parsed
+                    .option("leaf-color")
+                    .or_else(|| parsed.option("leaf-colour"))
+            } else {
+                parsed.option(key)
+            };
+            if let Some(value) = value {
+                *slot = Some(parse_f32(value, key)?);
+            }
         }
         if let Some(value) = parsed.option("individual") {
             options.individual = Some(parse_u64(value, "individual")?);
@@ -1414,7 +1690,104 @@ pub fn load_forest_file(path: &Path) -> Result<ForestParams, String> {
 }
 
 /// Apply variation and forest options to a scene in place.
+/// Resolve a named variation preset: a file path, a preset in
+/// `grove_variations`, or a preset shipped in `examples/variations`.
+pub fn find_variation_preset(
+    name: &str,
+) -> Result<crate::tree::variation_preset::VariationPreset, String> {
+    let trimmed = name.trim();
+    if trimmed.ends_with(".json") {
+        return crate::tree::variation_preset::load_preset(Path::new(trimmed));
+    }
+    let wanted = trimmed.to_ascii_lowercase();
+    let wanted_slug = crate::tree::variation_preset::slug(trimmed);
+    for dir in [
+        crate::tree::variation_preset::VARIATION_DIR,
+        crate::tree::variation_preset::EXAMPLE_DIR,
+    ] {
+        for saved in crate::tree::variation_preset::saved_presets(Path::new(dir)) {
+            let preset = saved.preset;
+            let slug = crate::tree::variation_preset::slug(&preset.name);
+            if preset.name.eq_ignore_ascii_case(trimmed) || slug == wanted_slug || slug == wanted {
+                return Ok(preset);
+            }
+        }
+    }
+    Err(format!(
+        "No variation preset named '{name}'. Save one with `grove variation save`, or list them with `grove variation list`."
+    ))
+}
+
+/// Copy a library or saved species into a scene.
+pub fn apply_species_to_scene(scene: &mut SceneFile, species: &SpeciesFile) {
+    scene.params = species.params();
+    scene.materials = species.materials.clone();
+    scene.variation = species.variation.clamped();
+    scene.seed_mode = species.seed.mode;
+    scene.season = species.season;
+    scene.season_amount = species.season_amount;
+    scene.forest.season = species.season;
+    scene.forest.season_amount = species.season_amount;
+    scene.stage = species.stage;
+    scene.stage_blend = species.stage_blend;
+    scene.age = species.age;
+    scene.lifespan = species.lifespan;
+    scene.growth_rate = species.growth_rate;
+    scene.forest.stage = species.stage;
+    scene.forest.stage_blend = species.stage_blend;
+    scene.forest.age = species.age;
+    scene.forest.lifespan = species.lifespan;
+    scene.forest.growth_rate = species.growth_rate;
+}
+
+/// Build a scene from a built-in species library id and the command options.
+pub fn library_scene(id: &str, options: &SceneOptions) -> Result<SceneFile, String> {
+    let species = crate::tree::library::build_species(id).ok_or_else(|| {
+        format!("No library species named '{id}'. Use `grove species list --library`.")
+    })?;
+    let params = species.params();
+    let mut scene = SceneFile::new(
+        params,
+        species.materials.clone(),
+        Wind::default(),
+        LOD_COUNT,
+        1.0,
+    );
+    apply_species_to_scene(&mut scene, &species);
+    apply_scene_options(&mut scene, options)?;
+    Ok(scene)
+}
+
 pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Result<(), String> {
+    if let Some(id) = &options.species_library {
+        let species = crate::tree::library::build_species(id).ok_or_else(|| {
+            format!("No library species named '{id}'. Use `grove species list --library`.")
+        })?;
+        apply_species_to_scene(scene, &species);
+    }
+    if let Some(name) = &options.variation_preset {
+        let preset = find_variation_preset(name)?;
+        scene.variation = preset.variation.clamped();
+        scene.variation_preset = Some(preset.name);
+    }
+    if let Some(path) = &options.variation_file {
+        let preset = crate::tree::variation_preset::load_preset(Path::new(path))?;
+        scene.variation = preset.variation.clamped();
+        scene.variation_preset = Some(preset.name);
+    }
+    if let Some(amount) = options.variation_amount {
+        scene.variation.amount = amount;
+    }
+    if let Some(spread) = options.crown_spread {
+        scene.variation.crown_spread = spread;
+    }
+    if let Some(colour) = options.leaf_color {
+        scene.variation.leaf_color = colour;
+    }
+    if let Some(mutation) = options.mutation {
+        scene.variation.mutation = mutation;
+    }
+    scene.variation = scene.variation.clamped();
     if let Some(seed) = options.seed {
         scene.params.seed = seed;
     }
@@ -1763,22 +2136,7 @@ pub fn scene_from_species_with(path: &Path, options: &SceneOptions) -> Result<Sc
         LOD_COUNT,
         1.0,
     );
-    scene.season = species.season;
-    scene.season_amount = species.season_amount;
-    scene.forest.season = species.season;
-    scene.forest.season_amount = species.season_amount;
-    scene.stage = species.stage;
-    scene.stage_blend = species.stage_blend;
-    scene.age = species.age;
-    scene.lifespan = species.lifespan;
-    scene.growth_rate = species.growth_rate;
-    scene.forest.stage = species.stage;
-    scene.forest.stage_blend = species.stage_blend;
-    scene.forest.age = species.age;
-    scene.forest.lifespan = species.lifespan;
-    scene.forest.growth_rate = species.growth_rate;
-    scene.variation = species.variation;
-    scene.seed_mode = species.seed.mode;
+    apply_species_to_scene(&mut scene, &species);
     apply_scene_options(&mut scene, options)?;
     Ok(scene)
 }
@@ -1814,7 +2172,9 @@ fn species_scene(parsed: &Parsed, command: &str) -> Result<SceneFile, String> {
                 scene
             }
             (None, None) => {
-                if let Some(preset) = parsed.option("preset") {
+                if let Some(id) = parsed.option("species-library") {
+                    library_scene(id, &options)?
+                } else if let Some(preset) = parsed.option("preset") {
                     let mut scene = new_scene(preset, None)?;
                     apply_scene_options(&mut scene, &options)?;
                     scene
@@ -1838,6 +2198,14 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "out",
         "species",
         "variation-seed",
+        "species-library",
+        "variation-preset",
+        "variation-file",
+        "variation-amount",
+        "crown-spread",
+        "leaf-color",
+        "leaf-colour",
+        "mutation",
         "individual",
         "seed-mode",
         "forest",
@@ -1911,6 +2279,15 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
             label,
             scene_from_species_with(Path::new(species_path), &options)?,
         )
+    } else if let Some(id) = parsed.option("species-library") {
+        let entry = crate::tree::library::find(id).ok_or_else(|| {
+            format!("No library species named '{id}'. Use `grove species list --library`.")
+        })?;
+        if parsed.option("preset").is_some() {
+            return Err("new: use either --preset or --species-library, not both.".to_owned());
+        }
+        let scene = library_scene(entry.id, &options)?;
+        (entry.name.to_owned(), scene)
     } else {
         let preset = parsed.require("preset")?;
         let mut scene = new_scene(preset, seed)?;
@@ -1974,6 +2351,14 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "preset",
         "seed",
         "variation-seed",
+        "species-library",
+        "variation-preset",
+        "variation-file",
+        "variation-amount",
+        "crown-spread",
+        "leaf-color",
+        "leaf-colour",
+        "mutation",
         "individual",
         "seed-mode",
         "forest",
@@ -2174,6 +2559,14 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "preset",
         "seed",
         "variation-seed",
+        "species-library",
+        "variation-preset",
+        "variation-file",
+        "variation-amount",
+        "crown-spread",
+        "leaf-color",
+        "leaf-colour",
+        "mutation",
         "individual",
         "seed-mode",
         "forest",
@@ -2273,6 +2666,14 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "preset",
         "seed",
         "variation-seed",
+        "species-library",
+        "variation-preset",
+        "variation-file",
+        "variation-amount",
+        "crown-spread",
+        "leaf-color",
+        "leaf-colour",
+        "mutation",
         "individual",
         "seed-mode",
         "forest",
@@ -2373,6 +2774,14 @@ fn cmd_preset(args: &[String]) -> Result<(), String> {
                 "preset-file",
                 "seed",
                 "variation-seed",
+                "species-library",
+                "variation-preset",
+                "variation-file",
+                "variation-amount",
+                "crown-spread",
+                "leaf-color",
+                "leaf-colour",
+                "mutation",
                 "individual",
                 "seed-mode",
                 "forest",
@@ -2464,6 +2873,37 @@ fn cmd_preset(args: &[String]) -> Result<(), String> {
             "Unknown preset command '{other}'. Use preset save or preset list."
         )),
     }
+}
+
+/// `grove batch <manifest>`: build and export every job in a JSON manifest
+/// with no window. Progress lines and the summary are printed by `batch::run`.
+fn cmd_batch(args: &[String]) -> Result<(), String> {
+    let mut manifest: Option<&str> = None;
+    for arg in args {
+        if arg.starts_with("--") {
+            return Err(format!(
+                "Unknown option '{arg}' for batch. Use: grove batch <manifest>"
+            ));
+        }
+        if manifest.is_some() {
+            return Err("batch takes one manifest file, for example: grove batch examples/batch/manifest.json".to_owned());
+        }
+        manifest = Some(arg.as_str());
+    }
+    let Some(path) = manifest else {
+        return Err(
+            "batch needs a manifest file, for example: grove batch examples/batch/manifest.json"
+                .to_owned(),
+        );
+    };
+    let summary = crate::batch::run(Path::new(path))?;
+    if summary.failed > 0 {
+        return Err(format!(
+            "{} of {} batch jobs failed.",
+            summary.failed, summary.total
+        ));
+    }
+    Ok(())
 }
 
 fn cmd_import_lods(args: &[String]) -> Result<(), String> {

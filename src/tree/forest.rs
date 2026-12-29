@@ -667,6 +667,10 @@ pub fn seed_for(base: u64, scatter: u64, offset: u64) -> u64 {
     base ^ mix64(scatter.wrapping_add(mix64(offset)))
 }
 
+/// Distinct shape and colour variants each species and LOD gets in the
+/// instanced viewport when variation is on.
+pub const FOREST_SHAPE_VARIANTS: usize = 4;
+
 /// How a forest turns species variation into per-tree differences.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ForestVariation {
@@ -1619,6 +1623,28 @@ fn resolved_stage(
     ((stage, blend), None)
 }
 
+/// The bark and leaf materials of one tree, with the per-plant leaf colour
+/// shift from its variation applied. The shift uses the same tree key as the
+/// geometry, so a seed and an individual offset reproduce the same colours.
+fn tree_materials(
+    setup: &SpeciesSetup,
+    forest_seed: u64,
+    instance: &TreeInstance,
+    global: Option<&ForestVariation>,
+) -> Materials {
+    let mut materials = setup.materials.clone();
+    let colour_on = global.is_some_and(|value| !value.variation.is_zero());
+    if let Some((variation, _)) = setup.variation
+        && colour_on
+        && !variation.is_zero()
+    {
+        let offset = global.map(|value| value.individual_offset).unwrap_or(0);
+        let key = instance.tree_seed(offset, forest_seed);
+        materials.leaf_color = variation.apply_leaf_colour(materials.leaf_color, key);
+    }
+    materials
+}
+
 /// Build one tree of one species from its species setup at one growth stage.
 #[allow(clippy::too_many_arguments)]
 fn build_species_tree(
@@ -1863,7 +1889,7 @@ impl ForestScene {
                 level,
                 mesh,
                 species_name: setup.name.clone(),
-                materials: setup.materials.clone(),
+                materials: tree_materials(setup, forest.seed, &instance, variation),
                 season: setup.season,
                 season_amount: setup.season_amount,
                 stage,
@@ -1964,7 +1990,7 @@ impl ForestScene {
                         stage_blend,
                     ),
                     species_name: setup.name.clone(),
-                    materials: setup.materials.clone(),
+                    materials: tree_materials(setup, forest.seed, &instance, Some(variation)),
                     season: setup.season,
                     season_amount: setup.season_amount,
                     stage,
@@ -2516,7 +2542,20 @@ impl ForestScene {
     /// one instanced call per material part.
     pub fn instance_groups(&self, eye: Vec3) -> Vec<InstanceGroup> {
         let textures = self.species_billboard_textures();
-        let mut groups: std::collections::BTreeMap<(usize, usize, usize), InstanceGroup> =
+        // With variation on, each species and LOD is split into a few shape
+        // variants. Every variant has its own canonical mesh and leaf colour,
+        // so the instanced forest shows plants of different sizes, angles and
+        // colours instead of one shape repeated. A forest with no variation
+        // keeps one group per species and LOD.
+        let variants = if self
+            .variation
+            .is_some_and(|variation| !variation.variation.is_zero())
+        {
+            FOREST_SHAPE_VARIANTS
+        } else {
+            1
+        };
+        let mut groups: std::collections::BTreeMap<(usize, usize, usize, usize), InstanceGroup> =
             std::collections::BTreeMap::new();
         for tree in &self.trees {
             if self.species.is_empty() {
@@ -2540,27 +2579,33 @@ impl ForestScene {
             } else {
                 tree.level.min(LOD_COUNT as usize - 1)
             };
-            let key = (species_index, level, view);
+            let variant = if is_billboard {
+                0
+            } else {
+                tree.instance.index as usize % variants
+            };
+            let key = (species_index, level, view, variant);
             let group = groups.entry(key).or_insert_with(|| {
+                // The canonical mesh of this species, LOD and shape variant,
+                // built from a neutral instance, so every tree in the group
+                // shares one mesh while trees in other variants differ.
+                let canonical = TreeInstance {
+                    index: variant as u32,
+                    position: [0.0, 0.0],
+                    ground_height: 0.0,
+                    rotation_degrees: 0.0,
+                    scale: 1.0,
+                    seed_offset: variant as u64,
+                    species: species_index as u32,
+                    tint: [1.0, 1.0, 1.0],
+                    tilt_degrees: [0.0, 0.0],
+                };
                 let (bark, leaves, cards) = if is_billboard {
                     let cards = billboard
                         .map(|b| b.view_mesh(view).leaves)
                         .unwrap_or_default();
                     (MeshData::default(), MeshData::default(), cards)
                 } else {
-                    // The canonical mesh of this species and LOD, built from a
-                    // neutral instance, so every tree in the group shares it.
-                    let canonical = TreeInstance {
-                        index: 0,
-                        position: [0.0, 0.0],
-                        ground_height: 0.0,
-                        rotation_degrees: 0.0,
-                        scale: 1.0,
-                        seed_offset: 0,
-                        species: species_index as u32,
-                        tint: [1.0, 1.0, 1.0],
-                        tilt_degrees: [0.0, 0.0],
-                    };
                     let mesh = build_species_tree(
                         setup,
                         self.forest.seed,
@@ -2579,15 +2624,22 @@ impl ForestScene {
                 };
                 let name = if is_billboard {
                     format!("{}_billboard_{}", setup.name, view)
+                } else if variants > 1 {
+                    format!("{}_lod{}_variant{}", setup.name, level, variant)
                 } else {
                     format!("{}_lod{}", setup.name, level)
+                };
+                let materials = if is_billboard {
+                    setup.materials.clone()
+                } else {
+                    tree_materials(setup, self.forest.seed, &canonical, self.variation.as_ref())
                 };
                 InstanceGroup {
                     species: species_index,
                     level,
                     view,
                     name,
-                    materials: setup.materials.clone(),
+                    materials,
                     card_texture: if is_billboard {
                         textures.get(species_index).cloned().flatten()
                     } else {

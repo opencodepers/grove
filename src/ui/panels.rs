@@ -1,7 +1,7 @@
 //! The five panels: Generation, Properties, Timeline, Materials and Output.
 
 use super::widgets::*;
-use crate::app::{AppState, GrowthStage, LogLevel, Panel, SceneObject, Season};
+use crate::app::{AppState, GrowthStage, LogLevel, Panel, SceneObject, Season, Tool};
 use crate::generator::GraphKind;
 use crate::theme::{self, Theme};
 use crate::tree::forest::{ForestParams, ForestSpecies, ScatterMode, SceneMode};
@@ -3830,6 +3830,23 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 ui.add_space(10.0);
                 if ui
+                    .button("Species…")
+                    .on_hover_text(
+                        "Open the Species browser: thumbnails, search and a live preview.",
+                    )
+                    .clicked()
+                {
+                    state.species_browser_window = true;
+                }
+                if ui
+                    .button("Variation…")
+                    .on_hover_text("Open the variation controls and named presets.")
+                    .clicked()
+                {
+                    state.refresh_variation_presets();
+                    state.variation_window = true;
+                }
+                if ui
                     .button("Global properties…")
                     .on_hover_text("Open the scene window.")
                     .clicked()
@@ -3853,6 +3870,11 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                     state.randomize();
                 }
             });
+
+            if state.tool == Tool::Sculpt && !state.scene_mode().is_forest() {
+                state.sculpt_panel(ui, &mut changed);
+            }
+            state.species_panel(ui);
 
             let tree_form = state.params.form.is_tree();
             if tree_form {

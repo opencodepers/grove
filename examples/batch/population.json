@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "jobs": [
+    {
+      "kind": "population",
+      "name": "Small mixed grove",
+      "seed": 7,
+      "count": 6,
+      "width": 16,
+      "depth": 16,
+      "format": "glb",
+      "out": "out/population.glb",
+      "species": [
+        { "species": "../species/meadow_oak.species.json", "share": 2 },
+        { "preset": "fern", "share": 2 },
+        { "preset": "grass", "share": 3 }
+      ]
+    }
+  ]
+}

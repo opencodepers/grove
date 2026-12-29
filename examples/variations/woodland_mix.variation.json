@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "Woodland mix",
+  "summary": "A varied woodland: different heights, crown spreads and leaf colours, with light mutation.",
+  "variation": {
+    "seed": 4242,
+    "amount": 1.0,
+    "trunk_height": 0.18,
+    "trunk_radius": 0.14,
+    "crown_spread": 0.18,
+    "branch_angle": 0.12,
+    "branch_count": 0.16,
+    "foliage_size": 0.16,
+    "leaf_color": 0.2,
+    "lean": 0.24,
+    "twist": 0.14,
+    "mutation": 0.08
+  }
+}

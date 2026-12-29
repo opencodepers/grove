@@ -25,6 +25,9 @@ pub const EXAMPLES_DIR: &str = "examples/species";
 /// 50 percent below or above the base value.
 pub const MAX_VARIATION_RANGE: f32 = 0.5;
 
+/// Largest variation amount: 2 doubles every range.
+pub const MAX_VARIATION_AMOUNT: f32 = 2.0;
+
 /// Full swing of the lean variation, in degrees.
 pub const LEAN_VARIATION_SPAN: f32 = 15.0;
 
@@ -103,33 +106,56 @@ pub struct Variation {
     /// Whole-plant seed for the variation draw. It is mixed with the base
     /// seed, the seed mode and the individual index.
     pub seed: u64,
+    /// Overall variation amount, 0 to 2. It scales every range, the leaf
+    /// colour shift and the mutation. 0 makes every plant an identical copy,
+    /// 1 uses the ranges as written and 2 doubles them.
+    #[serde(default = "default_variation_amount")]
+    pub amount: f32,
     /// Trunk height range, as a fraction of the base height.
     pub trunk_height: f32,
     /// Trunk radius range, as a fraction of the base radius.
     pub trunk_radius: f32,
+    /// Crown spread range, as a fraction of the branch spread.
+    #[serde(default)]
+    pub crown_spread: f32,
     /// Branch angle range, as a fraction of the split angle.
     pub branch_angle: f32,
     /// Branch count range, as a fraction of the base count.
     pub branch_count: f32,
     /// Foliage size range, as a fraction of the leaf size.
     pub foliage_size: f32,
+    /// Leaf colour range, as a fraction of the leaf colour shift.
+    #[serde(default)]
+    pub leaf_color: f32,
     /// Lean range, as a fraction of 15 degrees.
     pub lean: f32,
     /// Twist range, as a fraction of 30 degrees.
     pub twist: f32,
+    /// Mutation amount, 0 to 0.5. Each plant gets extra seeded changes to
+    /// gnarl, droop, branch length and sometimes the trunk curve and spread.
+    #[serde(default)]
+    pub mutation: f32,
+}
+
+fn default_variation_amount() -> f32 {
+    1.0
 }
 
 impl Default for Variation {
     fn default() -> Self {
         Self {
             seed: 0,
+            amount: 1.0,
             trunk_height: 0.0,
             trunk_radius: 0.0,
+            crown_spread: 0.0,
             branch_angle: 0.0,
             branch_count: 0.0,
             foliage_size: 0.0,
+            leaf_color: 0.0,
             lean: 0.0,
             twist: 0.0,
+            mutation: 0.0,
         }
     }
 }
@@ -145,39 +171,64 @@ impl Variation {
     pub fn small() -> Self {
         Self {
             seed: 0,
+            amount: 1.0,
             trunk_height: 0.04,
             trunk_radius: 0.04,
+            crown_spread: 0.04,
             branch_angle: 0.04,
             branch_count: 0.04,
             foliage_size: 0.04,
+            leaf_color: 0.04,
             lean: 0.04,
             twist: 0.04,
+            mutation: 0.0,
         }
     }
 
     /// Clamp every range to its limit. Negative ranges become 0.
     pub fn clamped(self) -> Self {
+        let clamp = |value: f32| {
+            if value.is_finite() {
+                value.clamp(0.0, MAX_VARIATION_RANGE)
+            } else {
+                0.0
+            }
+        };
         Self {
             seed: self.seed,
-            trunk_height: self.trunk_height.clamp(0.0, MAX_VARIATION_RANGE),
-            trunk_radius: self.trunk_radius.clamp(0.0, MAX_VARIATION_RANGE),
-            branch_angle: self.branch_angle.clamp(0.0, MAX_VARIATION_RANGE),
-            branch_count: self.branch_count.clamp(0.0, MAX_VARIATION_RANGE),
-            foliage_size: self.foliage_size.clamp(0.0, MAX_VARIATION_RANGE),
-            lean: self.lean.clamp(0.0, MAX_VARIATION_RANGE),
-            twist: self.twist.clamp(0.0, MAX_VARIATION_RANGE),
+            amount: if self.amount.is_finite() {
+                self.amount.clamp(0.0, MAX_VARIATION_AMOUNT)
+            } else {
+                1.0
+            },
+            trunk_height: clamp(self.trunk_height),
+            trunk_radius: clamp(self.trunk_radius),
+            crown_spread: clamp(self.crown_spread),
+            branch_angle: clamp(self.branch_angle),
+            branch_count: clamp(self.branch_count),
+            foliage_size: clamp(self.foliage_size),
+            leaf_color: clamp(self.leaf_color),
+            lean: clamp(self.lean),
+            twist: clamp(self.twist),
+            mutation: clamp(self.mutation),
         }
     }
 
-    /// True when every range is zero, so no shape field changes.
+    /// True when every range is zero and the amount is full, so no shape
+    /// field changes.
     pub fn is_zero(&self) -> bool {
-        self.trunk_height.abs() < 1e-6
-            && self.trunk_radius.abs() < 1e-6
-            && self.branch_angle.abs() < 1e-6
-            && self.branch_count.abs() < 1e-6
-            && self.foliage_size.abs() < 1e-6
-            && self.lean.abs() < 1e-6
-            && self.twist.abs() < 1e-6
+        let clamped = self.clamped();
+        clamped.amount < 1e-6
+            || (clamped.trunk_height < 1e-6
+                && clamped.trunk_radius < 1e-6
+                && clamped.crown_spread < 1e-6
+                && clamped.branch_angle < 1e-6
+                && clamped.branch_count < 1e-6
+                && clamped.foliage_size < 1e-6
+                && clamped.leaf_color < 1e-6
+                && clamped.lean < 1e-6
+                && clamped.twist < 1e-6
+                && clamped.mutation < 1e-6)
     }
 
     /// The generator settings for one individual plant.
@@ -208,37 +259,70 @@ impl Variation {
         ));
         let signed = |rng: &mut SplitMix64| rng.next_f32() * 2.0 - 1.0;
 
+        let amount = variation.amount;
         let r = signed(&mut rng);
-        params.trunk_height = base.trunk_height * (1.0 + r * variation.trunk_height);
+        params.trunk_height = base.trunk_height * (1.0 + r * variation.trunk_height * amount);
 
         let r = signed(&mut rng);
-        params.base_radius = base.base_radius * (1.0 + r * variation.trunk_radius);
+        params.base_radius = base.base_radius * (1.0 + r * variation.trunk_radius * amount);
 
         let r = signed(&mut rng);
-        let angle_factor = 1.0 + r * variation.branch_angle;
+        params.spread = (base.spread * (1.0 + r * variation.crown_spread * amount)).clamp(0.0, 1.0);
+
+        let r = signed(&mut rng);
+        let angle_factor = 1.0 + r * variation.branch_angle * amount;
         params.split_angle = base.split_angle * angle_factor;
         for level in params.level_overrides.iter_mut().flatten() {
             level.angle *= angle_factor;
         }
 
         let r = signed(&mut rng);
-        let count_factor = (1.0 + r * variation.branch_count).max(0.0);
+        let count_factor = (1.0 + r * variation.branch_count * amount).max(0.0);
         params.branch_count = ((base.branch_count as f32 * count_factor).round() as u32).min(24);
         for level in params.level_overrides.iter_mut().flatten() {
             level.count = ((level.count as f32 * count_factor).round() as u32).min(24);
         }
 
         let r = signed(&mut rng);
-        params.leaf_size = base.leaf_size * (1.0 + r * variation.foliage_size);
+        params.leaf_size = base.leaf_size * (1.0 + r * variation.foliage_size * amount);
 
         let r = signed(&mut rng);
-        params.lean_degrees = base.lean_degrees + r * variation.lean * LEAN_VARIATION_SPAN;
+        params.lean_degrees = base.lean_degrees + r * variation.lean * LEAN_VARIATION_SPAN * amount;
 
         let r = signed(&mut rng);
-        let twist = base.forces.twist.strength + r * variation.twist * TWIST_VARIATION_SPAN;
+        let twist =
+            base.forces.twist.strength + r * variation.twist * TWIST_VARIATION_SPAN * amount;
         params.forces.twist.strength = twist;
         if variation.twist > 0.0 && twist.abs() > 1e-4 {
             params.forces.twist.on = true;
+        }
+
+        // Mutation: extra seeded changes on every plant, with occasional
+        // larger jumps in one trait so a population gets real oddities.
+        let mutation = variation.mutation * amount;
+        if mutation > 0.0 {
+            let r = signed(&mut rng);
+            params.gnarl = (base.gnarl + r * mutation * 1.2).clamp(0.0, 1.0);
+            let r = signed(&mut rng);
+            params.branch_droop = (base.branch_droop + r * mutation * 0.9).clamp(0.0, 1.0);
+            let r = signed(&mut rng);
+            params.length_ratio = (base.length_ratio * (1.0 + r * mutation * 0.45)).clamp(0.3, 0.9);
+            let roll = rng.next_f32();
+            let r = signed(&mut rng);
+            if roll < mutation * 1.4 {
+                params.curve = (base.curve + r * mutation * 2.2).clamp(-1.0, 1.0);
+                params.lean_degrees =
+                    (params.lean_degrees + r * mutation * 28.0).clamp(-45.0, 45.0);
+            }
+            let roll = rng.next_f32();
+            let r = signed(&mut rng);
+            if roll < mutation * 1.1 {
+                let delta = if r >= 0.0 { 1.0 } else { -1.0 };
+                params.branch_count =
+                    ((params.branch_count as f32 + delta * mutation * 8.0).round() as u32).min(24);
+                params.split_angle =
+                    (params.split_angle + delta * mutation * 22.0).clamp(5.0, 85.0);
+            }
         }
         params.clamped()
     }
@@ -246,6 +330,39 @@ impl Variation {
     /// Apply the ranges to a live plant, keeping its materials as they are.
     pub fn apply_to(&self, params: &mut TreeParams, mode: SeedMode, individual: u64) {
         *params = self.apply_individual(params, mode, individual);
+    }
+
+    /// The leaf colour for one individual: the base colour shifted by the
+    /// variation's leaf colour range and amount. A zero range returns the
+    /// base colour unchanged.
+    pub fn apply_leaf_colour(&self, base: [f32; 3], individual: u64) -> [f32; 3] {
+        let variation = self.clamped();
+        let amount = variation.leaf_color * variation.amount;
+        if amount <= 1e-6 {
+            return base;
+        }
+        let mut rng = SplitMix64::new(mix64(
+            variation
+                .seed
+                .wrapping_add(0xC0FF_EE12_3456_789B)
+                .wrapping_add(individual.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+        ));
+        let signed = |rng: &mut SplitMix64| rng.next_f32() * 2.0 - 1.0;
+        let warm = signed(&mut rng) * amount * 0.22;
+        let red = signed(&mut rng) * amount * 0.42 + warm;
+        let green = signed(&mut rng) * amount * 0.34;
+        let blue = signed(&mut rng) * amount * 0.42 - warm * 0.8;
+        [
+            (base[0] * (1.0 + red)).clamp(0.02, 1.0),
+            (base[1] * (1.0 + green)).clamp(0.02, 1.0),
+            (base[2] * (1.0 + blue)).clamp(0.02, 1.0),
+        ]
+    }
+
+    /// True when the leaf colour range can move a base colour.
+    pub fn varies_colour(&self) -> bool {
+        let clamped = self.clamped();
+        clamped.leaf_color > 1e-6 && clamped.amount > 1e-6
     }
 }
 
@@ -794,6 +911,39 @@ const PALM_KEYS: &[&str] = &[
     "branch_droop",
 ];
 
+const SHRUB_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "taper",
+    "root_flare",
+    "curve",
+    "lean_degrees",
+    "stems",
+    "branch_count",
+    "spread",
+    "branch_droop",
+    "gnarl",
+    "roots",
+];
+
+const GROUND_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "spread",
+    "branch_droop",
+    "gnarl",
+];
+
+const FLOWER_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "taper",
+    "curve",
+    "lean_degrees",
+    "spread",
+    "branch_droop",
+];
+
 /// The generator keys that apply to one plant form.
 pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
     let form_keys: &[&str] = match form {
@@ -802,6 +952,9 @@ pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
         PlantForm::Fern => FERN_KEYS,
         PlantForm::Bush => BUSH_KEYS,
         PlantForm::Palm => PALM_KEYS,
+        PlantForm::Shrub => SHRUB_KEYS,
+        PlantForm::Ground => GROUND_KEYS,
+        PlantForm::Flower => FLOWER_KEYS,
     };
     let mut keys = Vec::new();
     keys.extend_from_slice(form_keys);
@@ -818,11 +971,14 @@ pub fn variation_keys(form: PlantForm) -> Vec<&'static str> {
         "seed",
         "trunk_height",
         "trunk_radius",
+        "crown_spread",
         "foliage_size",
+        "leaf_color",
         "lean",
         "twist",
+        "mutation",
     ];
-    if form == PlantForm::Tree {
+    if form == PlantForm::Tree || form == PlantForm::Shrub {
         keys.push("branch_angle");
         keys.push("branch_count");
     }

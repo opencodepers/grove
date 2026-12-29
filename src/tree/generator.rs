@@ -930,7 +930,9 @@ pub fn generate_grown(params: &TreeParams, growth: f32) -> TreeMesh {
         return forms::generate_level(&params, 0, growth);
     }
     let structure = build_structure(&params, growth);
-    structure.mesh(&LodSettings::full(&params), 0)
+    let mut mesh = structure.mesh(&LodSettings::full(&params), 0);
+    crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+    mesh
 }
 
 /// Grow the full tree and return up to four levels of detail, LOD0 first.
@@ -948,7 +950,9 @@ pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMes
     }
     let structure = build_structure(&params, growth);
     let level = level.min(LOD_COUNT as usize - 1);
-    structure.mesh(&LodSettings::for_level(level, &params), level as u32)
+    let mut mesh = structure.mesh(&LodSettings::for_level(level, &params), level as u32);
+    crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+    mesh
 }
 
 /// The same levels of detail, built from a tree at `growth`.
@@ -960,7 +964,11 @@ pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<
     let structure = build_structure(&params, growth);
     let count = count.clamp(1, LOD_COUNT);
     (0..count)
-        .map(|level| structure.mesh(&LodSettings::for_level(level as usize, &params), level))
+        .map(|level| {
+            let mut mesh = structure.mesh(&LodSettings::for_level(level as usize, &params), level);
+            crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+            mesh
+        })
         .collect()
 }
 
@@ -975,10 +983,12 @@ pub fn generate_game_lods(params: &TreeParams, growth: f32, drop: f32) -> Vec<Tr
     let structure = build_structure(&params, growth);
     (0..3)
         .map(|level| {
-            structure.mesh(
+            let mut mesh = structure.mesh(
                 &LodSettings::for_game_level(level, &params, drop),
                 level as u32,
-            )
+            );
+            crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+            mesh
         })
         .collect()
 }

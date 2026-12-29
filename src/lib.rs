@@ -10,6 +10,8 @@
 pub mod agent;
 pub mod app;
 pub mod assets;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod batch;
 pub mod camera;
 pub mod export;
 pub mod game_export;

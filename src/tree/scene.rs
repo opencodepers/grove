@@ -85,6 +85,11 @@ pub struct SceneFile {
     /// rocks and stones. Older scenes load the default ground.
     #[serde(default)]
     pub ground_props: crate::tree::props::GroundProps,
+    /// Name of the variation preset the scene was saved with, when one was
+    /// applied. The variation values themselves live in `variation`, so a
+    /// scene opens the same even without the preset file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variation_preset: Option<String>,
 }
 
 fn default_lod_count() -> u32 {
@@ -127,6 +132,7 @@ impl SceneFile {
             seed_mode: SeedMode::Fixed,
             variation_index: 0,
             ground_props: crate::tree::props::GroundProps::default(),
+            variation_preset: None,
         }
     }
 
@@ -213,9 +219,18 @@ impl SceneFile {
         crate::tree::growth::stage_params(&self.seasonal_params(), stage, blend)
     }
 
-    /// The materials with the season's leaf colour, bark colour and snow.
+    /// The materials with the per-plant leaf colour variation and then the
+    /// season's leaf colour, bark colour and snow. The same colour shift is
+    /// used by the viewport, the headless render and the exports, so every
+    /// path shows the same individual.
     pub fn seasonal_materials(&self) -> Materials {
-        seasonal_materials(&self.materials, self.season, self.season_amount)
+        let mut base = self.materials.clone();
+        if self.variation.varies_colour() {
+            base.leaf_color = self
+                .variation
+                .apply_leaf_colour(base.leaf_color, self.variation_index);
+        }
+        seasonal_materials(&base, self.season, self.season_amount)
     }
 
     /// A copy of the scene with the season applied to its materials and leaf
@@ -351,6 +366,7 @@ impl SceneFile {
             variation: scene.variation.clamped(),
             seed_mode: scene.seed_mode,
             variation_index: scene.variation_index,
+            variation_preset: scene.variation_preset,
         })
     }
 }

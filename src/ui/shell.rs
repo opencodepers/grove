@@ -655,6 +655,7 @@ enum ToolAction {
     ModeGenerator,
     ModeNode,
     ModeFreehand,
+    ModeSculpt,
     EditAdd,
     EditVisibility,
     EditSeason,
@@ -700,6 +701,11 @@ const TOOL_CELLS: &[ToolCell] = &[
                 label: "Freehand",
                 icon: Icon::Squiggle,
                 action: ToolAction::ModeFreehand,
+            },
+            ToolItem {
+                label: "Sculpt",
+                icon: Icon::Circle,
+                action: ToolAction::ModeSculpt,
             },
         ],
     },
@@ -800,6 +806,11 @@ fn tool_state(state: &AppState, action: ToolAction) -> (bool, bool, &'static str
         ToolAction::ModeGenerator => (state.tool == Tool::Select, true, ""),
         ToolAction::ModeNode => (state.tool == Tool::Node, true, ""),
         ToolAction::ModeFreehand => (state.tool == Tool::Freehand, true, ""),
+        ToolAction::ModeSculpt => (
+            state.tool == Tool::Sculpt,
+            !state.scene_mode().is_forest(),
+            "Sculpt the trunk and branches with Push/Pull, Smooth, Pinch and Inflate brushes. Drag on the bark; the brush ring shows where the stroke lands.",
+        ),
         ToolAction::EditAdd => (false, true, ""),
         ToolAction::EditVisibility => (state.tree_visible, true, ""),
         ToolAction::EditSeason => (true, true, ""),
@@ -826,6 +837,7 @@ fn run_tool(state: &mut AppState, action: ToolAction) {
         ToolAction::ModeGenerator => state.tool = Tool::Select,
         ToolAction::ModeNode => state.tool = Tool::Node,
         ToolAction::ModeFreehand => state.tool = Tool::Freehand,
+        ToolAction::ModeSculpt => state.tool = Tool::Sculpt,
         ToolAction::EditAdd => state.add_branch_level(),
         ToolAction::EditVisibility => state.tree_visible = !state.tree_visible,
         ToolAction::EditLod => state.toggles.lod_preview = !state.toggles.lod_preview,
@@ -1082,6 +1094,7 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         state.freehand.clear();
         state.node_menu = None;
         state.paint_points.clear();
+        state.sculpt_cursor = None;
     }
 
     match state.tool {
@@ -1157,7 +1170,44 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                 state.paint_cursor = None;
             }
         }
-        Tool::Select | Tool::Paint => {
+        Tool::Sculpt if !state.scene_mode().is_forest() => {
+            let size = [rect.width(), rect.height()];
+            let local = |point: egui::Pos2| [point.x - rect.left(), point.y - rect.top()];
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                state.begin_sculpt_stroke();
+                if let Some(point) = ui.input(|input| input.pointer.interact_pos()) {
+                    state.sculpt_stroke_point(local(point), size);
+                }
+                ui.ctx().request_repaint();
+            }
+            if response.dragged_by(egui::PointerButton::Primary) {
+                if let Some(point) = ui.input(|input| input.pointer.interact_pos()) {
+                    state.sculpt_stroke_point(local(point), size);
+                }
+                ui.ctx().request_repaint();
+            }
+            if response.clicked() {
+                if let Some(point) = ui.input(|input| input.pointer.interact_pos()) {
+                    state.begin_sculpt_stroke();
+                    state.sculpt_stroke_point(local(point), size);
+                }
+                ui.ctx().request_repaint();
+            }
+            if response.dragged_by(egui::PointerButton::Secondary)
+                || response.dragged_by(egui::PointerButton::Middle)
+            {
+                state.camera.pan([pointer.x, pointer.y]);
+                ui.ctx().request_repaint();
+            }
+            let hover = ui.input(|input| input.pointer.hover_pos());
+            if response.hovered() || response.dragged_by(egui::PointerButton::Primary) {
+                state.sculpt_cursor =
+                    hover.and_then(|point| state.sculpt_hit_at_screen(local(point), size));
+            } else if hover.is_some() {
+                state.sculpt_cursor = None;
+            }
+        }
+        Tool::Select | Tool::Paint | Tool::Sculpt => {
             if response.dragged_by(egui::PointerButton::Primary) {
                 state.camera.orbit([pointer.x, pointer.y]);
                 ui.ctx().request_repaint();
@@ -1195,11 +1245,12 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     // settings before the frame is drawn.
     state.refresh_ground_props();
     let started = crate::time::Instant::now();
+    let effective_materials = state.effective_materials();
     let texture = state.viewport.render(
         &state.render_state,
         pixels,
         &state.camera,
-        &state.materials,
+        &effective_materials,
         state.mode,
         state.toggles.light_on,
         state.shadow_footprint(),
@@ -1247,6 +1298,12 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             paint_ring(ui, state, rect, center);
         }
     }
+    if state.tool == Tool::Sculpt
+        && !state.scene_mode().is_forest()
+        && let Some(hit) = state.sculpt_cursor
+    {
+        sculpt_ring(ui, state, rect, hit);
+    }
     crop_marks(ui, state, rect);
     if state.show.stats {
         status_strip(ui, state, rect);
@@ -1268,6 +1325,7 @@ fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         || state.ground_cover_window
         || state.shader_window
         || state.variation_window
+        || state.species_browser_window
         || state.atlas_window
     {
         return;
@@ -1379,6 +1437,66 @@ fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     });
                 });
         });
+}
+
+/// The sculpt brush ring at the cursor: a circle in the plane of the surface
+/// under the brush, with an inner ring where the falloff starts.
+fn sculpt_ring(ui: &mut egui::Ui, state: &AppState, rect: Rect, hit: crate::app::SculptHit) {
+    let width = rect.width();
+    let height = rect.height();
+    if width < 8.0 || height < 8.0 {
+        return;
+    }
+    let aspect = width / height;
+    let view = state.camera.view_projection(aspect);
+    let color = state.theme.tokens.components.viewport.accent;
+    let radius = state.sculpt_brush.clamped().radius;
+    let normal = hit.normal.normalize_or_zero();
+    if normal.length_squared() < 0.5 {
+        return;
+    }
+    let helper = if normal.y.abs() < 0.9 {
+        glam::Vec3::Y
+    } else {
+        glam::Vec3::X
+    };
+    let tangent = normal.cross(helper).normalize_or_zero();
+    let bitangent = normal.cross(tangent);
+    let ring = |r: f32| -> Option<Vec<egui::Pos2>> {
+        let segments = 48;
+        let mut points = Vec::with_capacity(segments);
+        for index in 0..segments {
+            let angle = index as f32 / segments as f32 * std::f32::consts::TAU;
+            let world = hit.point + tangent * (r * angle.cos()) + bitangent * (r * angle.sin());
+            let clip = view * glam::Vec4::new(world.x, world.y, world.z, 1.0);
+            if clip.w <= 1e-4 {
+                return None;
+            }
+            let ndc = clip.truncate() / clip.w;
+            points.push(pos2(
+                rect.left() + (ndc.x + 1.0) * 0.5 * width,
+                rect.top() + (1.0 - ndc.y) * 0.5 * height,
+            ));
+        }
+        Some(points)
+    };
+    let painter = ui.painter();
+    if let Some(points) = ring(radius) {
+        painter.add(egui::Shape::line(points.clone(), Stroke::new(2.0, color)));
+    }
+    if let Some(points) = ring(radius * 0.5) {
+        let soft = theme::with_alpha(color, 130);
+        painter.add(egui::Shape::line(points, Stroke::new(1.0, soft)));
+    }
+    let clip = view * glam::Vec4::new(hit.point.x, hit.point.y, hit.point.z, 1.0);
+    if clip.w > 1e-4 {
+        let ndc = clip.truncate() / clip.w;
+        let center = pos2(
+            rect.left() + (ndc.x + 1.0) * 0.5 * width,
+            rect.top() + (1.0 - ndc.y) * 0.5 * height,
+        );
+        painter.circle_filled(center, 2.5, color);
+    }
 }
 
 /// The brush ring on the ground: the outer rim and a softer inner ring that
@@ -2339,6 +2457,36 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         }
     }
 
+    if state.species_browser_window {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        let width = 880.0f32.min((screen.width() - 40.0).max(420.0));
+        let height = 620.0f32.min((screen.height() - 100.0).max(360.0));
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Species")),
+            "Species",
+            &mut open,
+        )
+        .resizable(true)
+        .width(width)
+        .height(height)
+        .fixed_size([width, height])
+        .pos(pos2(
+            (screen.center().x - width * 0.5).max(20.0),
+            (screen.center().y - height * 0.5).max(40.0),
+        ))
+        .show(&ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("species_browser_window")
+                .max_height(height - 40.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| state.species_browser_window(ui));
+        });
+        if !open {
+            state.species_browser_window = false;
+        }
+    }
+
     if state.variation_window {
         let mut open = true;
         let screen = ctx.viewport_rect();
@@ -2348,14 +2496,14 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
             &mut open,
         )
         .resizable(false)
-        .width(350.0)
-        .height(490.0)
-        .fixed_size([350.0, 490.0])
-        .pos(egui::pos2((screen.max.x - 380.0).max(8.0), 70.0))
+        .width(372.0)
+        .height(640.0)
+        .fixed_size([372.0, 640.0])
+        .pos(egui::pos2((screen.max.x - 400.0).max(8.0), 60.0))
         .show(&ctx, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("variation_window")
-                .max_height(470.0)
+                .max_height(620.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     state.variation_section(ui, false);

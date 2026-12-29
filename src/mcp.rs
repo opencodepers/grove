@@ -490,6 +490,17 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         environment: Default::default(),
         ecosystem: Default::default(),
         seed: optional_u64(args, "seed")?,
+        species_library: optional_str(args, "species_library")
+            .or(optional_str(args, "speciesLibrary")),
+        variation_preset: optional_str(args, "variation_preset")
+            .or(optional_str(args, "variationPreset")),
+        variation_file: optional_str(args, "variation_file")
+            .or(optional_str(args, "variationFile")),
+        variation_amount: optional_f32(args, "variation_amount")?
+            .or(optional_f32(args, "variationAmount")?),
+        crown_spread: optional_f32(args, "crown_spread")?.or(optional_f32(args, "crownSpread")?),
+        leaf_color: optional_f32(args, "leaf_color")?.or(optional_f32(args, "leafColor")?),
+        mutation: optional_f32(args, "mutation")?,
         variation_seed: optional_u64(args, "variation_seed")
             .map_err(|e| format!("{e} (variation_seed)"))?
             .or(optional_u64(args, "variationSeed").map_err(|e| format!("{e} (variationSeed)"))?),

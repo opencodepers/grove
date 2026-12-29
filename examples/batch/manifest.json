@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "jobs": [
+    {
+      "kind": "species",
+      "name": "Meadow oak",
+      "species": "../species/meadow_oak.species.json",
+      "seed": 11,
+      "format": "gltf",
+      "out": "out/meadow_oak.gltf"
+    },
+    {
+      "kind": "species",
+      "name": "Meadow grass",
+      "species": "../species/meadow_grass.species.json",
+      "seed": 12,
+      "format": "gltf",
+      "out": "out/meadow_grass.gltf"
+    },
+    {
+      "kind": "species",
+      "name": "Island palm",
+      "species": "../species/island_palm.species.json",
+      "seed": 13,
+      "format": "gltf",
+      "out": "out/island_palm.gltf"
+    }
+  ]
+}

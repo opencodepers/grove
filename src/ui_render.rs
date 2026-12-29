@@ -69,6 +69,16 @@ pub struct RenderOptions {
     pub species: Option<String>,
     /// Open the Global properties window, so the species list is in the image.
     pub species_window: bool,
+    /// Open the Species browser window with thumbnails, search and preview.
+    pub species_browser: bool,
+    /// Apply a built-in species library id before the image is drawn.
+    pub species_library: Option<String>,
+    /// Turn on the sculpt tool, add a few dabs and show the brush ring.
+    pub sculpt: bool,
+    /// Sculpt brush mode for the image: push_pull, smooth, pinch or inflate.
+    pub sculpt_mode: Option<String>,
+    /// Load a named variation preset before the image is drawn.
+    pub variation_preset: Option<String>,
     /// Show the variation ranges and controls from this species.
     pub variation: Option<crate::species::Variation>,
     /// Override the seed mode: fixed or random per plant.
@@ -248,6 +258,11 @@ impl Default for RenderOptions {
             forest_demo: false,
             species: None,
             species_window: false,
+            species_browser: false,
+            species_library: None,
+            sculpt: false,
+            sculpt_mode: None,
+            variation_preset: None,
             variation: None,
             seed_mode: None,
             variation_index: 0,
@@ -392,6 +407,14 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if options.species_window {
         state.scene_window = true;
+    }
+    if let Some(id) = &options.species_library {
+        state.apply_library_species(id);
+    }
+    state.species_browser_window = options.species_browser;
+    if let Some(name) = &options.variation_preset {
+        state.refresh_variation_presets();
+        state.load_variation_preset(name);
     }
     if options.forest {
         if options.forest_demo {
@@ -640,6 +663,54 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.camera.pitch = 0.14;
     }
     state.variation_window = options.variation_window;
+    if options.sculpt {
+        state.tool = crate::app::Tool::Sculpt;
+        if let Some(mode) = options
+            .sculpt_mode
+            .as_deref()
+            .and_then(crate::tree::sculpt::SculptMode::from_id)
+        {
+            state.sculpt_brush.mode = mode;
+        }
+        state.sculpt_brush.radius = 0.6;
+        state.sculpt_brush.strength = 0.65;
+        state.begin_sculpt_stroke();
+        let height = state.params.trunk_height;
+        let radius = state.params.base_radius;
+        let y = height * 0.3;
+        for (angle, lift, radius_scale) in [
+            (0.15f32, 0.0f32, 1.0f32),
+            (0.35, 0.22, 0.85),
+            (0.62, 0.42, 0.7),
+        ] {
+            let reach = radius * 1.15 * radius_scale;
+            let hit = crate::app::SculptHit {
+                point: glam::Vec3::new(
+                    angle.cos() * reach,
+                    y + lift * height * 0.12,
+                    angle.sin() * reach,
+                ),
+                normal: glam::Vec3::new(angle.cos(), 0.0, angle.sin()),
+                distance: 1.0,
+            };
+            state.add_sculpt_dab(&hit);
+        }
+        state.sculpt_cursor = state
+            .still_tree
+            .bark
+            .positions
+            .iter()
+            .map(|p| glam::Vec3::from_array(*p))
+            .filter(|p| {
+                (p.y - height * 0.34).abs() < height * 0.08 && p.z > 0.0 && p.x.abs() < radius * 1.2
+            })
+            .max_by(|a, b| a.z.total_cmp(&b.z))
+            .map(|point| crate::app::SculptHit {
+                normal: glam::Vec3::new(point.x, 0.0, point.z).normalize_or_zero(),
+                point,
+                distance: 1.0,
+            });
+    }
     state.select_node(Some(1));
     if options.settings {
         state.toggle_node_settings();
@@ -751,6 +822,10 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     let first = ctx.run_pass(first_input, |ctx| {
         ctx.root_ui(|ui| ui::build(ui, &mut state))
     });
+    // Advance the clock for the draw pass so floating windows that appear on
+    // the first pass finish their fade-in before the image is taken.
+    let mut raw_input = raw_input;
+    raw_input.time = Some(1.0);
     let output = ctx.run_pass(raw_input, |ctx| ctx.root_ui(|ui| ui::build(ui, &mut state)));
     let pixels_per_point = output.pixels_per_point;
     let paint_jobs = ctx.tessellate(output.shapes, pixels_per_point);

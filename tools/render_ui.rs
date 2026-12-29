@@ -101,6 +101,36 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             "--species-window" => {
                 options.species_window = true;
             }
+            "--species-browser" => {
+                options.species_browser = true;
+            }
+            "--species-library" => {
+                index += 1;
+                options.species_library = Some(
+                    args.get(index)
+                        .ok_or("--species-library needs an id")?
+                        .to_owned(),
+                );
+            }
+            "--sculpt" => {
+                options.sculpt = true;
+            }
+            "--sculpt-mode" => {
+                index += 1;
+                options.sculpt_mode = Some(
+                    args.get(index)
+                        .ok_or("--sculpt-mode needs a brush name")?
+                        .to_owned(),
+                );
+            }
+            "--variation-preset" => {
+                index += 1;
+                options.variation_preset = Some(
+                    args.get(index)
+                        .ok_or("--variation-preset needs a name")?
+                        .to_owned(),
+                );
+            }
             "--preset-library" => {
                 options.preset_library = true;
             }

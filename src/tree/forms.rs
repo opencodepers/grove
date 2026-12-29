@@ -9,6 +9,8 @@ use crate::tree::generator::{GraphKind, GraphNode, GrowthStats, MeshStats, NodeG
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 
+mod forms_extra;
+
 /// Leaf densities for LOD 0 to LOD 3. Every LOD keeps a subset of the same
 /// leaves, so the shape stays the same while the count falls.
 const LEAF_KEEP: [f32; 4] = [1.0, 0.78, 0.55, 0.36];
@@ -180,6 +182,29 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
         }
         PlantForm::Palm => {
             build_palm(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+        }
+        PlantForm::Shrub => {
+            forms_extra::build_shrub(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+        }
+        PlantForm::Ground => {
+            forms_extra::build_ground(
+                params,
+                rng,
+                &mut tubes,
+                &mut ribbons,
+                &mut cards,
+                &mut main_tubes,
+            );
+        }
+        PlantForm::Flower => {
+            forms_extra::build_flower(
+                params,
+                rng,
+                &mut tubes,
+                &mut ribbons,
+                &mut cards,
+                &mut main_tubes,
+            );
         }
     }
     FormStructure {
@@ -932,7 +957,9 @@ pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMes
     let params = params.clamped();
     let mut rng = Rng::new(params.seed);
     let structure = build_struct(&params, &mut rng);
-    structure.mesh_with_stats(level, growth).0
+    let mut mesh = structure.mesh_with_stats(level, growth).0;
+    crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+    mesh
 }
 
 /// Up to four levels of detail of a plant form, LOD0 first.
@@ -942,7 +969,11 @@ pub fn generate_lods(params: &TreeParams, count: u32, growth: f32) -> Vec<TreeMe
     let structure = build_struct(&params, &mut rng);
     let count = count.clamp(1, 4);
     (0..count)
-        .map(|level| structure.mesh_with_stats(level as usize, growth).0)
+        .map(|level| {
+            let mut mesh = structure.mesh_with_stats(level as usize, growth).0;
+            crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+            mesh
+        })
         .collect()
 }
 
@@ -965,7 +996,9 @@ pub fn generate_game_lods(params: &TreeParams, growth: f32, drop: f32) -> Vec<Tr
             } else {
                 3
             };
-            structure.mesh_with_stats(level, growth).0
+            let mut mesh = structure.mesh_with_stats(level, growth).0;
+            crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+            mesh
         })
         .collect()
 }
@@ -1084,6 +1117,81 @@ pub fn node_graph(params: &TreeParams, growth: f32) -> NodeGraph {
                 row: 0,
             });
             links.extend_from_slice(&[(0, 1), (1, 2)]);
+        }
+        PlantForm::Shrub => {
+            nodes.push(GraphNode {
+                kind: GraphKind::Trunk,
+                title: "Stems".to_owned(),
+                detail: format!("{} stems", structure.main_tubes),
+                column: 0,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Branch,
+                title: "Twigs".to_owned(),
+                detail: format!(
+                    "{} twigs",
+                    structure.tubes.len().saturating_sub(structure.main_tubes)
+                ),
+                column: 1,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Fronds,
+                title: "Leaves".to_owned(),
+                detail: format!("{} cards", leaf_count),
+                column: 2,
+                row: 0,
+            });
+            links.extend_from_slice(&[(0, 1), (1, 2)]);
+        }
+        PlantForm::Ground => {
+            nodes.push(GraphNode {
+                kind: GraphKind::Trunk,
+                title: "Rosette".to_owned(),
+                detail: format!("{} leaves", structure.ribbons.len()),
+                column: 0,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Fronds,
+                title: "Flowers".to_owned(),
+                detail: format!(
+                    "{} stalks, {} cards",
+                    structure.tubes.len().saturating_sub(1),
+                    leaf_count.saturating_sub(structure.ribbons.len())
+                ),
+                column: 1,
+                row: 0,
+            });
+            links.push((0, 1));
+        }
+        PlantForm::Flower => {
+            nodes.push(GraphNode {
+                kind: GraphKind::Trunk,
+                title: "Stem".to_owned(),
+                detail: "1 flower stem".to_owned(),
+                column: 0,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Fronds,
+                title: "Leaves".to_owned(),
+                detail: format!("{} ribbons", structure.ribbons.len()),
+                column: 1,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Branch,
+                title: "Flowers".to_owned(),
+                detail: format!(
+                    "{} cards",
+                    leaf_count.saturating_sub(structure.ribbons.len())
+                ),
+                column: 2,
+                row: 0,
+            });
+            links.extend_from_slice(&[(0, 1), (0, 2)]);
         }
     }
     let _ = growth;

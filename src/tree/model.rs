@@ -213,15 +213,24 @@ pub enum PlantForm {
     Bush,
     /// A bare ringed trunk with long drooping fronds at the top.
     Palm,
+    /// A woody multi-stem shrub with branching twigs and clustered leaves.
+    Shrub,
+    /// A low rosette of broad leaves and flower heads close to the ground.
+    Ground,
+    /// A flowering plant: a flower spike above basal leaves.
+    Flower,
 }
 
 impl PlantForm {
-    pub const ALL: [PlantForm; 5] = [
+    pub const ALL: [PlantForm; 8] = [
         PlantForm::Tree,
         PlantForm::Grass,
         PlantForm::Fern,
         PlantForm::Bush,
         PlantForm::Palm,
+        PlantForm::Shrub,
+        PlantForm::Ground,
+        PlantForm::Flower,
     ];
 
     pub fn label(self) -> &'static str {
@@ -231,6 +240,9 @@ impl PlantForm {
             PlantForm::Fern => "Fern",
             PlantForm::Bush => "Bush",
             PlantForm::Palm => "Palm",
+            PlantForm::Shrub => "Shrub",
+            PlantForm::Ground => "Ground plant",
+            PlantForm::Flower => "Flower",
         }
     }
 
@@ -241,6 +253,9 @@ impl PlantForm {
             PlantForm::Fern => "fern",
             PlantForm::Bush => "bush",
             PlantForm::Palm => "palm",
+            PlantForm::Shrub => "shrub",
+            PlantForm::Ground => "ground",
+            PlantForm::Flower => "flower",
         }
     }
 
@@ -259,11 +274,33 @@ impl PlantForm {
             PlantForm::Palm => {
                 "A bare ringed trunk with a crown of long drooping fronds. Tree branches and knots do not apply."
             }
+            PlantForm::Shrub => {
+                "Several woody stems with side twigs and clustered leaves. Tree zones, pruning and knots do not apply."
+            }
+            PlantForm::Ground => {
+                "A low rosette of broad leaves with flower heads close to the ground. Tree branches and knots do not apply."
+            }
+            PlantForm::Flower => {
+                "A flower spike above basal leaves, built from stems, ribbons and petal cards. Tree branches do not apply."
+            }
         }
     }
 
     pub fn is_tree(self) -> bool {
         self == PlantForm::Tree
+    }
+
+    /// True for the forms built by the classic branch generator.
+    pub fn is_branching_tree(self) -> bool {
+        self == PlantForm::Tree
+    }
+
+    /// True for shrubs and trees, which carry woody stems and bark.
+    pub fn is_woody(self) -> bool {
+        matches!(
+            self,
+            PlantForm::Tree | PlantForm::Shrub | PlantForm::Bush | PlantForm::Palm
+        )
     }
 }
 
@@ -642,6 +679,10 @@ pub struct TreeParams {
     /// Procedural roots under the trunk. Off leaves the tree unchanged.
     #[serde(default)]
     pub roots: Roots,
+    /// Sculpt strokes on the bark mesh: brush dabs in world space, applied in
+    /// order after the plant is built. Empty keeps the generated shape.
+    #[serde(default, skip_serializing_if = "crate::tree::sculpt::Sculpt::is_empty")]
+    pub sculpt: crate::tree::sculpt::Sculpt,
     /// Environment-aware growth: terrain, light and branch obstacles. Off by
     /// default, so every older scene builds exactly as before.
     #[serde(default)]
@@ -816,6 +857,7 @@ impl Default for TreeParams {
             prune: crate::tree::zones::Prune::default(),
             knots: crate::tree::zones::Knots::default(),
             roots: Roots::default(),
+            sculpt: crate::tree::sculpt::Sculpt::default(),
             environment: crate::tree::environment::Environment::default(),
             place: [0.0, 0.0],
         }
@@ -923,6 +965,7 @@ impl TreeParams {
             level.taper = level.taper.clamp(0.0, 1.0);
         }
         p.roots = p.roots.clamped();
+        p.sculpt = p.sculpt.clamped();
         p.environment = p.environment.clamped();
         p
     }

@@ -20,8 +20,11 @@ use crate::tree::forest::{
     ForestCamera, ForestParams, ForestScene, ForestVariation, LodCounts, SceneMode, TreeInstance,
     compose,
 };
+use crate::tree::library::{self, LibrarySpecies, SpeciesGroup, SpeciesParam};
 use crate::tree::paint::{PaintBrush, PaintStroke};
+use crate::tree::sculpt::{MirrorAxis, SculptDab, SculptFalloff, SculptMode};
 use crate::tree::studio::RuleChange;
+use crate::tree::variation_preset::{self, SavedVariation, VariationPreset};
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use std::path::{Path, PathBuf};
@@ -297,6 +300,59 @@ pub(crate) struct PaintUndo {
     stroke: PaintStroke,
 }
 
+/// The sculpt brush settings: what the stroke does and how wide it reaches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SculptBrush {
+    pub mode: SculptMode,
+    pub radius: f32,
+    pub strength: f32,
+    pub falloff: SculptFalloff,
+    pub symmetry: bool,
+    pub mirror_axis: MirrorAxis,
+}
+
+impl Default for SculptBrush {
+    fn default() -> Self {
+        Self {
+            mode: SculptMode::PushPull,
+            radius: 0.35,
+            strength: 0.5,
+            falloff: SculptFalloff::Smooth,
+            symmetry: false,
+            mirror_axis: MirrorAxis::X,
+        }
+    }
+}
+
+impl SculptBrush {
+    pub fn clamped(&self) -> Self {
+        Self {
+            radius: if self.radius.is_finite() {
+                self.radius.clamp(
+                    crate::tree::sculpt::MIN_RADIUS,
+                    crate::tree::sculpt::MAX_RADIUS,
+                )
+            } else {
+                0.35
+            },
+            strength: if self.strength.is_finite() {
+                self.strength.clamp(0.0, 1.0)
+            } else {
+                0.5
+            },
+            ..*self
+        }
+    }
+}
+
+/// Where the sculpt ray hit the bark mesh, in world space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SculptHit {
+    pub point: glam::Vec3,
+    pub normal: glam::Vec3,
+    pub distance: f32,
+}
+
 /// What a click in the viewport does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tool {
@@ -309,6 +365,8 @@ pub enum Tool {
     Freehand,
     /// A drag on the ground paints forest species with the brush.
     Paint,
+    /// A drag on the trunk or a branch sculpts the bark mesh.
+    Sculpt,
 }
 
 /// The season. It sets the leaf tint and how many leaves stay.
@@ -485,6 +543,31 @@ pub struct AppState {
     /// The path of the saved species that was last loaded, for its selected
     /// state in the species list.
     pub(crate) selected_species: Option<String>,
+    /// The library species last applied, for the browser's selected state and
+    /// the species parameter panel.
+    pub selected_library: Option<String>,
+    /// The Species browser window, its search text and group filter.
+    pub species_browser_window: bool,
+    pub species_search: String,
+    pub species_group: Option<SpeciesGroup>,
+    /// Rendered thumbnails of the library species and the live preview of the
+    /// selected one, keyed by what they were rendered from.
+    pub(crate) species_thumbnails: Vec<(String, egui::TextureHandle)>,
+    pub(crate) species_thumb_key: Option<String>,
+    pub(crate) species_preview: Option<(String, egui::TextureHandle)>,
+    pub(crate) species_preview_key: Option<String>,
+    /// Named variation presets, the name field and the selected preset.
+    pub variation_presets: Vec<SavedVariation>,
+    pub variation_preset_name: String,
+    pub variation_preset: Option<String>,
+    pub variation_status: String,
+    /// The sculpt brush settings and the brush ring under the cursor.
+    pub sculpt_brush: SculptBrush,
+    pub(crate) sculpt_cursor: Option<SculptHit>,
+    pub(crate) sculpt_last_point: Option<glam::Vec3>,
+    /// The unsculpted LODs of the current plant, so a dragged dab only
+    /// re-applies the sculpt list instead of rebuilding the plant.
+    pub(crate) sculpt_base_lods: Option<(TreeParams, f32, u32, Vec<TreeMesh>)>,
     /// Panel sizes and which panels are open.
     pub(crate) layout: Layout,
     pub(crate) timeline: Timeline,
@@ -972,6 +1055,24 @@ impl AppState {
             persist_theme: false,
             selected_preset,
             selected_species,
+            selected_library: None,
+            species_browser_window: false,
+            species_search: String::new(),
+            species_group: None,
+            species_thumbnails: Vec::new(),
+            species_thumb_key: None,
+            species_preview: None,
+            species_preview_key: None,
+            variation_presets: variation_preset::saved_presets(Path::new(
+                variation_preset::VARIATION_DIR,
+            )),
+            variation_preset_name: String::new(),
+            variation_preset: None,
+            variation_status: String::new(),
+            sculpt_brush: SculptBrush::default(),
+            sculpt_cursor: None,
+            sculpt_last_point: None,
+            sculpt_base_lods: None,
             layout: Layout::default(),
             timeline: Timeline::default(),
             toggles: Toggles::default(),
@@ -1207,8 +1308,37 @@ impl AppState {
         if tree_stale {
             let started = Instant::now();
             if self.variation_row {
+                self.sculpt_base_lods = None;
                 self.lods = vec![self.build_variation_row()];
+            } else if !effective.sculpt.is_empty() {
+                // Apply the sculpt on top of cached unsculpted LODs. During a
+                // dragged stroke only the dabs are applied again; the plant
+                // is not rebuilt.
+                let mut bare = effective.clone();
+                bare.sculpt = crate::tree::sculpt::Sculpt::default();
+                let base = match &self.sculpt_base_lods {
+                    Some((key, growth, count, lods))
+                        if *key == bare && *growth == self.growth && *count == self.lod_count =>
+                    {
+                        lods.clone()
+                    }
+                    _ => {
+                        let lods =
+                            generator::generate_lods_grown(&bare, self.lod_count, self.growth);
+                        self.sculpt_base_lods =
+                            Some((bare.clone(), self.growth, self.lod_count, lods.clone()));
+                        lods
+                    }
+                };
+                self.lods = base
+                    .into_iter()
+                    .map(|mut mesh| {
+                        crate::tree::sculpt::apply(&mut mesh, &effective.sculpt);
+                        mesh
+                    })
+                    .collect();
             } else {
+                self.sculpt_base_lods = None;
                 self.lods = generator::generate_lods_grown(&effective, self.lod_count, self.growth);
             }
             self.still_tree = self.lods.first().cloned().unwrap_or_default();
@@ -1228,7 +1358,7 @@ impl AppState {
                 &self.render_state,
                 &shown,
                 &self.forest_cards,
-                &self.materials,
+                &self.effective_materials(),
                 self.params.seed,
             );
             // The billboard is baked from the still tree, so a new tree makes
@@ -1242,7 +1372,7 @@ impl AppState {
                 &self.render_state,
                 &shown,
                 &self.forest_cards,
-                &self.materials,
+                &self.effective_materials(),
                 self.params.seed,
             );
             self.tree_posed = false;
@@ -1807,6 +1937,823 @@ impl AppState {
         }
     }
 
+    /// The bark and leaf materials the viewport and exports use for the shown
+    /// plant: the live materials with this individual's leaf colour shift.
+    pub fn effective_materials(&self) -> Materials {
+        let mut materials = self.materials.clone();
+        materials.leaf_color = self
+            .variation
+            .apply_leaf_colour(materials.leaf_color, self.variation_index);
+        materials
+    }
+
+    /// Apply a library species to the live plant: its form, generator,
+    /// materials, season response, variation, lifespan and growth rate.
+    pub fn apply_library_species(&mut self, id: &str) -> bool {
+        let Some(entry) = library::find(id) else {
+            self.status.error(format!("No library species named {id}."));
+            return false;
+        };
+        let file = entry.species();
+        self.params = file.params();
+        self.season_density = self.params.leaf_density;
+        self.season = file.season;
+        self.season_amount = file.season_amount;
+        self.forest.season = file.season;
+        self.forest.season_amount = file.season_amount;
+        self.stage = file.stage;
+        self.stage_blend = file.stage_blend;
+        self.stage_spread = 0.0;
+        self.age = file.age;
+        self.lifespan = file.lifespan;
+        self.growth_rate = file.growth_rate;
+        self.forest.stage = file.stage;
+        self.forest.stage_blend = file.stage_blend;
+        self.forest.stage_spread = 0.0;
+        self.forest.age = file.age;
+        self.forest.lifespan = file.lifespan;
+        self.forest.growth_rate = file.growth_rate;
+        self.variation = file.variation.clamped();
+        self.seed_mode = file.seed.mode;
+        self.variation_index = 0;
+        self.variation_row = false;
+        self.materials = file.materials.clone();
+        self.season_base_leaf = self.materials.leaf_color;
+        self.season_base_bark = self.materials.bark_color;
+        self.materials.snow = 0.0;
+        self.apply_season_layer();
+        if self.params.zones.is_empty() {
+            self.params.seed_zones();
+        }
+        self.selected_zone = 0;
+        self.adopt_leaf_colour();
+        let base_materials = self.season_base_materials();
+        self.studio.store_active(&base_materials);
+        self.graph_doc = GraphDoc::from_params(&self.params);
+        self.graph_edit = GraphEdit::default();
+        self.undo.clear();
+        self.redo.clear();
+        self.selected_link = None;
+        self.selected_preset = None;
+        self.selected_species = None;
+        self.loaded_setup = None;
+        self.selected_setup = None;
+        self.selected_library = Some(entry.id.to_owned());
+        self.variation_preset = None;
+        self.sculpt_cursor = None;
+        self.sculpt_last_point = None;
+        self.growth = 1.0;
+        self.built_params = None;
+        self.built_variation = None;
+        self.built_lod_count = None;
+        self.built_growth = None;
+        self.built_billboard = None;
+        self.sculpt_base_lods = None;
+        self.forest_scene = None;
+        self.built_forest = None;
+        self.rebuild_if_changed();
+        self.camera.frame(self.params.trunk_height.max(0.4));
+        self.reload_textures();
+        self.status
+            .ok(format!("Loaded species “{}” from the library.", entry.name));
+        true
+    }
+
+    /// Read the variation presets from disk again, plus the shipped examples.
+    pub fn refresh_variation_presets(&mut self) {
+        let mut list = variation_preset::saved_presets(Path::new(variation_preset::VARIATION_DIR));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let examples =
+                variation_preset::saved_presets(Path::new(variation_preset::EXAMPLE_DIR));
+            for entry in examples {
+                if !list
+                    .iter()
+                    .any(|saved| saved.preset.name == entry.preset.name)
+                {
+                    list.push(entry);
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if !list.iter().any(|saved| saved.preset.name == "Woodland mix") {
+            let mut variation = Variation::small();
+            variation.seed = 4_242;
+            variation.amount = 1.0;
+            variation.trunk_height = 0.18;
+            variation.crown_spread = 0.18;
+            variation.leaf_color = 0.2;
+            variation.mutation = 0.08;
+            list.push(SavedVariation {
+                path: PathBuf::from(variation_preset::path_in(
+                    Path::new(variation_preset::VARIATION_DIR),
+                    "Woodland mix",
+                )),
+                preset: VariationPreset::new("Woodland mix", variation),
+            });
+            list.sort_by(|a, b| a.preset.name.cmp(&b.preset.name));
+        }
+        self.variation_presets = list;
+    }
+
+    /// Save the current variation under a name. On the desktop this writes
+    /// `grove_variations/<slug>.variation.json`; in the browser it adds the
+    /// preset to the tab list and downloads the file.
+    pub fn save_variation_preset(&mut self, name: &str) -> Result<(), String> {
+        let preset = VariationPreset::new(name, self.variation);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path =
+                variation_preset::path_in(Path::new(variation_preset::VARIATION_DIR), &preset.name);
+            variation_preset::save_preset(&path, &preset)?;
+            self.refresh_variation_presets();
+            self.variation_status = format!("Saved variation preset “{}”.", preset.name);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let path = PathBuf::from(variation_preset::path_in(
+                Path::new(variation_preset::VARIATION_DIR),
+                &preset.name,
+            ));
+            let json = preset.to_json()?;
+            self.variation_presets
+                .retain(|saved| saved.preset.name != preset.name);
+            self.variation_presets.push(SavedVariation {
+                path,
+                preset: preset.clone(),
+            });
+            let file_name = format!("{}.variation.json", variation_preset::slug(&preset.name));
+            let _ = crate::web::download(&file_name, "application/json", json.as_bytes());
+            self.variation_status = format!(
+                "Saved variation preset “{}” in this tab and downloaded the file.",
+                preset.name
+            );
+        }
+        self.variation_preset = Some(preset.name.clone());
+        self.variation_preset_name = preset.name;
+        Ok(())
+    }
+
+    /// Apply a named variation preset to the live plant.
+    pub fn load_variation_preset(&mut self, name: &str) -> bool {
+        let Some(entry) = self
+            .variation_presets
+            .iter()
+            .find(|saved| saved.preset.name == name)
+            .cloned()
+        else {
+            self.variation_status = format!("No variation preset named “{name}”.");
+            return false;
+        };
+        self.begin_edit();
+        self.variation = entry.preset.variation.clamped();
+        self.variation_preset = Some(entry.preset.name.clone());
+        self.variation_preset_name = entry.preset.name.clone();
+        self.built_params = None;
+        self.built_variation = None;
+        self.rebuild_if_changed();
+        self.variation_status = format!("Loaded variation preset “{}”.", entry.preset.name);
+        true
+    }
+
+    /// Delete a saved variation preset.
+    pub fn delete_variation_preset(&mut self, name: &str) -> Result<(), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(entry) = self
+                .variation_presets
+                .iter()
+                .find(|saved| saved.preset.name == name)
+                .cloned()
+            {
+                let path = entry.path.clone();
+                if path.exists() && path.starts_with(Path::new(variation_preset::VARIATION_DIR)) {
+                    variation_preset::delete_preset(&path)?;
+                }
+            }
+            self.refresh_variation_presets();
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.variation_presets
+                .retain(|saved| saved.preset.name != name);
+        }
+        if self.variation_preset.as_deref() == Some(name) {
+            self.variation_preset = None;
+        }
+        self.variation_status = format!("Deleted variation preset “{name}”.");
+        Ok(())
+    }
+
+    /// The bark point under a viewport pixel, for the sculpt brush. Returns
+    /// None when the ray misses the trunk and branches.
+    pub fn sculpt_hit_at_screen(&self, point: [f32; 2], viewport: [f32; 2]) -> Option<SculptHit> {
+        if viewport[0] < 8.0 || viewport[1] < 8.0 || !self.tree_visible {
+            return None;
+        }
+        let ndc_x = point[0] / viewport[0] * 2.0 - 1.0;
+        let ndc_y = 1.0 - point[1] / viewport[1] * 2.0;
+        let inverse = self
+            .camera
+            .view_projection(viewport[0] / viewport[1])
+            .inverse();
+        let near = inverse * glam::Vec4::new(ndc_x, ndc_y, -1.0, 1.0);
+        let far = inverse * glam::Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+        if near.w.abs() < 1e-6 || far.w.abs() < 1e-6 {
+            return None;
+        }
+        let origin = near.truncate() / near.w;
+        let far = far.truncate() / far.w;
+        let dir = (far - origin).normalize_or_zero();
+        if dir.length_squared() < 0.5 {
+            return None;
+        }
+        let mesh = &self.still_tree.bark;
+        let mut best: Option<(f32, glam::Vec3)> = None;
+        for triangle in mesh.indices.chunks_exact(3) {
+            let [ia, ib, ic] = [
+                triangle[0] as usize,
+                triangle[1] as usize,
+                triangle[2] as usize,
+            ];
+            if ia >= mesh.positions.len()
+                || ib >= mesh.positions.len()
+                || ic >= mesh.positions.len()
+            {
+                continue;
+            }
+            let a = glam::Vec3::from_array(mesh.positions[ia]);
+            let b = glam::Vec3::from_array(mesh.positions[ib]);
+            let c = glam::Vec3::from_array(mesh.positions[ic]);
+            let edge1 = b - a;
+            let edge2 = c - a;
+            let pvec = dir.cross(edge2);
+            let det = edge1.dot(pvec);
+            if det.abs() < 1e-8 {
+                continue;
+            }
+            let inv_det = 1.0 / det;
+            let tvec = origin - a;
+            let u = tvec.dot(pvec) * inv_det;
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let qvec = tvec.cross(edge1);
+            let v = dir.dot(qvec) * inv_det;
+            if v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            let t = edge2.dot(qvec) * inv_det;
+            if t <= 1e-4 {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(closest, _)| t < *closest) {
+                let mut normal = edge1.cross(edge2).normalize_or_zero();
+                if normal.length_squared() < 0.5 {
+                    normal = glam::Vec3::Y;
+                }
+                // Smooth the normal with the vertex normals when they exist.
+                if ia < mesh.normals.len() && ib < mesh.normals.len() && ic < mesh.normals.len() {
+                    let w = 1.0 - u - v;
+                    let smooth = glam::Vec3::from_array(mesh.normals[ia]) * w
+                        + glam::Vec3::from_array(mesh.normals[ib]) * u
+                        + glam::Vec3::from_array(mesh.normals[ic]) * v;
+                    if smooth.length_squared() > 1e-6 {
+                        normal = smooth.normalize();
+                    }
+                }
+                if normal.dot(dir) > 0.0 {
+                    normal = -normal;
+                }
+                best = Some((t, normal));
+            }
+        }
+        best.map(|(distance, normal)| SculptHit {
+            point: origin + dir * distance,
+            normal,
+            distance,
+        })
+    }
+
+    /// The sculpt brush ring position, when the cursor is over the bark.
+    pub fn sculpt_cursor(&self) -> Option<SculptHit> {
+        self.sculpt_cursor
+    }
+
+    /// Add one sculpt dab, and its mirror when symmetry is on. Returns false
+    /// when the plant is a forest or the dab was not added.
+    pub fn add_sculpt_dab(&mut self, hit: &SculptHit) -> bool {
+        if self.scene_mode.is_forest() {
+            self.status
+                .error("Sculpting works in Single mode. Switch to Single first.");
+            return false;
+        }
+        let brush = self.sculpt_brush.clamped();
+        let dab = SculptDab {
+            center: hit.point.to_array(),
+            normal: hit.normal.to_array(),
+            radius: brush.radius,
+            strength: brush.strength,
+            mode: brush.mode,
+            falloff: brush.falloff,
+        };
+        if !self.params.sculpt.push(dab) {
+            return false;
+        }
+        if brush.symmetry {
+            let across = match brush.mirror_axis {
+                MirrorAxis::X => hit.point.x.abs(),
+                MirrorAxis::Z => hit.point.z.abs(),
+            };
+            if across > 0.01 {
+                self.params.sculpt.push(dab.mirrored(brush.mirror_axis));
+            }
+        }
+        self.selected_preset = None;
+        self.selected_species = None;
+        self.params_changed();
+        self.rebuild_if_changed();
+        true
+    }
+
+    /// Start a sculpt stroke. The whole drag is one undo step.
+    pub fn begin_sculpt_stroke(&mut self) {
+        self.begin_edit();
+        self.sculpt_last_point = None;
+    }
+
+    /// Add a dab at a viewport pixel during a stroke. Points closer than a
+    /// quarter of the brush radius to the last dab are skipped, so a slow drag
+    /// does not pile dabs on one spot.
+    pub fn sculpt_stroke_point(&mut self, point: [f32; 2], viewport: [f32; 2]) -> bool {
+        let Some(hit) = self.sculpt_hit_at_screen(point, viewport) else {
+            return false;
+        };
+        self.sculpt_cursor = Some(hit);
+        let spacing = self.sculpt_brush.clamped().radius * 0.25;
+        if let Some(last) = self.sculpt_last_point
+            && last.distance(hit.point) < spacing
+        {
+            return false;
+        }
+        self.sculpt_last_point = Some(hit.point);
+        self.add_sculpt_dab(&hit)
+    }
+
+    /// Remove every sculpt stroke from the plant, as one undo step.
+    pub fn clear_sculpt(&mut self) -> bool {
+        if self.params.sculpt.is_empty() {
+            return false;
+        }
+        self.begin_edit();
+        self.params.sculpt = crate::tree::sculpt::Sculpt::default();
+        self.params_changed();
+        self.rebuild_if_changed();
+        self.status.ok("Cleared the sculpt strokes.");
+        true
+    }
+
+    /// Draw the sculpt panel: brush, radius, strength, falloff, symmetry,
+    /// mirror axis, undo and clear.
+    pub(crate) fn sculpt_panel(&mut self, ui: &mut egui::Ui, _changed: &mut bool) {
+        let theme = self.theme;
+        theme::section_header(ui, "Sculpt");
+        ui.label(
+            egui::RichText::new(
+                "Pick Sculpt in the toolbar, then drag on the trunk or a branch. The brush ring shows where the stroke lands. Each drag is one undo step.",
+            )
+            .font(theme::caption())
+            .color(theme.palette.text_secondary),
+        );
+        ui.add_space(3.0);
+        let mut brush = self.sculpt_brush.clamped();
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(10.0);
+            for mode in SculptMode::ALL {
+                let selected = brush.mode == mode;
+                if theme::preset_button(ui, mode.label(), selected, 78.0).clicked() {
+                    brush.mode = mode;
+                    self.tool = Tool::Sculpt;
+                }
+            }
+        });
+        theme::slider_f32(ui, &mut brush.radius, 0.05..=2.0, "Radius", " m", 2);
+        theme::slider_f32(ui, &mut brush.strength, 0.05..=1.0, "Strength", "", 2);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new("Falloff")
+                    .font(theme::caption())
+                    .color(theme.palette.text_secondary),
+            );
+            for falloff in SculptFalloff::ALL {
+                if crate::ui::kit::selectable_label(ui, brush.falloff == falloff, falloff.label())
+                    .clicked()
+                {
+                    brush.falloff = falloff;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            let _ = crate::ui::kit::checkbox(ui, &mut brush.symmetry, "Symmetry").changed();
+            if brush.symmetry {
+                for axis in MirrorAxis::ALL {
+                    if crate::ui::kit::selectable_label(
+                        ui,
+                        brush.mirror_axis == axis,
+                        format!("{} axis", axis.label()),
+                    )
+                    .clicked()
+                    {
+                        brush.mirror_axis = axis;
+                    }
+                }
+            }
+        });
+        if brush != self.sculpt_brush {
+            self.sculpt_brush = brush;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(10.0);
+            let count = self.params.sculpt.len();
+            ui.label(
+                egui::RichText::new(format!(
+                    "{count} sculpt dab{}",
+                    if count == 1 { "" } else { "s" }
+                ))
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+            );
+            if theme::button(ui, "Undo", 60.0)
+                .on_hover_text("Undo the last sculpt stroke or edit.")
+                .clicked()
+            {
+                self.undo();
+            }
+            if theme::button(ui, "Clear", 60.0)
+                .on_hover_text("Remove every sculpt stroke.")
+                .clicked()
+            {
+                self.clear_sculpt();
+            }
+            if theme::preset_button(ui, "Sculpt tool", self.tool == Tool::Sculpt, 96.0).clicked() {
+                self.tool = if self.tool == Tool::Sculpt {
+                    Tool::Select
+                } else {
+                    Tool::Sculpt
+                };
+            }
+        });
+        ui.add_space(4.0);
+        ui.separator();
+    }
+
+    /// Draw the Species browser window: a searchable thumbnail grid grouped by
+    /// family, plus a live preview of the selected species. A click applies
+    /// that species to the plant and the panel.
+    pub(crate) fn species_browser_window(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let theme = self.theme;
+        theme::section_header(ui, "Species library");
+        ui.label(
+            egui::RichText::new(
+                "Fourteen plants with their own habit, bark, leaf mesh, season response and parameters. Pick one to build it in the viewport.",
+            )
+            .font(theme::caption())
+            .color(theme.palette.text_secondary),
+        );
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            theme::text_field(ui, &mut self.species_search, 190.0, "Search species");
+            for group in std::iter::once(None).chain(SpeciesGroup::ALL.into_iter().map(Some)) {
+                let label = group.map_or("All", |group| group.label());
+                let selected = self.species_group == group;
+                if theme::preset_button(ui, label, selected, 64.0).clicked() {
+                    self.species_group = group;
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let query = self.species_search.trim().to_ascii_lowercase();
+        let shown: Vec<LibrarySpecies> = library::all()
+            .into_iter()
+            .filter(|entry| self.species_group.is_none() || self.species_group == Some(entry.group))
+            .filter(|entry| {
+                query.is_empty()
+                    || entry.name.to_ascii_lowercase().contains(&query)
+                    || entry.family.to_ascii_lowercase().contains(&query)
+                    || entry.summary.to_ascii_lowercase().contains(&query)
+            })
+            .collect();
+
+        // Build the thumbnails once per session from the real generator and
+        // software renderer, so every species shows its true shape and colour.
+        if self.species_thumb_key.as_deref() != Some("library-v1")
+            || self.species_thumbnails.len() < library::all().len()
+        {
+            let size = [176usize, 124usize];
+            self.species_thumbnails.clear();
+            for entry in library::all() {
+                let species = entry.species();
+                let params = species.individual_params(0);
+                let mesh = generator::generate_level(&params, 0, 1.0);
+                let image = crate::preview::render_tree_materials(
+                    &mesh,
+                    &species.materials,
+                    size[0],
+                    size[1],
+                    mesh.bounds,
+                );
+                let color = egui::ColorImage::from_rgb(size, image.as_raw());
+                let texture = ctx.load_texture(
+                    format!("species_thumb_{}", entry.id),
+                    color,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.species_thumbnails.push((entry.id.to_owned(), texture));
+            }
+            self.species_thumb_key = Some("library-v1".to_owned());
+        }
+
+        let mut clicked: Option<&'static str> = None;
+        let mut hovered: Option<&'static str> = None;
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(500.0);
+                ui.set_max_width(500.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("species_browser_grid")
+                    .max_height(500.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let card_w = 164.0;
+                        let columns = 3usize;
+                        for row in shown.chunks(columns) {
+                            ui.horizontal(|ui| {
+                                for entry in row {
+                                    let selected =
+                                        self.selected_library.as_deref() == Some(entry.id);
+                                    ui.vertical(|ui| {
+                                        ui.set_width(card_w);
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(card_w - 4.0, 104.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            4.0,
+                                            if selected {
+                                                theme.palette.bg_raised
+                                            } else {
+                                                theme.palette.bg_sunken
+                                            },
+                                        );
+                                        if let Some((_, texture)) = self
+                                            .species_thumbnails
+                                            .iter()
+                                            .find(|(id, _)| id == entry.id)
+                                        {
+                                            ui.painter().image(
+                                                texture.id(),
+                                                rect.shrink(1.0),
+                                                egui::Rect::from_min_max(
+                                                    egui::pos2(0.0, 0.0),
+                                                    egui::pos2(1.0, 1.0),
+                                                ),
+                                                theme::IMAGE_TINT,
+                                            );
+                                        }
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            4.0,
+                                            egui::Stroke::new(
+                                                if selected { 2.0 } else { 1.0 },
+                                                if selected {
+                                                    theme.palette.accent_default
+                                                } else {
+                                                    theme.palette.border_strong
+                                                },
+                                            ),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        let response = ui.interact(
+                                            rect,
+                                            ui.make_persistent_id(("species_card", entry.id)),
+                                            egui::Sense::click(),
+                                        );
+                                        if response.clicked() {
+                                            clicked = Some(entry.id);
+                                        }
+                                        if response.hovered() {
+                                            hovered = Some(entry.id);
+                                        }
+                                        ui.label(
+                                            egui::RichText::new(entry.name)
+                                                .font(theme::body())
+                                                .strong()
+                                                .color(theme.palette.text_primary),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(entry.group.label())
+                                                .font(theme::caption())
+                                                .color(theme.palette.text_secondary),
+                                        );
+                                    });
+                                }
+                            });
+                            ui.add_space(4.0);
+                        }
+                        if shown.is_empty() {
+                            ui.label(
+                                egui::RichText::new("No species match this search.")
+                                    .font(theme::caption())
+                                    .color(theme.palette.text_secondary),
+                            );
+                        }
+                    });
+            });
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.set_width(330.0);
+                ui.set_max_width(330.0);
+                let preview_id = clicked
+                    .or(hovered)
+                    .map(str::to_owned)
+                    .or_else(|| self.selected_library.clone())
+                    .or_else(|| shown.first().map(|entry| entry.id.to_owned()));
+                if let Some(id) = preview_id {
+                    let key = format!("preview:{id}");
+                    if self.species_preview_key.as_deref() != Some(key.as_str()) {
+                        if let Some(entry) = library::find(&id) {
+                            let species = entry.species();
+                            let params = species.individual_params(0);
+                            let mesh = generator::generate_level(&params, 0, 1.0);
+                            let image = crate::preview::render_tree_materials(
+                                &mesh,
+                                &species.materials,
+                                330,
+                                250,
+                                mesh.bounds,
+                            );
+                            let color = egui::ColorImage::from_rgb([330, 250], image.as_raw());
+                            let texture = ctx.load_texture(
+                                format!("species_preview_{}", entry.id),
+                                color,
+                                egui::TextureOptions::LINEAR,
+                            );
+                            self.species_preview = Some((id.clone(), texture));
+                            self.species_preview_key = Some(key);
+                        }
+                    }
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(330.0, 250.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 4.0, theme.palette.bg_sunken);
+                    if let Some((current, texture)) = &self.species_preview
+                        && current == &id
+                    {
+                        ui.painter().image(
+                            texture.id(),
+                            rect.shrink(1.0),
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            theme::IMAGE_TINT,
+                        );
+                    }
+                    ui.painter().rect_stroke(
+                        rect,
+                        4.0,
+                        egui::Stroke::new(1.0, theme.palette.border_strong),
+                        egui::StrokeKind::Inside,
+                    );
+                    if let Some(entry) = library::find(&id) {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(entry.name)
+                                .font(theme::body())
+                                .strong()
+                                .color(theme.palette.text_primary),
+                        );
+                        ui.label(
+                            egui::RichText::new(entry.family)
+                                .font(theme::caption())
+                                .color(theme.palette.text_secondary),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new(entry.summary)
+                                .font(theme::caption())
+                                .color(theme.palette.text_primary),
+                        );
+                        ui.add_space(6.0);
+                        let params_text = entry
+                            .params
+                            .iter()
+                            .map(|param| param.label())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        ui.label(
+                            egui::RichText::new(format!("Own panel: {params_text}"))
+                                .font(theme::caption())
+                                .color(theme.palette.text_secondary),
+                        );
+                        ui.add_space(6.0);
+                        let applied = self.selected_library.as_deref() == Some(entry.id);
+                        if theme::button(
+                            ui,
+                            if applied {
+                                "Applied"
+                            } else {
+                                "Use this species"
+                            },
+                            180.0,
+                        )
+                        .clicked()
+                        {
+                            clicked = Some(entry.id);
+                        }
+                    }
+                }
+            });
+        });
+        if let Some(id) = clicked {
+            self.apply_library_species(id);
+        }
+    }
+
+    /// Draw the selected library species' own parameter panel. Every control
+    /// edits the live generator and rebuilds the plant.
+    pub(crate) fn species_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self.selected_library.clone() else {
+            return;
+        };
+        let Some(entry) = library::find(&id) else {
+            return;
+        };
+        let theme = self.theme;
+        theme::section_header(ui, &format!("{} parameters", entry.name));
+        ui.label(
+            egui::RichText::new(entry.family)
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+        );
+        ui.add_space(2.0);
+        let form = self.params.form;
+        let mut changed = false;
+        for param in entry.params {
+            let (min, max) = param.range(form);
+            let mut value = param.get(&self.params);
+            let before = value;
+            if matches!(param, SpeciesParam::StemCount | SpeciesParam::BranchCount) {
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new(param.label())
+                            .font(theme::caption())
+                            .color(theme.palette.text_secondary),
+                    );
+                    let mut number = value.round();
+                    if ui
+                        .add(crate::ui::kit::Number::new(&mut number).speed(1.0))
+                        .changed()
+                    {
+                        value = number.clamp(min, max);
+                    }
+                });
+            } else {
+                theme::slider_f32(
+                    ui,
+                    &mut value,
+                    min..=max,
+                    param.label(),
+                    param.unit(),
+                    param.decimals(),
+                );
+            }
+            if (value - before).abs() > 1e-6 {
+                param.set(&mut self.params, value);
+                changed = true;
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            if theme::button(ui, "Open Species browser…", 170.0).clicked() {
+                self.species_browser_window = true;
+            }
+            let applied = self.selected_library.as_deref() == Some(entry.id);
+            if applied && theme::button(ui, "Reset species", 110.0).clicked() {
+                self.apply_library_species(entry.id);
+            }
+        });
+        if changed {
+            self.selected_preset = None;
+            self.selected_species = None;
+            self.params_changed();
+            self.rebuild_if_changed();
+        }
+        ui.add_space(4.0);
+        ui.separator();
+    }
+
     fn apply_preset(&mut self, preset: &Preset) {
         preset.apply(&mut self.params, &mut self.materials);
         self.stage = GrowthStage::Mature;
@@ -1848,6 +2795,11 @@ impl AppState {
         self.seed_mode = SeedMode::Fixed;
         self.variation_index = 0;
         self.variation_row = false;
+        self.selected_library = None;
+        self.variation_preset = None;
+        self.sculpt_cursor = None;
+        self.sculpt_last_point = None;
+        self.sculpt_base_lods = None;
         self.built_params = None;
         self.built_variation = None;
         self.built_growth = None;
@@ -2472,15 +3424,32 @@ Variation seed {} · base seed {} · shape seed {}",
         );
         ui.add_space(2.0);
         let mut v = self.variation.clamped();
+        theme::slider_f32(ui, &mut v.amount, 0.0..=2.0, "Variation amount", "×", 2);
+        ui.label(
+            egui::RichText::new("Amount scales every range at once: 0 is one shape, 1 is the full range, 2 doubles it.")
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+        );
         theme::slider_f32(ui, &mut v.trunk_height, 0.0..=0.5, "Height range", "", 2);
         theme::slider_f32(ui, &mut v.trunk_radius, 0.0..=0.5, "Radius range", "", 2);
-        if self.params.form == crate::model::PlantForm::Tree {
+        theme::slider_f32(ui, &mut v.crown_spread, 0.0..=0.5, "Crown spread", "", 2);
+        if matches!(
+            self.params.form,
+            crate::model::PlantForm::Tree | crate::model::PlantForm::Shrub
+        ) {
             theme::slider_f32(ui, &mut v.branch_angle, 0.0..=0.5, "Branch angle", "", 2);
             theme::slider_f32(ui, &mut v.branch_count, 0.0..=0.5, "Branch count", "", 2);
         }
         theme::slider_f32(ui, &mut v.foliage_size, 0.0..=0.5, "Foliage size", "", 2);
+        theme::slider_f32(ui, &mut v.leaf_color, 0.0..=0.5, "Leaf colour", "", 2);
         theme::slider_f32(ui, &mut v.lean, 0.0..=0.5, "Lean range", "", 2);
         theme::slider_f32(ui, &mut v.twist, 0.0..=0.5, "Twist range", "", 2);
+        theme::slider_f32(ui, &mut v.mutation, 0.0..=0.5, "Mutation", "", 2);
+        ui.label(
+            egui::RichText::new("Mutation adds a rare extra jump on top of the ranges, seeded from the variation seed, so it repeats exactly.")
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+        );
         if v != self.variation {
             self.variation = v;
             changed = true;
@@ -2489,6 +3458,109 @@ Variation seed {} · base seed {} · shape seed {}",
             self.built_params = None;
             self.built_variation = None;
             self.rebuild_if_changed();
+        }
+
+        // Named variation presets: save, load, edit (Update) and delete.
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("Named variation presets")
+                .font(theme::caption())
+                .strong()
+                .color(theme.palette.text_primary),
+        );
+        let mut save_clicked = false;
+        let mut refresh_clicked = false;
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            theme::text_field(ui, &mut self.variation_preset_name, 150.0, "Preset name");
+            if theme::button(ui, "Save preset", 82.0)
+                .on_hover_text("Save the variation controls above as a named preset.")
+                .clicked()
+            {
+                save_clicked = true;
+            }
+            if theme::button(ui, "Refresh", 56.0)
+                .on_hover_text("Read the preset folder and the shipped examples again.")
+                .clicked()
+            {
+                refresh_clicked = true;
+            }
+        });
+        let mut load_name: Option<String> = None;
+        let mut update_name: Option<String> = None;
+        let mut delete_name: Option<String> = None;
+        if self.variation_presets.is_empty() {
+            ui.label(
+                egui::RichText::new("No presets yet. Set the ranges, type a name and save one.")
+                    .font(theme::caption())
+                    .color(theme.palette.text_secondary),
+            );
+        }
+        let presets = self.variation_presets.clone();
+        for saved in &presets {
+            let name = saved.preset.name.clone();
+            let selected = self.variation_preset.as_deref() == Some(name.as_str());
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                let hover = format!(
+                    "Seed {} · amount {:.2} · height {:.2} · crown {:.2} · leaf colour {:.2} · mutation {:.2}",
+                    saved.preset.variation.seed,
+                    saved.preset.variation.amount,
+                    saved.preset.variation.trunk_height,
+                    saved.preset.variation.crown_spread,
+                    saved.preset.variation.leaf_color,
+                    saved.preset.variation.mutation
+                );
+                if theme::preset_button(ui, &name, selected, 138.0)
+                    .on_hover_text(hover)
+                    .clicked()
+                {
+                    load_name = Some(name.clone());
+                }
+                if selected && theme::button(ui, "Update", 56.0)
+                    .on_hover_text("Overwrite this preset with the variation controls above.")
+                    .clicked()
+                {
+                    update_name = Some(name.clone());
+                }
+                if selected && theme::button(ui, "Delete", 54.0).clicked() {
+                    delete_name = Some(name.clone());
+                }
+            });
+        }
+        if refresh_clicked {
+            self.refresh_variation_presets();
+            self.variation_status = "Read the variation presets again.".to_owned();
+        }
+        if save_clicked {
+            let name = self.variation_preset_name.trim().to_owned();
+            if name.is_empty() {
+                self.variation_status = "Type a preset name first.".to_owned();
+            } else if let Err(error) = self.save_variation_preset(&name) {
+                self.variation_status = format!("Cannot save the preset: {error}");
+            }
+        }
+        if let Some(name) = update_name {
+            if let Err(error) = self.save_variation_preset(&name) {
+                self.variation_status = format!("Cannot update the preset: {error}");
+            } else {
+                self.variation_status = format!("Updated variation preset “{name}”.");
+            }
+        }
+        if let Some(name) = load_name {
+            self.load_variation_preset(&name);
+        }
+        if let Some(name) = delete_name {
+            if let Err(error) = self.delete_variation_preset(&name) {
+                self.variation_status = format!("Cannot delete the preset: {error}");
+            }
+        }
+        if !self.variation_status.is_empty() {
+            ui.label(
+                egui::RichText::new(&self.variation_status)
+                    .font(theme::caption())
+                    .color(theme.palette.text_secondary),
+            );
         }
         ui.separator();
     }
@@ -2658,6 +3730,7 @@ Variation seed {} · base seed {} · shape seed {}",
         forest.growth_rate = self.growth_rate;
         scene.forest = forest;
         scene.variation = self.variation.clamped();
+        scene.variation_preset = self.variation_preset.clone();
         scene.seed_mode = self.seed_mode;
         scene.variation_index = self.variation_index;
         scene.ground_props = self.ground_props.clamped();
@@ -2801,9 +3874,15 @@ Variation seed {} · base seed {} · shape seed {}",
         self.materials.snow = 0.0;
         self.apply_season_layer();
         self.variation = scene.variation;
+        self.variation_preset = scene.variation_preset.clone();
+        self.variation_preset_name = scene.variation_preset.clone().unwrap_or_default();
         self.seed_mode = scene.seed_mode;
         self.variation_index = scene.variation_index;
         self.variation_row = false;
+        self.selected_library = None;
+        self.sculpt_cursor = None;
+        self.sculpt_last_point = None;
+        self.sculpt_base_lods = None;
         self.forest_scene = None;
         self.built_forest = None;
         self.built_forest_billboard = None;
@@ -3416,6 +4495,9 @@ Variation seed {} · base seed {} · shape seed {}",
         self.selected_link = None;
         self.selected_preset = None;
         self.selected_species = Some(path.display().to_string());
+        self.selected_library = None;
+        self.sculpt_cursor = None;
+        self.sculpt_last_point = None;
         self.growth = 1.0;
         self.built_params = None;
         self.built_variation = None;
@@ -3686,9 +4768,14 @@ impl AppState {
         self.paint_redo.clear();
         self.paint_points.clear();
         self.paint_cursor = None;
-        if self.tool == Tool::Paint {
+        if self.tool == Tool::Paint || self.tool == Tool::Sculpt {
             self.tool = Tool::Select;
         }
+        self.sculpt_cursor = None;
+        self.sculpt_last_point = None;
+        self.sculpt_base_lods = None;
+        self.selected_library = None;
+        self.variation_preset = None;
         self.wind = Wind::default();
         self.growth = 1.0;
         self.lod_count = LOD_COUNT;
@@ -5347,7 +6434,7 @@ impl AppState {
             (self.season_base_materials(), self.season_base_params())
         } else {
             (
-                self.materials.clone(),
+                self.effective_materials(),
                 crate::tree::growth::stage_params(&self.params, self.stage, self.stage_blend),
             )
         };
