@@ -1,0 +1,31 @@
+{
+  "browser": {
+    "files": [
+      "season-blend-web-light-1440x900.png",
+      "season-blend-web-dark-1280x800.png"
+    ],
+    "notes": "Built wasm app in Chromium with the same saved scene; the GPU blend smoke test is tests/browser_season_blend_smoke.mjs.",
+    "query": "season=winter&season-blend=0.5&season-blend-seconds=2&theme=light"
+  },
+  "files": [
+    "season-blend-light-1440x900.png",
+    "season-blend-dark-1440x900.png",
+    "season-blend-light-1280x800.png",
+    "season-blend-dark-1280x800.png"
+  ],
+  "generation_scroll_px": 430.0,
+  "notes": "Tree mode at the halfway point of an Autumn to Winter change: Season is Winter, the Season blend slider reads 0.50, and the viewport shows the GPU mix in one frame with no mesh rebuild - half-way leaf tint, roughly half the summer leaves dropped by the shader, and snow at half the winter amount. The Chrome build shows the same scene through the Season blend query parameters (`docs/shots/season-blend/season-blend-web-*.png`).",
+  "preset": "oak",
+  "season": "winter",
+  "season_amount": 1.0,
+  "season_blend": 0.5,
+  "season_blend_seconds": 2.0,
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}
