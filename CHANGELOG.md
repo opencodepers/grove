@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Universal vegetation roadmap.** Defined Grove's long-term architecture for morphology-neutral plant data, reusable organs, specialised growth engines, custom species authoring, plant lifecycles, environmental response, mixed-morphology ecosystems and universal production/export support. These are planned items, not shipped capabilities.
+
 ## [0.16.0] - 2026-12-30
 
 ### Added
