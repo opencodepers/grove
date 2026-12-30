@@ -701,13 +701,19 @@ fn the_gear_panel_edits_a_branch_count() {
         let before = harness.state().params().level_count(1);
         let triangles = harness.state().polygon_stats().total();
         // Pick the slider in the Branches row of the gear panel. The Season
-        // row above the graph has its own slider, so a plain position filter
-        // would hit the wrong one.
+        // row above the graph has its own slider, and the graph tiles carry a
+        // Branches label too, so keep only labels inside the left column and
+        // match the slider to their height.
         let branch_rows: Vec<f32> = harness
             .root()
             .get_all_by_label("Branches")
+            .filter(|node| node.rect().left() < 316.0 && node.rect().right() < 316.0)
             .map(|node| node.rect().center().y)
             .collect();
+        assert!(
+            !branch_rows.is_empty(),
+            "no Branches label in the gear panel at {size:?}"
+        );
         let slider = harness
             .root()
             .get_all_by_role(egui::Role::Slider)

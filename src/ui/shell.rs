@@ -84,17 +84,29 @@ pub fn draw(state: &mut AppState, ui: &mut egui::Ui) {
         let props_open = state.layout.visible(Panel::Properties);
         let (gen_rect, gen_split, props_rect) = if gen_open && props_open {
             let max = (left_rect.height() - GEN_MIN - SPLIT).max(GEN_MIN);
+            // The node settings sit under the graph row inside the
+            // Generation panel: while the gear is on, give the panel its
+            // full height and a larger share so the rows stay above
+            // Properties (which scrolls).
+            let settings_open = state.node_settings_open()
+                && !state.scene_mode().is_forest()
+                && state.params().form.is_tree();
             let share = if state.scene_mode().is_forest() {
                 0.72
+            } else if settings_open {
+                0.86
             } else {
                 // The Season and Growth rows (with the age controls) sit
                 // above the graph, so the tree mode keeps enough of the left
                 // column for the panel while Properties still has room.
                 0.74
             };
-            let height = state
-                .layout
-                .generation_height
+            let wanted = if settings_open {
+                state.layout.generation_height.max(GEN_MAX)
+            } else {
+                state.layout.generation_height
+            };
+            let height = wanted
                 .clamp(GEN_MIN, max.min(GEN_MAX))
                 .min(left_rect.height() * share);
             (
