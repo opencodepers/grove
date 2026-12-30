@@ -1,0 +1,46 @@
+{
+  "brush": {
+    "density": 0.949999988079071,
+    "mode": "add",
+    "radius": 5.5,
+    "rotation": 0.0,
+    "scale": 1.0
+  },
+  "brush_cursor": [
+    0.0,
+    1.5
+  ],
+  "files": [
+    "ground-paint-light-1440x900.png",
+    "ground-paint-dark-1440x900.png",
+    "ground-paint-light-1280x800.png",
+    "ground-paint-dark-1280x800.png"
+  ],
+  "ground_species": "flowers",
+  "leaf_texture": "assets/textures/leaf.png",
+  "notes": "Forest mode with the Paint tool on. The PAINT section shows Trees | Ground with Ground selected and the Ground species row with Flowers selected. Before each picture one real ground stroke is painted through the app with the shown brush; the brush ring sits on the ground at the shown point. The base ground layer is off so the painted flowers and the pressure falloff from the stroke centre to its rim are the only ground cover.",
+  "preset": "oak",
+  "stroke_points": [
+    [
+      -9.0,
+      -2.0
+    ],
+    [
+      -4.5,
+      1.0
+    ],
+    [
+      0.0,
+      1.5
+    ],
+    [
+      4.5,
+      -0.5
+    ],
+    [
+      9.0,
+      2.5
+    ]
+  ],
+  "target": "ground"
+}

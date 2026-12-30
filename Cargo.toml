@@ -292,3 +292,8 @@ egui_kittest = "0.38"
 
 [profile.release]
 opt-level = 3
+
+[[bin]]
+name = "render_ground_paint"
+path = "tools/render_ground_paint.rs"
+required-features = ["desktop"]

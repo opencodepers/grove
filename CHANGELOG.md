@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Ground cover painting.** The **PAINT** section of the Forest panel adds a Trees | Ground target row and a Ground species row (Grass, Flowers, Moss, Ferns, Bushes). The same brush adds and erases ground species with the same radius, density, scale, rotation and soft falloff as trees, with shared undo and redo. Strokes store in `ground_paint_strokes` in scenes, presets and `forest.json` and replay on load; painted kinds draw as `ground_<kind>` viewport groups and GLB nodes. Review URL `?mode=forest&paint-target=ground&ground-species=flowers&ground-paint-demo=1`; wasm `grove_ground_paint_smoke_test`. Proof in `tests/ground_paint.rs`; browser smoke `tests/browser_ground_paint_smoke.mjs`; docs in [`docs/PAINT.md`](docs/PAINT.md) and [`docs/GROUND.md`](docs/GROUND.md).
+
 ## 0.12.0 - 2026-12-29
 
 ### Added

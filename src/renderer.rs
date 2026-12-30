@@ -1098,6 +1098,7 @@ impl SceneRenderer {
                 competition_speed: 1.0,
                 soil_height: 1.0,
                 soil_leaf: 1.0,
+                age: None,
             }],
         };
         self.single_group = Some(GpuForestGroup::new(

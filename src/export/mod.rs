@@ -18,10 +18,12 @@ pub use atlas::{
 };
 pub use billboard::export_billboard;
 pub use forest::{
-    export_forest_glb, export_forest_glb_shared, export_forest_glb_shared_with_ground,
-    export_forest_glb_shared_with_ground_and_growth, export_forest_glb_with_ground,
+    StreamingExport, export_forest_glb, export_forest_glb_shared,
+    export_forest_glb_shared_with_ground, export_forest_glb_shared_with_ground_and_growth,
+    export_forest_glb_streaming, export_forest_glb_with_ground,
     export_forest_glb_with_ground_and_growth, export_forest_json, export_forest_json_beside,
-    export_forest_json_beside_with, export_forest_json_with, export_forest_obj,
+    export_forest_json_beside_with, export_forest_json_streaming_with, export_forest_json_with,
+    export_forest_obj,
 };
 pub use gltf::{
     export_gltf, export_gltf_scene_with_animations_and_age, export_gltf_with,

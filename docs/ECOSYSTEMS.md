@@ -278,3 +278,13 @@ plus the MCP tools.
 - The light band reads the terrain sun exposure; with the terrain flat and the
   sun height high the exposure is nearly uniform, so light sorting is strongest
   on hilly presets such as Conifer slope.
+
+## Ecosystem timeline
+
+A whole ecosystem preset can run through years with growth, spread, seed fall
+and die-off. Turn on **ECOSYSTEM TIMELINE** in the Forest panel or drag the
+viewport scrub bar to see the stand at any year from 0 to 120. The scrub is
+deterministic from the forest seed and settings, and the simulation is plain
+yearly data capped at 1,200 living trees. Docs in
+[`TIMELINE.md`](TIMELINE.md); proof in `tests/ecosystem_timeline.rs` and
+`tests/timeline_app.rs`.

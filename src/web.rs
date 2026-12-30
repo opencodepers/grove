@@ -87,7 +87,11 @@ pub fn run() -> Result<(), JsValue> {
                             let forest_mode = param("mode").as_deref() == Some("forest")
                                 || param("forest").as_deref() == Some("1")
                                 || param("competition").is_some()
-                                || param("soil").is_some();
+                                || param("soil").is_some()
+                                || param("streaming").is_some()
+                                || param("timeline").is_some()
+                                || param("paint-target").is_some()
+                                || param("ground-paint-demo").is_some();
                             if let Some(value) = query_number("forest-count") {
                                 app.state.forest.count = value.round().max(1.0) as u32;
                             }
@@ -109,6 +113,95 @@ pub fn run() -> Result<(), JsValue> {
                             }
                             if let Some(value) = query_number("forest-jitter") {
                                 app.state.forest.jitter = value;
+                            }
+                            // Streaming review state: ?streaming=1&streaming-tile=32&streaming-view=250.
+                            if let Some(value) = param("streaming") {
+                                app.state.forest.streaming.on = !matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "0" | "off" | "false" | "no"
+                                );
+                            }
+                            if let Some(value) = query_number("streaming-tile") {
+                                app.state.forest.streaming.tile_size = value;
+                            }
+                            if let Some(value) = query_number("streaming-view") {
+                                app.state.forest.streaming.view_distance = value;
+                            }
+                            // Ecosystem timeline review state:
+                            // ?timeline=1&timeline-year=25&timeline-years=50&timeline-seed-fall=0.5&timeline-spread=12&timeline-die-off=0.35.
+                            if let Some(value) = param("timeline") {
+                                app.state.forest.timeline.on = !matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "0" | "off" | "false" | "no"
+                                );
+                            }
+                            if let Some(value) = query_number("timeline-year") {
+                                app.state.forest.timeline.year = value;
+                            }
+                            if let Some(value) = query_number("timeline-years") {
+                                app.state.forest.timeline.years = value;
+                            }
+                            if let Some(value) = query_number("timeline-seed-fall") {
+                                app.state.forest.timeline.seed_fall = value;
+                            }
+                            if let Some(value) = query_number("timeline-spread") {
+                                app.state.forest.timeline.spread = value;
+                            }
+                            if let Some(value) = query_number("timeline-die-off") {
+                                app.state.forest.timeline.die_off = value;
+                            }
+                            // Ground paint review state:
+                            // ?paint-target=ground&ground-species=flowers&ground-paint-demo=1.
+                            if let Some(value) = param("paint-target") {
+                                app.state.forest.paint_target = if matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "ground" | "g" | "1"
+                                ) {
+                                    crate::tree::paint::PaintTarget::Ground
+                                } else {
+                                    crate::tree::paint::PaintTarget::Trees
+                                };
+                            }
+                            if let Some(value) = param("ground-species") {
+                                let kind = match value.trim().to_ascii_lowercase().as_str() {
+                                    "grass" => crate::tree::ground::GroundPlant::Grass,
+                                    "flowers" => crate::tree::ground::GroundPlant::Flowers,
+                                    "moss" => crate::tree::ground::GroundPlant::Moss,
+                                    "ferns" => crate::tree::ground::GroundPlant::Ferns,
+                                    "bushes" => crate::tree::ground::GroundPlant::Bushes,
+                                    _ => app.state.forest.ground_paint_species,
+                                };
+                                app.state.forest.ground_paint_species = kind;
+                            }
+                            if param("ground-paint-demo").as_deref() == Some("1") {
+                                let width = app.state.forest.width.max(8.0);
+                                let depth = app.state.forest.depth.max(8.0);
+                                let mut points = Vec::new();
+                                for step in 0..=24 {
+                                    let t = step as f32 / 24.0;
+                                    let x = -width * 0.3 + width * 0.6 * t;
+                                    let z = (t * std::f32::consts::TAU).sin() * depth * 0.08;
+                                    points.push([x, z]);
+                                }
+                                let brush = crate::tree::paint::PaintBrush {
+                                    mode: crate::tree::paint::PaintMode::Add,
+                                    radius: (width.min(depth) * 0.12).clamp(3.0, 9.0),
+                                    density: 0.85,
+                                    scale: 1.0,
+                                    rotation: 0.0,
+                                    species: 0,
+                                };
+                                let seed = crate::tree::paint::next_ground_stroke_seed(
+                                    app.state.forest.seed,
+                                    app.state.forest.ground_paint_strokes.len(),
+                                );
+                                let stroke = crate::tree::paint::GroundPaintStroke::new(
+                                    &brush,
+                                    app.state.forest.ground_paint_species,
+                                    seed,
+                                    points,
+                                );
+                                app.state.forest.ground_paint_strokes.push(stroke);
                             }
                             if let Some(value) = param("competition") {
                                 app.state.forest.competition.on =
@@ -846,6 +939,30 @@ pub fn soil_smoke_test() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_snow_smoke_test")]
 pub fn snow_smoke_test() -> String {
     crate::tree::snow::smoke_report()
+}
+
+/// Browser smoke check for ground-cover painting: the same brush adds and
+/// erases ground species with falloff, and the strokes round-trip through
+/// `forest.json`. The browser test calls `grove_ground_paint_smoke_test()`.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_ground_paint_smoke_test")]
+pub fn ground_paint_smoke_test() -> String {
+    crate::tree::paint::ground_paint_smoke_report()
+}
+
+/// Browser smoke check for streaming large forests: only visible tiles are
+/// resident, camera moves enter and leave tiles, and a small edit touches one
+/// tile. The browser test calls `grove_streaming_smoke_test()`.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_streaming_smoke_test")]
+pub fn streaming_smoke_test() -> String {
+    crate::tree::streaming::smoke_report()
+}
+
+/// Browser smoke check for the ecosystem timeline: a 50-year scrub of a mixed
+/// preset is deterministic with growth, seed fall and die-off. The browser
+/// test calls `grove_timeline_smoke_test()`.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_timeline_smoke_test")]
+pub fn timeline_smoke_test() -> String {
+    crate::tree::timeline::smoke_report()
 }
 
 // ---------------------------------------------------------------------------

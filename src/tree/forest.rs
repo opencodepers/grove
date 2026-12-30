@@ -455,6 +455,30 @@ pub struct ForestParams {
     /// `forest.json` always show the same trees.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tree_actions: Vec<TreeAction>,
+    /// Streaming large forests: only visible tiles hold meshes, edits touch
+    /// the tiles under the brush and the export walks tile by tile. Off by
+    /// default.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::streaming::Streaming::is_default"
+    )]
+    pub streaming: crate::tree::streaming::Streaming,
+    /// Painted ground cover strokes: the same brush as the tree brush, with
+    /// its own ground species, saved and replayed like tree strokes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ground_paint_strokes: Vec<crate::tree::paint::GroundPaintStroke>,
+    /// What the paint brush edits: trees or ground cover.
+    #[serde(default)]
+    pub paint_target: crate::tree::paint::PaintTarget,
+    /// Ground species the brush places when the paint target is ground.
+    #[serde(default)]
+    pub ground_paint_species: crate::tree::ground::GroundPlant,
+    /// The ecosystem timeline settings and scrub year. Off by default.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::timeline::EcosystemTimeline::is_default"
+    )]
+    pub timeline: crate::tree::timeline::EcosystemTimeline,
 }
 
 /// True when `budget` allows a tree action on a forest of `total` trees. Kept
@@ -506,6 +530,11 @@ impl Default for ForestParams {
             soil: crate::tree::soil::SoilWater::default(),
             selected_trees: Vec::new(),
             tree_actions: Vec::new(),
+            streaming: crate::tree::streaming::Streaming::default(),
+            ground_paint_strokes: Vec::new(),
+            paint_target: crate::tree::paint::PaintTarget::default(),
+            ground_paint_species: crate::tree::ground::GroundPlant::default(),
+            timeline: crate::tree::timeline::EcosystemTimeline::default(),
         }
     }
 }
@@ -556,10 +585,19 @@ impl ForestParams {
             .slope_max
             .clamp(*Self::SLOPE.start(), *Self::SLOPE.end())
             .max(slope_min);
+        let streaming = self.streaming.clamped();
+        let (max_count, max_area) = if streaming.on {
+            (
+                crate::tree::streaming::MAX_STREAM_COUNT,
+                crate::tree::streaming::MAX_STREAM_AREA,
+            )
+        } else {
+            (MAX_COUNT, *Self::AREA.end())
+        };
         Self {
-            count: self.count.clamp(MIN_COUNT, MAX_COUNT),
-            width: self.width.clamp(*Self::AREA.start(), *Self::AREA.end()),
-            depth: self.depth.clamp(*Self::AREA.start(), *Self::AREA.end()),
+            count: self.count.clamp(MIN_COUNT, max_count),
+            width: self.width.clamp(*Self::AREA.start(), max_area),
+            depth: self.depth.clamp(*Self::AREA.start(), max_area),
             seed: self.seed,
             jitter: self
                 .jitter
@@ -657,6 +695,15 @@ impl ForestParams {
             soil: self.soil.clamped(),
             selected_trees: self.selected_trees.clone(),
             tree_actions: self.tree_actions.clone(),
+            streaming,
+            ground_paint_strokes: self
+                .ground_paint_strokes
+                .iter()
+                .map(crate::tree::paint::GroundPaintStroke::clamped)
+                .collect(),
+            paint_target: self.paint_target,
+            ground_paint_species: self.ground_paint_species,
+            timeline: self.timeline.clamped(),
         }
     }
 
@@ -672,6 +719,14 @@ impl ForestParams {
         right.paint = crate::tree::paint::PaintBrush::default();
         left.paint_strokes.clear();
         right.paint_strokes.clear();
+        left.ground_paint_strokes.clear();
+        right.ground_paint_strokes.clear();
+        left.paint_target = crate::tree::paint::PaintTarget::default();
+        right.paint_target = crate::tree::paint::PaintTarget::default();
+        left.ground_paint_species = crate::tree::ground::GroundPlant::default();
+        right.ground_paint_species = crate::tree::ground::GroundPlant::default();
+        left.timeline = crate::tree::timeline::EcosystemTimeline::default();
+        right.timeline = crate::tree::timeline::EcosystemTimeline::default();
         left.ground_layer = crate::tree::ground::GroundParams::default();
         right.ground_layer = crate::tree::ground::GroundParams::default();
         // Environmental, ecosystem, growth, selection and selective-edit
@@ -718,7 +773,12 @@ impl ForestParams {
             ScatterMode::Count => value.count,
             ScatterMode::Density => {
                 let trees = value.density * value.width * value.depth / 100.0;
-                trees.round().clamp(MIN_COUNT as f32, MAX_COUNT as f32) as u32
+                let max = if value.streaming.on {
+                    crate::tree::streaming::MAX_STREAM_COUNT
+                } else {
+                    MAX_COUNT
+                };
+                trees.round().clamp(MIN_COUNT as f32, max as f32) as u32
             }
         }
     }
@@ -789,6 +849,9 @@ pub struct TreeInstance {
     pub soil_height: f32,
     /// Leaf density factor from the soil field, 0.25 to 1. 1 when soil is off.
     pub soil_leaf: f32,
+    /// Age in years from the ecosystem timeline. None keeps the forest's own
+    /// age, spread and stage rules.
+    pub age: Option<f32>,
 }
 
 impl TreeInstance {
@@ -1219,6 +1282,7 @@ pub(crate) fn scatter_instances(forest: &ForestParams) -> Vec<TreeInstance> {
                 competition_speed: 1.0,
                 soil_height: 1.0,
                 soil_leaf: 1.0,
+                age: None,
             });
             break;
         }
@@ -1249,7 +1313,10 @@ pub(crate) fn scatter_instances(forest: &ForestParams) -> Vec<TreeInstance> {
 
 /// Every tree of the forest, with the saved paint strokes applied. A forest
 /// without strokes returns the scatter unchanged, in its original order.
-pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
+/// The stand from the scatter, the paint strokes and the selective edits,
+/// before the ecosystem timeline, competition and soil fields. This is the
+/// year-0 stand the ecosystem timeline starts from.
+pub fn base_instances(forest: &ForestParams) -> Vec<TreeInstance> {
     let forest = forest.clamped();
     let base = scatter_instances(&forest);
     let mut out = if forest.paint_strokes.is_empty() {
@@ -1275,6 +1342,16 @@ pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
             }
             TreeActionKind::Age { .. } => {}
         }
+    }
+    out
+}
+
+pub fn instances(forest: &ForestParams) -> Vec<TreeInstance> {
+    let forest = forest.clamped();
+    let mut out = base_instances(&forest);
+    if forest.timeline.on {
+        let year = forest.timeline.whole_year();
+        out = crate::tree::timeline::at_year(&forest, &out, year).trees;
     }
     apply_competition(&forest, &mut out);
     // Soil and water shape every tree that still stands. Dead trees keep
@@ -1383,6 +1460,17 @@ pub fn tree_age_override(forest: &ForestParams, key: u32) -> Option<Option<f32>>
         }
     }
     found
+}
+
+/// The timeline age of one tree, when the ecosystem timeline is on and the
+/// simulated stand holds it. The stand at the scrub year is cached by its
+/// inputs, so building every tree reads the same frame without running the
+/// simulation again.
+fn timeline_age(forest: &ForestParams, index: u32) -> Option<f32> {
+    if !forest.timeline.on {
+        return None;
+    }
+    crate::tree::timeline::age_at_year(forest, index)
 }
 
 /// A fresh seed step for regrowing `key`, different from every step the
@@ -1971,6 +2059,17 @@ fn resolved_stage(
     index: u32,
     speed: f32,
 ) -> ((crate::tree::growth::GrowthStage, f32), Option<f32>) {
+    // An ecosystem timeline age overrides every other age rule.
+    if let Some(age) = timeline_age(forest, index) {
+        let age = crate::tree::growth::clamp_age(age, setup.lifespan);
+        let (stage, blend) = crate::tree::growth::adaptive_age_to_stage(
+            age,
+            setup.lifespan,
+            setup.growth_rate,
+            speed,
+        );
+        return ((stage, blend), Some(age));
+    }
     // A per-tree age action overrides the forest age and spread.
     if let Some(age) = tree_age_override(forest, index).flatten() {
         let age = crate::tree::growth::clamp_age(age, setup.lifespan);
@@ -2441,6 +2540,41 @@ impl ForestScene {
         )
     }
 
+    /// Build only the trees of the visible stream tiles. Every other tile
+    /// holds no mesh.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_streaming_with_variation_and_materials(
+        params: &TreeParams,
+        materials: &Materials,
+        forest: &ForestParams,
+        variation: &ForestVariation,
+        growth: f32,
+        camera: &ForestCamera,
+        billboards: &[Option<Billboard>],
+        visible: &BTreeSet<(i32, i32)>,
+    ) -> Self {
+        let started = Instant::now();
+        let forest = forest.clamped();
+        let mut instances = instances(&forest);
+        let size = forest.streaming.tile_size;
+        instances.retain(|tree| {
+            tree.survival > 0.5
+                && visible.contains(&crate::tree::streaming::tile_key(tree.position, size))
+        });
+        let species = resolve_species(params, materials, &forest, Some(variation), true);
+        Self::build_full_resolved(
+            params,
+            &forest,
+            instances,
+            species,
+            Some(variation),
+            growth,
+            camera,
+            billboards,
+            started,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn build_full(
         params: &TreeParams,
@@ -2592,6 +2726,72 @@ impl ForestScene {
         let species = resolve_species(params, materials, &forest, Some(variation), true);
         let mut instance_list = instances(&forest);
         instance_list.retain(|tree| tree.survival > 0.5);
+        let speeds = forest_site_speeds(&forest, &species, &instance_list);
+        let trees = instance_list
+            .into_iter()
+            .map(|instance| {
+                let setup = species
+                    .get(instance.species as usize)
+                    .unwrap_or(&species[0]);
+                let tree_level = level.min(setup.lod as usize);
+                let speed = site_speed(&speeds, instance.index);
+                let ((stage, stage_blend), age) =
+                    resolved_stage(setup, &forest, instance.index, speed);
+                ForestTree {
+                    instance,
+                    level: tree_level,
+                    mesh: build_species_tree(
+                        setup,
+                        forest.seed,
+                        &instance,
+                        tree_level,
+                        growth,
+                        Some(variation),
+                        stage,
+                        stage_blend,
+                    ),
+                    species_name: setup.name.clone(),
+                    materials: tree_materials(setup, forest.seed, &instance, Some(variation)),
+                    season: setup.season,
+                    season_amount: setup.season_amount,
+                    stage,
+                    stage_blend,
+                    stage_spread: forest.stage_spread,
+                    age,
+                    growth_speed: speed,
+                    overrides: setup.params.overrides.clone(),
+                    shade: instance.shade,
+                }
+            })
+            .collect();
+        Self::from_trees(
+            forest,
+            growth,
+            trees,
+            Vec::new(),
+            started.elapsed().as_secs_f64() * 1000.0,
+            Some(*variation),
+            species,
+        )
+    }
+
+    /// Build one subset of trees (one stream tile) at one LOD for export.
+    /// The caller keeps only this tile's trees alive, so a streaming export
+    /// never holds the whole forest in memory.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_export_instances(
+        params: &TreeParams,
+        materials: &Materials,
+        forest: &ForestParams,
+        variation: &ForestVariation,
+        growth: f32,
+        level: usize,
+        instance_list: Vec<TreeInstance>,
+    ) -> Self {
+        let started = Instant::now();
+        let level = level.min(LOD_COUNT as usize - 1);
+        let forest = forest.clamped();
+        let species = resolve_species(params, materials, &forest, Some(variation), true);
         let speeds = forest_site_speeds(&forest, &species, &instance_list);
         let trees = instance_list
             .into_iter()
@@ -2849,10 +3049,33 @@ impl ForestScene {
         growth: f32,
         camera: &ForestCamera,
     ) -> TileRebuild {
+        self.refresh_visible(params, materials, forest, variation, growth, camera, None)
+    }
+
+    /// Refresh the forest tree by tree, optionally only the trees inside the
+    /// given stream tiles (streaming mode). Trees outside the visible tiles
+    /// are not built.
+    #[allow(clippy::too_many_arguments)]
+    pub fn refresh_visible(
+        &mut self,
+        params: &TreeParams,
+        materials: &Materials,
+        forest: &ForestParams,
+        variation: Option<&ForestVariation>,
+        growth: f32,
+        camera: &ForestCamera,
+        visible: Option<&BTreeSet<(i32, i32)>>,
+    ) -> TileRebuild {
         let started = Instant::now();
         let forest = forest.clamped();
         let mut instance_list = instances(&forest);
         instance_list.retain(|tree| tree.survival > 0.5);
+        if let Some(visible) = visible {
+            let size = forest.streaming.tile_size;
+            instance_list.retain(|tree| {
+                visible.contains(&crate::tree::streaming::tile_key(tree.position, size))
+            });
+        }
         let growth_same = (self.growth - growth).abs() < 1e-6;
         let variation_same = self.variation == variation.copied();
         // Cheap up-front checks for a wholesale change: a new growth
@@ -3693,6 +3916,7 @@ impl ForestScene {
                     competition_speed: 1.0,
                     soil_height: 1.0,
                     soil_leaf: 1.0,
+                    age: None,
                 };
                 let (bark, leaves, cards) = if is_billboard {
                     let cards = billboard
@@ -3746,6 +3970,56 @@ impl ForestScene {
                 }
             });
             group.instances.push(tree.instance);
+        }
+        // Ground cover draws in the viewport too: the base layer and every
+        // painted ground stroke, one still group per kind, each with its own
+        // colour and world-space mesh. The identity instance places the
+        // already world-space geometry at the origin with no wind phase.
+        let identity = TreeInstance {
+            index: 0,
+            position: [0.0, 0.0],
+            ground_height: 0.0,
+            rotation_degrees: 0.0,
+            scale: 1.0,
+            seed_offset: 0,
+            species: 0,
+            tint: [1.0, 1.0, 1.0],
+            tilt_degrees: [0.0, 0.0],
+            shade: 0.0,
+            survival: 1.0,
+            competition_speed: 1.0,
+            soil_height: 1.0,
+            soil_leaf: 1.0,
+            age: None,
+        };
+        for (kind_index, kind) in crate::tree::ground::layer(&self.forest)
+            .kinds
+            .into_iter()
+            .enumerate()
+        {
+            let mut materials = Materials {
+                bark_color: kind.color,
+                leaf_color: kind.color,
+                ..Default::default()
+            };
+            materials.bark_texture.clear();
+            materials.leaf_texture.clear();
+            materials.two_sided = true;
+            groups.insert(
+                (usize::MAX, kind_index, 0, 0),
+                InstanceGroup {
+                    species: usize::MAX,
+                    level: kind_index,
+                    view: 0,
+                    name: format!("ground_{}", kind.kind.id()),
+                    materials,
+                    card_texture: None,
+                    bark: MeshData::default(),
+                    leaves: kind.mesh,
+                    cards: MeshData::default(),
+                    instances: vec![identity],
+                },
+            );
         }
         groups.into_values().collect()
     }

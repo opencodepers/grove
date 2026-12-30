@@ -221,6 +221,39 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                             .to_owned(),
                     );
                 }
+                // A streaming forest exports tile by tile: only one tile's
+                // meshes are alive at once, and forest.json streams the same
+                // tile order.
+                if forest.streaming.on
+                    && !input.growth_bake.enabled
+                    && !input.forest_shared
+                    && input.forest_lod == 0
+                {
+                    let path = input.folder.join("forest.glb");
+                    let report = export::export_forest_glb_streaming(
+                        &path,
+                        &input.params,
+                        &input.materials,
+                        forest,
+                    )?;
+                    let json_path = input.folder.join("forest.json");
+                    let (json_bytes, _) = export::export_forest_json_streaming_with(
+                        &json_path,
+                        &input.params,
+                        &input.materials,
+                        forest,
+                    )?;
+                    return Ok(format!(
+                        "{}, {} trees in {} stream tiles ({} at peak), {} nodes, {:.1} MB, forest.json {} bytes",
+                        path.display(),
+                        report.trees,
+                        report.tiles,
+                        report.peak_trees,
+                        report.trees,
+                        report.bytes as f64 / (1024.0 * 1024.0),
+                        json_bytes
+                    ));
+                }
                 let trees =
                     crate::tree::forest::ForestScene::build_export_at_with_variation_and_materials(
                         &input.params,

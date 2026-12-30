@@ -199,3 +199,16 @@ and bounds, scene save and load (including old scenes without the field), the
 props in the headless render, the OBJ materials, the glTF nodes and `COLOR_0`,
 the browser export path and the viewport drawing the props and following their
 settings. `docs/shots/oak/` holds the screenshots.
+
+## Painted ground species
+
+Ground cover can also be painted with the forest brush. In the Forest panel's
+**PAINT** section choose **Ground** as the target and pick a **Ground species**
+(Grass, Flowers, Moss, Ferns or Bushes); Add places that species along the
+stroke with the same falloff as tree painting and Erase thins it out. The
+base layer described above still grows first when it is on, and painted
+strokes layer on top of it; with the base layer off, only the painted plants
+grow. Strokes store in `ground_paint_strokes` inside the forest, scenes,
+presets and `forest.json`, and the painted kinds draw through the viewport
+`ground_<kind>` instance groups and the GLB `ground_<kind>` nodes. Details and
+limits are in [`PAINT.md`](PAINT.md); proof in `tests/ground_paint.rs`.

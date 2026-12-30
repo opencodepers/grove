@@ -11,9 +11,12 @@ use crate::tree::forest::ForestParams;
 use serde::{Deserialize, Serialize};
 
 /// The five plants of the ground layer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum GroundPlant {
+    #[default]
     Grass,
     Flowers,
     Moss,
@@ -427,9 +430,8 @@ pub fn ground_cell_size(forest: &ForestParams) -> f32 {
 pub fn instances(forest: &ForestParams) -> Vec<GroundPlantInstance> {
     let ground = forest.ground_layer.clamped();
     let forest = forest.clamped();
-    if !ground.on || ground.density <= 0.0 || forest.width <= 0.0 || forest.depth <= 0.0 {
-        return Vec::new();
-    }
+    let mut plants = Vec::new();
+    let grown = ground.on && ground.density > 0.0 && forest.width > 0.0 && forest.depth > 0.0;
     let cell = ground_cell_size(&forest);
     let half_width = forest.width * 0.5;
     let half_depth = forest.depth * 0.5;
@@ -439,108 +441,110 @@ pub fn instances(forest: &ForestParams) -> Vec<GroundPlantInstance> {
     let patch_size = (forest.width.max(forest.depth) * 0.2).clamp(6.0, 24.0);
     let species = &ground.species;
     let total_share: f32 = species.iter().map(|entry| entry.share.max(0.0)).sum();
-    if total_share <= 0.0 {
-        return Vec::new();
-    }
-    let mut plants = Vec::new();
-    for row in 0..rows {
-        for column in 0..columns {
-            let r0 = cell_random(ground.seed, column, row, 0x1001);
-            let r1 = cell_random(ground.seed, column, row, 0x1002);
-            let r2 = cell_random(ground.seed, column, row, 0x1003);
-            let r3 = cell_random(ground.seed, column, row, 0x1004);
-            let r4 = cell_random(ground.seed, column, row, 0x1005);
-            let r5 = cell_random(ground.seed, column, row, 0x1006);
-            let r6 = cell_random(ground.seed, column, row, 0x1007);
-            let x = -half_width + (column as f32 + 0.5 + (r0 - 0.5) * 0.7) * cell;
-            let z = -half_depth + (row as f32 + 0.5 + (r1 - 0.5) * 0.7) * cell;
-            if x.abs() > half_width || z.abs() > half_depth {
-                continue;
-            }
-            // Clearings: a low frequency field leaves patches of bare ground.
-            if ground.clearings > 0.0 {
-                let field_value = value_noise(ground.seed ^ 0xC1EA_2001, x, z, patch_size * 1.3);
-                if field_value < ground.clearings * 0.55 {
+    if grown && total_share > 0.0 {
+        for row in 0..rows {
+            for column in 0..columns {
+                let r0 = cell_random(ground.seed, column, row, 0x1001);
+                let r1 = cell_random(ground.seed, column, row, 0x1002);
+                let r2 = cell_random(ground.seed, column, row, 0x1003);
+                let r3 = cell_random(ground.seed, column, row, 0x1004);
+                let r4 = cell_random(ground.seed, column, row, 0x1005);
+                let r5 = cell_random(ground.seed, column, row, 0x1006);
+                let r6 = cell_random(ground.seed, column, row, 0x1007);
+                let x = -half_width + (column as f32 + 0.5 + (r0 - 0.5) * 0.7) * cell;
+                let z = -half_depth + (row as f32 + 0.5 + (r1 - 0.5) * 0.7) * cell;
+                if x.abs() > half_width || z.abs() > half_depth {
                     continue;
                 }
-            }
-            // Patches: a low frequency field makes some beds full and others
-            // thin. At 0 the density is even and no kind is favoured.
-            let patch = value_noise(ground.seed ^ 0x9A7C_4001, x, z, patch_size);
-            let gate = 1.0 - ground.patches * 0.72 * (1.0 - smooth(patch.clamp(0.0, 1.0)));
-            let accept = (ground.density * gate).clamp(0.0, 1.0);
-            if r2 > accept {
-                continue;
-            }
-            // Pick the kind by share. With patches on, each kind also follows
-            // its own low frequency field, so beds of one plant form.
-            let mut weights = [0.0f32; 5];
-            let mut total = 0.0;
-            for species_index in 0..5 {
-                let entry = &species[species_index];
-                if entry.share <= 0.0 {
+                // Clearings: a low frequency field leaves patches of bare ground.
+                if ground.clearings > 0.0 {
+                    let field_value =
+                        value_noise(ground.seed ^ 0xC1EA_2001, x, z, patch_size * 1.3);
+                    if field_value < ground.clearings * 0.55 {
+                        continue;
+                    }
+                }
+                // Patches: a low frequency field makes some beds full and others
+                // thin. At 0 the density is even and no kind is favoured.
+                let patch = value_noise(ground.seed ^ 0x9A7C_4001, x, z, patch_size);
+                let gate = 1.0 - ground.patches * 0.72 * (1.0 - smooth(patch.clamp(0.0, 1.0)));
+                let accept = (ground.density * gate).clamp(0.0, 1.0);
+                if r2 > accept {
                     continue;
                 }
-                let kind_noise = value_noise(
-                    ground.seed ^ 0x51E0_0001 ^ entry.seed.rotate_left(17),
-                    x,
-                    z,
-                    patch_size * 0.75,
-                );
-                let mix = 1.0 - ground.patches * 0.78 + ground.patches * 0.78 * kind_noise;
-                weights[species_index] = entry.share * mix;
-                total += weights[species_index];
-            }
-            if total <= 1e-6 {
-                continue;
-            }
-            let mut pick = r3 * total;
-            let mut chosen = 0usize;
-            for (species_index, weight) in weights.iter().enumerate() {
-                if pick <= *weight {
+                // Pick the kind by share. With patches on, each kind also follows
+                // its own low frequency field, so beds of one plant form.
+                let mut weights = [0.0f32; 5];
+                let mut total = 0.0;
+                for species_index in 0..5 {
+                    let entry = &species[species_index];
+                    if entry.share <= 0.0 {
+                        continue;
+                    }
+                    let kind_noise = value_noise(
+                        ground.seed ^ 0x51E0_0001 ^ entry.seed.rotate_left(17),
+                        x,
+                        z,
+                        patch_size * 0.75,
+                    );
+                    let mix = 1.0 - ground.patches * 0.78 + ground.patches * 0.78 * kind_noise;
+                    weights[species_index] = entry.share * mix;
+                    total += weights[species_index];
+                }
+                if total <= 1e-6 {
+                    continue;
+                }
+                let mut pick = r3 * total;
+                let mut chosen = 0usize;
+                for (species_index, weight) in weights.iter().enumerate() {
+                    if pick <= *weight {
+                        chosen = species_index;
+                        break;
+                    }
+                    pick -= *weight;
                     chosen = species_index;
-                    break;
                 }
-                pick -= *weight;
-                chosen = species_index;
-            }
-            // A species with share 0 can never be picked: its weight is 0 and
-            // the loop only lands on it when the random value overflows the
-            // last positive weight, so step back to the last positive kind.
-            if species[chosen].share <= 0.0 {
-                if let Some(last) = species.iter().rposition(|entry| entry.share > 0.0) {
-                    chosen = last;
-                } else {
-                    continue;
+                // A species with share 0 can never be picked: its weight is 0 and
+                // the loop only lands on it when the random value overflows the
+                // last positive weight, so step back to the last positive kind.
+                if species[chosen].share <= 0.0 {
+                    if let Some(last) = species.iter().rposition(|entry| entry.share > 0.0) {
+                        chosen = last;
+                    } else {
+                        continue;
+                    }
                 }
+                let entry = &species[chosen];
+                let height_variation = 0.55 + 0.75 * r4;
+                let scale = (ground.height * entry.size * height_variation).clamp(0.04, 6.0);
+                let variation = ground.color_variation.clamp(0.0, 1.0);
+                let mut color = [1.0f32; 3];
+                let channel_randoms = [r5, r6, cell_random(ground.seed, column, row, 0x1008)];
+                let _ = &mut color;
+                for (channel, random) in channel_randoms.into_iter().enumerate() {
+                    let factor = 1.0 - variation * (0.12 + 0.42 * random);
+                    color[channel] = factor.clamp(0.35, 1.0);
+                }
+                let plant_seed = mix64(
+                    ground.seed
+                        ^ entry.seed
+                        ^ (column as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        ^ (row as i64 as u64).rotate_left(33),
+                );
+                plants.push(GroundPlantInstance {
+                    kind: entry.kind,
+                    position: [x, z],
+                    ground_height: field.height(x, z),
+                    scale,
+                    rotation_degrees: cell_random(ground.seed, column, row, 0x1009) * 360.0,
+                    color,
+                    seed: plant_seed,
+                });
             }
-            let entry = &species[chosen];
-            let height_variation = 0.55 + 0.75 * r4;
-            let scale = (ground.height * entry.size * height_variation).clamp(0.04, 6.0);
-            let variation = ground.color_variation.clamp(0.0, 1.0);
-            let mut color = [1.0f32; 3];
-            let channel_randoms = [r5, r6, cell_random(ground.seed, column, row, 0x1008)];
-            let _ = &mut color;
-            for (channel, random) in channel_randoms.into_iter().enumerate() {
-                let factor = 1.0 - variation * (0.12 + 0.42 * random);
-                color[channel] = factor.clamp(0.35, 1.0);
-            }
-            let plant_seed = mix64(
-                ground.seed
-                    ^ entry.seed
-                    ^ (column as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                    ^ (row as i64 as u64).rotate_left(33),
-            );
-            plants.push(GroundPlantInstance {
-                kind: entry.kind,
-                position: [x, z],
-                ground_height: field.height(x, z),
-                scale,
-                rotation_degrees: cell_random(ground.seed, column, row, 0x1009) * 360.0,
-                color,
-                seed: plant_seed,
-            });
         }
+    }
+    if !forest.ground_paint_strokes.is_empty() {
+        plants = crate::tree::paint::apply_ground_strokes(&forest, plants);
     }
     plants
 }

@@ -228,6 +228,15 @@ pub struct RenderOptions {
     pub paint_cursor: Option<[f32; 2]>,
     /// Real brush stroke made through the app before the image is drawn.
     pub paint_stroke: Vec<[f32; 2]>,
+    /// Ground paint review: when the target is Ground, a stroke in
+    /// `paint_stroke` paints ground cover and the side panel shows the ground
+    /// species picker.
+    pub paint_target: Option<crate::tree::paint::PaintTarget>,
+    pub ground_paint_species: Option<crate::tree::ground::GroundPlant>,
+    /// Streaming and ecosystem timeline settings, applied before the forest
+    /// is built for the picture.
+    pub streaming: Option<crate::tree::streaming::Streaming>,
+    pub timeline: Option<crate::tree::timeline::EcosystemTimeline>,
     /// Override whether the forest preset library is open.
     pub library_open: Option<bool>,
     /// Show the workbench specimen view instead of the editor.
@@ -409,6 +418,10 @@ impl Default for RenderOptions {
             paint_strokes: Vec::new(),
             paint_cursor: None,
             paint_stroke: Vec::new(),
+            paint_target: None,
+            ground_paint_species: None,
+            streaming: None,
+            timeline: None,
             library_open: None,
             workbench: false,
             settings_screen: false,
@@ -682,6 +695,12 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
             }
             if let Some(soil) = options.soil.clone() {
                 forest.soil = soil;
+            }
+            if let Some(streaming) = options.streaming {
+                forest.streaming = streaming;
+            }
+            if let Some(timeline) = options.timeline {
+                forest.timeline = timeline;
             }
             *forest = forest.clamped();
         }
@@ -1009,6 +1028,12 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
             .forest_mut()
             .paint_strokes
             .extend(options.paint_strokes.iter().cloned());
+    }
+    if let Some(target) = options.paint_target {
+        state.set_paint_target(target);
+    }
+    if let Some(species) = options.ground_paint_species {
+        state.set_ground_paint_species(species);
     }
     state.set_paint_active(options.paint_active);
     if !options.paint_stroke.is_empty() {

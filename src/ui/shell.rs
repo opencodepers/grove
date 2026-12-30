@@ -1118,6 +1118,7 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         return;
     }
     let theme = state.theme;
+    state.viewport_aspect = rect.width() / rect.height();
     let response = ui.interact(rect, egui::Id::unique("viewport"), Sense::click_and_drag());
     let pointer = ui.input(|input| input.pointer.delta());
 
@@ -1437,6 +1438,7 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     if state.show.stats {
         status_strip(ui, state, rect);
     }
+    ecosystem_scrub_bar(ui, state, rect);
     growth_scrub_bar(ui, state, rect);
     node_menu(ui, state, rect);
 }
@@ -1589,6 +1591,136 @@ fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                             egui::RichText::new(readout)
                                 .font(theme::micro())
                                 .color(theme.palette.text_primary),
+                        );
+                    });
+                });
+        });
+}
+
+/// The ecosystem scrub bar over the viewport: a track in years from 0 to the
+/// timeline span. Drag it to move the whole stand through growth, spread,
+/// seed fall and die-off. It sits above the single-tree growth bar and only
+/// shows in Forest mode while the ecosystem timeline is on.
+fn ecosystem_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
+    if !state.scene_mode().is_forest() || !state.forest.timeline.on {
+        return;
+    }
+    if rect.width() < 300.0 || rect.height() < 150.0 {
+        return;
+    }
+    if state.growth_window
+        || state.season_window
+        || state.ground_cover_window
+        || state.shader_window
+        || state.variation_window
+        || state.species_browser_window
+        || state.atlas_window
+        || state.individuals_window
+        || state.leaf_editor_open
+    {
+        return;
+    }
+    let theme = state.theme;
+    let timeline = state.forest.timeline.clamped();
+    let bar_width = (rect.width() - 40.0).clamp(300.0, 560.0);
+    let bottom = if state.show.stats {
+        STATUS_H + 12.0
+    } else {
+        12.0
+    };
+    let origin = pos2(
+        rect.center().x - bar_width * 0.5,
+        rect.bottom() - bottom - 34.0 - 40.0,
+    );
+    let overlay = theme::with_alpha(theme.palette.bg_overlay, 236);
+    egui::Area::new(egui::Id::unique("ecosystem_scrub"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(origin)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(overlay)
+                .stroke(Stroke::new(1.0, theme.palette.border_subtle))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    let inner = bar_width - 22.0;
+                    ui.set_width(inner);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let years = timeline.years.max(1.0);
+                        let year = timeline.year.clamp(0.0, years);
+                        let playing = state.ecosystem_playing();
+                        if theme::compact_button(ui, if playing { "Pause" } else { "Play" }, playing, 56.0)
+                            .on_hover_text("Play the ecosystem year by year.")
+                            .clicked()
+                        {
+                            state.set_ecosystem_playing(!playing);
+                        }
+                        if theme::compact_button(ui, "Step", false, 40.0)
+                            .on_hover_text("Step the ecosystem timeline one year forward.")
+                            .clicked()
+                        {
+                            state.step_ecosystem_year();
+                        }
+                        if theme::compact_button(ui, "Reset", false, 46.0)
+                            .on_hover_text("Scrub the ecosystem timeline back to year 0.")
+                            .clicked()
+                        {
+                            state.scrub_timeline(0.0);
+                        }
+                        let track_width = (inner - 232.0).max(60.0);
+                        let (track, response) = ui.allocate_exact_size(
+                            vec2(track_width, 18.0),
+                            egui::Sense::click_and_drag(),
+                        );
+                        let track_rect = Rect::from_min_size(
+                            pos2(track.left(), track.center().y - 4.0),
+                            vec2(track.width(), 8.0),
+                        );
+                        let fraction = (year / years).clamp(0.0, 1.0);
+                        let painter = ui.painter();
+                        painter.rect_filled(track_rect, 4.0, theme.palette.bg_sunken);
+                        painter.rect_filled(
+                            Rect::from_min_size(
+                                track_rect.min,
+                                vec2(track_rect.width() * fraction, track_rect.height()),
+                            ),
+                            4.0,
+                            theme.palette.accent_faint,
+                        );
+                        let head_x = track_rect.left() + track_rect.width() * fraction;
+                        painter.line_segment(
+                            [
+                                pos2(head_x, track.top() + 2.0),
+                                pos2(head_x, track.bottom() - 2.0),
+                            ],
+                            Stroke::new(2.0, theme.palette.accent_default),
+                        );
+                        if (response.dragged() || response.clicked())
+                            && let Some(pointer) = response.interact_pointer_pos()
+                        {
+                            let f = ((pointer.x - track_rect.left()) / track_rect.width())
+                                .clamp(0.0, 1.0);
+                            let target = (f * years).round();
+                            if (target - state.forest.timeline.clamped().year).abs() > 1e-3 {
+                                state.scrub_timeline(target);
+                            }
+                        }
+                        response.widget_info(|| {
+                            egui::WidgetInfo::slider(true, fraction as f64, "Ecosystem year")
+                        });
+                        response.on_hover_text(
+                            "Drag to scrub the whole stand through the years. The stand follows growth, spread, seed fall and die-off for the seed.",
+                        );
+                        let standing = state.forest_scene().map_or(0, |scene| scene.len());
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Year {:.0} of {:.0} · {standing} trees",
+                                state.forest.timeline.clamped().year,
+                                years
+                            ))
+                            .font(theme::micro())
+                            .color(theme.palette.text_primary),
                         );
                     });
                 });

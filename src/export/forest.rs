@@ -1122,6 +1122,210 @@ fn write_obj_part(
     offset + data.vertex_count() as u32
 }
 
+/// What a streaming export did: how many tiles and trees it wrote, the most
+/// trees alive at once (one tile), the file size and the tile order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StreamingExport {
+    pub tiles: usize,
+    pub trees: usize,
+    pub peak_trees: usize,
+    pub bytes: u64,
+    pub tile_order: Vec<(i32, i32)>,
+    pub ms: f64,
+}
+
+/// One glTF document merged from tile documents, so each tile's meshes are
+/// alive only while that tile is built.
+#[derive(Default)]
+struct MergedGltf {
+    nodes: Vec<Value>,
+    meshes: Vec<Value>,
+    accessors: Vec<Value>,
+    buffer_views: Vec<Value>,
+    materials: Vec<Value>,
+    roots: Vec<Value>,
+    bin: Vec<u8>,
+    material_names: HashMap<String, usize>,
+}
+
+impl MergedGltf {
+    fn merge(&mut self, document: &Value, bin: &[u8]) -> Result<(), String> {
+        while self.bin.len() % 4 != 0 {
+            self.bin.push(0);
+        }
+        let bin_offset = self.bin.len() as u64;
+        let view_offset = self.buffer_views.len();
+        let accessor_offset = self.accessors.len();
+        let mesh_offset = self.meshes.len();
+        let node_offset = self.nodes.len();
+        self.bin.extend_from_slice(bin);
+        for mut view in document["bufferViews"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        {
+            let offset = view["byteOffset"].as_u64().unwrap_or(0) + bin_offset;
+            view["byteOffset"] = json!(offset);
+            view["buffer"] = json!(0);
+            self.buffer_views.push(view);
+        }
+        for mut accessor in document["accessors"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        {
+            if let Some(view) = accessor["bufferView"].as_u64() {
+                accessor["bufferView"] = json!(view as usize + view_offset);
+            }
+            self.accessors.push(accessor);
+        }
+        let mut local_materials: Vec<usize> = Vec::new();
+        for material in document["materials"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        {
+            let name = material["name"].as_str().unwrap_or("").to_owned();
+            if let Some(&existing) = self.material_names.get(&name) {
+                local_materials.push(existing);
+            } else {
+                let index = self.materials.len();
+                self.material_names.insert(name, index);
+                self.materials.push(material);
+                local_materials.push(index);
+            }
+        }
+        for mut mesh in document["meshes"].as_array().cloned().unwrap_or_default() {
+            if let Some(primitives) = mesh["primitives"].as_array_mut() {
+                for primitive in primitives {
+                    if let Some(attributes) = primitive["attributes"].as_object_mut() {
+                        for value in attributes.values_mut() {
+                            if let Some(index) = value.as_u64() {
+                                *value = json!(index as usize + accessor_offset);
+                            }
+                        }
+                    }
+                    if let Some(index) = primitive["indices"].as_u64() {
+                        primitive["indices"] = json!(index as usize + accessor_offset);
+                    }
+                    if let Some(index) = primitive["material"].as_u64() {
+                        let mapped = local_materials
+                            .get(index as usize)
+                            .copied()
+                            .unwrap_or(index as usize);
+                        primitive["material"] = json!(mapped);
+                    }
+                }
+            }
+            self.meshes.push(mesh);
+        }
+        for mut node in document["nodes"].as_array().cloned().unwrap_or_default() {
+            if let Some(mesh) = node["mesh"].as_u64() {
+                node["mesh"] = json!(mesh as usize + mesh_offset);
+            }
+            self.nodes.push(node);
+        }
+        for root in document["scenes"][0]["nodes"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        {
+            if let Some(index) = root.as_u64() {
+                self.roots.push(json!(index as usize + node_offset));
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Vec<u8>, String> {
+        let document = json!({
+            "asset": {
+                "version": "2.0",
+                "generator": concat!("Grove ", env!("CARGO_PKG_VERSION")),
+            },
+            "scene": 0,
+            "scenes": [{ "nodes": self.roots }],
+            "nodes": self.nodes,
+            "meshes": self.meshes,
+            "materials": self.materials,
+            "accessors": self.accessors,
+            "bufferViews": self.buffer_views,
+            "buffers": [{ "byteLength": self.bin.len() }],
+        });
+        crate::export::gltf::to_glb(&document, &self.bin)
+    }
+}
+
+/// Export a large forest tile by tile: each stream tile is built, written
+/// into one `.glb` and dropped before the next tile starts, so only one
+/// tile's trees are alive at once. The file is written to a temporary path
+/// and renamed into place, so a failed export never leaves a partial model.
+pub fn export_forest_glb_streaming(
+    path: &Path,
+    params: &crate::model::TreeParams,
+    materials: &Materials,
+    forest: &crate::tree::forest::ForestParams,
+) -> Result<StreamingExport, String> {
+    let started = std::time::Instant::now();
+    let forest = forest.clamped();
+    let tile_size = forest.streaming.tile_size;
+    let variation = crate::tree::forest::ForestVariation::default();
+    let all = crate::tree::forest::instances(&forest);
+    let tiles = crate::tree::streaming::tiles_from_instances(all, tile_size);
+    let ground = crate::tree::ground::layer(&forest);
+    let mut merged = MergedGltf::default();
+    let mut report = StreamingExport::default();
+    let mut first = true;
+    for (key, list) in &tiles {
+        let instances: Vec<_> = list
+            .iter()
+            .copied()
+            .filter(|tree| tree.survival > 0.5)
+            .collect();
+        if instances.is_empty() {
+            continue;
+        }
+        report.trees += instances.len();
+        report.peak_trees = report.peak_trees.max(instances.len());
+        report.tiles += 1;
+        report.tile_order.push(*key);
+        let scene = crate::tree::forest::ForestScene::build_export_instances(
+            params, materials, &forest, &variation, 1.0, 0, instances,
+        );
+        let (document, bin) = build_forest_gltf_with_ground_and_growth(
+            &scene.trees,
+            materials,
+            if first { Some(&ground) } else { None },
+            None,
+        )?;
+        let prefix = format!("tile_{}_{}_", key.0, key.1);
+        let mut document = document;
+        if let Some(nodes) = document["nodes"].as_array_mut() {
+            for node in nodes {
+                if let Some(name) = node["name"].as_str() {
+                    if name.starts_with("tree_") {
+                        let renamed = format!("{prefix}{name}");
+                        node["name"] = json!(renamed);
+                    }
+                }
+            }
+        }
+        merged.merge(&document, &bin)?;
+        first = false;
+        drop(scene);
+    }
+    if report.tiles == 0 {
+        return Err("The forest holds no tree, so there is nothing to write.".to_owned());
+    }
+    let bytes = merged.finish()?;
+    let temp = path.with_extension("glb.tmp");
+    fs::write(&temp, &bytes).map_err(|e| format!("Cannot write {}: {e}", temp.display()))?;
+    fs::rename(&temp, path).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    report.bytes = bytes.len() as u64;
+    report.ms = started.elapsed().as_secs_f64() * 1000.0;
+    Ok(report)
+}
+
 /// One JSON document with every tree: its name, species, position, rotation
 /// and scale. This is the companion to `forest.glb` and `forest.obj`, without
 /// the forest settings.
@@ -1143,126 +1347,121 @@ fn forest_from_trees(trees: &[ForestTree]) -> crate::tree::forest::ForestParams 
 /// One JSON document with every tree and the forest settings that made it,
 /// including the paint brush and the saved strokes. Reloading this file with
 /// `load_forest_file` gives the same painted forest again.
-pub fn forest_json_text_with(
+fn live_tree_entry(
     forest: &crate::tree::forest::ForestParams,
-    trees: &[ForestTree],
-) -> Result<String, String> {
-    let forest = forest.clamped();
-    let soil_field = crate::tree::soil::SoilField::from_forest(&forest);
-    let entries: Vec<Value> = trees
-        .iter()
-        .enumerate()
-        .map(|(index, tree)| {
-            let instance = &tree.instance;
-            let quaternion = Quat::from_rotation_y(instance.rotation_degrees.to_radians())
-                * Quat::from_rotation_x(instance.tilt_degrees[0].to_radians())
-                * Quat::from_rotation_z(instance.tilt_degrees[1].to_radians());
-            let species = if tree.species_name.trim().is_empty() {
-                "current".to_owned()
-            } else {
-                tree.species_name.clone()
-            };
-            let layer = forest
-                .species
-                .get(instance.species as usize)
-                .and_then(|entry| entry.layer)
-                .map(|layer| layer.id());
-            let mut entry = json!({
-                "name": tree_name_for_age(index, &tree.species_name, tree.age),
-                "species": species,
-                "position": [
-                    instance.position[0],
-                    instance.ground_height,
-                    instance.position[1]
-                ],
-                "rotation": [quaternion.x, quaternion.y, quaternion.z, quaternion.w],
-                "rotation_degrees": instance.rotation_degrees,
-                "tilt_degrees": instance.tilt_degrees,
-                "scale": instance.scale,
-                "seed_offset": instance.seed_offset,
-                "season": tree.season.id(),
-                "season_amount": tree.season_amount,
-                "stage": tree.stage.id(),
-                "stage_blend": tree.stage_blend,
-                "survival": true,
-                "shade": tree.shade,
-            });
-            if let Some(layer) = layer {
-                entry["layer"] = json!(layer);
-            }
-            if let Some(age) = tree.age {
-                entry["age"] = json!(age);
-            }
-            if (tree.growth_speed - 1.0).abs() > 1e-3 {
-                entry["growth_speed"] = json!(tree.growth_speed);
-            }
-            if forest.soil.on {
-                let sample = soil_field.sample(instance.position[0], instance.position[1]);
-                let response = soil_field.response(instance.position[0], instance.position[1]);
-                entry["soil"] = json!({
-                    "depth": sample.depth,
-                    "quality": sample.quality,
-                    "water_table": sample.water_table,
-                    "growth_speed": response.speed,
-                    "height_factor": instance.soil_height,
-                    "leaf_density": instance.soil_leaf,
-                    "stopped": response.stopped,
-                });
-            }
-            if !tree.overrides.is_empty() {
-                entry["overrides"] = json!(tree.overrides);
-            }
-            entry
-        })
-        .collect::<Vec<Value>>();
-    // Competition over time also writes the trees it thinned out, so every
-    // scatter tree carries its own survival and the shade value it got.
-    let all_instances = crate::tree::forest::instances(&forest);
-    let alive: std::collections::HashSet<(u32, u64)> = trees
-        .iter()
-        .map(|tree| (tree.instance.index, tree.instance.seed_offset))
-        .collect();
-    let mut entries = entries;
-    for instance in &all_instances {
-        if alive.contains(&(instance.index, instance.seed_offset)) {
-            continue;
-        }
-        let quaternion = Quat::from_rotation_y(instance.rotation_degrees.to_radians())
-            * Quat::from_rotation_x(instance.tilt_degrees[0].to_radians())
-            * Quat::from_rotation_z(instance.tilt_degrees[1].to_radians());
-        let species = forest
-            .species
-            .get(instance.species as usize)
-            .map(|entry| entry.label("Current tree"))
-            .unwrap_or_else(|| "current".to_owned());
-        let mut dead = json!({
-            "name": tree_name_for_age(instance.index as usize, &species, None),
-            "species": species,
-            "position": [instance.position[0], instance.ground_height, instance.position[1]],
-            "rotation": [quaternion.x, quaternion.y, quaternion.z, quaternion.w],
-            "rotation_degrees": instance.rotation_degrees,
-            "tilt_degrees": instance.tilt_degrees,
-            "scale": instance.scale,
-            "seed_offset": instance.seed_offset,
-            "survival": false,
-            "shade": instance.shade,
-        });
-        if forest.soil.on {
-            let sample = soil_field.sample(instance.position[0], instance.position[1]);
-            let response = soil_field.response(instance.position[0], instance.position[1]);
-            dead["soil"] = json!({
-                "depth": sample.depth,
-                "quality": sample.quality,
-                "water_table": sample.water_table,
-                "growth_speed": response.speed,
-                "height_factor": instance.soil_height,
-                "leaf_density": instance.soil_leaf,
-                "stopped": response.stopped,
-            });
-        }
-        entries.push(dead);
+    soil_field: &crate::tree::soil::SoilField,
+    index: usize,
+    tree: &ForestTree,
+) -> Value {
+    let instance = &tree.instance;
+    let quaternion = Quat::from_rotation_y(instance.rotation_degrees.to_radians())
+        * Quat::from_rotation_x(instance.tilt_degrees[0].to_radians())
+        * Quat::from_rotation_z(instance.tilt_degrees[1].to_radians());
+    let species = if tree.species_name.trim().is_empty() {
+        "current".to_owned()
+    } else {
+        tree.species_name.clone()
+    };
+    let layer = forest
+        .species
+        .get(instance.species as usize)
+        .and_then(|entry| entry.layer)
+        .map(|layer| layer.id());
+    let mut entry = json!({
+        "name": tree_name_for_age(index, &tree.species_name, tree.age),
+        "species": species,
+        "position": [
+            instance.position[0],
+            instance.ground_height,
+            instance.position[1]
+        ],
+        "rotation": [quaternion.x, quaternion.y, quaternion.z, quaternion.w],
+        "rotation_degrees": instance.rotation_degrees,
+        "tilt_degrees": instance.tilt_degrees,
+        "scale": instance.scale,
+        "seed_offset": instance.seed_offset,
+        "season": tree.season.id(),
+        "season_amount": tree.season_amount,
+        "stage": tree.stage.id(),
+        "stage_blend": tree.stage_blend,
+        "survival": true,
+        "shade": tree.shade,
+    });
+    if let Some(layer) = layer {
+        entry["layer"] = json!(layer);
     }
-    let first = trees.first();
+    if let Some(age) = tree.age {
+        entry["age"] = json!(age);
+    }
+    if (tree.growth_speed - 1.0).abs() > 1e-3 {
+        entry["growth_speed"] = json!(tree.growth_speed);
+    }
+    if forest.soil.on {
+        let sample = soil_field.sample(instance.position[0], instance.position[1]);
+        let response = soil_field.response(instance.position[0], instance.position[1]);
+        entry["soil"] = json!({
+            "depth": sample.depth,
+            "quality": sample.quality,
+            "water_table": sample.water_table,
+            "growth_speed": response.speed,
+            "height_factor": instance.soil_height,
+            "leaf_density": instance.soil_leaf,
+            "stopped": response.stopped,
+        });
+    }
+    if !tree.overrides.is_empty() {
+        entry["overrides"] = json!(tree.overrides);
+    }
+    entry
+}
+
+fn dead_tree_entry(
+    forest: &crate::tree::forest::ForestParams,
+    soil_field: &crate::tree::soil::SoilField,
+    instance: &crate::tree::forest::TreeInstance,
+) -> Value {
+    let quaternion = Quat::from_rotation_y(instance.rotation_degrees.to_radians())
+        * Quat::from_rotation_x(instance.tilt_degrees[0].to_radians())
+        * Quat::from_rotation_z(instance.tilt_degrees[1].to_radians());
+    let species = forest
+        .species
+        .get(instance.species as usize)
+        .map(|entry| entry.label("Current tree"))
+        .unwrap_or_else(|| "current".to_owned());
+    let mut dead = json!({
+        "name": tree_name_for_age(instance.index as usize, &species, None),
+        "species": species,
+        "position": [instance.position[0], instance.ground_height, instance.position[1]],
+        "rotation": [quaternion.x, quaternion.y, quaternion.z, quaternion.w],
+        "rotation_degrees": instance.rotation_degrees,
+        "tilt_degrees": instance.tilt_degrees,
+        "scale": instance.scale,
+        "seed_offset": instance.seed_offset,
+        "survival": false,
+        "shade": instance.shade,
+    });
+    if forest.soil.on {
+        let sample = soil_field.sample(instance.position[0], instance.position[1]);
+        let response = soil_field.response(instance.position[0], instance.position[1]);
+        dead["soil"] = json!({
+            "depth": sample.depth,
+            "quality": sample.quality,
+            "water_table": sample.water_table,
+            "growth_speed": response.speed,
+            "height_factor": instance.soil_height,
+            "leaf_density": instance.soil_leaf,
+            "stopped": response.stopped,
+        });
+    }
+    dead
+}
+
+fn forest_json_document(
+    forest: &crate::tree::forest::ForestParams,
+    live_count: usize,
+    first: Option<&ForestTree>,
+    entries: Vec<Value>,
+) -> Result<String, String> {
     let season = first.map(|tree| tree.season).unwrap_or_default();
     let season_amount = first.map(|tree| tree.season_amount).unwrap_or(1.0);
     let stage = first
@@ -1273,7 +1472,7 @@ pub fn forest_json_text_with(
     let mut document = json!({
         "version": 1,
         "units": "meters, Y up",
-        "tree_count": trees.len(),
+        "tree_count": live_count,
         "season": season.id(),
         "season_amount": season_amount,
         "stage": stage.id(),
@@ -1283,12 +1482,21 @@ pub fn forest_json_text_with(
         "growth_rate": forest.growth_rate,
         "paint": forest.paint,
         "paint_strokes": forest.paint_strokes,
+        "paint_target": forest.paint_target,
+        "ground_paint_species": forest.ground_paint_species,
+        "ground_paint_strokes": forest.ground_paint_strokes,
         "ecosystem": forest.ecosystem,
         "competition": forest.competition,
-        "survivors": trees.len(),
+        "survivors": live_count,
         "forest": forest,
         "trees": entries,
     });
+    if !forest.timeline.is_default() {
+        document["timeline"] = json!(forest.timeline);
+    }
+    if !forest.streaming.is_default() {
+        document["streaming"] = json!(forest.streaming);
+    }
     if forest.soil.on {
         document["soil"] = json!(forest.soil);
     }
@@ -1302,6 +1510,149 @@ pub fn forest_json_text_with(
         .map_err(|error| format!("Cannot write forest JSON: {error}"))?;
     text.push('\n');
     Ok(text)
+}
+
+pub fn forest_json_text_with(
+    forest: &crate::tree::forest::ForestParams,
+    trees: &[ForestTree],
+) -> Result<String, String> {
+    let forest = forest.clamped();
+    let soil_field = crate::tree::soil::SoilField::from_forest(&forest);
+    let mut entries: Vec<Value> = trees
+        .iter()
+        .enumerate()
+        .map(|(index, tree)| live_tree_entry(&forest, &soil_field, index, tree))
+        .collect();
+    // Competition over time also writes the trees it thinned out, so every
+    // scatter tree carries its own survival and the shade value it got.
+    let all_instances = crate::tree::forest::instances(&forest);
+    let alive: std::collections::HashSet<(u32, u64)> = trees
+        .iter()
+        .map(|tree| (tree.instance.index, tree.instance.seed_offset))
+        .collect();
+    for instance in &all_instances {
+        if alive.contains(&(instance.index, instance.seed_offset)) {
+            continue;
+        }
+        entries.push(dead_tree_entry(&forest, &soil_field, instance));
+    }
+    forest_json_document(&forest, trees.len(), trees.first(), entries)
+}
+
+/// Write the `forest.json` companion for a streaming export tile by tile:
+/// tree meshes are alive for one tile at a time, so the JSON never needs the
+/// whole forest built. Returns the bytes written and the live tree count.
+pub fn export_forest_json_streaming_with(
+    path: &Path,
+    params: &crate::model::TreeParams,
+    materials: &Materials,
+    forest: &crate::tree::forest::ForestParams,
+) -> Result<(u64, usize), String> {
+    let forest = forest.clamped();
+    let soil_field = crate::tree::soil::SoilField::from_forest(&forest);
+    let variation = crate::tree::forest::ForestVariation::default();
+    let all = crate::tree::forest::instances(&forest);
+    let live_count = all.iter().filter(|tree| tree.survival > 0.5).count();
+    let tiles =
+        crate::tree::streaming::tiles_from_instances(all.clone(), forest.streaming.tile_size);
+    let mut entries: Vec<Value> = Vec::with_capacity(all.len());
+    let mut meta: Option<(
+        crate::tree::season::Season,
+        f32,
+        crate::tree::growth::GrowthStage,
+        f32,
+        f32,
+    )> = None;
+    let mut index = 0usize;
+    for list in tiles.values() {
+        let live: Vec<_> = list
+            .iter()
+            .copied()
+            .filter(|tree| tree.survival > 0.5)
+            .collect();
+        if live.is_empty() {
+            continue;
+        }
+        let scene = crate::tree::forest::ForestScene::build_export_instances(
+            params, materials, &forest, &variation, 1.0, 0, live,
+        );
+        for tree in &scene.trees {
+            if meta.is_none() {
+                meta = Some((
+                    tree.season,
+                    tree.season_amount,
+                    tree.stage,
+                    tree.stage_blend,
+                    tree.stage_spread,
+                ));
+            }
+            entries.push(live_tree_entry(&forest, &soil_field, index, tree));
+            index += 1;
+        }
+        drop(scene);
+    }
+    for instance in &all {
+        if instance.survival > 0.5 {
+            continue;
+        }
+        entries.push(dead_tree_entry(&forest, &soil_field, instance));
+    }
+    let season = meta.map(|m| m.0).unwrap_or_default();
+    let season_amount = meta.map(|m| m.1).unwrap_or(1.0);
+    let stage = meta
+        .map(|m| m.2)
+        .unwrap_or(crate::tree::growth::GrowthStage::Mature);
+    let stage_blend = meta.map(|m| m.3).unwrap_or(0.0);
+    let stage_spread = meta.map(|m| m.4).unwrap_or(0.0);
+    let mut document = json!({
+        "version": 1,
+        "units": "meters, Y up",
+        "tree_count": index,
+        "season": season.id(),
+        "season_amount": season_amount,
+        "stage": stage.id(),
+        "stage_blend": stage_blend,
+        "stage_spread": stage_spread,
+        "lifespan": forest.lifespan,
+        "growth_rate": forest.growth_rate,
+        "paint": forest.paint,
+        "paint_strokes": forest.paint_strokes,
+        "paint_target": forest.paint_target,
+        "ground_paint_species": forest.ground_paint_species,
+        "ground_paint_strokes": forest.ground_paint_strokes,
+        "ecosystem": forest.ecosystem,
+        "competition": forest.competition,
+        "survivors": index,
+        "forest": forest,
+        "trees": entries,
+    });
+    if !forest.timeline.is_default() {
+        document["timeline"] = json!(forest.timeline);
+    }
+    if !forest.streaming.is_default() {
+        document["streaming"] = json!(forest.streaming);
+    }
+    if forest.soil.on {
+        document["soil"] = json!(forest.soil);
+    }
+    if let Some(age) = forest.age {
+        document["age"] = json!(age);
+    }
+    if let Some(age_spread) = forest.age_spread {
+        document["age_spread"] = json!(age_spread);
+    }
+    let mut text = serde_json::to_string_pretty(&document)
+        .map_err(|error| format!("Cannot write forest JSON: {error}"))?;
+    text.push('\n');
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+    }
+    fs::write(path, &text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    Ok((text.len() as u64, live_count))
 }
 
 /// Write `forest.json` next to a forest model. Returns the bytes written.

@@ -438,7 +438,7 @@ fn paint_slider_row(
 /// The paint section of the Forest panel: Paint on/off, Add/Erase, brush
 /// radius, density, scale, rotation, species picker, Undo/Redo and the soft
 /// edge note. Every change writes back into `forest.paint`.
-fn paint_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestParams) {
+fn paint_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestParams) -> bool {
     let theme = state.theme;
     let mut brush = forest.paint.clamped();
     let mut changed = false;
@@ -491,13 +491,41 @@ fn paint_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestPa
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let width = ((ui.available_width() - 4.0) / 2.0).max(48.0);
+        for target in crate::tree::paint::PaintTarget::ALL {
+            let hint = match target {
+                crate::tree::paint::PaintTarget::Trees => {
+                    "Paint trees with the brush: Add places trees, Erase removes them."
+                }
+                crate::tree::paint::PaintTarget::Ground => {
+                    "Paint ground species (grass, flowers, moss, ferns, bushes) with the same brush: Add places them, Erase removes them."
+                }
+            };
+            if theme::compact_button(ui, target.label(), forest.paint_target == target, width)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                forest.paint_target = target;
+                changed = true;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let width = ((ui.available_width() - 4.0) / 2.0).max(48.0);
+        let ground = forest.paint_target == crate::tree::paint::PaintTarget::Ground;
         for mode in PaintMode::ALL {
-            let hint = match mode {
-                PaintMode::Add => {
+            let hint = match (mode, ground) {
+                (PaintMode::Add, false) => {
                     "Place trees of the chosen species. Density fills the brush and pressure falls to 0 at the rim."
                 }
-                PaintMode::Erase => {
+                (PaintMode::Erase, false) => {
                     "Remove trees under the brush. Pressure falls to 0 at the rim, so the edge thins out."
+                }
+                (PaintMode::Add, true) => {
+                    "Place ground plants of the chosen species. Density fills the brush and pressure falls to 0 at the rim."
+                }
+                (PaintMode::Erase, true) => {
+                    "Remove ground plants under the brush. Pressure falls to 0 at the rim, so the edge thins out."
                 }
             };
             if theme::compact_button(ui, mode.label(), brush.mode == mode, width)
@@ -549,15 +577,43 @@ fn paint_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestPa
         0,
         "Heading of every tree the brush places, in degrees around the vertical axis.",
     );
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.label(
-            egui::RichText::new("Species")
-                .font(theme::micro())
-                .color(theme.palette.text_secondary),
-        );
-        if forest.species.is_empty() {
+    if forest.paint_target == crate::tree::paint::PaintTarget::Ground {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(
+                egui::RichText::new("Ground species")
+                    .font(theme::micro())
+                    .color(theme.palette.text_secondary),
+            );
+            for kind in crate::tree::ground::GroundPlant::ALL {
+                if theme::compact_button(
+                    ui,
+                    kind.label(),
+                    forest.ground_paint_species == kind,
+                    52.0,
+                )
+                .on_hover_text(format!(
+                    "Place {} with the ground brush.",
+                    kind.label().to_lowercase()
+                ))
+                .clicked()
+                {
+                    forest.ground_paint_species = kind;
+                    changed = true;
+                }
+            }
+        });
+    }
+    if forest.paint_target == crate::tree::paint::PaintTarget::Trees {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(
+                egui::RichText::new("Species")
+                    .font(theme::micro())
+                    .color(theme.palette.text_secondary),
+            );
+            if forest.species.is_empty() {
+                ui.label(
                 egui::RichText::new(format!("Current tree · {}", state.current_species_label()))
                     .font(theme::micro())
                     .strong()
@@ -566,37 +622,245 @@ fn paint_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestPa
             .on_hover_text(
                 "The brush places the current tree. Add species entries to pick another species.",
             );
-            brush.species = 0;
-        } else {
-            let fallback = state.current_species_label();
-            let names: Vec<String> = forest
-                .species
-                .iter()
-                .map(|entry| entry.label(&fallback))
-                .collect();
-            let count = names.len() as f32;
-            let width = ((ui.available_width() - 4.0 * (count - 1.0).max(0.0)) / count.max(1.0))
+                brush.species = 0;
+            } else {
+                let fallback = state.current_species_label();
+                let names: Vec<String> = forest
+                    .species
+                    .iter()
+                    .map(|entry| entry.label(&fallback))
+                    .collect();
+                let count = names.len() as f32;
+                let width = ((ui.available_width() - 4.0 * (count - 1.0).max(0.0))
+                    / count.max(1.0))
                 .clamp(44.0, 110.0);
-            for (index, name) in names.iter().enumerate() {
-                if theme::compact_button(ui, name, brush.species == index, width)
-                    .on_hover_text(format!("Place {name} with the brush."))
-                    .clicked()
-                {
-                    brush.species = index;
-                    changed = true;
+                for (index, name) in names.iter().enumerate() {
+                    if theme::compact_button(ui, name, brush.species == index, width)
+                        .on_hover_text(format!("Place {name} with the brush."))
+                        .clicked()
+                    {
+                        brush.species = index;
+                        changed = true;
+                    }
                 }
             }
-        }
-    });
+        });
+    }
     ui.label(
         egui::RichText::new("Soft edge: pressure falls from 1 at the centre to 0 at the rim.")
             .font(theme::micro())
             .color(theme.palette.text_muted),
     );
-    if changed || brush != forest.paint {
+    let changed = changed || brush != forest.paint;
+    if changed {
         brush.species = brush.species.min(forest.species.len().saturating_sub(1));
         forest.paint = brush.clamped();
     }
+    changed
+}
+
+/// The STREAMING section of the Forest panel: On/Off, tile size, view
+/// distance and the live resident tile readout.
+fn streaming_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestParams) -> bool {
+    let theme = state.theme;
+    let mut streaming = forest.streaming.clamped();
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let width = ((ui.available_width() - 4.0) / 2.0).max(48.0);
+        for on in [false, true] {
+            let label = if on { "On" } else { "Off" };
+            if theme::compact_button(ui, label, streaming.on == on, width)
+                .on_hover_text(
+                    "Streaming builds only the tiles in the camera view. Off keeps every tree built.",
+                )
+                .clicked()
+            {
+                streaming.on = on;
+                changed = true;
+            }
+        }
+    });
+    if streaming.on {
+        changed |= paint_slider_row(
+            ui,
+            &theme,
+            "Tile size",
+            &mut streaming.tile_size,
+            crate::tree::streaming::Streaming::TILE_SIZE_RANGE,
+            " m",
+            0,
+            "Side of one stream tile, in meters. Only tiles in view hold meshes.",
+        );
+        changed |= paint_slider_row(
+            ui,
+            &theme,
+            "View dist",
+            &mut streaming.view_distance,
+            crate::tree::streaming::Streaming::VIEW_DISTANCE_RANGE,
+            " m",
+            0,
+            "Camera distance beyond which a tile is not built, in meters.",
+        );
+        if let Some((resident_tiles, total_tiles, resident_trees, total_trees)) = state.stream_stats
+        {
+            ui.label(
+                egui::RichText::new(format!(
+                    "Visible tiles: {resident_tiles} of {total_tiles} · trees built: {resident_trees} of {total_trees}"
+                ))
+                .font(theme::micro())
+                .color(theme.palette.text_muted),
+            );
+        }
+        ui.label(
+            egui::RichText::new(
+                "Count goes up to 200,000 trees and 10 km a side while streaming is on.",
+            )
+            .font(theme::micro())
+            .color(theme.palette.text_muted),
+        );
+    } else {
+        ui.label(
+            egui::RichText::new(
+                "Off: every tree is built. Streaming builds only the visible tiles and allows 100 km² and 200,000 trees.",
+            )
+            .font(theme::micro())
+            .color(theme.palette.text_muted),
+        );
+    }
+    if changed {
+        forest.streaming = streaming.clamped();
+    }
+    changed
+}
+
+/// The ECOSYSTEM TIMELINE section of the Forest panel: On/Off, Play, Step,
+/// Reset, years, scrub year, seed fall, spread, die-off and the stand readout.
+fn timeline_controls(ui: &mut egui::Ui, state: &mut AppState, forest: &mut ForestParams) -> bool {
+    let theme = state.theme;
+    let mut timeline = forest.timeline.clamped();
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let width = ((ui.available_width() - 4.0) / 2.0).max(48.0);
+        for on in [false, true] {
+            let label = if on { "On" } else { "Off" };
+            if theme::compact_button(ui, label, timeline.on == on, width)
+                .on_hover_text(
+                    "Run the whole mixed stand through years with growth, spread, seed fall and die-off.",
+                )
+                .clicked()
+            {
+                timeline.on = on;
+                changed = true;
+            }
+        }
+    });
+    if timeline.on {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let playing = state.ecosystem_playing();
+            if theme::compact_button(ui, if playing { "Pause" } else { "Play" }, playing, 52.0)
+                .on_hover_text("Play the ecosystem timeline year by year.")
+                .clicked()
+            {
+                state.set_ecosystem_playing(!playing);
+                timeline = state.timeline_settings();
+                changed = true;
+            }
+            if theme::compact_button(ui, "Step", false, 44.0)
+                .on_hover_text(
+                    "Step the ecosystem timeline one year forward. Wraps to year 0 after the last year.",
+                )
+                .clicked()
+            {
+                state.step_ecosystem_year();
+                timeline = state.timeline_settings();
+                changed = true;
+            }
+            if theme::compact_button(ui, "Year 0", false, 52.0)
+                .on_hover_text("Scrub back to year 0, the scattered stand.")
+                .clicked()
+            {
+                state.scrub_timeline(0.0);
+                timeline = state.timeline_settings();
+                changed = true;
+            }
+        });
+        changed |= paint_slider_row(
+            ui,
+            &theme,
+            "Years",
+            &mut timeline.years,
+            crate::tree::timeline::EcosystemTimeline::YEARS_RANGE,
+            " yr",
+            0,
+            "Years the scrub covers, 1 to 120.",
+        );
+        changed |= paint_slider_row(
+            ui,
+            &theme,
+            "Year",
+            &mut timeline.year,
+            0.0..=timeline.years,
+            " yr",
+            0,
+            "Scrub the stand through years. Whole years drive growth, spread, seed fall and die-off.",
+        );
+        changed |= paint_slider_row(
+            ui,
+            &theme,
+            "Seed fall",
+            &mut timeline.seed_fall,
+            0.0..=1.0,
+            "",
+            2,
+            "How many offspring mature trees seed each year, 0 to 1.",
+        );
+        changed |= paint_slider_row(
+            ui,
+            &theme,
+            "Spread",
+            &mut timeline.spread,
+            crate::tree::timeline::EcosystemTimeline::SPREAD_RANGE,
+            " m",
+            1,
+            "How far seed falls from the parent tree, in meters.",
+        );
+        changed |= paint_slider_row(
+            ui,
+            &theme,
+            "Die-off",
+            &mut timeline.die_off,
+            0.0..=1.0,
+            "",
+            2,
+            "How strongly old and crowded trees die out each year, 0 to 1.",
+        );
+        let year = timeline.year.round() as u32;
+        let years = timeline.years.round() as u32;
+        let standing = state.forest_scene().map_or(0, |scene| scene.len());
+        let base = forest.resolved_count();
+        ui.label(
+            egui::RichText::new(format!(
+                "Year {year} of {years} · {standing} trees standing (base scatter {base})"
+            ))
+            .font(theme::micro())
+            .color(theme.palette.text_muted),
+        );
+    } else {
+        ui.label(
+            egui::RichText::new(
+                "Off: the stand stays as scattered. On runs growth, spread, seed fall and die-off through the years and lets you scrub them.",
+            )
+            .font(theme::micro())
+            .color(theme.palette.text_muted),
+        );
+    }
+    if changed {
+        forest.timeline = timeline.clamped();
+    }
+    changed
 }
 
 /// The Forest panel values: scatter, ground, slope, spacing, wind and export.
@@ -617,12 +881,16 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
     }
     controls.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
+            forest_heading(ui, &theme, "PAINT");
+            changed |= paint_controls(ui, state, &mut forest);
+            forest_heading(ui, &theme, "STREAMING");
+            changed |= streaming_controls(ui, state, &mut forest);
+            forest_heading(ui, &theme, "ECOSYSTEM TIMELINE");
+            changed |= timeline_controls(ui, state, &mut forest);
             forest_heading(ui, &theme, "TREE SELECTION");
             if tree_selection_controls(ui, state, &theme) {
                 forest = state.forest.clamped();
             }
-            forest_heading(ui, &theme, "PAINT");
-            paint_controls(ui, state, &mut forest);
             forest_heading(ui, &theme, "SPECIES");
             let fallback_label = state.current_species_label();
             if forest.species.is_empty() {
@@ -1000,12 +1268,22 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                     }
                 }
             });
+            let count_range = if forest.streaming.on {
+                crate::tree::forest::MIN_COUNT..=crate::tree::streaming::MAX_STREAM_COUNT
+            } else {
+                ForestParams::COUNT
+            };
+            let area_range = if forest.streaming.on {
+                *ForestParams::AREA.start()..=crate::tree::streaming::MAX_STREAM_AREA
+            } else {
+                ForestParams::AREA
+            };
             match forest.placement {
                 ScatterMode::Count => count_row(
                     ui,
                     "Trees",
                     &mut forest.count,
-                    ForestParams::COUNT,
+                    count_range,
                     &mut started,
                     &mut changed,
                 ),
@@ -1022,7 +1300,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 ui,
                 "Width m",
                 &mut forest.width,
-                ForestParams::AREA,
+                area_range.clone(),
                 &mut started,
                 &mut changed,
             );
@@ -1030,7 +1308,7 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 ui,
                 "Depth m",
                 &mut forest.depth,
-                ForestParams::AREA,
+                area_range,
                 &mut started,
                 &mut changed,
             );

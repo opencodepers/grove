@@ -4483,6 +4483,38 @@ pub fn export_scene_with_bakes(
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
         }
+        // A streaming forest exports tile by tile: only one tile's meshes are
+        // alive at once, and forest.json streams the same tile order.
+        if format == "glb" && scene.forest.streaming.on && !growth.enabled && !bake.enabled {
+            let report = export::export_forest_glb_streaming(
+                out,
+                &scene.params,
+                &scene.materials,
+                &scene.forest,
+            )?;
+            let folder = out
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let json_path = folder.join("forest.json");
+            let (json_bytes, _) = export::export_forest_json_streaming_with(
+                &json_path,
+                &scene.params,
+                &scene.materials,
+                &scene.forest,
+            )?;
+            let shader = shader_report_note(&scene.materials);
+            return Ok(format!(
+                "Exported {} as a streaming forest glTF ({} trees in {} stream tiles, {} at peak, {} nodes, {} bytes, forest.json {} bytes).{shader}",
+                out.display(),
+                report.trees,
+                report.tiles,
+                report.peak_trees,
+                report.trees,
+                report.bytes,
+                json_bytes
+            ));
+        }
         let trees = ForestScene::build_export_at_with_variation_and_materials(
             &scene.params,
             &scene.materials,

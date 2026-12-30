@@ -145,3 +145,51 @@ the strokes to the same painted stand.
   flattening the tile map visits every tree on each stroke. A forest at the
   5000-tree limit repaints slowly because uploading the combined draw groups
   touches every tree, even though only brush tiles are resampled.
+
+## Ground cover painting
+
+The same brush paints ground species as well as trees. In the **PAINT**
+section of the Forest panel the target row has **Trees** and **Ground**. With
+**Ground** selected the brush keeps its **Add** / **Erase** mode, radius,
+density, scale and rotation, and the species row switches to **Ground
+species**: Grass, Flowers, Moss, Ferns and Bushes. Trees are not touched while
+the target is Ground.
+
+- **Add** fills the brush along the stroke on a jittered grid, places the
+  chosen ground species with the brush scale, rotation and `paint.target`
+  colour variation, and uses the same soft falloff: pressure is 1 at the
+  stroke centre and 0 at the rim, so the edge thins out. Painted plants sit on
+  the terrain height.
+- **Erase** uses the same falloff and thins out the plants under the stroke,
+  seeded so the same stroke removes the same plants again.
+- Ground strokes store in `forest.ground_paint_strokes` as
+  `GroundPaintStroke` values (mode, radius, density, scale, rotation,
+  species, seed, points). `forest.paint_target` and
+  `forest.ground_paint_species` store the panel choice.
+- One drag is one stroke and one undo step; the paint undo stack holds tree
+  and ground strokes together.
+- The base ground layer (see [`GROUND.md`](GROUND.md)) still grows first when
+  it is on; painted strokes layer on top of it. Painted ground also grows on
+  bare ground with the base layer off.
+- The viewport draws the painted layer through the forest instance groups:
+  one `ground_<kind>` group per painted kind, with the kind colour material.
+  The GLB export carries the same `ground_<kind>` nodes, meshes and
+  materials; the OBJ export includes the ground layer.
+
+`forest.json` writes top-level `ground_paint_strokes`,
+`ground_paint_species` and `paint_target` as well as the same fields inside
+its `forest` block. Scenes, presets and forest files round-trip the strokes;
+reloading a painted forest replays the same ground plants.
+
+Review URL:
+`?mode=forest&paint-target=ground&ground-species=flowers&ground-paint-demo=1`
+(the demo stroke is for review and paints one wavy stroke through the stand).
+`grove_ground_paint_smoke_test()` in the wasm module checks Add falloff,
+Erase, the viewport groups and the `forest.json` round-trip.
+
+Proof: `tests/ground_paint.rs` checks the Add brush species, radius and
+falloff, the second-species stroke, deterministic Erase with its soft rim,
+unchanged trees, `forest.json` and scene round-trips with replay, the viewport
+groups, the GLB ground nodes, and the app's ground stroke, viewport update,
+undo and redo. Browser smoke: `tests/browser_ground_paint_smoke.mjs`.
+Screenshots and `scene.json`: `docs/shots/ground-paint/`.

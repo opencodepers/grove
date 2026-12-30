@@ -6,6 +6,7 @@
 //! `forest.json`, then replayed on load to give the same trees.
 
 use super::forest::{ForestParams, TreeInstance};
+use super::ground::{GroundPlant, GroundPlantInstance};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -34,6 +35,112 @@ impl PaintMode {
         match self {
             PaintMode::Add => "Add",
             PaintMode::Erase => "Erase",
+        }
+    }
+}
+
+/// What the paint brush edits: trees or ground cover. The same brush,
+/// falloff, undo stack and saved strokes serve both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaintTarget {
+    /// Place and erase forest trees.
+    #[default]
+    Trees,
+    /// Place and erase ground cover: grass, flowers, ferns and the other
+    /// ground species.
+    Ground,
+}
+
+impl PaintTarget {
+    pub const ALL: [PaintTarget; 2] = [PaintTarget::Trees, PaintTarget::Ground];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PaintTarget::Trees => "Trees",
+            PaintTarget::Ground => "Ground",
+        }
+    }
+}
+
+/// One ground-cover brush stroke: the same brush settings as a tree stroke,
+/// the ground species it places, and the ground points it touched. One drag
+/// is one stroke and one undo step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroundPaintStroke {
+    pub mode: PaintMode,
+    pub radius: f32,
+    pub density: f32,
+    pub scale: f32,
+    pub rotation: f32,
+    /// The ground plant kind the Add brush places.
+    pub species: GroundPlant,
+    /// Seed that decides the jitter and which edge plants pass the falloff.
+    pub seed: u64,
+    /// Ground points `[x, z]` along the stroke, in meters.
+    pub points: Vec<[f32; 2]>,
+}
+
+impl Default for GroundPaintStroke {
+    fn default() -> Self {
+        Self {
+            mode: PaintMode::Add,
+            radius: 7.0,
+            density: 0.5,
+            scale: 1.0,
+            rotation: 0.0,
+            species: GroundPlant::Grass,
+            seed: 1,
+            points: Vec::new(),
+        }
+    }
+}
+
+impl GroundPaintStroke {
+    /// Build a ground stroke from the tree brush, a ground species and the
+    /// ground points. The brush radius, density, scale, rotation and mode are
+    /// the same as for trees.
+    pub fn new(brush: &PaintBrush, species: GroundPlant, seed: u64, points: Vec<[f32; 2]>) -> Self {
+        let brush = brush.clamped();
+        Self {
+            mode: brush.mode,
+            radius: brush.radius,
+            density: brush.density,
+            scale: brush.scale,
+            rotation: brush.rotation,
+            species,
+            seed,
+            points,
+        }
+        .clamped()
+    }
+
+    /// Keep values in range and points finite.
+    pub fn clamped(&self) -> Self {
+        let brush = PaintBrush {
+            mode: self.mode,
+            radius: self.radius,
+            density: self.density,
+            scale: self.scale,
+            rotation: self.rotation,
+            species: 0,
+        }
+        .clamped();
+        Self {
+            mode: brush.mode,
+            radius: brush.radius,
+            density: brush.density,
+            scale: brush.scale,
+            rotation: brush.rotation,
+            species: self.species,
+            seed: self.seed,
+            points: self
+                .points
+                .iter()
+                .filter(|point| point[0].is_finite() && point[1].is_finite())
+                .map(|point| [point[0], point[1]])
+                .collect(),
         }
     }
 }
@@ -343,6 +450,7 @@ fn stroke_trees(
             competition_speed: 1.0,
             soil_height: 1.0,
             soil_leaf: 1.0,
+            age: None,
         };
         out.entry(tile_key(position)).or_default().push(tree);
     }
@@ -434,4 +542,261 @@ pub fn tiles(forest: &ForestParams) -> BTreeMap<(i32, i32), Vec<TreeInstance>> {
         apply_stroke_to_tiles(&mut tiles, &forest, stroke);
     }
     tiles
+}
+
+/// Ground-cover brush pressure at `point`: the strongest falloff over every
+/// point of the stroke, 0 outside the brush. The same `1 - t²` edge as a tree
+/// stroke.
+pub fn ground_stroke_pressure(stroke: &GroundPaintStroke, point: [f32; 2]) -> f32 {
+    let radius = stroke.radius.max(0.001);
+    stroke
+        .points
+        .iter()
+        .map(|center| {
+            let dx = point[0] - center[0];
+            let dz = point[1] - center[1];
+            falloff((dx * dx + dz * dz).sqrt() / radius)
+        })
+        .fold(0.0, f32::max)
+}
+
+/// The seed of a new ground-cover stroke: depends on the forest seed and the
+/// ground stroke count, so the same forest paints the same ground again.
+pub fn next_ground_stroke_seed(forest_seed: u64, stroke_index: usize) -> u64 {
+    mix64(forest_seed ^ 0x9A0D_5EED_11CE_0001 ^ mix64(stroke_index as u64 + 9))
+}
+
+/// Apply every saved ground-cover stroke to the base ground plants. Add
+/// places plants of the stroke's species on a world-aligned jittered grid
+/// inside the brush with the same `1 - t²` soft edge as trees; Erase removes
+/// plants under the brush with the same seeded thinning rule. Unpainted
+/// plants keep their exact order and values.
+pub fn apply_ground_strokes(
+    forest: &ForestParams,
+    base: Vec<GroundPlantInstance>,
+) -> Vec<GroundPlantInstance> {
+    let forest = forest.clamped();
+    if forest.ground_paint_strokes.is_empty() {
+        return base;
+    }
+    let ground = forest.ground_layer.clamped();
+    let half_width = forest.width * 0.5;
+    let half_depth = forest.depth * 0.5;
+    let field = forest.heightfield();
+    let variation = ground.color_variation.clamp(0.0, 1.0);
+    let mut plants = base;
+    for stroke in &forest.ground_paint_strokes {
+        let stroke = stroke.clamped();
+        if stroke.points.is_empty() {
+            continue;
+        }
+        match stroke.mode {
+            PaintMode::Add => {
+                let entry = ground.species_for(stroke.species);
+                let cell = (0.95 / stroke.density.max(0.01).sqrt()).clamp(0.35, 4.0);
+                let mut candidates: BTreeMap<(i32, i32), [f32; 2]> = BTreeMap::new();
+                for point in &stroke.points {
+                    let min_cx = ((point[0] - stroke.radius) / cell).floor() as i32 - 1;
+                    let max_cx = ((point[0] + stroke.radius) / cell).ceil() as i32 + 1;
+                    let min_cz = ((point[1] - stroke.radius) / cell).floor() as i32 - 1;
+                    let max_cz = ((point[1] + stroke.radius) / cell).ceil() as i32 + 1;
+                    for cx in min_cx..=max_cx {
+                        for cz in min_cz..=max_cz {
+                            candidates.entry((cx, cz)).or_insert_with(|| {
+                                let jx =
+                                    unit(cell_hash(stroke.seed ^ 0x120D_7A11_1167_9E1D, cx, cz))
+                                        - 0.5;
+                                let jz =
+                                    unit(cell_hash(stroke.seed ^ 0x720D_0C95_5B8E_2F41, cx, cz))
+                                        - 0.5;
+                                [
+                                    (cx as f32 + 0.5) * cell + jx * cell * 0.8,
+                                    (cz as f32 + 0.5) * cell + jz * cell * 0.8,
+                                ]
+                            });
+                        }
+                    }
+                }
+                for ((cx, cz), mut position) in candidates {
+                    position[0] = position[0].clamp(-half_width, half_width);
+                    position[1] = position[1].clamp(-half_depth, half_depth);
+                    let pressure = ground_stroke_pressure(&stroke, position);
+                    if pressure <= 0.0 {
+                        continue;
+                    }
+                    let accept = unit(cell_hash(stroke.seed ^ 0x6A0D_0FA1_1A7E_5B21, cx, cz));
+                    if accept >= pressure {
+                        continue;
+                    }
+                    let identity = cell_hash(stroke.seed ^ 0xBEEF_0A11_2233_4455, cx, cz);
+                    let height_variation =
+                        0.65 + 0.5 * unit(cell_hash(stroke.seed ^ 0x4444_0A11_2233_4455, cx, cz));
+                    let scale = (ground.height.max(0.05)
+                        * entry.size.max(0.05)
+                        * height_variation
+                        * stroke.scale)
+                        .clamp(0.04, 6.0);
+                    let mut color = [1.0f32; 3];
+                    for (channel, salt) in [0x9001u64, 0x9002, 0x9003].into_iter().enumerate() {
+                        let random = unit(cell_hash(stroke.seed ^ salt, cx, cz));
+                        color[channel] =
+                            (1.0 - variation * (0.12 + 0.42 * random)).clamp(0.35, 1.0);
+                    }
+                    plants.push(GroundPlantInstance {
+                        kind: stroke.species,
+                        position,
+                        ground_height: field.height(position[0], position[1]),
+                        scale,
+                        rotation_degrees: stroke.rotation,
+                        color,
+                        seed: mix64(identity),
+                    });
+                }
+            }
+            PaintMode::Erase => {
+                plants.retain(|plant| {
+                    let pressure = ground_stroke_pressure(&stroke, plant.position);
+                    if pressure <= 0.0 {
+                        return true;
+                    }
+                    let hash = mix64(
+                        stroke.seed
+                            ^ 0xE4A5_E123_4567_89AB
+                            ^ plant.seed
+                            ^ ((plant.kind as u64) << 56)
+                            ^ (plant.position[0].to_bits() as u64).rotate_left(17)
+                            ^ plant.position[1].to_bits() as u64,
+                    );
+                    unit(hash) >= pressure
+                });
+            }
+        }
+    }
+    plants
+}
+
+/// Browser smoke check for ground-cover painting: the same brush adds and
+/// erases ground species with falloff, and the strokes round-trip through
+/// `forest.json`. Called by `grove_ground_paint_smoke_test()`.
+pub fn ground_paint_smoke_report() -> String {
+    use crate::tree::forest::{ForestParams, ForestScene};
+    use crate::tree::ground::{self, GroundPlant};
+
+    let mut failures: Vec<String> = Vec::new();
+    let mut forest = ForestParams {
+        count: 12,
+        width: 30.0,
+        depth: 30.0,
+        seed: 41,
+        spacing: 0.0,
+        cluster_strength: 0.0,
+        ..ForestParams::default()
+    };
+    forest.ground_layer.on = false;
+    forest.paint = PaintBrush {
+        mode: PaintMode::Add,
+        radius: 6.0,
+        density: 1.0,
+        scale: 1.0,
+        rotation: 0.0,
+        species: 0,
+    };
+    forest.paint_target = PaintTarget::Ground;
+    forest.ground_paint_species = GroundPlant::Flowers;
+    let before = ground::instances(&forest).len();
+    if before != 0 {
+        failures.push(format!("bare ground already holds {before} plants"));
+    }
+    let add = GroundPaintStroke::new(
+        &forest.paint,
+        forest.ground_paint_species,
+        101,
+        vec![[0.0, 0.0]],
+    );
+    forest.ground_paint_strokes.push(add);
+    let planted = ground::instances(&forest);
+    let painted = planted.len();
+    if painted == 0 {
+        failures.push("the Add brush placed no ground plant".to_owned());
+    }
+    let distance = |plant: &crate::tree::ground::GroundPlantInstance| {
+        (plant.position[0] * plant.position[0] + plant.position[1] * plant.position[1]).sqrt()
+    };
+    if planted
+        .iter()
+        .any(|plant| plant.kind != GroundPlant::Flowers)
+    {
+        failures.push("the ground brush placed the wrong species".to_owned());
+    }
+    if planted.iter().any(|plant| distance(plant) > 6.02) {
+        failures.push("a painted plant sits outside the brush radius".to_owned());
+    }
+    let inner = planted
+        .iter()
+        .filter(|plant| distance(plant) <= 2.0)
+        .count() as f32;
+    let ring = planted.iter().filter(|plant| distance(plant) > 4.0).count() as f32;
+    let inner_density = inner / (std::f32::consts::PI * 4.0);
+    let ring_density = ring / (std::f32::consts::PI * (36.0 - 16.0));
+    if inner_density <= ring_density * 1.5 {
+        failures.push(format!(
+            "falloff is missing: centre {inner_density:.2}/m2, rim {ring_density:.2}/m2"
+        ));
+    }
+    // Erase uses the same brush and thins the plants under it.
+    let mut erase_brush = forest.paint.clone();
+    erase_brush.mode = PaintMode::Erase;
+    erase_brush.radius = 3.0;
+    let erase = GroundPaintStroke::new(&erase_brush, GroundPlant::Flowers, 202, vec![[0.0, 0.0]]);
+    let mut erased_forest = forest.clone();
+    erased_forest.ground_paint_strokes.push(erase);
+    let erased = ground::instances(&erased_forest).len();
+    if erased >= painted {
+        failures.push(format!(
+            "the Erase brush removed nothing: {painted} to {erased}"
+        ));
+    }
+    // The ground layer and its instance groups carry the painted plants.
+    let layer = ground::layer(&forest);
+    let ground_groups =
+        ForestScene::build_export(&crate::model::TreeParams::default(), &forest, 1.0)
+            .instance_groups(glam::Vec3::new(0.0, 20.0, 40.0))
+            .into_iter()
+            .filter(|group| group.species == usize::MAX && !group.leaves.is_empty())
+            .count();
+    if ground_groups == 0 || layer.kinds.iter().all(|kind| kind.mesh.is_empty()) {
+        failures.push("the painted ground layer has no mesh or group".to_owned());
+    }
+    // Round-trip through forest.json: the strokes and species load back.
+    let json = crate::export::forest::forest_json_text_with(&forest, &[]).unwrap_or_default();
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap_or(serde_json::Value::Null);
+    let stroke_count = parsed["ground_paint_strokes"]
+        .as_array()
+        .map(|list| list.len())
+        .unwrap_or(0);
+    let loaded: Option<ForestParams> = serde_json::from_value(parsed["forest"].clone()).ok();
+    let stroke_roundtrip = loaded.is_some_and(|loaded| {
+        loaded.ground_paint_strokes.len() == forest.ground_paint_strokes.len()
+            && loaded.ground_paint_species == GroundPlant::Flowers
+            && loaded.paint_target == PaintTarget::Ground
+            && loaded.ground_paint_strokes.first().is_some_and(|stroke| {
+                stroke.species == GroundPlant::Flowers && stroke.points.len() == 1
+            })
+    });
+    if !stroke_roundtrip || stroke_count != 1 {
+        failures.push("ground paint strokes did not round-trip through forest.json".to_owned());
+    }
+    serde_json::json!({
+        "ok": failures.is_empty(),
+        "failed": failures,
+        "before": before,
+        "painted": painted,
+        "erased": erased,
+        "inner_density": inner_density,
+        "ring_density": ring_density,
+        "ground_groups": ground_groups,
+        "stroke_roundtrip": stroke_roundtrip,
+        "stroke_count": stroke_count,
+    })
+    .to_string()
 }

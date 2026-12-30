@@ -59,6 +59,12 @@ The shaders in [`engine/`](engine/) run the same wind maths as the app, on the G
 Version 0.13.0 adds competition over time in forests, soil and water fields under the forest, and snow load in winter. It also grows the species library from 14 to 36 plants across seven groups, adds a branch editor that hides, moves, scales and swaps picked branches and leaf clusters, a leaf mesh editor that draws or picks a leaf outline and leaf texture and builds a real leaf mesh from it, and procedural habit controls: gravity droop, wind-swept lean, a pollard cut, a hedgerow cut and topiary ball, cone and cube shapes. Version 0.12.0 added multi-species ecosystem presets, live growth and environment controls with a timeline scrub row, incremental reuse for every former full-rebuild case, and browser Individuals that survive a reload in IndexedDB. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
+## What is in 0.14.0
+
+![The Grove window in Forest mode with the PAINT section on Ground and painted flowers across the stand](docs/shots/ground-paint/ground-paint-light-1440x900.png)
+
+- **Ground cover painting with the forest brush.** The **PAINT** section of the Forest panel has a **Trees** / **Ground** target row; with **Ground** the brush keeps Add/Erase, radius, density, scale and rotation and picks a **Ground species** (Grass, Flowers, Moss, Ferns or Bushes). Add places the species along the stroke with the same soft falloff as trees, Erase thins it out deterministically, and one drag is one undo step. Strokes store in `ground_paint_strokes` in scenes, presets and `forest.json`, replay on load, draw as `ground_<kind>` viewport groups and GLB nodes, and work in the desktop app and the browser. Review URL `?mode=forest&paint-target=ground&ground-species=flowers&ground-paint-demo=1`; browser smoke `tests/browser_ground_paint_smoke.mjs`. Proof in `tests/ground_paint.rs`; docs in [`docs/PAINT.md`](docs/PAINT.md) and [`docs/GROUND.md`](docs/GROUND.md); shots in [`docs/shots/ground-paint/`](docs/shots/ground-paint/).
+
 ## What is in 0.13.0
 
 ![The Grove window in Forest mode with the COMPETITION group in the Forest panel and a thinned oak stand](docs/shots/competition-over-time/competition-on-light-1440x900.png)

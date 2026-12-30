@@ -299,6 +299,9 @@ impl GraphEdit {
 pub(crate) struct PaintUndo {
     before: Vec<((i32, i32), Vec<TreeInstance>)>,
     stroke: PaintStroke,
+    /// Set when the undo step is a ground-cover stroke instead of a tree
+    /// stroke: the tree tiles and stroke are then empty.
+    ground: Option<crate::tree::paint::GroundPaintStroke>,
 }
 
 /// The sculpt brush settings: what the stroke does and how wide it reaches.
@@ -816,6 +819,17 @@ pub struct AppState {
     pub(crate) paint_cursor: Option<[f32; 2]>,
     /// Ground points of the stroke being dragged.
     pub(crate) paint_points: Vec<[f32; 2]>,
+    /// The streaming tile index and resident tiles while streaming is on.
+    pub(crate) streamer: Option<crate::tree::streaming::StreamingForest>,
+    /// The visible stream tiles the built forest scene holds.
+    pub(crate) built_stream_tiles: Option<std::collections::BTreeSet<(i32, i32)>>,
+    /// Last streaming counts: resident tiles, total tiles, resident trees and
+    /// total trees.
+    pub(crate) stream_stats: Option<(usize, usize, usize, usize)>,
+    /// The viewport width divided by its height, for stream visibility.
+    pub(crate) viewport_aspect: f32,
+    /// True while the ecosystem timeline scrub plays.
+    pub(crate) ecosystem_playing: bool,
     /// Tiles the last stroke touched and trees it built, for the status line
     /// and the proof tests.
     pub(crate) last_paint_tiles: usize,
@@ -1311,6 +1325,11 @@ impl AppState {
             paint_redo: Vec::new(),
             paint_cursor: None,
             paint_points: Vec::new(),
+            streamer: None,
+            built_stream_tiles: None,
+            stream_stats: None,
+            viewport_aspect: 1.6,
+            ecosystem_playing: false,
             last_paint_tiles: 0,
             last_paint_built: 0,
             last_rebuilt_trees: 0,
@@ -1427,6 +1446,7 @@ impl AppState {
                     competition_speed: 1.0,
                     soil_height: 1.0,
                     soil_leaf: 1.0,
+                    age: None,
                 },
                 level: 0,
                 mesh: meshes[index as usize].clone(),
@@ -1656,6 +1676,8 @@ impl AppState {
             } else {
                 "Tree edit"
             }
+        } else if built.timeline != forest.timeline {
+            "Ecosystem timeline"
         } else if built.environment != forest.environment
             || built.ecosystem != forest.ecosystem
             || base_params.roots.obstacles
@@ -1715,9 +1737,15 @@ impl AppState {
         let billboard_settings = self.billboard_settings();
         self.built_forest_billboard =
             Some((billboard_settings.views, billboard_settings.atlas_size));
-        self.forest_tiles = self.forest_scene.as_ref().map(|scene| {
-            crate::tree::paint::tiles_from_instances(scene.trees.iter().map(|tree| tree.instance))
-        });
+        self.forest_tiles = if self.forest.streaming.on {
+            Some(crate::tree::paint::tiles(&self.forest))
+        } else {
+            self.forest_scene.as_ref().map(|scene| {
+                crate::tree::paint::tiles_from_instances(
+                    scene.trees.iter().map(|tree| tree.instance),
+                )
+            })
+        };
         self.built_forest_eye = self.camera.eye().to_array();
         self.built_forest_fov = self.camera.fov_degrees;
         self.built_forest_distance = self.camera.distance;
@@ -1763,10 +1791,44 @@ impl AppState {
             &self.params,
             self.lod_count,
         );
+        // Streaming: only the visible stream tiles hold meshes. A camera move
+        // or a forest edit refreshes the visible tiles through the same reuse
+        // path; full rebuilds build only the visible tiles too.
+        if self.forest.streaming.on
+            && self.forest_scene.is_some()
+            && self.built_forest.is_some()
+            && !stale
+            && !self.force_full_rebuild
+        {
+            let forest = self.forest.clamped();
+            let built = self.built_forest.clone().unwrap_or_else(|| forest.clone());
+            let aspect = self.viewport_aspect.max(0.1);
+            let forest_changed = built != forest || self.streamer.is_none();
+            if forest_changed {
+                self.streamer = Some(crate::tree::streaming::StreamingForest::new(&forest));
+            }
+            let streamer = self.streamer.as_mut().expect("streamer set above");
+            let before = streamer.resident().clone();
+            let step = streamer.update_for_camera(&camera, &forest.streaming, aspect);
+            let stats = (
+                step.resident_tiles,
+                step.total_tiles,
+                step.resident_trees,
+                step.total_trees,
+            );
+            let resident = streamer.resident().clone();
+            let visible_changed =
+                before != resident || self.built_stream_tiles.as_ref() != Some(&before);
+            if forest_changed || visible_changed {
+                self.refresh_streaming_scene(&camera, &forest, &resident, stats);
+                return;
+            }
+        }
         // A change to one species entry (its definition, tint, LOD cap and so
         // on) rebuilds only that species' trees, tile by tile, instead of the
         // whole forest.
         let one_species = if !layout_stale
+            && !self.forest.streaming.on
             && self.built_params.as_ref() == Some(&effective)
             && self.built_variation == Some(key_variation)
             && self.built_growth == Some(self.growth)
@@ -1857,7 +1919,11 @@ impl AppState {
                 self.last_rebuilt_trees = report.trees_rebuilt;
                 self.forest = forest;
                 self.built_forest = Some(self.forest.clone());
-                self.forest_tiles = Some(crate::tree::paint::tiles_from_instances(trees));
+                self.forest_tiles = if self.forest.streaming.on {
+                    Some(crate::tree::paint::tiles(&self.forest))
+                } else {
+                    Some(crate::tree::paint::tiles_from_instances(trees))
+                };
                 self.built_forest_eye = self.camera.eye().to_array();
                 self.built_forest_fov = self.camera.fov_degrees;
                 self.built_forest_distance = self.camera.distance;
@@ -1920,6 +1986,9 @@ impl AppState {
                 && built.season == self.forest.season
                 && (built.season_amount - self.forest.season_amount).abs() < 1e-6
                 && built.ground_layer == self.forest.ground_layer
+                && built.ground_paint_strokes == self.forest.ground_paint_strokes
+                && built.timeline == self.forest.timeline
+                && built.streaming == self.forest.streaming
                 && self.built_params.as_ref() == Some(&effective)
                 && built.selected_trees != self.forest.selected_trees;
             if selection_only {
@@ -1950,6 +2019,7 @@ impl AppState {
                 || billboards_stale
                 || built != self.forest;
             if changed
+                && !self.forest.streaming.on
                 && self
                     .refresh_forest_incremental(&camera, &effective, &built)
                     .is_some()
@@ -2039,25 +2109,64 @@ impl AppState {
         self.built_billboard = None;
         self.built_forest_billboard =
             Some((billboard_settings.views, billboard_settings.atlas_size));
-        self.forest_scene = Some(ForestScene::build_with_variation_and_materials(
-            &base_params,
-            &base_materials,
-            &self.forest,
-            &ForestVariation {
-                variation: self.variation.clamped(),
-                seed_mode: self.seed_mode,
-                individual_offset: self.variation_index,
-            },
-            self.growth,
-            &camera,
-            &billboards,
-        ));
+        let variation = ForestVariation {
+            variation: self.variation.clamped(),
+            seed_mode: self.seed_mode,
+            individual_offset: self.variation_index,
+        };
+        if self.forest.streaming.on {
+            let forest = self.forest.clamped();
+            self.streamer = Some(crate::tree::streaming::StreamingForest::new(&forest));
+            let aspect = self.viewport_aspect.max(0.1);
+            let streamer = self.streamer.as_mut().expect("streamer set above");
+            let step = streamer.update_for_camera(&camera, &forest.streaming, aspect);
+            let resident = streamer.resident().clone();
+            self.stream_stats = Some((
+                step.resident_tiles,
+                step.total_tiles,
+                step.resident_trees,
+                step.total_trees,
+            ));
+            self.built_stream_tiles = Some(resident.clone());
+            self.forest_scene = Some(ForestScene::build_streaming_with_variation_and_materials(
+                &base_params,
+                &base_materials,
+                &forest,
+                &variation,
+                self.growth,
+                &camera,
+                &billboards,
+                &resident,
+            ));
+            self.forest_tiles = Some(crate::tree::paint::tiles(&forest));
+        } else {
+            self.streamer = None;
+            self.built_stream_tiles = None;
+            self.stream_stats = None;
+            self.forest_scene = Some(ForestScene::build_with_variation_and_materials(
+                &base_params,
+                &base_materials,
+                &self.forest,
+                &variation,
+                self.growth,
+                &camera,
+                &billboards,
+            ));
+            self.forest_tiles = self.forest_scene.as_ref().map(|scene| {
+                crate::tree::paint::tiles_from_instances(
+                    scene.trees.iter().map(|tree| tree.instance),
+                )
+            });
+        }
         self.generation_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.built_forest = Some(self.forest.clone());
         self.last_rebuilt_trees = self.forest_scene.as_ref().map_or(0, |scene| scene.len());
-        self.forest_tiles = self.forest_scene.as_ref().map(|scene| {
-            crate::tree::paint::tiles_from_instances(scene.trees.iter().map(|tree| tree.instance))
-        });
+        if let Some((resident_tiles, total_tiles, resident_trees, total_trees)) = self.stream_stats
+        {
+            self.last_rebuild_note = format!(
+                "Streaming: {resident_tiles} of {total_tiles} tiles visible, {resident_trees} of {total_trees} trees built"
+            );
+        }
         self.paint_undo.clear();
         self.paint_redo.clear();
         self.paint_points.clear();
@@ -2157,6 +2266,45 @@ impl AppState {
             .species
             .min(self.forest.species.len().saturating_sub(1));
         self.forest.paint = brush;
+    }
+
+    /// What the paint brush edits: trees or ground cover.
+    pub fn paint_target(&self) -> crate::tree::paint::PaintTarget {
+        self.forest.paint_target
+    }
+
+    /// Switch the paint brush between trees and ground cover. The brush
+    /// settings stay as they are.
+    pub fn set_paint_target(&mut self, target: crate::tree::paint::PaintTarget) {
+        self.forest.paint_target = target;
+    }
+
+    /// The ground plant species the ground brush places.
+    pub fn ground_paint_species(&self) -> crate::tree::ground::GroundPlant {
+        self.forest.ground_paint_species
+    }
+
+    /// Choose the ground plant species the ground brush places.
+    pub fn set_ground_paint_species(&mut self, species: crate::tree::ground::GroundPlant) {
+        self.forest.ground_paint_species = species;
+    }
+
+    /// Replace the Forest mode values and rebuild what changed.
+    pub fn set_forest_params(&mut self, forest: ForestParams) {
+        self.forest = forest.clamped();
+        self.rebuild_if_changed();
+    }
+
+    /// Change the streaming settings and rebuild what changed.
+    pub fn set_streaming(&mut self, streaming: crate::tree::streaming::Streaming) {
+        self.forest.streaming = streaming.clamped();
+        self.rebuild_if_changed();
+    }
+
+    /// The streaming readout: resident tiles, total tiles, resident trees and
+    /// total trees. None while streaming is off.
+    pub fn stream_stats(&self) -> Option<(usize, usize, usize, usize)> {
+        self.stream_stats
     }
 
     /// True while the Paint tool is on in Forest mode.
@@ -3160,6 +3308,11 @@ impl AppState {
         if self.growth_playing {
             let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
             self.tick_growth_playback(dt);
+            ui.ctx().request_repaint();
+        }
+        if self.ecosystem_playing {
+            let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
+            self.tick_ecosystem_playback(dt);
             ui.ctx().request_repaint();
         }
         if !self.timeline.playing {
@@ -7951,6 +8104,107 @@ impl AppState {
         };
     }
 
+    /// The ecosystem timeline settings, clamped.
+    pub fn timeline_settings(&self) -> crate::tree::timeline::EcosystemTimeline {
+        self.forest.timeline.clamped()
+    }
+
+    /// Change the ecosystem timeline settings. The forest stands at the scrub
+    /// year; the incremental refresh rebuilds only the trees that change.
+    pub fn set_timeline(&mut self, timeline: crate::tree::timeline::EcosystemTimeline) {
+        let timeline = timeline.clamped();
+        if timeline == self.forest.timeline.clamped() {
+            return;
+        }
+        self.forest.timeline = timeline;
+        if !self.forest.timeline.on {
+            self.ecosystem_playing = false;
+        }
+        self.rebuild_if_changed();
+    }
+
+    /// Turn the ecosystem timeline on or off.
+    pub fn set_timeline_on(&mut self, on: bool) {
+        let mut timeline = self.timeline_settings();
+        timeline.on = on;
+        if !on {
+            self.ecosystem_playing = false;
+        }
+        self.set_timeline(timeline);
+    }
+
+    /// Scrub the ecosystem timeline to a year. Whole years drive the stand.
+    pub fn scrub_timeline(&mut self, year: f32) {
+        let mut timeline = self.timeline_settings();
+        timeline.on = true;
+        timeline.year = if year.is_finite() { year } else { 0.0 };
+        let timeline = timeline.clamped();
+        self.forest.timeline = timeline;
+        self.rebuild_if_changed();
+    }
+
+    /// True while the ecosystem timeline scrub plays.
+    pub fn ecosystem_playing(&self) -> bool {
+        self.ecosystem_playing
+    }
+
+    /// Start or stop timeline playback. Playing walks the scrub year from 0 to
+    /// the chosen years over twelve seconds.
+    pub fn set_ecosystem_playing(&mut self, playing: bool) {
+        if playing {
+            let mut timeline = self.timeline_settings();
+            timeline.on = true;
+            if timeline.year >= timeline.years - 1e-3 {
+                timeline.year = 0.0;
+            }
+            let changed = self.forest.timeline != timeline;
+            self.forest.timeline = timeline;
+            self.ecosystem_playing = true;
+            if changed {
+                self.rebuild_if_changed();
+            }
+        } else {
+            self.ecosystem_playing = false;
+        }
+    }
+
+    /// Step the ecosystem timeline one year forward, wrapping to year 0 after
+    /// the last year.
+    pub fn step_ecosystem_year(&mut self) {
+        self.ecosystem_playing = false;
+        let mut timeline = self.timeline_settings();
+        timeline.on = true;
+        let next = timeline.year.round() + 1.0;
+        timeline.year = if next > timeline.years + 1e-3 {
+            0.0
+        } else {
+            next.min(timeline.years)
+        };
+        self.forest.timeline = timeline.clamped();
+        self.rebuild_if_changed();
+    }
+
+    /// Advance the ecosystem timeline playback by `dt` seconds.
+    pub fn tick_ecosystem_playback(&mut self, dt: f32) {
+        if !self.ecosystem_playing {
+            return;
+        }
+        let mut timeline = self.timeline_settings();
+        if !timeline.on {
+            self.ecosystem_playing = false;
+            return;
+        }
+        let dt = dt.clamp(0.0, 0.1);
+        let years = timeline.years.max(1.0);
+        timeline.year = (timeline.year + dt * (years / 12.0)).min(years);
+        let done = timeline.year >= years - 1e-3;
+        self.forest.timeline = timeline;
+        if done {
+            self.ecosystem_playing = false;
+        }
+        self.rebuild_if_changed();
+    }
+
     /// True while the growth scrub row plays.
     pub fn growth_playing(&self) -> bool {
         self.growth_playing
@@ -8404,6 +8658,9 @@ impl AppState {
                 .error("Painting works in Forest mode. Switch to Forest first.");
             return false;
         }
+        if self.forest.paint_target == crate::tree::paint::PaintTarget::Ground {
+            return self.commit_ground_paint_stroke(points);
+        }
         let seed =
             crate::tree::paint::next_stroke_seed(self.forest.seed, self.forest.paint_strokes.len());
         let stroke = PaintStroke::new(&self.forest.paint, seed, points);
@@ -8436,6 +8693,7 @@ impl AppState {
         self.paint_undo.push(PaintUndo {
             before,
             stroke: stroke.clone(),
+            ground: None,
         });
         self.paint_redo.clear();
         self.refresh_forest_after_paint(&keys);
@@ -8448,6 +8706,163 @@ impl AppState {
         true
     }
 
+    /// Commit one ground-cover stroke. The same brush settings place or erase
+    /// ground species; the stroke saves in the forest and replays on load.
+    pub fn commit_ground_paint_stroke(&mut self, points: Vec<[f32; 2]>) -> bool {
+        let seed = crate::tree::paint::next_ground_stroke_seed(
+            self.forest.seed,
+            self.forest.ground_paint_strokes.len(),
+        );
+        let stroke = crate::tree::paint::GroundPaintStroke::new(
+            &self.forest.paint,
+            self.forest.ground_paint_species,
+            seed,
+            points,
+        );
+        if stroke.points.is_empty() {
+            return false;
+        }
+        let before = crate::tree::ground::instances(&self.forest).len();
+        self.forest.ground_paint_strokes.push(stroke.clone());
+        let after = crate::tree::ground::instances(&self.forest).len();
+        if after == before && stroke.mode == crate::tree::paint::PaintMode::Erase {
+            self.forest.ground_paint_strokes.pop();
+            self.status
+                .ok("Paint ground: the erase brush changed no ground plants.".to_owned());
+            return false;
+        }
+        self.paint_undo.push(PaintUndo {
+            before: Vec::new(),
+            stroke: PaintStroke::default(),
+            ground: Some(stroke),
+        });
+        self.paint_redo.clear();
+        self.refresh_ground_after_paint();
+        let delta = after as i64 - before as i64;
+        self.status.ok(format!(
+            "Paint ground {}: {after} ground plants ({delta:+}).",
+            self.forest.ground_paint_species.label().to_lowercase()
+        ));
+        true
+    }
+
+    /// Rebuild the ground layer after a ground-cover stroke and send the new
+    /// ground groups to the viewport. Trees are not touched.
+    fn refresh_ground_after_paint(&mut self) {
+        let strokes = self.forest.ground_paint_strokes.clone();
+        if let Some(scene) = &mut self.forest_scene {
+            scene.forest.ground_paint_strokes = strokes.clone();
+        }
+        if let Some(built) = &mut self.built_forest {
+            built.ground_paint_strokes = strokes;
+        }
+        self.last_paint_tiles = 0;
+        self.last_paint_built = 0;
+        self.upload_forest_groups();
+    }
+
+    /// After a paint stroke changed some 8 m tiles, rebuild only the stream
+    /// tiles that cover them from the full paint tile map.
+    fn resync_stream_tiles(&mut self, keys: &[(i32, i32)]) -> Vec<(i32, i32)> {
+        let Some(size) = self.streamer.as_ref().map(|streamer| streamer.tile_size()) else {
+            return Vec::new();
+        };
+        let mut stream_keys: std::collections::BTreeSet<(i32, i32)> =
+            std::collections::BTreeSet::new();
+        for (tx, tz) in keys {
+            let min = [
+                *tx as f32 * crate::tree::paint::TILE_SIZE,
+                *tz as f32 * crate::tree::paint::TILE_SIZE,
+            ];
+            let max = [
+                (*tx + 1) as f32 * crate::tree::paint::TILE_SIZE,
+                (*tz + 1) as f32 * crate::tree::paint::TILE_SIZE,
+            ];
+            stream_keys.insert(crate::tree::streaming::tile_key(
+                [min[0] + 1e-3, min[1] + 1e-3],
+                size,
+            ));
+            stream_keys.insert(crate::tree::streaming::tile_key(
+                [max[0] - 1e-3, max[1] - 1e-3],
+                size,
+            ));
+        }
+        let Some(tiles) = self.forest_tiles.as_ref() else {
+            return Vec::new();
+        };
+        let mut changed = std::collections::BTreeMap::new();
+        for key in &stream_keys {
+            let (smin, smax) = crate::tree::streaming::tile_bounds(*key, size);
+            let (min_tx, min_tz) = crate::tree::paint::tile_key([smin[0] + 1e-3, smin[1] + 1e-3]);
+            let (max_tx, max_tz) = crate::tree::paint::tile_key([smax[0] - 1e-3, smax[1] - 1e-3]);
+            let mut list = Vec::new();
+            for tx in min_tx..=max_tx {
+                for tz in min_tz..=max_tz {
+                    if let Some(trees) = tiles.get(&(tx, tz)) {
+                        for tree in trees {
+                            if crate::tree::streaming::tile_key(tree.position, size) == *key {
+                                list.push(*tree);
+                            }
+                        }
+                    }
+                }
+            }
+            changed.insert(*key, list);
+        }
+        match self.streamer.as_mut() {
+            Some(streamer) => streamer.apply_tiles(changed),
+            None => Vec::new(),
+        }
+    }
+
+    /// Refresh the built forest scene for the current visible stream tiles.
+    fn refresh_streaming_scene(
+        &mut self,
+        camera: &ForestCamera,
+        forest: &ForestParams,
+        resident: &std::collections::BTreeSet<(i32, i32)>,
+        stats: (usize, usize, usize, usize),
+    ) {
+        let base_params = self.season_base_params();
+        let base_materials = self.season_base_materials();
+        let variation = ForestVariation {
+            variation: self.variation.clamped(),
+            seed_mode: self.seed_mode,
+            individual_offset: self.variation_index,
+        };
+        let Some(scene) = self.forest_scene.as_mut() else {
+            return;
+        };
+        let report = scene.refresh_visible(
+            &base_params,
+            &base_materials,
+            forest,
+            Some(&variation),
+            self.growth,
+            camera,
+            Some(resident),
+        );
+        self.last_rebuilt_trees = report.trees_rebuilt;
+        self.generation_ms = report.ms;
+        self.forest = forest.clone();
+        self.built_forest = Some(forest.clone());
+        self.forest_tiles = Some(crate::tree::paint::tiles(forest));
+        self.built_stream_tiles = Some(resident.clone());
+        self.stream_stats = Some(stats);
+        self.built_forest_eye = camera.eye.to_array();
+        self.built_forest_fov = camera.fov_degrees;
+        self.built_forest_distance = self.camera.distance;
+        let billboard_settings = self.billboard_settings();
+        self.built_forest_billboard =
+            Some((billboard_settings.views, billboard_settings.atlas_size));
+        self.last_rebuild_note = format!(
+            "Streaming: {} of {} tiles visible, {} of {} trees built",
+            stats.0, stats.1, stats.2, stats.3
+        );
+        self.tree_posed = false;
+        self.upload_forest_groups();
+    }
+
     /// Undo one paint stroke, restoring only the tiles it replaced.
     pub fn undo_paint_stroke(&mut self) -> bool {
         self.edit_counter = self.edit_counter.wrapping_add(1);
@@ -8456,6 +8871,17 @@ impl AppState {
             self.log(LogLevel::Warning, "Nothing to undo.");
             return false;
         };
+        if let Some(stroke) = entry.ground.clone() {
+            if self.forest.ground_paint_strokes.last() == Some(&stroke) {
+                self.forest.ground_paint_strokes.pop();
+            } else {
+                self.forest.ground_paint_strokes.retain(|s| s != &stroke);
+            }
+            self.paint_redo.push(entry);
+            self.refresh_ground_after_paint();
+            self.log(LogLevel::Info, "Undo paint ground stroke.");
+            return true;
+        }
         let Some(tiles) = self.forest_tiles.as_mut() else {
             return false;
         };
@@ -8483,6 +8909,13 @@ impl AppState {
             self.log(LogLevel::Warning, "Nothing to redo.");
             return false;
         };
+        if let Some(stroke) = entry.ground.clone() {
+            self.forest.ground_paint_strokes.push(stroke);
+            self.paint_undo.push(entry);
+            self.refresh_ground_after_paint();
+            self.log(LogLevel::Info, "Redo paint ground stroke.");
+            return true;
+        }
         let Some(tiles) = self.forest_tiles.as_mut() else {
             return false;
         };
@@ -8501,12 +8934,44 @@ impl AppState {
     /// Rebuild only the trees the last stroke added or removed, then show
     /// the forest again. Tiles outside the brush keep their built meshes.
     fn refresh_forest_after_paint(&mut self, keys: &[(i32, i32)]) {
-        let Some(instances) = self
-            .forest_tiles
-            .as_ref()
-            .map(crate::tree::paint::flatten_tiles)
-        else {
-            return;
+        let streaming_on = self.forest.streaming.on;
+        let instances = if streaming_on {
+            self.resync_stream_tiles(keys);
+            match &self.streamer {
+                Some(streamer) => {
+                    let stats = (
+                        streamer.resident_tiles(),
+                        streamer.total_tiles(),
+                        streamer.resident_trees(),
+                        streamer.total_trees(),
+                    );
+                    let resident = streamer.resident().clone();
+                    let mut list = streamer.visible_instances();
+                    list.retain(|tree| tree.survival > 0.5);
+                    self.stream_stats = Some(stats);
+                    self.built_stream_tiles = Some(resident);
+                    list
+                }
+                None => {
+                    let Some(instances) = self
+                        .forest_tiles
+                        .as_ref()
+                        .map(crate::tree::paint::flatten_tiles)
+                    else {
+                        return;
+                    };
+                    instances
+                }
+            }
+        } else {
+            let Some(instances) = self
+                .forest_tiles
+                .as_ref()
+                .map(crate::tree::paint::flatten_tiles)
+            else {
+                return;
+            };
+            instances
         };
         let base_params = self.season_base_params();
         let base_materials = self.season_base_materials();
@@ -8542,6 +9007,14 @@ impl AppState {
         self.last_paint_tiles = keys.len();
         self.last_paint_built = built;
         self.last_rebuilt_trees = built;
+        if streaming_on
+            && let Some((resident_tiles, total_tiles, resident_trees, total_trees)) =
+                self.stream_stats
+        {
+            self.last_rebuild_note = format!(
+                "Streaming: {resident_tiles} of {total_tiles} tiles visible, {resident_trees} of {total_trees} trees built"
+            );
+        }
         self.tree_posed = false;
         if let Some(scene) = &self.forest_scene {
             scene.compose_posed(&mut self.tree);
