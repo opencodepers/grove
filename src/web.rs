@@ -1132,3 +1132,267 @@ pub async fn individuals_smoke_verify() -> String {
         Err(error) => serde_json::json!({ "ok": false, "error": error }).to_string(),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Browser smoke-test exports for Batch 11: AO and normal bakes, the extended
+// shader palette and per-LOD materials. `tests/browser_batch11_smoke.mjs`
+// calls these on the built wasm module.
+// ---------------------------------------------------------------------------
+
+/// Browser checks for AO and normal bakes in the browser build.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_bakes_smoke_test")]
+pub fn bakes_smoke_test() -> String {
+    use crate::model::Wind;
+    use crate::tree::bake::{self, BakeSettings};
+    use crate::tree::scene::SceneFile;
+    let mut failed: Vec<String> = Vec::new();
+    let mut materials = crate::model::Materials::default();
+    materials.bark_bump = 0.85;
+    materials.leaf_normal = 0.8;
+    materials.bakes = BakeSettings {
+        ao: true,
+        normal_map: true,
+        resolution: 64,
+        strength: 0.8,
+    };
+    let mut scene = SceneFile::new(Default::default(), materials, Wind::default(), 2, 1.0);
+    scene.mode = crate::tree::forest::SceneMode::SingleTree;
+    let mut tree = crate::tree::generator::generate_level_with_materials(
+        &scene.params,
+        0,
+        scene.growth,
+        &scene.materials,
+    );
+    crate::tree::generator::bake_tree(&mut tree, &scene.materials);
+    let ao_min = tree
+        .bark
+        .ao
+        .iter()
+        .chain(tree.leaves.ao.iter())
+        .copied()
+        .fold(1.0f32, f32::min);
+    if tree.bark.ao.is_empty() {
+        failed.push("bark AO is empty".to_owned());
+    }
+    if tree.leaves.ao.is_empty() || ao_min >= 0.999 {
+        failed.push(format!("vertex AO missing: min {ao_min}"));
+    }
+    if tree.bark.colors.iter().any(|c| {
+        (c[0] - 1.0).abs() > 1e-4 || (c[1] - 1.0).abs() > 1e-4 || (c[2] - 1.0).abs() > 1e-4
+    }) {
+        failed.push("bark AO colours were multiplied in place".to_owned());
+    }
+    let bark_png = bake::bark_normal_map(&scene.materials, 64);
+    let leaf_png = bake::leaf_normal_map(&scene.materials, 64);
+    if bark_png.len() < 100 || leaf_png.len() < 100 {
+        failed.push("normal map PNG is empty".to_owned());
+    }
+    let (doc, _bin) = match crate::export::gltf::build_gltf(&tree, &scene.materials, None, "tree") {
+        Ok(pair) => pair,
+        Err(error) => {
+            failed.push(format!("glTF build failed: {error}"));
+            (serde_json::json!({}), Vec::new())
+        }
+    };
+    if doc["materials"][0].get("normalTexture").is_none()
+        || doc["materials"][1].get("normalTexture").is_none()
+    {
+        failed.push("glTF materials have no normalTexture".to_owned());
+    }
+    if doc["meshes"][0]["primitives"][0]["attributes"]
+        .get("COLOR_0")
+        .is_none()
+    {
+        failed.push("glTF bark has no baked COLOR_0".to_owned());
+    }
+    serde_json::json!({
+        "ok": failed.is_empty(),
+        "failed": failed,
+        "ao_min": ao_min,
+        "bark_ao": tree.bark.ao.len(),
+        "leaf_ao": tree.leaves.ao.len(),
+        "bark_png_bytes": bark_png.len(),
+        "leaf_png_bytes": leaf_png.len(),
+    })
+    .to_string()
+}
+
+/// Browser checks for the extended shader palette and export report.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_shader_depth_smoke_test")]
+pub fn shader_depth_smoke_test() -> String {
+    use crate::tree::shader::{RampStop, ShadeContext, ShaderGraph, ShaderNodeKind, ShaderTarget};
+    let mut failed: Vec<String> = Vec::new();
+    let kinds = ShaderNodeKind::ALL.len();
+    if kinds != 24 {
+        failed.push(format!("expected 24 node kinds, got {kinds}"));
+    }
+    let mut graph = ShaderGraph::new(ShaderTarget::Bark);
+    graph.nodes.clear();
+    graph.links.clear();
+    graph.next_id = 1;
+    let ao = graph.add_node(
+        ShaderNodeKind::AmbientOcclusion { strength: 1.0 },
+        [0.0, 0.0],
+    );
+    let random = graph.add_node(ShaderNodeKind::ObjectRandom { offset: 0.0 }, [0.0, 140.0]);
+    let height = graph.add_node(
+        ShaderNodeKind::HeightGradient {
+            min_m: 0.0,
+            max_m: 8.0,
+        },
+        [0.0, 280.0],
+    );
+    let ramp = graph.add_node(
+        ShaderNodeKind::ColorRamp {
+            stops: vec![
+                RampStop {
+                    position: 0.0,
+                    color: [0.08, 0.06, 0.04],
+                },
+                RampStop {
+                    position: 0.6,
+                    color: [0.32, 0.22, 0.14],
+                },
+                RampStop {
+                    position: 1.0,
+                    color: [0.52, 0.42, 0.30],
+                },
+            ],
+        },
+        [220.0, 200.0],
+    );
+    let bump = graph.add_node(
+        ShaderNodeKind::Bump {
+            strength: 0.8,
+            distance: 4.0,
+        },
+        [220.0, 40.0],
+    );
+    let output = graph.add_node(ShaderNodeKind::Output, [700.0, 0.0]);
+    let _ = graph.link(ao, 0, ramp, 0);
+    let _ = graph.link(random, 0, ramp, 1);
+    let _ = graph.link(height, 0, ramp, 2);
+    let _ = graph.link(ao, 0, bump, 0);
+    let _ = graph.link(height, 0, bump, 1);
+    let _ = graph.link(ramp, 0, bump, 2);
+    let _ = graph.link(ramp, 0, output, 0);
+    let _ = graph.link(bump, 0, output, 2);
+    graph.tidy_layout();
+    if let Err(error) = graph.validate() {
+        failed.push(format!("graph invalid: {error}"));
+    }
+    let ctx = ShadeContext {
+        uv: [0.3, 0.6],
+        height: 0.4,
+        height_m: 4.0,
+        ao: 0.5,
+        random: 0.25,
+        normal: [0.2, 0.95, 0.1],
+        snow: 1.0,
+        fallback: [0.5, 0.4, 0.3],
+        ..ShadeContext::default()
+    };
+    let dark = graph.evaluate(&ShadeContext { ao: 0.1, ..ctx });
+    let light = graph.evaluate(&ShadeContext { ao: 1.0, ..ctx });
+    if (dark.base_color[0] - light.base_color[0]).abs() < 0.01 {
+        failed.push("AO input did not change the colour".to_owned());
+    }
+    let report = graph.export_report([0.4, 0.3, 0.2], 0.0);
+    if report.summary.trim().is_empty() {
+        failed.push("export report summary is empty".to_owned());
+    }
+    let text = graph.to_json().expect("graph json");
+    let back = ShaderGraph::from_json(&text).expect("graph back");
+    if back.nodes.len() != graph.nodes.len() || back.links != graph.links {
+        failed.push("graph did not round-trip".to_owned());
+    }
+    serde_json::json!({
+        "ok": failed.is_empty(),
+        "failed": failed,
+        "kinds": kinds,
+        "exact_nodes": report.exact_nodes.len(),
+        "baked_nodes": report.dropped.len(),
+        "ao_dark": dark.base_color,
+        "ao_light": light.base_color,
+        "summary": report.summary,
+    })
+    .to_string()
+}
+
+/// Browser checks for per-LOD materials in the browser build.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_lod_materials_smoke_test")]
+pub fn lod_materials_smoke_test() -> String {
+    use crate::model::Wind;
+    use crate::tree::lod_materials::LodBakeSource;
+    use crate::tree::scene::SceneFile;
+    let mut failed: Vec<String> = Vec::new();
+    let mut materials = crate::model::Materials::default();
+    materials.bakes.ao = true;
+    materials.bakes.normal_map = true;
+    materials.bakes.resolution = 64;
+    let level1 = materials.lod_material_mut(1);
+    level1.bark_color = Some([0.16, 0.10, 0.06]);
+    level1.leaf_color = Some([0.10, 0.26, 0.08]);
+    level1.roughness = Some(0.82);
+    level1.leaf_cards = Some(1);
+    level1.bake_source = LodBakeSource::Lod0;
+    materials.lod_material_mut(0).billboard_tint = Some([0.55, 0.55, 0.55]);
+    let mut scene = SceneFile::new(Default::default(), materials, Wind::default(), 2, 1.0);
+    scene.mode = crate::tree::forest::SceneMode::SingleTree;
+    scene.params.leaf_cards = 3;
+    let lods = crate::tree::generator::generate_lods_with_materials(
+        &scene.params,
+        3,
+        scene.growth,
+        &scene.materials,
+    );
+    let plain = crate::tree::generator::generate_lods(&scene.params, 3);
+    let leaf_verts = |mesh: &crate::mesh::TreeMesh| mesh.leaves.positions.len();
+    if leaf_verts(&lods[1]) >= leaf_verts(&plain[1]) {
+        failed.push("LOD 1 leaf cards did not thin".to_owned());
+    }
+    let resolved = scene.materials.for_lod(1);
+    if (resolved.bark_color[0] - 0.16).abs() > 1e-4 {
+        failed.push("LOD 1 bark colour did not resolve".to_owned());
+    }
+    if resolved.lod_materials.len() != 0 {
+        failed.push("resolved LOD copy kept the override table".to_owned());
+    }
+    let record = scene.materials.lod_record(1);
+    let json = serde_json::to_value(&record).expect("lod record json");
+    if (json["roughness"].as_f64().unwrap_or(0.0) - 0.82).abs() > 1e-4 {
+        failed.push("lod record lost roughness".to_owned());
+    }
+    if lods[1].leaves.ao.is_empty() {
+        failed.push("LOD 1 has no AO bake".to_owned());
+    }
+    let (doc, _bin) = match crate::export::gltf::build_gltf(&lods[1], &resolved, None, "lod1") {
+        Ok(pair) => pair,
+        Err(error) => {
+            failed.push(format!("LOD 1 glTF failed: {error}"));
+            (serde_json::json!({}), Vec::new())
+        }
+    };
+    let rough = doc["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"]
+        .as_f64()
+        .unwrap_or(0.0);
+    if (rough - 0.82).abs() > 1e-4 {
+        failed.push(format!("LOD 1 glTF roughness is {rough}"));
+    }
+    if doc["materials"][0].get("normalTexture").is_none() {
+        failed.push("LOD 1 glTF has no normal texture".to_owned());
+    }
+    let billboard = scene.materials.billboard_materials();
+    if (billboard.leaf_color[0] - scene.materials.leaf_color[0]).abs() < 1e-4 {
+        failed.push("billboard tint did not apply".to_owned());
+    }
+    serde_json::json!({
+        "ok": failed.is_empty(),
+        "failed": failed,
+        "lod1_leaves": leaf_verts(&lods[1]),
+        "plain_lod1_leaves": leaf_verts(&plain[1]),
+        "lod1_roughness": rough,
+        "bark_color": resolved.bark_color,
+    })
+    .to_string()
+}

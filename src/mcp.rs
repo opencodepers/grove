@@ -1019,6 +1019,11 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         shader_colour: None,
         shader_roughness: None,
         shader_noise: None,
+        bake_ao: None,
+        bake_normal_map: None,
+        bake_resolution: None,
+        bake_strength: None,
+        lod_materials: Vec::new(),
         roots: Default::default(),
     };
     if let Some(value) = optional_str(args, "season") {
@@ -1122,6 +1127,35 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         optional_f32(args, "shader_roughness")?.or(optional_f32(args, "shaderRoughness")?);
     options.shader_noise =
         optional_f32(args, "shader_noise")?.or(optional_f32(args, "shaderNoise")?);
+    for key in ["bake_ao", "bakeAo"] {
+        if let Some(flag) = optional_bool(args, key)? {
+            options.bake_ao = Some(flag);
+        }
+    }
+    for key in [
+        "bake_normal_map",
+        "bakeNormalMap",
+        "bake_normals",
+        "bakeNormals",
+    ] {
+        if let Some(flag) = optional_bool(args, key)? {
+            options.bake_normal_map = Some(flag);
+        }
+    }
+    if let Some(value) =
+        optional_f32(args, "bake_resolution")?.or(optional_f32(args, "bakeResolution")?)
+    {
+        options.bake_resolution = Some(value.clamp(64.0, 1024.0) as u32);
+    }
+    options.bake_strength =
+        optional_f32(args, "bake_strength")?.or(optional_f32(args, "bakeStrength")?);
+    if let Some(value) = args
+        .get("lod_materials")
+        .or_else(|| args.get("lodMaterials"))
+        .filter(|value| !value.is_null())
+    {
+        options.lod_materials = parse_lod_materials_arg(value)?;
+    }
     if let Some(value) = args.get("roots") {
         options.roots.on = Some(match value {
             Value::Bool(flag) => *flag,
@@ -1614,6 +1648,113 @@ fn optional_f32_pair(args: &Value, key: &str) -> Result<Option<[f32; 2]>, String
     Ok(Some(out))
 }
 
+/// Parse per-LOD material overrides from an MCP argument: an object keyed by
+/// LOD level, or an array of entries with a `level` field.
+fn parse_lod_materials_arg(
+    value: &Value,
+) -> Result<Vec<(usize, crate::tree::lod_materials::LodMaterial)>, String> {
+    let entries: Vec<(usize, &Value)> = match value {
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, entry)| {
+                let level = key
+                    .trim()
+                    .trim_start_matches("lod")
+                    .parse::<usize>()
+                    .map_err(|_| format!("LOD material key '{key}' must be a level 0 to 3."))?;
+                Ok((level, entry))
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+        Value::Array(list) => list
+            .iter()
+            .map(|entry| {
+                let level = entry
+                    .get("level")
+                    .and_then(|level| {
+                        level
+                            .as_u64()
+                            .or_else(|| level.as_str().and_then(|text| text.parse().ok()))
+                    })
+                    .ok_or_else(|| {
+                        "Each lod_materials array entry needs a level 0 to 3.".to_owned()
+                    })? as usize;
+                Ok((level, entry))
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+        _ => return Err("lod_materials must be an object keyed by level or an array.".to_owned()),
+    };
+    let mut out: Vec<(usize, crate::tree::lod_materials::LodMaterial)> = Vec::new();
+    let colour = |entry: &Value, key: &str| -> Result<Option<[f32; 3]>, String> {
+        let Some(value) = entry.get(key).filter(|value| !value.is_null()) else {
+            return Ok(None);
+        };
+        match value {
+            Value::String(text) => agent::parse_shader_colour(text).map(Some),
+            Value::Array(list) if list.len() == 3 => {
+                let mut rgb = [0.0f32; 3];
+                for (slot, channel) in rgb.iter_mut().enumerate() {
+                    *channel = list[slot]
+                        .as_f64()
+                        .map(|v| v as f32)
+                        .ok_or_else(|| format!("lod_materials {key} needs three numbers."))?;
+                }
+                Ok(Some(rgb))
+            }
+            _ => Err(format!("lod_materials {key} must be R,G,B or #rrggbb.")),
+        }
+    };
+    for (level, entry) in entries {
+        if level >= crate::tree::lod_materials::LOD_MATERIAL_COUNT {
+            return Err(format!("LOD level {level} is out of range; use 0 to 3."));
+        }
+        let mut parsed = crate::tree::lod_materials::LodMaterial::default();
+        parsed.bark_color = match colour(entry, "bark_color")? {
+            Some(value) => Some(value),
+            None => colour(entry, "barkColor")?,
+        };
+        parsed.leaf_color = match colour(entry, "leaf_color")? {
+            Some(value) => Some(value),
+            None => colour(entry, "leafColor")?,
+        };
+        parsed.billboard_tint = match colour(entry, "billboard_tint")? {
+            Some(value) => Some(value),
+            None => colour(entry, "billboardTint")?,
+        };
+        parsed.roughness = optional_f32(entry, "roughness")?;
+        if let Some(cards) =
+            optional_f32(entry, "leaf_cards")?.or(optional_f32(entry, "leafCards")?)
+        {
+            parsed.leaf_cards = Some(cards.round().clamp(1.0, 4.0) as u32);
+        }
+        if let Some(source) =
+            optional_str(entry, "bake_source").or_else(|| optional_str(entry, "bakeSource"))
+        {
+            parsed.bake_source = crate::tree::lod_materials::LodBakeSource::parse(&source)
+                .ok_or_else(|| format!("Unknown bake_source '{source}'. Use own or lod0."))?;
+        }
+        parsed = parsed.clamped();
+        out.push((level, parsed));
+    }
+    Ok(out)
+}
+
+fn optional_bool(args: &Value, key: &str) -> Result<Option<bool>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(flag)) => Ok(Some(*flag)),
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .map(|value| Some(value != 0.0))
+            .ok_or_else(|| format!("Argument {key} must be true or false.")),
+        Some(Value::String(text)) => match text.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" | "yes" => Ok(Some(true)),
+            "off" | "false" | "0" | "no" => Ok(Some(false)),
+            _ => Err(format!("Argument {key} must be true or false.")),
+        },
+        Some(_) => Err(format!("Argument {key} must be true or false.")),
+    }
+}
+
 fn optional_f32(args: &Value, key: &str) -> Result<Option<f32>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -1762,6 +1903,11 @@ fn tool_list() -> Vec<Value> {
                     "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
                     "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
+                    "bake_ao": { "type": "boolean", "description": "Bake per-vertex ambient occlusion into the generated tree and plant geometry." },
+                    "bake_normal_map": { "type": "boolean", "description": "Bake bark and leaf tangent-space normal maps, written next to the export and referenced by the materials." },
+                    "bake_resolution": { "type": "integer", "description": "Side of each baked normal map in pixels, 64 to 1024." },
+                    "bake_strength": { "type": "number", "description": "Strength of both bakes from 0 to 1." },
+                    "lod_materials": { "type": "object", "description": "Per-LOD material overrides, keyed by LOD level 0 to 3. Each entry takes bark_color, leaf_color, roughness, leaf_cards, billboard_tint and bake_source (own or lod0)." },
                     "material_variation": { "type": "number", "description": "Per-plant material variation from 0 to 1." },
                     "material_seed": { "type": "integer", "description": "Seed of the material variation." },
                     "shader_graph": string_arg("Path to a shader graph JSON file to load for the target material."),
@@ -1932,6 +2078,11 @@ fn tool_list() -> Vec<Value> {
                     "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
                     "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
+                    "bake_ao": { "type": "boolean", "description": "Bake per-vertex ambient occlusion into the generated tree and plant geometry." },
+                    "bake_normal_map": { "type": "boolean", "description": "Bake bark and leaf tangent-space normal maps, written next to the export and referenced by the materials." },
+                    "bake_resolution": { "type": "integer", "description": "Side of each baked normal map in pixels, 64 to 1024." },
+                    "bake_strength": { "type": "number", "description": "Strength of both bakes from 0 to 1." },
+                    "lod_materials": { "type": "object", "description": "Per-LOD material overrides, keyed by LOD level 0 to 3. Each entry takes bark_color, leaf_color, roughness, leaf_cards, billboard_tint and bake_source (own or lod0)." },
                     "material_variation": { "type": "number", "description": "Per-plant material colour variation from 0 to 1." },
                     "material_seed": { "type": "integer", "description": "Seed of the per-plant material variation." },
                     "shader_graph": string_arg("Path to a shader graph JSON file to load for the target material."),
@@ -2087,6 +2238,11 @@ fn tool_list() -> Vec<Value> {
                     "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
                     "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
+                    "bake_ao": { "type": "boolean", "description": "Bake per-vertex ambient occlusion into the generated tree and plant geometry." },
+                    "bake_normal_map": { "type": "boolean", "description": "Bake bark and leaf tangent-space normal maps, written next to the export and referenced by the materials." },
+                    "bake_resolution": { "type": "integer", "description": "Side of each baked normal map in pixels, 64 to 1024." },
+                    "bake_strength": { "type": "number", "description": "Strength of both bakes from 0 to 1." },
+                    "lod_materials": { "type": "object", "description": "Per-LOD material overrides, keyed by LOD level 0 to 3. Each entry takes bark_color, leaf_color, roughness, leaf_cards, billboard_tint and bake_source (own or lod0)." },
                     "material_variation": { "type": "number", "description": "Per-plant material colour variation from 0 to 1." },
                     "material_seed": { "type": "integer", "description": "Seed of the per-plant material variation." },
                     "shader_graph": string_arg("Path to a shader graph JSON file to load for the target material."),
@@ -2218,6 +2374,11 @@ fn tool_list() -> Vec<Value> {
                     "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
                     "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
+                    "bake_ao": { "type": "boolean", "description": "Bake per-vertex ambient occlusion into the generated tree and plant geometry." },
+                    "bake_normal_map": { "type": "boolean", "description": "Bake bark and leaf tangent-space normal maps, written next to the export and referenced by the materials." },
+                    "bake_resolution": { "type": "integer", "description": "Side of each baked normal map in pixels, 64 to 1024." },
+                    "bake_strength": { "type": "number", "description": "Strength of both bakes from 0 to 1." },
+                    "lod_materials": { "type": "object", "description": "Per-LOD material overrides, keyed by LOD level 0 to 3. Each entry takes bark_color, leaf_color, roughness, leaf_cards, billboard_tint and bake_source (own or lod0)." },
                     "material_variation": { "type": "number", "description": "Per-plant material colour variation from 0 to 1." },
                     "material_seed": { "type": "integer", "description": "Seed of the per-plant material variation." },
                     "shader_graph": string_arg("Path to a shader graph JSON file to load for the target material."),

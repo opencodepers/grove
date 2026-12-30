@@ -1870,7 +1870,8 @@ pub fn species_billboard_sources(
         .map(|setup| {
             let (stage, blend) = setup.effective_stage();
             let staged = crate::tree::growth::stage_params(&setup.params, stage, blend);
-            let mesh = generator::generate_level(&staged, 0, growth);
+            let mut mesh = generator::generate_level(&staged, 0, growth);
+            crate::tree::bake::apply_to_tree(&mut mesh, &setup.materials.bakes);
             (setup.name.clone(), mesh, setup.materials.clone())
         })
         .collect()
@@ -2167,6 +2168,10 @@ fn build_species_tree(
         obstacle.center[0] -= instance.position[0];
         obstacle.center[1] -= instance.position[1];
     }
+    let resolved = setup.materials.material_for_lod(level);
+    if let Some(cards) = resolved.leaf_cards {
+        staged.leaf_cards = cards.clamp(1, 4);
+    }
     let mut mesh = generator::generate_level(&staged, level, growth);
     apply_soil_shape(
         &mut mesh,
@@ -2174,7 +2179,61 @@ fn build_species_tree(
         instance.soil_leaf,
         instance.tree_seed(setup.params.seed, forest_seed),
     );
+    // Carry per-LOD colour overrides in the vertex tint: shared forest
+    // exports merge all trees into one material, so the ratio between the
+    // level colour and the base colour lives in COLOR_0.
+    let (bark_ratio, leaf_ratio) = setup.materials.lod_colour_ratio(level);
+    if bark_ratio != [1.0; 3] {
+        for index in 0..mesh.bark.positions.len() {
+            let base = mesh.bark.colors.get(index).copied().unwrap_or([1.0; 3]);
+            let colour = [
+                (base[0] * bark_ratio[0]).min(1.0),
+                (base[1] * bark_ratio[1]).min(1.0),
+                (base[2] * bark_ratio[2]).min(1.0),
+            ];
+            set_colour(&mut mesh.bark.colors, index, colour);
+        }
+        let bark_count = mesh.bark.positions.len();
+        for index in 0..mesh.roots.positions.len() {
+            let base = mesh.roots.colors.get(index).copied().unwrap_or([1.0; 3]);
+            let colour = [
+                (base[0] * bark_ratio[0]).min(1.0),
+                (base[1] * bark_ratio[1]).min(1.0),
+                (base[2] * bark_ratio[2]).min(1.0),
+            ];
+            set_colour(&mut mesh.roots.colors, bark_count + index, colour);
+        }
+    }
+    if leaf_ratio != [1.0; 3] {
+        for index in 0..mesh.leaves.positions.len() {
+            let base = mesh.leaves.colors.get(index).copied().unwrap_or([1.0; 3]);
+            let colour = [
+                (base[0] * leaf_ratio[0]).min(1.0),
+                (base[1] * leaf_ratio[1]).min(1.0),
+                (base[2] * leaf_ratio[2]).min(1.0),
+            ];
+            set_colour(&mut mesh.leaves.colors, index, colour);
+        }
+    }
+    let settings = crate::tree::bake::BakeSettings {
+        ao: setup.materials.bakes.ao,
+        normal_map: setup.materials.bakes.normal_map,
+        resolution: setup.materials.bakes.resolution,
+        strength: setup.materials.bakes.strength,
+    };
+    if settings.ao {
+        crate::tree::bake::apply_to_tree(&mut mesh, &settings);
+    }
     mesh
+}
+
+/// Write one vertex colour, growing the colour list with white entries when
+/// the generator left it short.
+fn set_colour(colours: &mut Vec<[f32; 3]>, index: usize, colour: [f32; 3]) {
+    if colours.len() <= index {
+        colours.resize(index + 1, [1.0; 3]);
+    }
+    colours[index] = colour;
 }
 
 /// Shape one built tree from its soil factors: scale the above-ground height
@@ -3747,6 +3806,7 @@ impl ForestScene {
         out.leaves.indices.clear();
         out.leaves.sway.clear();
         out.leaves.phase.clear();
+        out.leaves.ao.clear();
         out.leaves.pivots.clear();
         out.leaves.trunk.clear();
         out.leaves.sway_response.clear();
@@ -4297,6 +4357,7 @@ pub fn merge_meshes(a: &MeshData, b: &MeshData) -> MeshData {
             .push(b.sway_response.get(index).copied().unwrap_or(1.0));
         out.flutter_response
             .push(b.flutter_response.get(index).copied().unwrap_or(1.0));
+        out.ao.push(b.ao.get(index).copied().unwrap_or(1.0));
     }
     out.indices
         .extend(b.indices.iter().map(|index| index + base));
@@ -4323,6 +4384,7 @@ pub fn compose(trees: &[ForestTree], meshes: &[TreeMesh], out: &mut TreeMesh) {
     out.bark.indices.clear();
     out.bark.sway.clear();
     out.bark.phase.clear();
+    out.bark.ao.clear();
     out.bark.pivots.clear();
     out.bark.trunk.clear();
     out.bark.sway_response.clear();
@@ -4334,6 +4396,7 @@ pub fn compose(trees: &[ForestTree], meshes: &[TreeMesh], out: &mut TreeMesh) {
     out.roots.indices.clear();
     out.roots.sway.clear();
     out.roots.phase.clear();
+    out.roots.ao.clear();
     out.roots.pivots.clear();
     out.roots.trunk.clear();
     out.roots.sway_response.clear();
@@ -4345,6 +4408,7 @@ pub fn compose(trees: &[ForestTree], meshes: &[TreeMesh], out: &mut TreeMesh) {
     out.leaves.indices.clear();
     out.leaves.sway.clear();
     out.leaves.phase.clear();
+    out.leaves.ao.clear();
     out.leaves.pivots.clear();
     out.leaves.trunk.clear();
     out.leaves.sway_response.clear();
@@ -4387,6 +4451,9 @@ fn append(target: &mut MeshData, source: &MeshData, instance: &TreeInstance) {
             .push(turn(Vec3::from_array(*normal)).to_array());
     }
     target.colors.reserve(source.positions.len());
+    for index in 0..source.positions.len() {
+        target.ao.push(source.ao.get(index).copied().unwrap_or(1.0));
+    }
     for index in 0..source.positions.len() {
         let color = source.colors.get(index).copied().unwrap_or([1.0; 3]);
         target.colors.push([

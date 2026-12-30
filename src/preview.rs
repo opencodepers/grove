@@ -80,7 +80,22 @@ pub fn render_tree_materials(
     height: usize,
     framing: Bounds,
 ) -> RgbImage {
-    render_scene_materials(tree, None, materials, width, height, framing)
+    render_tree_materials_for_lod(tree, materials, 0, width, height, framing)
+}
+
+/// Render `tree` with the material values of one LOD level: its overrides on
+/// top of the base Materials, so the software preview shows the same per-LOD
+/// colours and roughness as the viewport and exports.
+pub fn render_tree_materials_for_lod(
+    tree: &TreeMesh,
+    materials: &crate::model::Materials,
+    level: usize,
+    width: usize,
+    height: usize,
+    framing: Bounds,
+) -> RgbImage {
+    let resolved = materials.for_lod(level);
+    render_scene_materials(tree, None, &resolved, width, height, framing)
 }
 
 /// Render the single-tree scene: the tree with its full materials, plus the
@@ -95,6 +110,8 @@ pub fn render_scene_materials(
     height: usize,
     framing: Bounds,
 ) -> RgbImage {
+    let resolved = materials.for_lod(0);
+    let materials = &resolved;
     let mut triangles = Vec::with_capacity(tree.triangle_count());
     let snow = materials.effective_snow();
     let snow_color = materials.snow_colour();
@@ -131,17 +148,19 @@ pub fn render_scene_materials(
             let mut base_colour = base;
             let mut graph_translucency = translucency;
             if let Some(graph) = graph {
-                let shaded = crate::tree::shader::evaluate_triangle(
+                let shaded = crate::tree::shader::evaluate_triangle_with_context(
                     graph,
                     base,
                     &mesh.positions,
                     &mesh.normals,
                     &mesh.uvs,
+                    &mesh.ao,
                     triangle,
                     bounds_min_y,
                     bounds_span_y,
                     snow,
                     &mut cache,
+                    crate::tree::shader::plant_random(materials.material_seed),
                 );
                 base_colour = shaded.base_color;
                 if leaf {
@@ -296,11 +315,7 @@ pub fn render_tree_view(
 fn triangle_tint(mesh: &MeshData, triangle: &[u32]) -> [f32; 3] {
     let mut tint = [0.0; 3];
     for index in triangle {
-        let color = mesh
-            .colors
-            .get(*index as usize)
-            .copied()
-            .unwrap_or([1.0; 3]);
+        let color = crate::tree::bake::vertex_colour(mesh, *index as usize);
         for channel in 0..3 {
             tint[channel] += color[channel] / 3.0;
         }

@@ -1,0 +1,38 @@
+{
+  "export_report": {
+    "dropped": [
+      {
+        "node": "height_gradient",
+        "reason": "height gradient is procedural; baked into baseColorFactor"
+      },
+      {
+        "node": "color_ramp",
+        "reason": "colour ramp has no glTF equivalent; baked into baseColorFactor"
+      },
+      {
+        "node": "bump",
+        "reason": "bump node is not exported as normalTexture; baked into previews and extras"
+      }
+    ],
+    "exact_nodes": [],
+    "summary": "Shader graph (bark): baked for glTF, base #523925, roughness 0.75, translucency 0.00 (3 dropped: Bump, Color Ramp, Height Gradient)"
+  },
+  "files": [
+    "shader-depth-light-1440x900.png",
+    "shader-depth-dark-1440x900.png",
+    "shader-depth-light-1280x800.png",
+    "shader-depth-dark-1280x800.png"
+  ],
+  "notes": "Shader window on the bark graph with the extended palette: Mapping, Noise, Curvature/Ambient occlusion, Object random, Height gradient in metres, Color ramp with stops, Add, Multiply, Power, Clamp, Separate/Combine colour and Bump nodes. The ColorRamp node is selected in the inspector. The Materials panel is on the Shader sub-tab.",
+  "palette_kinds": 24,
+  "preset": "oak",
+  "selected_node": 6,
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

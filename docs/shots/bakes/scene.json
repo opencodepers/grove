@@ -1,0 +1,26 @@
+{
+  "bakes": {
+    "ao": true,
+    "bark_bump": 0.85,
+    "leaf_normal": 0.8,
+    "normal_map": true,
+    "resolution": 256,
+    "strength": 0.8
+  },
+  "files": [
+    "bakes-light-1440x900.png",
+    "bakes-dark-1440x900.png",
+    "bakes-light-1280x800.png",
+    "bakes-dark-1280x800.png"
+  ],
+  "notes": "Materials panel, Settings sub-tab, with the Bakes group: Ambient occlusion on, Normal map on, Resolution 256 px, Strength 0.8, the Bake button, the explanation line and the bake progress lines. The viewport and software preview show the baked AO and revised normal shading.",
+  "preset": "oak",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

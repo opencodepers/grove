@@ -873,17 +873,42 @@ fn finish_forest(
         .iter()
         .filter_map(|material| material["extras"]["grove"]["snow_weight"].as_f64())
         .fold(0.0f64, f64::max);
+    let mut grove_extras = serde_json::Map::new();
     if snow_weight > 1e-6 {
         let snow_cover = material_json
             .iter()
             .filter_map(|material| material["extras"]["grove"]["snow"].as_f64())
             .fold(0.0f64, f64::max);
-        document["extras"] = json!({
-            "grove": {
-                "snow_weight": snow_weight,
-                "snow": snow_cover,
-            }
-        });
+        grove_extras.insert("snow_weight".to_owned(), json!(snow_weight));
+        grove_extras.insert("snow".to_owned(), json!(snow_cover));
+    }
+    let levels = crate::lod::LOD_COUNT as usize;
+    let mut lod_by_species = serde_json::Map::new();
+    for (name, species_materials) in materials {
+        if species_materials.has_lod_materials() {
+            lod_by_species.insert(
+                name.clone(),
+                json!(species_materials.lod_material_records(levels)),
+            );
+        }
+    }
+    if let Some((_, species_materials)) = materials
+        .iter()
+        .find(|(_, species_materials)| species_materials.has_lod_materials())
+    {
+        grove_extras.insert(
+            "lodMaterials".to_owned(),
+            json!(species_materials.lod_material_records(levels)),
+        );
+    }
+    if !lod_by_species.is_empty() {
+        grove_extras.insert(
+            "lodMaterialsBySpecies".to_owned(),
+            Value::Object(lod_by_species),
+        );
+    }
+    if !grove_extras.is_empty() {
+        document["extras"] = json!({ "grove": grove_extras });
     }
     (document, bin)
 }

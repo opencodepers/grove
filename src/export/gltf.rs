@@ -139,13 +139,26 @@ fn export_gltf_named_with(
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("gltf"));
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("grove");
+    let normal_uris = if materials.bakes.normal_map {
+        let report = crate::tree::bake::write_normal_maps(
+            &crate::tree::bake::export_directory(path),
+            stem,
+            materials,
+        )?;
+        match (report.normal_files.first(), report.normal_files.get(1)) {
+            (Some(bark), Some(leaf)) => Some([bark.clone(), leaf.clone()]),
+            _ => None,
+        }
+    } else {
+        None
+    };
 
     if is_gltf {
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("grove");
         let bin_name = format!("{stem}.bin");
         let (document, bin) = build_gltf_impl(
             mesh,
@@ -155,6 +168,7 @@ fn export_gltf_named_with(
             node_name,
             wind,
             growth,
+            normal_uris.as_ref(),
         )?;
         let text = serde_json::to_string_pretty(&document)
             .map_err(|e| format!("Cannot write glTF JSON: {e}"))?;
@@ -163,8 +177,16 @@ fn export_gltf_named_with(
             .map_err(|e| format!("Cannot write {}: {e}", bin_path.display()))?;
         fs::write(path, text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     } else {
-        let (document, bin) =
-            build_gltf_impl(mesh, props, materials, None, node_name, wind, growth)?;
+        let (document, bin) = build_gltf_impl(
+            mesh,
+            props,
+            materials,
+            None,
+            node_name,
+            wind,
+            growth,
+            normal_uris.as_ref(),
+        )?;
         let bytes = to_glb(&document, &bin)?;
         fs::write(path, bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     }
@@ -178,7 +200,9 @@ pub fn build_gltf(
     buffer_uri: Option<&str>,
     node_name: &str,
 ) -> Result<(Value, Vec<u8>), String> {
-    build_gltf_impl(mesh, None, materials, buffer_uri, node_name, None, None)
+    build_gltf_impl(
+        mesh, None, materials, buffer_uri, node_name, None, None, None,
+    )
 }
 
 /// Build the glTF document with the wind clip baked in.
@@ -195,7 +219,9 @@ pub fn build_gltf_baked(
     } else {
         None
     };
-    build_gltf_impl(mesh, None, materials, buffer_uri, node_name, wind, None)
+    build_gltf_impl(
+        mesh, None, materials, buffer_uri, node_name, wind, None, None,
+    )
 }
 
 /// Build the glTF document with the wind and growth clips baked in when their
@@ -242,7 +268,9 @@ pub fn build_gltf_with_animations_and_age(
     let growth = growth_bake
         .enabled
         .then_some((growth_bake, growth_age, seed));
-    build_gltf_impl(mesh, None, materials, buffer_uri, node_name, wind, growth)
+    build_gltf_impl(
+        mesh, None, materials, buffer_uri, node_name, wind, growth, None,
+    )
 }
 
 /// Build the glTF document of the single-tree scene: the tree with its wind
@@ -264,7 +292,9 @@ pub fn build_gltf_scene_with_animations_and_age(
     let growth = growth_bake
         .enabled
         .then_some((growth_bake, growth_age, seed));
-    build_gltf_impl(mesh, props, materials, buffer_uri, node_name, wind, growth)
+    build_gltf_impl(
+        mesh, props, materials, buffer_uri, node_name, wind, growth, None,
+    )
 }
 
 fn build_gltf_impl(
@@ -275,6 +305,7 @@ fn build_gltf_impl(
     node_name: &str,
     wind: Option<(&Wind, &WindBake)>,
     growth: Option<(&GrowthBake, &GrowthAge, u64)>,
+    normal_uris: Option<&[String; 2]>,
 ) -> Result<(Value, Vec<u8>), String> {
     let clip = match wind {
         Some((wind, bake)) => Some(wind_bake::bake_clip(mesh, wind, bake)?),
@@ -335,13 +366,11 @@ fn build_gltf_impl(
         // Leaf and petal cards carry their colour as a vertex tint multiplier
         // (white is the plain leaf material). COLOR_0 multiplies the material
         // base colour by that tint, so broad petals keep their colour in glTF.
-        if !data.colors.is_empty()
-            && data.colors.iter().any(|c| {
-                (c[0] - 1.0).abs() > 1e-4 || (c[1] - 1.0).abs() > 1e-4 || (c[2] - 1.0).abs() > 1e-4
-            })
-        {
-            let colours =
-                push_vec3_values(&mut bin, &mut buffer_views, &mut accessors, &data.colors);
+        if crate::tree::bake::mesh_has_vertex_shading(data) {
+            let colours: Vec<[f32; 3]> = (0..data.positions.len())
+                .map(|index| crate::tree::bake::vertex_colour(data, index))
+                .collect();
+            let colours = push_vec3_values(&mut bin, &mut buffer_views, &mut accessors, &colours);
             attributes["COLOR_0"] = json!(colours);
         }
         if is_baked && skinned {
@@ -475,9 +504,50 @@ fn build_gltf_impl(
         }));
         material_texture[slot] = Some(textures.len() - 1);
     }
+    // Baked tangent-space normal maps: referenced by URI next to the export
+    // when the writer knows the path, or embedded in the GLB buffer for
+    // in-memory builds.
+    let mut material_normal: [Option<usize>; 2] = [None, None];
+    if materials.bakes.normal_map {
+        let settings = materials.bakes.clamped();
+        let baked = [
+            crate::tree::bake::bark_normal_map(materials, settings.resolution),
+            crate::tree::bake::leaf_normal_map(materials, settings.resolution),
+        ];
+        for (slot, image) in baked.iter().enumerate() {
+            if let Some(names) = normal_uris {
+                images.push(json!({ "uri": names[slot] }));
+            } else {
+                let mut png: Vec<u8> = Vec::new();
+                image
+                    .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                    .map_err(|e| format!("Cannot encode normal map {slot}: {e}"))?;
+                let view = add_view(&mut bin, &mut buffer_views, &png, None);
+                images.push(json!({ "bufferView": view, "mimeType": "image/png" }));
+            }
+            samplers.push(json!({
+                "magFilter": 9729,
+                "minFilter": 9987,
+                "wrapS": 10497,
+                "wrapT": 10497,
+            }));
+            textures.push(json!({
+                "sampler": samplers.len() - 1,
+                "source": images.len() - 1,
+            }));
+            material_normal[slot] = Some(textures.len() - 1);
+        }
+    }
 
     let wet = materials.bark_wetness.clamp(0.0, 1.0);
     let mut bark_roughness = if wet > 0.0 { 0.9 - wet * 0.55 } else { 0.9 };
+    let mut leaf_roughness = 0.75f32;
+    // A per-LOD material sets its own roughness (the default gloss is 0.3).
+    if (materials.gloss - 0.3).abs() > 1e-4 {
+        let level_roughness = materials.gloss.clamp(0.02, 1.0);
+        bark_roughness = level_roughness;
+        leaf_roughness = level_roughness;
+    }
     let mut bark_factor = materials.linear_bark_varied();
     if let Some(report) = materials.shader_report(crate::tree::shader::ShaderTarget::Bark) {
         bark_factor = report.linear_base();
@@ -494,7 +564,6 @@ fn build_gltf_impl(
             "extensions": { "KHR_texture_transform": { "scale": [materials.bark_tiling, materials.bark_tiling] } },
         });
     }
-    let mut leaf_roughness = 0.75f32;
     let mut leaf_factor = materials.linear_leaves_varied();
     if let Some(report) = materials.shader_report(crate::tree::shader::ShaderTarget::Leaf) {
         leaf_factor = report.linear_base();
@@ -740,6 +809,14 @@ fn build_gltf_impl(
         "alphaMode": "MASK",
         "alphaCutoff": 0.5,
     });
+    if let Some(index) = material_normal[0] {
+        bark_material["normalTexture"] =
+            json!({ "index": index, "scale": materials.bakes.clamped().strength });
+    }
+    if let Some(index) = material_normal[1] {
+        leaf_material["normalTexture"] =
+            json!({ "index": index, "scale": materials.bakes.clamped().strength });
+    }
     if let Some(extras) =
         crate::export::grove_extras(materials, crate::tree::shader::ShaderTarget::Bark)
     {
@@ -801,13 +878,28 @@ fn build_gltf_impl(
     }
     // State the snow load weight used on the geometry, so viewers and tools
     // can read it without guessing from the vertices.
+    let mut grove_extras = serde_json::Map::new();
     if materials.snow_weight.is_finite() && materials.snow_weight > 1e-6 {
-        root["extras"] = json!({
-            "grove": {
-                "snow_weight": materials.snow_weight,
-                "snow": materials.snow,
-            }
-        });
+        grove_extras.insert("snow_weight".to_owned(), json!(materials.snow_weight));
+        grove_extras.insert("snow".to_owned(), json!(materials.snow));
+    }
+    if materials.bakes.any_enabled() {
+        let settings = materials.bakes.clamped();
+        grove_extras.insert(
+            "bakes".to_owned(),
+            json!({
+                "ao": settings.ao,
+                "normalMap": settings.normal_map,
+                "resolution": settings.resolution,
+                "strength": settings.strength,
+                "normalMaps": normal_uris
+                    .map(|names| json!(names))
+                    .unwrap_or_else(|| json!([])),
+            }),
+        );
+    }
+    if !grove_extras.is_empty() {
+        root["extras"] = json!({ "grove": grove_extras });
     }
 
     let mut buffer = json!({ "byteLength": bin.len() });

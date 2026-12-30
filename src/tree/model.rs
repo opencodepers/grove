@@ -1357,6 +1357,15 @@ pub struct Materials {
         skip_serializing_if = "crate::tree::shader::ShaderSet::is_empty"
     )]
     pub shaders: crate::tree::shader::ShaderSet,
+    /// The Bakes group: per-vertex AO and tangent-space normal maps.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::bake::BakeSettings::is_default"
+    )]
+    pub bakes: crate::tree::bake::BakeSettings,
+    /// Per-LOD material overrides. Empty keeps one material for every level.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lod_materials: Vec<crate::tree::lod_materials::LodMaterial>,
 }
 
 fn default_material_seed() -> u64 {
@@ -1429,6 +1438,8 @@ impl Default for Materials {
             material_variation: 0.0,
             material_seed: default_material_seed(),
             shaders: crate::tree::shader::ShaderSet::default(),
+            bakes: crate::tree::bake::BakeSettings::default(),
+            lod_materials: Vec::new(),
         }
     }
 }
@@ -1508,6 +1519,11 @@ impl Materials {
             || self.material_variation.abs() > 1e-6
             || self.material_seed != default_material_seed()
             || (self.subsurface - default_subsurface()).abs() > 1e-6
+    }
+
+    /// True when the Bakes group asks for AO or normal maps.
+    pub fn has_bakes(&self) -> bool {
+        self.bakes.any_enabled()
     }
 
     /// True when any material has a node shader graph.

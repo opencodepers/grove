@@ -245,6 +245,8 @@ pub fn bake_with_settings(
     settings: BillboardSettings,
 ) -> Result<Billboard, String> {
     let settings = settings.clamped();
+    let resolved = materials.billboard_materials();
+    let materials = &resolved;
     let bounds = tree.bounds;
     if !bounds.is_valid() {
         return Err("The tree has no bounds, so it cannot be baked.".to_owned());
@@ -374,6 +376,7 @@ fn render_view(
             let mut uvs = [Vec2::ZERO; 3];
             let mut depths = [0.0f32; 3];
             let mut turned = [Vec3::ZERO; 3];
+            let mut aos = [1.0f32; 3];
             let mut visible = true;
             for slot in 0..3 {
                 let index = triangle[slot] as usize;
@@ -390,6 +393,7 @@ fn render_view(
                     .get(index)
                     .map(|uv| Vec2::from_array(*uv))
                     .unwrap_or(Vec2::ZERO);
+                aos[slot] = data.ao.get(index).copied().unwrap_or(1.0);
             }
             if !visible {
                 continue;
@@ -397,17 +401,19 @@ fn render_view(
             let mut color = color;
             let mut translucency = translucency;
             if let Some(graph) = graph {
-                let shaded = crate::tree::shader::evaluate_triangle(
+                let shaded = crate::tree::shader::evaluate_triangle_with_context(
                     graph,
                     color,
                     &data.positions,
                     &data.normals,
                     &data.uvs,
+                    &data.ao,
                     triangle,
                     bounds.min.y,
                     height_span,
                     snow_amount,
                     &mut cache,
+                    crate::tree::shader::plant_random(materials.material_seed),
                 );
                 color = shaded.base_color;
                 if leaf {
@@ -471,7 +477,8 @@ fn render_view(
                         continue;
                     }
 
-                    let mut rgb = color;
+                    let ao = (w0 * aos[0] + w1 * aos[1] + w2 * aos[2]).clamp(0.0, 1.0);
+                    let mut rgb = [color[0] * ao, color[1] * ao, color[2] * ao];
                     if leaf {
                         let uv = uvs[0] * w0 + uvs[1] * w1 + uvs[2] * w2;
                         if let Some(texture) = leaf_texture {

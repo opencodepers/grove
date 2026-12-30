@@ -808,6 +808,10 @@ pub struct AppState {
     pub(crate) shader_wire_from: Option<(u32, usize)>,
     /// The last shader status line.
     pub shader_status: String,
+    /// Progress lines of the last Bake button press, shown in the Bakes group.
+    pub bake_status: Vec<String>,
+    /// The LOD level edited by the LOD materials row of the Materials panel.
+    pub lod_material_level: usize,
     /// The forest split into paint tiles, kept so a stroke updates only the
     /// tiles under the brush.
     pub(crate) forest_tiles: Option<std::collections::BTreeMap<(i32, i32), Vec<TreeInstance>>>,
@@ -1071,7 +1075,8 @@ impl AppState {
         let variation_row = false;
         let effective = variation.apply_individual(&params, seed_mode, variation_index);
         let started = Instant::now();
-        let lods = generator::generate_lods_grown(&effective, lod_count, growth);
+        let lods =
+            generator::generate_lods_with_materials(&effective, lod_count, growth, &materials);
         let generation_ms = started.elapsed().as_secs_f64() * 1000.0;
         let still_tree = lods[0].clone();
         let tree = still_tree.clone();
@@ -1080,7 +1085,7 @@ impl AppState {
             &render_state,
             &still_tree,
             &TreeMesh::default(),
-            &materials,
+            &materials.for_lod(0),
             params.seed,
         );
         if let Some(path) = &options.leaf_texture {
@@ -1320,6 +1325,8 @@ impl AppState {
             shader_zoom: 1.0,
             shader_wire_from: None,
             shader_status: String::new(),
+            bake_status: Vec::new(),
+            lod_material_level: 0,
             forest_tiles: None,
             paint_undo: Vec::new(),
             paint_redo: Vec::new(),
@@ -1420,7 +1427,9 @@ impl AppState {
                     )
                 };
                 let staged = self.look_params(&params);
-                generator::generate_level(&staged, 0, self.growth)
+                let mut mesh = generator::generate_level(&staged, 0, self.growth);
+                generator::bake_tree(&mut mesh, &self.materials);
+                mesh
             })
             .collect();
         let width = meshes
@@ -1521,8 +1530,14 @@ impl AppState {
                     .collect();
             } else {
                 self.sculpt_base_lods = None;
-                self.lods = generator::generate_lods_grown(&effective, self.lod_count, self.growth);
+                self.lods = generator::generate_lods_with_materials(
+                    &effective,
+                    self.lod_count,
+                    self.growth,
+                    &self.materials,
+                );
             }
+            generator::apply_bakes(&mut self.lods, &self.materials);
             self.still_tree = self.lods.first().cloned().unwrap_or_default();
             self.tree = self.still_tree.clone();
             self.tree_posed = false;
@@ -1540,7 +1555,7 @@ impl AppState {
                 &self.render_state,
                 &shown,
                 &self.forest_cards,
-                &self.effective_materials(),
+                &self.shown_materials(),
                 self.params.seed,
             );
             // The billboard is baked from the still tree, so a new tree makes
@@ -1554,7 +1569,7 @@ impl AppState {
                 &self.render_state,
                 &shown,
                 &self.forest_cards,
-                &self.effective_materials(),
+                &self.shown_materials(),
                 self.params.seed,
             );
             self.tree_posed = false;
@@ -2076,7 +2091,12 @@ impl AppState {
         let base_params = self.season_base_params();
         let base_materials = self.season_base_materials();
         // The single tree is the source of the forest, so keep it current.
-        self.lods = generator::generate_lods_grown(&effective, self.lod_count, self.growth);
+        self.lods = generator::generate_lods_with_materials(
+            &effective,
+            self.lod_count,
+            self.growth,
+            &self.materials,
+        );
         self.still_tree = self.lods.first().cloned().unwrap_or_default();
         self.stats = generator::mesh_stats(&effective, self.growth, 0);
         self.graph = generator::node_graph(&effective, self.growth);
@@ -2868,7 +2888,8 @@ impl AppState {
             // Thumbnail from the real generator and the software renderer.
             let scene = individual.to_scene();
             let params = scene.effective_params();
-            let mesh = generator::generate_level(&params, 0, scene.growth);
+            let mut mesh = generator::generate_level(&params, 0, scene.growth);
+            generator::bake_tree(&mut mesh, &scene.materials);
             let thumbnail = crate::preview::render_tree_materials(
                 &mesh,
                 &scene.seasonal_materials(),
@@ -3283,7 +3304,7 @@ impl AppState {
                 &self.render_state,
                 &self.tree,
                 &self.forest_cards,
-                &self.materials,
+                &self.materials.for_lod(0),
                 self.params.seed,
             );
             self.viewport.clear_forest();
@@ -3345,6 +3366,22 @@ impl AppState {
 
     /// The bark and leaf materials the viewport and exports use for the shown
     /// plant: the live materials with this individual's leaf colour shift.
+    /// The LOD level the single-tree viewport shows: the preview level when
+    /// LOD preview is on, otherwise LOD 0.
+    pub fn shown_level(&self) -> usize {
+        if self.toggles.lod_preview {
+            self.lod_for_projected_height()
+        } else {
+            0
+        }
+    }
+
+    /// The materials the single-tree viewport draws with: the effective
+    /// materials resolved for the shown LOD level.
+    pub fn shown_materials(&self) -> Materials {
+        self.effective_materials().for_lod(self.shown_level())
+    }
+
     pub fn effective_materials(&self) -> Materials {
         let mut materials = self.materials.clone();
         materials.leaf_color = self
@@ -9638,6 +9675,58 @@ impl AppState {
 
     /// Bake the current forest atlas now, on the caller's thread. The render
     /// tool and tests use it; the window uses the worker instead.
+    /// Run the Bakes group from the Materials panel: bake per-vertex AO into
+    /// the current LODs and prepare the bark and leaf normal maps. The normal
+    /// map files are written next to each export. Fills `bake_status` with
+    /// one progress line per step, or an explanation when nothing can bake.
+    pub fn bake_materials_now(&mut self) -> usize {
+        self.materials.bakes = self.materials.bakes.clamped();
+        let settings = self.materials.bakes;
+        let mut lines: Vec<String> = Vec::new();
+        lines.push(format!("Bakes: {}", settings.summary()));
+        if !settings.any_enabled() {
+            self.bake_status = lines;
+            return 0;
+        }
+        let mut total = 0;
+        if self.lods.is_empty() {
+            lines.push("Nothing to bake: no tree mesh is loaded.".to_owned());
+        } else {
+            let started = std::time::Instant::now();
+            total = generator::apply_bakes(&mut self.lods, &self.materials);
+            if settings.ao {
+                lines.push(format!(
+                    "Ambient occlusion: {} vertices updated at strength {:.2} ({} ms).",
+                    total,
+                    settings.strength,
+                    started.elapsed().as_millis()
+                ));
+            } else {
+                lines.push("Ambient occlusion: off, vertex colours unchanged.".to_owned());
+            }
+            self.still_tree = self.lods.first().cloned().unwrap_or_default();
+            self.tree = self.still_tree.clone();
+            self.built_params = None;
+        }
+        if settings.normal_map {
+            let bark = crate::tree::bake::bark_normal_map(&self.materials, settings.resolution);
+            let leaf = crate::tree::bake::leaf_normal_map(&self.materials, settings.resolution);
+            let (bark_name, leaf_name) = crate::tree::bake::normal_file_names("<export>");
+            lines.push(format!(
+                "Normal maps: {} ({} px) and {} ({} px) ready; written next to every export.",
+                bark_name,
+                bark.dimensions().0,
+                leaf_name,
+                leaf.dimensions().0
+            ));
+        } else {
+            lines.push("Normal maps: off, no normal map files are written.".to_owned());
+        }
+        lines.push("Bake finished.".to_owned());
+        self.bake_status = lines;
+        total
+    }
+
     pub fn bake_atlas_now(&mut self) -> Result<(), String> {
         if let Err(error) = self.atlas_blocker() {
             self.atlas_progress = error.clone();

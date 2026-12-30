@@ -981,6 +981,8 @@ pub struct BakedFiles {
     pub bytes: u64,
     /// The file names written beside the model.
     pub names: Vec<String>,
+    /// Baked normal map files written beside the model.
+    pub normal_maps: Vec<String>,
 }
 
 /// Write a forest that uses the atlases: the model with one material pair,
@@ -1009,6 +1011,10 @@ pub fn write_baked_forest(
         leaf_atlas = Some(path);
         names.push(name);
     }
+    let bake_report = crate::tree::bake::write_normal_maps(folder, stem, &atlas.materials)?;
+    for name in &bake_report.normal_files {
+        names.push(name.clone());
+    }
     let manifest_path = folder.join("atlas.json");
     fs::write(&manifest_path, atlas_manifest_text(atlas, stem)?)
         .map_err(|e| format!("Cannot write {}: {e}", manifest_path.display()))?;
@@ -1018,7 +1024,7 @@ pub fn write_baked_forest(
         AtlasFormat::Glb => {
             let name = format!("{stem}.glb");
             let path = folder.join(&name);
-            let bytes = export_baked_forest_glb(&path, atlas)?;
+            let bytes = export_baked_forest_glb_named(&path, atlas, stem)?;
             names.push(name);
             bytes
         }
@@ -1053,6 +1059,7 @@ pub fn write_baked_forest(
         forest_json,
         bytes,
         names,
+        normal_maps: bake_report.normal_files,
     })
 }
 
@@ -1078,6 +1085,13 @@ pub fn atlas_manifest_text(atlas: &ForestAtlas, stem: &str) -> Result<String, St
         })
     };
     let snow = atlas.trees.iter().any(|tree| tree.materials.snow > 0.0);
+    let bake_settings = atlas.materials.bakes.clamped();
+    let normal_maps: Vec<String> = if bake_settings.normal_map {
+        let (bark_name, leaf_name) = crate::tree::bake::normal_file_names(stem);
+        vec![bark_name, leaf_name]
+    } else {
+        Vec::new()
+    };
     let document = json!({
         "version": 1,
         "units": "pixels; top-left origin; UVs are 0..1 with V down from the image top",
@@ -1091,6 +1105,13 @@ pub fn atlas_manifest_text(atlas: &ForestAtlas, stem: &str) -> Result<String, St
         },
         "bark": atlas.bark.as_ref().map(|baked| section(baked, format!("{stem}_bark_atlas.png"))),
         "leaf": atlas.leaf.as_ref().map(|baked| section(baked, format!("{stem}_leaf_atlas.png"))),
+        "bakes": {
+            "ao": bake_settings.ao,
+            "normalMap": bake_settings.normal_map,
+            "resolution": bake_settings.resolution,
+            "strength": bake_settings.strength,
+            "normal_maps": normal_maps,
+        },
     });
     let mut text = serde_json::to_string_pretty(&document)
         .map_err(|e| format!("Cannot write atlas JSON: {e}"))?;
@@ -1101,6 +1122,15 @@ pub fn atlas_manifest_text(atlas: &ForestAtlas, stem: &str) -> Result<String, St
 /// Build the glTF document of a baked forest: one `bark` material, one
 /// `leaves` material, and the two atlas images in the same buffer.
 pub fn build_baked_forest_gltf(atlas: &ForestAtlas) -> Result<(Value, Vec<u8>), String> {
+    build_baked_forest_gltf_named(atlas, "forest")
+}
+
+/// Build the glTF document of a baked forest with the normal map file names
+/// matching `stem` (the names written next to the export).
+pub fn build_baked_forest_gltf_named(
+    atlas: &ForestAtlas,
+    stem: &str,
+) -> Result<(Value, Vec<u8>), String> {
     if atlas.trees.is_empty() {
         return Err("The forest holds no tree, so there is nothing to write.".to_owned());
     }
@@ -1172,6 +1202,26 @@ pub fn build_baked_forest_gltf(atlas: &ForestAtlas) -> Result<(Value, Vec<u8>), 
         Some(baked) => Some(add_texture(baked, "forest_leaf_atlas")?),
         None => None,
     };
+    let mut normal_textures: [Option<usize>; 2] = [None, None];
+    if atlas.materials.bakes.clamped().normal_map {
+        let (bark_name, leaf_name) = crate::tree::bake::normal_file_names(stem);
+        for (slot, name) in [bark_name, leaf_name].into_iter().enumerate() {
+            images.push(json!({ "uri": name, "name": name }));
+            samplers.push(json!({
+                "name": name,
+                "magFilter": 9729,
+                "minFilter": 9987,
+                "wrapS": 10497,
+                "wrapT": 10497,
+            }));
+            textures.push(json!({
+                "name": name,
+                "sampler": samplers.len() - 1,
+                "source": images.len() - 1,
+            }));
+            normal_textures[slot] = Some(textures.len() - 1);
+        }
+    }
 
     let mut bark_pbr = json!({
         "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
@@ -1191,20 +1241,26 @@ pub fn build_baked_forest_gltf(atlas: &ForestAtlas) -> Result<(Value, Vec<u8>), 
     }
 
     let roots: Vec<usize> = (0..nodes.len()).collect();
-    let mut baked_materials = vec![
-        json!({
-            "name": "bark",
-            "pbrMetallicRoughness": bark_pbr,
-            "doubleSided": false,
-        }),
-        json!({
-            "name": "leaves",
-            "pbrMetallicRoughness": leaf_pbr,
-            "doubleSided": true,
-            "alphaMode": "MASK",
-            "alphaCutoff": 0.5,
-        }),
-    ];
+    let mut bark_material = json!({
+        "name": "bark",
+        "pbrMetallicRoughness": bark_pbr,
+        "doubleSided": false,
+    });
+    let mut leaf_material = json!({
+        "name": "leaves",
+        "pbrMetallicRoughness": leaf_pbr,
+        "doubleSided": true,
+        "alphaMode": "MASK",
+        "alphaCutoff": 0.5,
+    });
+    let normal_scale = atlas.materials.bakes.clamped().strength;
+    if let Some(index) = normal_textures[0] {
+        bark_material["normalTexture"] = json!({ "index": index, "scale": normal_scale });
+    }
+    if let Some(index) = normal_textures[1] {
+        leaf_material["normalTexture"] = json!({ "index": index, "scale": normal_scale });
+    }
+    let mut baked_materials = vec![bark_material, leaf_material];
     if snow_material.is_some() {
         baked_materials.push(crate::export::snow::snow_material_json());
     }
@@ -1232,7 +1288,17 @@ pub fn build_baked_forest_gltf(atlas: &ForestAtlas) -> Result<(Value, Vec<u8>), 
 
 /// Write the baked forest as one `.glb`. Returns the bytes written.
 pub fn export_baked_forest_glb(path: &Path, atlas: &ForestAtlas) -> Result<u64, String> {
-    let (document, bin) = build_baked_forest_gltf(atlas)?;
+    export_baked_forest_glb_named(path, atlas, "forest")
+}
+
+/// Write the baked forest as one `.glb` with normal map file names matching
+/// `stem`. Returns the bytes written.
+pub fn export_baked_forest_glb_named(
+    path: &Path,
+    atlas: &ForestAtlas,
+    stem: &str,
+) -> Result<u64, String> {
+    let (document, bin) = build_baked_forest_gltf_named(atlas, stem)?;
     let bytes = to_glb(&document, &bin)?;
     fs::write(path, &bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
     Ok(bytes.len() as u64)
@@ -1316,6 +1382,11 @@ fn baked_mtl_text(atlas: &ForestAtlas, stem: &str) -> String {
     if atlas.bark.is_some() {
         let _ = writeln!(out, "map_Kd {stem}_bark_atlas.png");
     }
+    if atlas.materials.bakes.clamped().normal_map {
+        let (bark_name, _) = crate::tree::bake::normal_file_names(stem);
+        let _ = writeln!(out, "norm {bark_name}");
+        let _ = writeln!(out, "# grove_normal_map {bark_name}");
+    }
     let _ = writeln!(out, "newmtl leaves");
     let _ = writeln!(out, "Kd 1.00000 1.00000 1.00000");
     let _ = writeln!(out, "Ka 0.0 0.0 0.0");
@@ -1326,6 +1397,11 @@ fn baked_mtl_text(atlas: &ForestAtlas, stem: &str) -> String {
     if atlas.leaf.is_some() {
         let _ = writeln!(out, "map_Kd {stem}_leaf_atlas.png");
         let _ = writeln!(out, "map_d {stem}_leaf_atlas.png");
+    }
+    if atlas.materials.bakes.clamped().normal_map {
+        let (_, leaf_name) = crate::tree::bake::normal_file_names(stem);
+        let _ = writeln!(out, "norm {leaf_name}");
+        let _ = writeln!(out, "# grove_normal_map {leaf_name}");
     }
     if atlas.trees.iter().any(|tree| tree.materials.snow > 0.0) {
         let colour = crate::export::snow::snow_srgb();

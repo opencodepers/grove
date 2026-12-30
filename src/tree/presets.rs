@@ -444,6 +444,13 @@ pub struct PresetFile {
     /// Age in years. When missing the stage and blend are used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub age: Option<f32>,
+    /// Node shader graphs saved with the preset. Old files load with no
+    /// shader graphs.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tree::shader::ShaderSet::is_empty"
+    )]
+    pub shaders: crate::tree::shader::ShaderSet,
 }
 
 impl PresetFile {
@@ -457,6 +464,7 @@ impl PresetFile {
             lifespan: crate::tree::growth::default_lifespan(),
             growth_rate: crate::tree::growth::default_growth_rate(),
             age: None,
+            shaders: materials.shaders.clone(),
         }
     }
 
@@ -498,6 +506,7 @@ impl PresetFile {
         *params = self.params.clamped();
         materials.bark_color = self.bark_color;
         materials.leaf_color = self.leaf_color;
+        materials.shaders = self.shaders.clone();
     }
 }
 

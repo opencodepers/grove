@@ -32,6 +32,8 @@ pub struct MeshData {
     /// crown and the limbs under it are darker than the sunlit crown edge, so
     /// the viewport can draw soft self-shadowing. A missing value means 1.
     pub shade: Vec<f32>,
+    /// Baked per-vertex ambient occlusion, 1 is open sky. Missing means 1.
+    pub ao: Vec<f32>,
 }
 
 /// Wind weights at both ends of a tube, with a phase and a trunk weight at
@@ -134,6 +136,7 @@ impl MeshData {
         self.sway_response.push(1.0);
         self.flutter_response.push(1.0);
         self.shade.push(1.0);
+        self.ao.push(1.0);
         index
     }
 

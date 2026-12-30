@@ -1224,6 +1224,66 @@ pub struct GrowthStats {
 }
 
 /// Grow a still tree from the parameters. This is LOD0, fully grown.
+/// Apply the Bakes group (per-vertex ambient occlusion) to a list of LODs.
+/// Levels whose per-LOD material reuses LOD 0's bake copy LOD 0's AO values
+/// (spread over the level's vertex count); every other level bakes its own.
+/// Returns the number of vertices that carry an AO value.
+pub fn apply_bakes(lods: &mut [TreeMesh], materials: &crate::model::Materials) -> usize {
+    if !materials.bakes.ao {
+        for tree in lods.iter_mut() {
+            crate::tree::bake::apply_to_tree(tree, &materials.bakes);
+        }
+        return 0;
+    }
+    let mut total = 0;
+    let mut lod0: Option<[(Vec<f32>, Vec<f32>, Vec<f32>); 1]> = None;
+    for level in 0..lods.len() {
+        let resolved = materials.material_for_lod(level);
+        if level > 0 && resolved.bake_source == crate::tree::lod_materials::LodBakeSource::Lod0 {
+            if let Some([source]) = &lod0 {
+                let tree = &mut lods[level];
+                copy_ao(&mut tree.bark.ao, &source.0);
+                copy_ao(&mut tree.roots.ao, &source.1);
+                copy_ao(&mut tree.leaves.ao, &source.2);
+                total += tree.bark.positions.len()
+                    + tree.roots.positions.len()
+                    + tree.leaves.positions.len();
+            } else {
+                total += crate::tree::bake::apply_to_tree(&mut lods[level], &materials.bakes);
+            }
+            continue;
+        }
+        let count = crate::tree::bake::apply_to_tree(&mut lods[level], &materials.bakes);
+        total += count;
+        if level == 0 {
+            lod0 = Some([(
+                lods[0].bark.ao.clone(),
+                lods[0].roots.ao.clone(),
+                lods[0].leaves.ao.clone(),
+            )]);
+        }
+    }
+    total
+}
+
+fn copy_ao(target: &mut Vec<f32>, source: &[f32]) {
+    let len = target.len();
+    if source.is_empty() || len == 0 {
+        return;
+    }
+    let mut out = Vec::with_capacity(len);
+    for index in 0..len {
+        let src = index * source.len() / len;
+        out.push(source[src.min(source.len() - 1)]);
+    }
+    *target = out;
+}
+
+/// Apply the Bakes group to one tree mesh, returning the AO vertex count.
+pub fn bake_tree(tree: &mut TreeMesh, materials: &crate::model::Materials) -> usize {
+    crate::tree::bake::apply_to_tree(tree, &materials.bakes)
+}
+
 pub fn generate(params: &TreeParams) -> TreeMesh {
     generate_grown(params, 1.0)
 }
@@ -1267,6 +1327,59 @@ pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMes
 }
 
 /// The same levels of detail, built from a tree at `growth`.
+/// Generate a LOD list with per-LOD material overrides applied: each level
+/// uses its leaf card count and carries its own AO/normal bake source.
+pub fn generate_lods_with_materials(
+    params: &TreeParams,
+    count: u32,
+    growth: f32,
+    materials: &crate::model::Materials,
+) -> Vec<TreeMesh> {
+    let count = count.clamp(1, crate::tree::lod::LOD_COUNT.min(8));
+    let mut lods = Vec::with_capacity(count as usize);
+    for level in 0..count as usize {
+        lods.push(generate_level_with_materials(
+            params, level, growth, materials,
+        ));
+    }
+    apply_bakes(&mut lods, materials);
+    lods
+}
+
+/// Generate one LOD level with that level's per-LOD material card count: a
+/// leaf form takes `leaf_cards` directly, and a tree scales its leaf keep
+/// rate by the ratio between the level's cards and the base card count.
+pub fn generate_level_with_materials(
+    params: &TreeParams,
+    level: usize,
+    growth: f32,
+    materials: &crate::model::Materials,
+) -> TreeMesh {
+    let params = params.clamped();
+    let cards = materials.material_for_lod(level).leaf_cards;
+    if !params.form.is_tree() {
+        let mut level_params = params.clone();
+        if let Some(cards) = cards {
+            level_params.leaf_cards = cards.clamp(1, 4);
+        }
+        return generate_level(&level_params, level, growth);
+    }
+    let Some(cards) = cards else {
+        return generate_level(&params, level, growth);
+    };
+    let structure = build_structure(&params, growth);
+    let level = level.min(LOD_COUNT as usize - 1);
+    let mut lod = LodSettings::for_level(level, &params);
+    let base = params.leaf_cards.clamp(1, 4) as f32;
+    let ratio = cards.clamp(1, 4) as f32 / base;
+    lod.leaf_keep = (lod.leaf_keep * ratio).clamp(0.02, 1.0);
+    lod.card_scale *= (1.0 / ratio).clamp(0.6, 1.4).powf(0.3);
+    let mut mesh = structure.mesh(&lod, level as u32);
+    crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
+    crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
+    mesh
+}
+
 pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<TreeMesh> {
     let params = params.clamped();
     if !params.form.is_tree() {

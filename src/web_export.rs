@@ -23,6 +23,27 @@ fn download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     crate::web::download(name, mime, bytes)
 }
 
+/// Download the baked bark and leaf normal maps next to a browser export and
+/// return their file names.
+fn download_normal_maps(
+    name: &str,
+    materials: &Materials,
+    files: &mut Vec<String>,
+) -> Result<Vec<String>, String> {
+    let settings = materials.bakes.clamped();
+    if !settings.normal_map {
+        return Ok(Vec::new());
+    }
+    let (bark_name, leaf_name) = crate::tree::bake::normal_file_names(name);
+    let bark = crate::tree::bake::bark_normal_map(materials, settings.resolution);
+    let leaf = crate::tree::bake::leaf_normal_map(materials, settings.resolution);
+    download(&bark_name, "image/png", &png_bytes(&bark)?)?;
+    download(&leaf_name, "image/png", &png_bytes(&leaf)?)?;
+    files.push(bark_name.clone());
+    files.push(leaf_name.clone());
+    Ok(vec![bark_name, leaf_name])
+}
+
 /// Download `<name>.obj`, its `.mtl` and the textures it names. Returns the
 /// list of downloaded files.
 pub fn export_obj(name: &str, tree: &TreeMesh, materials: &Materials) -> Result<String, String> {
@@ -75,14 +96,19 @@ pub fn export_obj_scene(
         Some(file)
     };
 
-    let obj = export::obj::obj_text_scene_with_snow(tree, props, &mtl_name, materials.snow);
+    let mut baked_tree = tree.clone();
+    crate::tree::generator::bake_tree(&mut baked_tree, &materials.clone());
+    let obj = export::obj::obj_text_scene_with_snow(&baked_tree, props, &mtl_name, materials.snow);
     download(&format!("{name}.obj"), "text/plain", obj.as_bytes())?;
     files.push(format!("{name}.obj"));
-    let mut mtl = export::obj::mtl_text_with_snow(
+    let normal_files = download_normal_maps(name, materials, &mut files)?;
+    let mut mtl = export::obj::mtl_text_with_normals(
         materials,
         bark_map.as_deref(),
         leaf_map.as_deref(),
         materials.snow,
+        normal_files.first().map(String::as_str),
+        normal_files.get(1).map(String::as_str),
     );
     if let Some(props) = props {
         if !props.grass.is_empty() {
@@ -157,6 +183,13 @@ pub fn export_gltf_scene_with(
     growth_bake: &crate::export::growth_bake::GrowthBake,
     growth_age: &crate::export::growth_bake::GrowthAge,
 ) -> Result<String, String> {
+    let mut already = Vec::new();
+    let normals = download_normal_maps(name, materials, &mut already)?;
+    let normal_note = if normals.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", normals.join(", "))
+    };
     let (document, bin) = if extension.eq_ignore_ascii_case("gltf") {
         let bin_name = format!("{name}.bin");
         let (document, bin) = export::gltf::build_gltf_scene_with_animations_and_age(
@@ -175,7 +208,7 @@ pub fn export_gltf_scene_with(
             .map_err(|e| format!("Cannot write glTF JSON: {e}"))?;
         download(&format!("{name}.gltf"), "model/gltf+json", text.as_bytes())?;
         download(&bin_name, "application/octet-stream", &bin)?;
-        return Ok(format!("{name}.gltf, {bin_name}"));
+        return Ok(format!("{name}.gltf, {bin_name}{normal_note}"));
     } else {
         export::gltf::build_gltf_scene_with_animations_and_age(
             tree,
@@ -196,7 +229,7 @@ pub fn export_gltf_scene_with(
     let bytes = export::gltf::to_glb(&document, &bin)?;
     let file = format!("{name}.glb");
     download(&file, "model/gltf-binary", &bytes)?;
-    Ok(file)
+    Ok(format!("{file}{normal_note}"))
 }
 
 fn bake_billboard(input: &ExportInput) -> Result<Billboard, String> {
@@ -329,19 +362,48 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
             let mut files: Vec<String> = Vec::new();
             let mut entries: Vec<LodEntry> = Vec::new();
             let sizes = crate::lod::screen_sizes(input.lods.len() as u32);
-            for (level, tree) in input.lods.iter().enumerate() {
+            let mut lods = input.lods.clone();
+            crate::tree::generator::apply_bakes(&mut lods, &single_materials);
+            let mut lod0_normals: Option<(Vec<u8>, Vec<u8>)> = None;
+            for (level, tree) in lods.iter().enumerate() {
                 let node = format!("LOD{level}");
+                let level_materials = single_materials.for_lod(level);
                 let (document, bin) =
-                    export::gltf::build_gltf(tree, &input.materials, None, &node)?;
+                    export::gltf::build_gltf(tree, &level_materials, None, &node)?;
                 let bytes = export::gltf::to_glb(&document, &bin)?;
                 let file = format!("{name}_LOD{level}.glb");
                 download(&file, "model/gltf-binary", &bytes)?;
+                if level_materials.bakes.clamped().normal_map {
+                    let settings = level_materials.bakes.clamped();
+                    let (bark_name, leaf_name) =
+                        crate::tree::bake::normal_file_names(&format!("{name}_LOD{level}"));
+                    let bark =
+                        crate::tree::bake::bark_normal_map(&level_materials, settings.resolution);
+                    let leaf =
+                        crate::tree::bake::leaf_normal_map(&level_materials, settings.resolution);
+                    let mut bark_bytes = png_bytes(&bark)?;
+                    let mut leaf_bytes = png_bytes(&leaf)?;
+                    if level == 0 {
+                        lod0_normals = Some((bark_bytes.clone(), leaf_bytes.clone()));
+                    } else if single_materials.material_for_lod(level).bake_source
+                        == crate::tree::lod_materials::LodBakeSource::Lod0
+                        && let Some((bark0, leaf0)) = &lod0_normals
+                    {
+                        bark_bytes = bark0.clone();
+                        leaf_bytes = leaf0.clone();
+                    }
+                    download(&bark_name, "image/png", &bark_bytes)?;
+                    download(&leaf_name, "image/png", &leaf_bytes)?;
+                    files.push(bark_name);
+                    files.push(leaf_name);
+                }
                 entries.push(LodEntry {
                     file: file.clone(),
                     triangles: tree.triangle_count(),
                     screen_size: sizes.get(level).copied().unwrap_or(0.0),
                     kind: None,
                     billboard: None,
+                    materials: Some(single_materials.lod_record(level)),
                 });
                 files.push(file);
             }
@@ -355,6 +417,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                     screen_size: crate::lod::billboard_screen_size(input.lods.len() as u32),
                     kind: Some("billboard".to_owned()),
                     billboard: (billboard.views > 1).then(|| billboard.metadata()),
+                    materials: Some(single_materials.lod_record(0)),
                 });
                 files.push(file);
             }

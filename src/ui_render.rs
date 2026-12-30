@@ -32,6 +32,11 @@ pub struct RenderOptions {
     pub page: Option<String>,
     /// The sub-tab of the Materials page to show, by name.
     pub material_tab: Option<String>,
+    /// Run the Bakes group's Bake action before the image is drawn, so the
+    /// progress lines are in the image.
+    pub bake_now: bool,
+    /// LOD level selected in the LOD materials group of the Materials panel.
+    pub lod_material_level: Option<usize>,
     /// Whether the File menu is open in the image.
     pub file_menu: bool,
     /// How far the right column's page starts scrolled.
@@ -324,6 +329,8 @@ impl Default for RenderOptions {
             materials: None,
             page: None,
             material_tab: None,
+            bake_now: false,
+            lod_material_level: None,
             file_menu: false,
             scroll: 0.0,
             ao: false,
@@ -986,6 +993,13 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if options.atlas_preview {
         state.bake_atlas_now()?;
+    }
+    if let Some(level) = options.lod_material_level {
+        state.lod_material_level = level;
+    }
+    if options.bake_now {
+        state.bake_materials_now();
+        state.studio_scroll = options.scroll;
     }
     if let Some(season) = options.season {
         state.set_season(season);

@@ -1,6 +1,7 @@
 //! The tree: parameters, the generator, the presets, growth, LODs and the
 //! billboard. Nothing here knows about the window or the GPU.
 
+pub mod bake;
 pub mod billboard;
 pub mod competition;
 pub mod ecosystem;
@@ -20,6 +21,7 @@ pub mod leaf_atlas;
 pub mod leaf_shape;
 pub mod library;
 pub mod lod;
+pub mod lod_materials;
 pub mod mesh;
 pub mod model;
 pub mod overrides;

@@ -126,6 +126,9 @@ pub fn usage() -> String {
         "         --snow on|off, --snow-load F (0..1; weight is season snow times load, 0 in summer)",
         "         shader options: --shader-preset bark|leaf|snow, --shader-graph FILE, --shader-target bark|leaf|snow,",
         "         --shader-colour R,G,B, --shader-roughness 0..1, --shader-noise 0..1 (export report lists every drop)",
+        "         bake options: --bake-ao on|off, --bake-normal-map on|off, --bake-resolution 64..1024, --bake-strength 0..1",
+        "         per-LOD materials: --lod-bark-colour LEVEL:#rrggbb, --lod-leaf-colour LEVEL:#rrggbb, --lod-roughness LEVEL:0..1,",
+        "         --lod-leaf-cards LEVEL:1..4, --lod-billboard-tint LEVEL:#rrggbb, --lod-bake-source LEVEL:own|lod0",
         "         root options: --roots on|off, --root-tap-count N, --root-tap-angle DEG, --root-tap-taper 0..1,",
         "         --root-tap-spread M, --root-tap-depth M, and the same five controls with --root-lateral-* and --root-fine-*",
         "         environment options: --environment on|off, --env-terrain flat|procedural|image, --env-heightmap FILE,",
@@ -2087,6 +2090,16 @@ pub struct SceneOptions {
     pub shader_roughness: Option<f32>,
     /// Noise blend amount of the shader graph, 0 to 1.
     pub shader_noise: Option<f32>,
+    /// Bake per-vertex ambient occlusion into generated geometry.
+    pub bake_ao: Option<bool>,
+    /// Bake bark and leaf tangent-space normal maps.
+    pub bake_normal_map: Option<bool>,
+    /// Side of each baked normal map, in pixels.
+    pub bake_resolution: Option<u32>,
+    /// Strength of both bakes, 0 to 1.
+    pub bake_strength: Option<f32>,
+    /// Per-LOD material overrides set by the CLI or MCP flags.
+    pub lod_materials: Vec<(usize, crate::tree::lod_materials::LodMaterial)>,
     /// Procedural root system overrides.
     pub roots: RootOverrides,
     /// Wind gusts and per-zone wind response overrides.
@@ -2331,6 +2344,65 @@ impl SceneOptions {
         }
         if let Some(value) = parsed.option("bark-bump") {
             options.bark_bump = Some(parse_f32(value, "bark-bump")?);
+        }
+        if let Some(value) = parsed.option("bake-ao") {
+            options.bake_ao = Some(parse_switch(value, "bake-ao")?);
+        }
+        if let Some(value) = parsed.option("bake-normal-map") {
+            options.bake_normal_map = Some(parse_switch(value, "bake-normal-map")?);
+        }
+        if let Some(value) = parsed.option("bake-resolution") {
+            options.bake_resolution =
+                Some(parse_u64(value, "bake-resolution")?.clamp(64, 1024) as u32);
+        }
+        if let Some(value) = parsed.option("bake-strength") {
+            options.bake_strength = Some(clean01(parse_f32(value, "bake-strength")?));
+        }
+        for value in parsed
+            .options_all("lod-bark-colour")
+            .into_iter()
+            .chain(parsed.options_all("lod-bark-color"))
+        {
+            let (level, colour) = parse_lod_colour(value, "lod-bark-colour")?;
+            lod_entry(&mut options.lod_materials, level).bark_color = Some(colour);
+        }
+        for value in parsed
+            .options_all("lod-leaf-colour")
+            .into_iter()
+            .chain(parsed.options_all("lod-leaf-color"))
+        {
+            let (level, colour) = parse_lod_colour(value, "lod-leaf-colour")?;
+            lod_entry(&mut options.lod_materials, level).leaf_color = Some(colour);
+        }
+        for value in parsed.options_all("lod-billboard-tint") {
+            let (level, colour) = parse_lod_colour(value, "lod-billboard-tint")?;
+            lod_entry(&mut options.lod_materials, level).billboard_tint = Some(colour);
+        }
+        for value in parsed.options_all("lod-roughness") {
+            let (level, number) = parse_lod_number(value, "lod-roughness")?;
+            lod_entry(&mut options.lod_materials, level).roughness = Some(clean01(number));
+        }
+        for value in parsed.options_all("lod-leaf-cards") {
+            let (level, number) = parse_lod_number(value, "lod-leaf-cards")?;
+            lod_entry(&mut options.lod_materials, level).leaf_cards =
+                Some((number.round() as i64).clamp(1, 4) as u32);
+        }
+        for value in parsed.options_all("lod-bake-source") {
+            let Some((level, source)) = value.split_once(':') else {
+                return Err(format!(
+                    "Cannot read --lod-bake-source '{value}'. Use LEVEL:own or LEVEL:lod0."
+                ));
+            };
+            let level = level
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| format!("Cannot read LOD level '{level}'. Use 0 to 3."))?;
+            if level >= crate::tree::lod_materials::LOD_MATERIAL_COUNT {
+                return Err(format!("LOD level {level} is out of range; use 0 to 3."));
+            }
+            let source = crate::tree::lod_materials::LodBakeSource::parse(source)
+                .ok_or_else(|| format!("Cannot read bake source '{source}'. Use own or lod0."))?;
+            lod_entry(&mut options.lod_materials, level).bake_source = source;
         }
         if let Some(value) = parsed.option("bark-wetness") {
             options.bark_wetness = Some(parse_f32(value, "bark-wetness")?);
@@ -2626,6 +2698,65 @@ fn clean01(value: f32) -> f32 {
         value.clamp(0.0, 1.0)
     } else {
         0.0
+    }
+}
+
+/// The per-LOD entry of a level, created when missing.
+fn lod_entry(
+    entries: &mut Vec<(usize, crate::tree::lod_materials::LodMaterial)>,
+    level: usize,
+) -> &mut crate::tree::lod_materials::LodMaterial {
+    if let Some(index) = entries.iter().position(|(existing, _)| *existing == level) {
+        return &mut entries[index].1;
+    }
+    entries.push((level, crate::tree::lod_materials::LodMaterial::default()));
+    &mut entries.last_mut().expect("just pushed").1
+}
+
+/// Read a `LEVEL:COLOUR` per-LOD flag value.
+fn parse_lod_colour(value: &str, flag: &str) -> Result<(usize, [f32; 3]), String> {
+    let Some((level, colour)) = value.split_once(':') else {
+        return Err(format!(
+            "Cannot read --{flag} '{value}'. Use LEVEL:COLOUR, for example 1:#805030."
+        ));
+    };
+    let level = level
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| format!("Cannot read LOD level '{level}'. Use 0 to 3."))?;
+    if level >= crate::tree::lod_materials::LOD_MATERIAL_COUNT {
+        return Err(format!("LOD level {level} is out of range; use 0 to 3."));
+    }
+    Ok((level, parse_shader_colour(colour.trim())?))
+}
+
+/// Read a `LEVEL:NUMBER` per-LOD flag value.
+fn parse_lod_number(value: &str, flag: &str) -> Result<(usize, f32), String> {
+    let Some((level, number)) = value.split_once(':') else {
+        return Err(format!(
+            "Cannot read --{flag} '{value}'. Use LEVEL:NUMBER, for example 1:0.4."
+        ));
+    };
+    let level = level
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| format!("Cannot read LOD level '{level}'. Use 0 to 3."))?;
+    if level >= crate::tree::lod_materials::LOD_MATERIAL_COUNT {
+        return Err(format!("LOD level {level} is out of range; use 0 to 3."));
+    }
+    let number = parse_f32(number.trim(), flag)?;
+    if !number.is_finite() {
+        return Err(format!("--{flag} needs a finite number."));
+    }
+    Ok((level, number))
+}
+
+/// Read a CLI switch: on/off, true/false, yes/no or 1/0.
+fn parse_switch(value: &str, flag: &str) -> Result<bool, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" | "yes" => Ok(true),
+        "off" | "false" | "0" | "no" => Ok(false),
+        other => Err(format!("Cannot read --{flag} '{other}'. Use on or off.")),
     }
 }
 
@@ -2965,6 +3096,43 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
     if let Some(value) = options.bark_bump {
         scene.materials.bark_bump = value.clamp(0.0, 1.0);
     }
+    if let Some(value) = options.bake_ao {
+        scene.materials.bakes.ao = value;
+    }
+    if let Some(value) = options.bake_normal_map {
+        scene.materials.bakes.normal_map = value;
+    }
+    if let Some(value) = options.bake_resolution {
+        scene.materials.bakes.resolution = value.clamp(64, 1024);
+    }
+    if let Some(value) = options.bake_strength {
+        scene.materials.bakes.strength = value.clamp(0.0, 1.0);
+    }
+    for (level, entry) in &options.lod_materials {
+        if *level >= crate::tree::lod_materials::LOD_MATERIAL_COUNT {
+            continue;
+        }
+        let target = scene.materials.lod_material_mut(*level);
+        if entry.bark_color.is_some() {
+            target.bark_color = entry.bark_color;
+        }
+        if entry.leaf_color.is_some() {
+            target.leaf_color = entry.leaf_color;
+        }
+        if entry.roughness.is_some() {
+            target.roughness = entry.roughness;
+        }
+        if entry.leaf_cards.is_some() {
+            target.leaf_cards = entry.leaf_cards;
+        }
+        if entry.billboard_tint.is_some() {
+            target.billboard_tint = entry.billboard_tint;
+        }
+        if entry.bake_source != crate::tree::lod_materials::LodBakeSource::Own {
+            target.bake_source = entry.bake_source;
+        }
+    }
+    scene.materials.clamp_lod_materials();
     if let Some(value) = options.bark_wetness {
         scene.materials.bark_wetness = value.clamp(0.0, 1.0);
     }
@@ -3376,6 +3544,18 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "shader-color",
         "shader-roughness",
         "shader-noise",
+        "bake-ao",
+        "bake-normal-map",
+        "bake-resolution",
+        "bake-strength",
+        "lod-bark-colour",
+        "lod-bark-color",
+        "lod-leaf-colour",
+        "lod-leaf-color",
+        "lod-roughness",
+        "lod-leaf-cards",
+        "lod-billboard-tint",
+        "lod-bake-source",
     ])?;
     if !parsed.positionals.is_empty() {
         return Err(
@@ -3529,6 +3709,18 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "shader-color",
         "shader-roughness",
         "shader-noise",
+        "bake-ao",
+        "bake-normal-map",
+        "bake-resolution",
+        "bake-strength",
+        "lod-bark-colour",
+        "lod-bark-color",
+        "lod-leaf-colour",
+        "lod-leaf-color",
+        "lod-roughness",
+        "lod-leaf-cards",
+        "lod-billboard-tint",
+        "lod-bake-source",
     ])?;
     let format = parsed.require("format")?;
     let out = PathBuf::from(parsed.require("out")?);
@@ -3737,6 +3929,18 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "shader-color",
         "shader-roughness",
         "shader-noise",
+        "bake-ao",
+        "bake-normal-map",
+        "bake-resolution",
+        "bake-strength",
+        "lod-bark-colour",
+        "lod-bark-color",
+        "lod-leaf-colour",
+        "lod-leaf-color",
+        "lod-roughness",
+        "lod-leaf-cards",
+        "lod-billboard-tint",
+        "lod-bake-source",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let format = parsed.option("format").unwrap_or("glb");
@@ -3844,6 +4048,18 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "shader-color",
         "shader-roughness",
         "shader-noise",
+        "bake-ao",
+        "bake-normal-map",
+        "bake-resolution",
+        "bake-strength",
+        "lod-bark-colour",
+        "lod-bark-color",
+        "lod-leaf-colour",
+        "lod-leaf-color",
+        "lod-roughness",
+        "lod-leaf-cards",
+        "lod-billboard-tint",
+        "lod-bake-source",
     ])?;
     let out = PathBuf::from(parsed.require("out")?);
     let size = parsed.option("size").unwrap_or("1280x800");
@@ -4324,7 +4540,40 @@ pub fn params_text(scene: &SceneFile) -> Result<String, String> {
 
 /// One template for the tree mesh at the scene's growth.
 pub fn tree_for(scene: &SceneFile) -> crate::mesh::TreeMesh {
-    generator::generate_grown(&scene.effective_params(), scene.growth)
+    let params = scene.effective_params();
+    let mut tree =
+        generator::generate_level_with_materials(&params, 0, scene.growth, &scene.materials);
+    generator::bake_tree(&mut tree, &scene.materials);
+    tree
+}
+
+/// Lines about the Bakes group for an export summary.
+fn bake_report_note(
+    materials: &crate::model::Materials,
+    tree: Option<&crate::mesh::TreeMesh>,
+) -> String {
+    let settings = materials.bakes.clamped();
+    if !settings.any_enabled() {
+        return String::new();
+    }
+    let mut report = crate::tree::bake::BakeReport::default();
+    if settings.ao {
+        report.ao_vertices = tree
+            .map(|tree| {
+                tree.bark.positions.len() + tree.roots.positions.len() + tree.leaves.positions.len()
+            })
+            .unwrap_or(0);
+    }
+    if settings.normal_map {
+        report.normal_map = true;
+        report.resolution = settings.resolution;
+    }
+    let lines = report.lines();
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", lines.join("\n"))
+    }
 }
 
 /// Export a scene with the same writers the window uses. Returns one plain
@@ -4609,11 +4858,12 @@ pub fn export_scene_with_bakes(
             )?;
             let bytes = file_size(out);
             Ok(format!(
-                "Exported {} as glTF ({} triangles, {} bytes).{}",
+                "Exported {} as glTF ({} triangles, {} bytes).{}{}",
                 out.display(),
                 tree.triangle_count(),
                 bytes,
-                shader_report_note(&scene.materials)
+                shader_report_note(&scene.materials),
+                bake_report_note(&scene.materials, Some(&tree))
             ))
         }
         "obj" => {
@@ -4626,11 +4876,12 @@ pub fn export_scene_with_bakes(
             export::export_obj_scene(out, &tree, props.as_ref(), &scene.materials)?;
             let bytes = file_size(out);
             Ok(format!(
-                "Exported {} as OBJ ({} triangles, {} bytes).{}",
+                "Exported {} as OBJ ({} triangles, {} bytes).{}{}",
                 out.display(),
                 tree.triangle_count(),
                 bytes,
-                shader_report_note(&scene.materials)
+                shader_report_note(&scene.materials),
+                bake_report_note(&scene.materials, Some(&tree))
             ))
         }
         "lod" => {
@@ -4662,10 +4913,11 @@ pub fn export_scene_with_bakes(
                     .to_owned();
                 (out.to_path_buf(), stem)
             };
-            let lods = generator::generate_lods_grown(
+            let lods = generator::generate_lods_with_materials(
                 &scene.effective_params(),
                 scene.lod_count,
                 scene.growth,
+                &scene.materials,
             );
             let billboard = if include_billboard {
                 Some(billboard::bake_with_settings(
@@ -4686,7 +4938,7 @@ pub fn export_scene_with_bakes(
             )?;
             let manifest_path = directory.join("lod.json");
             Ok(format!(
-                "Exported LOD set ({}) to {} with {}; manifest {}.{}",
+                "Exported LOD set ({}) to {} with {}; manifest {}.{}{}",
                 manifest.lods.len(),
                 directory.display(),
                 manifest
@@ -4696,7 +4948,8 @@ pub fn export_scene_with_bakes(
                     .collect::<Vec<_>>()
                     .join(", "),
                 manifest_path.display(),
-                shader_report_note(&scene.materials)
+                shader_report_note(&scene.materials),
+                bake_report_note(&scene.materials, lods.first())
             ))
         }
         "billboard" => {

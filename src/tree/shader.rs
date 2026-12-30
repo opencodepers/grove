@@ -360,8 +360,132 @@ pub enum ShaderNodeKind {
         #[serde(default = "default_snow_threshold")]
         threshold: f32,
     },
+    /// A UV coordinate mapping: scale, offset and rotate the surface UV.
+    Mapping {
+        #[serde(default = "default_uv_scale")]
+        scale: [f32; 2],
+        #[serde(default)]
+        offset: [f32; 2],
+        #[serde(default)]
+        rotation: f32,
+    },
+    /// Surface curvature from the normal and the surrounding height.
+    Curvature {
+        #[serde(default = "two")]
+        radius: f32,
+        #[serde(default = "one")]
+        strength: f32,
+    },
+    /// Reads the baked ambient occlusion value of the surface sample.
+    AmbientOcclusion {
+        #[serde(default = "one")]
+        strength: f32,
+    },
+    /// A deterministic per-plant random value in 0 to 1.
+    ObjectRandom {
+        #[serde(default)]
+        offset: f32,
+    },
+    /// A gradient along the height of the plant, measured in metres.
+    HeightGradient {
+        #[serde(default)]
+        min_m: f32,
+        #[serde(default = "default_height_span")]
+        max_m: f32,
+    },
+    /// A colour ramp with several constant stops.
+    ColorRamp {
+        #[serde(default = "default_ramp_stops")]
+        stops: Vec<RampStop>,
+    },
+    /// Value A plus value B.
+    Add {
+        #[serde(default)]
+        a: f32,
+        #[serde(default)]
+        b: f32,
+    },
+    /// Value A times value B.
+    Multiply {
+        #[serde(default = "one")]
+        a: f32,
+        #[serde(default = "one")]
+        b: f32,
+    },
+    /// Value A raised to the power B.
+    Power {
+        #[serde(default = "one")]
+        base: f32,
+        #[serde(default = "two")]
+        exponent: f32,
+    },
+    /// Clamp a value between a low and a high bound.
+    Clamp {
+        #[serde(default)]
+        min: f32,
+        #[serde(default = "one")]
+        max: f32,
+    },
+    /// Split a colour into red, green and blue values.
+    SeparateColor,
+    /// Join red, green and blue values into a colour.
+    CombineColor,
+    /// Bend the normal from a height value and a height gradient.
+    Bump {
+        #[serde(default = "one")]
+        strength: f32,
+        #[serde(default = "four")]
+        distance: f32,
+    },
     /// The material output. Its four inputs are the material channels.
     Output,
+}
+
+/// One stop of a colour ramp: a position from 0 to 1 and a colour.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RampStop {
+    #[serde(default)]
+    pub position: f32,
+    #[serde(default = "default_white")]
+    pub color: [f32; 3],
+}
+
+impl Default for RampStop {
+    fn default() -> Self {
+        Self {
+            position: 0.0,
+            color: [0.5, 0.5, 0.5],
+        }
+    }
+}
+
+fn default_uv_scale() -> [f32; 2] {
+    [1.0, 1.0]
+}
+
+fn default_height_span() -> f32 {
+    10.0
+}
+
+fn default_ramp_stops() -> Vec<RampStop> {
+    vec![
+        RampStop {
+            position: 0.0,
+            color: [0.06, 0.05, 0.04],
+        },
+        RampStop {
+            position: 0.35,
+            color: [0.34, 0.24, 0.14],
+        },
+        RampStop {
+            position: 0.7,
+            color: [0.56, 0.50, 0.30],
+        },
+        RampStop {
+            position: 1.0,
+            color: [0.92, 0.90, 0.84],
+        },
+    ]
 }
 
 const NO_SOCKETS: &[Socket] = &[];
@@ -422,10 +546,6 @@ const OUT_SNOW: &[Socket] = &[
     },
 ];
 
-const IN_FACTOR: &[Socket] = &[Socket {
-    name: "Factor",
-    kind: SocketKind::Float,
-}];
 const IN_MIX: &[Socket] = &[
     Socket {
         name: "A",
@@ -468,6 +588,98 @@ const IN_SNOW: &[Socket] = &[
         kind: SocketKind::Normal,
     },
 ];
+const IN_UV: &[Socket] = &[Socket {
+    name: "UV",
+    kind: SocketKind::Colour,
+}];
+const IN_GRADIENT: &[Socket] = &[
+    Socket {
+        name: "Factor",
+        kind: SocketKind::Float,
+    },
+    Socket {
+        name: "UV",
+        kind: SocketKind::Colour,
+    },
+];
+const IN_CURVATURE: &[Socket] = &[Socket {
+    name: "Normal",
+    kind: SocketKind::Normal,
+}];
+const IN_RAMP: &[Socket] = &[Socket {
+    name: "Factor",
+    kind: SocketKind::Float,
+}];
+const IN_MATH: &[Socket] = &[
+    Socket {
+        name: "A",
+        kind: SocketKind::Float,
+    },
+    Socket {
+        name: "B",
+        kind: SocketKind::Float,
+    },
+];
+const IN_POWER: &[Socket] = &[
+    Socket {
+        name: "Base",
+        kind: SocketKind::Float,
+    },
+    Socket {
+        name: "Exponent",
+        kind: SocketKind::Float,
+    },
+];
+const IN_CLAMP: &[Socket] = &[Socket {
+    name: "Value",
+    kind: SocketKind::Float,
+}];
+const IN_SEPARATE: &[Socket] = &[Socket {
+    name: "Colour",
+    kind: SocketKind::Colour,
+}];
+const IN_COMBINE: &[Socket] = &[
+    Socket {
+        name: "R",
+        kind: SocketKind::Float,
+    },
+    Socket {
+        name: "G",
+        kind: SocketKind::Float,
+    },
+    Socket {
+        name: "B",
+        kind: SocketKind::Float,
+    },
+];
+const IN_BUMP: &[Socket] = &[
+    Socket {
+        name: "Normal",
+        kind: SocketKind::Normal,
+    },
+    Socket {
+        name: "Height",
+        kind: SocketKind::Float,
+    },
+];
+const OUT_MAPPING: &[Socket] = &[Socket {
+    name: "UV",
+    kind: SocketKind::Colour,
+}];
+const OUT_SEPARATE: &[Socket] = &[
+    Socket {
+        name: "R",
+        kind: SocketKind::Float,
+    },
+    Socket {
+        name: "G",
+        kind: SocketKind::Float,
+    },
+    Socket {
+        name: "B",
+        kind: SocketKind::Float,
+    },
+];
 const IN_OUTPUT: &[Socket] = &[
     Socket {
         name: "Base Colour",
@@ -488,7 +700,7 @@ const IN_OUTPUT: &[Socket] = &[
 ];
 
 impl ShaderNodeKind {
-    pub const ALL: [ShaderNodeKind; 11] = [
+    pub const ALL: [ShaderNodeKind; 24] = [
         ShaderNodeKind::Colour {
             color: [0.5, 0.5, 0.5],
             alpha: 1.0,
@@ -539,6 +751,35 @@ impl ShaderNodeKind {
             color: [0.90, 0.93, 0.98],
             amount: 1.0,
             threshold: 0.35,
+        },
+        ShaderNodeKind::Mapping {
+            scale: [1.0, 1.0],
+            offset: [0.0, 0.0],
+            rotation: 0.0,
+        },
+        ShaderNodeKind::Curvature {
+            radius: 2.0,
+            strength: 1.0,
+        },
+        ShaderNodeKind::AmbientOcclusion { strength: 1.0 },
+        ShaderNodeKind::ObjectRandom { offset: 0.0 },
+        ShaderNodeKind::HeightGradient {
+            min_m: 0.0,
+            max_m: 10.0,
+        },
+        ShaderNodeKind::ColorRamp { stops: Vec::new() },
+        ShaderNodeKind::Add { a: 0.0, b: 0.0 },
+        ShaderNodeKind::Multiply { a: 1.0, b: 1.0 },
+        ShaderNodeKind::Power {
+            base: 1.0,
+            exponent: 2.0,
+        },
+        ShaderNodeKind::Clamp { min: 0.0, max: 1.0 },
+        ShaderNodeKind::SeparateColor,
+        ShaderNodeKind::CombineColor,
+        ShaderNodeKind::Bump {
+            strength: 1.0,
+            distance: 4.0,
         },
         ShaderNodeKind::Output,
     ];
@@ -617,6 +858,35 @@ impl ShaderNodeKind {
                 amount,
                 threshold,
             },
+            ShaderNodeKind::Mapping {
+                scale,
+                offset,
+                rotation,
+            } => ShaderNodeKind::Mapping {
+                scale,
+                offset,
+                rotation,
+            },
+            ShaderNodeKind::Curvature { radius, strength } => {
+                ShaderNodeKind::Curvature { radius, strength }
+            }
+            ShaderNodeKind::AmbientOcclusion { strength } => {
+                ShaderNodeKind::AmbientOcclusion { strength }
+            }
+            ShaderNodeKind::ObjectRandom { offset } => ShaderNodeKind::ObjectRandom { offset },
+            ShaderNodeKind::HeightGradient { min_m, max_m } => {
+                ShaderNodeKind::HeightGradient { min_m, max_m }
+            }
+            ShaderNodeKind::ColorRamp { stops } => ShaderNodeKind::ColorRamp { stops },
+            ShaderNodeKind::Add { a, b } => ShaderNodeKind::Add { a, b },
+            ShaderNodeKind::Multiply { a, b } => ShaderNodeKind::Multiply { a, b },
+            ShaderNodeKind::Power { base, exponent } => ShaderNodeKind::Power { base, exponent },
+            ShaderNodeKind::Clamp { min, max } => ShaderNodeKind::Clamp { min, max },
+            ShaderNodeKind::SeparateColor => ShaderNodeKind::SeparateColor,
+            ShaderNodeKind::CombineColor => ShaderNodeKind::CombineColor,
+            ShaderNodeKind::Bump { strength, distance } => {
+                ShaderNodeKind::Bump { strength, distance }
+            }
             ShaderNodeKind::Output => ShaderNodeKind::Output,
         }
     }
@@ -634,6 +904,19 @@ impl ShaderNodeKind {
             ShaderNodeKind::Normal { .. } => "normal",
             ShaderNodeKind::Roughness { .. } => "roughness",
             ShaderNodeKind::Snow { .. } => "snow",
+            ShaderNodeKind::Mapping { .. } => "mapping",
+            ShaderNodeKind::Curvature { .. } => "curvature",
+            ShaderNodeKind::AmbientOcclusion { .. } => "ambient_occlusion",
+            ShaderNodeKind::ObjectRandom { .. } => "object_random",
+            ShaderNodeKind::HeightGradient { .. } => "height_gradient",
+            ShaderNodeKind::ColorRamp { .. } => "color_ramp",
+            ShaderNodeKind::Add { .. } => "add",
+            ShaderNodeKind::Multiply { .. } => "multiply",
+            ShaderNodeKind::Power { .. } => "power",
+            ShaderNodeKind::Clamp { .. } => "clamp",
+            ShaderNodeKind::SeparateColor => "separate_color",
+            ShaderNodeKind::CombineColor => "combine_color",
+            ShaderNodeKind::Bump { .. } => "bump",
             ShaderNodeKind::Output => "output",
         }
     }
@@ -651,6 +934,19 @@ impl ShaderNodeKind {
             ShaderNodeKind::Normal { .. } => "Normal",
             ShaderNodeKind::Roughness { .. } => "Roughness",
             ShaderNodeKind::Snow { .. } => "Snow",
+            ShaderNodeKind::Mapping { .. } => "Mapping",
+            ShaderNodeKind::Curvature { .. } => "Curvature",
+            ShaderNodeKind::AmbientOcclusion { .. } => "Ambient Occlusion",
+            ShaderNodeKind::ObjectRandom { .. } => "Object Random",
+            ShaderNodeKind::HeightGradient { .. } => "Height Gradient",
+            ShaderNodeKind::ColorRamp { .. } => "Color Ramp",
+            ShaderNodeKind::Add { .. } => "Add",
+            ShaderNodeKind::Multiply { .. } => "Multiply",
+            ShaderNodeKind::Power { .. } => "Power",
+            ShaderNodeKind::Clamp { .. } => "Clamp",
+            ShaderNodeKind::SeparateColor => "Separate Colour",
+            ShaderNodeKind::CombineColor => "Combine Colour",
+            ShaderNodeKind::Bump { .. } => "Bump",
             ShaderNodeKind::Output => "Output",
         }
     }
@@ -658,16 +954,27 @@ impl ShaderNodeKind {
     /// The input sockets of the node, top to bottom.
     pub fn inputs(&self) -> &'static [Socket] {
         match self {
-            ShaderNodeKind::Colour { .. }
-            | ShaderNodeKind::Texture { .. }
-            | ShaderNodeKind::Noise { .. } => NO_SOCKETS,
-            ShaderNodeKind::Gradient { .. } => IN_FACTOR,
+            ShaderNodeKind::Colour { .. } => NO_SOCKETS,
+            ShaderNodeKind::Texture { .. } | ShaderNodeKind::Noise { .. } => IN_UV,
+            ShaderNodeKind::Gradient { .. } => IN_GRADIENT,
             ShaderNodeKind::Mix { .. } => IN_MIX,
             ShaderNodeKind::Fresnel { .. } => IN_NORMAL,
             ShaderNodeKind::Translucency { .. } => IN_TRANSLUCENCY,
             ShaderNodeKind::Normal { .. } => IN_NORMAL,
             ShaderNodeKind::Roughness { .. } => IN_ROUGHNESS,
             ShaderNodeKind::Snow { .. } => IN_SNOW,
+            ShaderNodeKind::Mapping { .. } => IN_UV,
+            ShaderNodeKind::Curvature { .. } => IN_CURVATURE,
+            ShaderNodeKind::AmbientOcclusion { .. }
+            | ShaderNodeKind::ObjectRandom { .. }
+            | ShaderNodeKind::HeightGradient { .. } => NO_SOCKETS,
+            ShaderNodeKind::ColorRamp { .. } => IN_RAMP,
+            ShaderNodeKind::Add { .. } | ShaderNodeKind::Multiply { .. } => IN_MATH,
+            ShaderNodeKind::Power { .. } => IN_POWER,
+            ShaderNodeKind::Clamp { .. } => IN_CLAMP,
+            ShaderNodeKind::SeparateColor => IN_SEPARATE,
+            ShaderNodeKind::CombineColor => IN_COMBINE,
+            ShaderNodeKind::Bump { .. } => IN_BUMP,
             ShaderNodeKind::Output => IN_OUTPUT,
         }
     }
@@ -685,6 +992,18 @@ impl ShaderNodeKind {
             ShaderNodeKind::Normal { .. } => OUT_NORMAL,
             ShaderNodeKind::Roughness { .. } => OUT_ROUGHNESS,
             ShaderNodeKind::Snow { .. } => OUT_SNOW,
+            ShaderNodeKind::Mapping { .. } => OUT_MAPPING,
+            ShaderNodeKind::Curvature { .. }
+            | ShaderNodeKind::AmbientOcclusion { .. }
+            | ShaderNodeKind::ObjectRandom { .. }
+            | ShaderNodeKind::HeightGradient { .. }
+            | ShaderNodeKind::Clamp { .. } => OUT_FACTOR,
+            ShaderNodeKind::ColorRamp { .. } | ShaderNodeKind::CombineColor => OUT_COLOUR,
+            ShaderNodeKind::Add { .. }
+            | ShaderNodeKind::Multiply { .. }
+            | ShaderNodeKind::Power { .. } => OUT_VALUE_COLOUR,
+            ShaderNodeKind::SeparateColor => OUT_SEPARATE,
+            ShaderNodeKind::Bump { .. } => OUT_NORMAL,
             ShaderNodeKind::Output => NO_SOCKETS,
         }
     }
@@ -709,6 +1028,25 @@ impl ShaderNodeKind {
             }
             ShaderNodeKind::Roughness { value, .. } => format!("value {value:.2}"),
             ShaderNodeKind::Snow { amount, .. } => format!("amount {amount:.2}"),
+            ShaderNodeKind::Mapping {
+                scale, rotation, ..
+            } => {
+                format!("scale {:.1} · {:.0} deg", scale[0], rotation.to_degrees())
+            }
+            ShaderNodeKind::Curvature { strength, .. } => format!("strength {strength:.2}"),
+            ShaderNodeKind::AmbientOcclusion { strength } => format!("strength {strength:.2}"),
+            ShaderNodeKind::ObjectRandom { offset } => format!("offset {offset:.2}"),
+            ShaderNodeKind::HeightGradient { min_m, max_m } => {
+                format!("{min_m:.1} to {max_m:.1} m")
+            }
+            ShaderNodeKind::ColorRamp { stops } => format!("{} stops", stops.len()),
+            ShaderNodeKind::Add { a, b } => format!("{a:.2} + {b:.2}"),
+            ShaderNodeKind::Multiply { a, b } => format!("{a:.2} x {b:.2}"),
+            ShaderNodeKind::Power { base, exponent } => format!("{base:.2} ^ {exponent:.2}"),
+            ShaderNodeKind::Clamp { min, max } => format!("{min:.2} to {max:.2}"),
+            ShaderNodeKind::SeparateColor => "RGB out".to_owned(),
+            ShaderNodeKind::CombineColor => "RGB in".to_owned(),
+            ShaderNodeKind::Bump { strength, .. } => format!("strength {strength:.2}"),
             ShaderNodeKind::Output => "material".to_owned(),
         }
     }
@@ -1478,6 +1816,60 @@ impl ShaderGraph {
         graph
     }
 
+    /// Arrange every node in columns by dependency depth and rows by node
+    /// order, keeping every node and link. Output sits in the last column.
+    pub fn tidy_layout(&mut self) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        let ids: Vec<u32> = self.nodes.iter().map(|node| node.id).collect();
+        let index_of = |id: u32| ids.iter().position(|other| *other == id).unwrap_or(0);
+        let count = ids.len();
+        let mut layer = vec![0usize; count];
+        // Relax the longest path from sources. A bounded pass count keeps a
+        // malformed cycle from looping forever.
+        for _ in 0..count.max(1) {
+            let mut moved = false;
+            for link in &self.links {
+                let from = index_of(link.from);
+                let to = index_of(link.to);
+                if from == to || !ids.contains(&link.from) || !ids.contains(&link.to) {
+                    continue;
+                }
+                let candidate = layer[from].saturating_add(1).min(count);
+                if candidate > layer[to] {
+                    layer[to] = candidate;
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+        let mut columns: Vec<Vec<usize>> = vec![Vec::new(); count + 1];
+        for (slot, id) in ids.iter().enumerate() {
+            let is_output = matches!(
+                self.node(*id).map(|node| &node.kind),
+                Some(ShaderNodeKind::Output)
+            );
+            let col = if is_output {
+                count
+            } else {
+                layer[slot].min(count.saturating_sub(1))
+            };
+            columns[col].push(slot);
+        }
+        // Compress empty columns so nodes stay close together.
+        let columns: Vec<Vec<usize>> = columns.into_iter().filter(|col| !col.is_empty()).collect();
+        for (col, slots) in columns.iter().enumerate() {
+            for (row, slot) in slots.iter().enumerate() {
+                if let Some(node) = self.node_mut(ids[*slot]) {
+                    node.pos = [24.0 + col as f32 * 232.0, 24.0 + row as f32 * 132.0];
+                }
+            }
+        }
+    }
+
     pub fn to_json(&self) -> Result<String, String> {
         serde_json::to_string_pretty(self).map_err(|e| format!("Cannot write shader graph: {e}"))
     }
@@ -1672,7 +2064,11 @@ impl ShaderGraph {
             }
             ShaderNodeKind::Texture { path, tiling, tint } => {
                 let tiling = clean(*tiling, 0.05, 64.0);
-                let uv = [ctx.uv[0] * tiling, ctx.uv[1] * tiling];
+                let base_uv = match linked(0) {
+                    Some(SocketValue::Colour(c)) => [c[0], c[1]],
+                    _ => ctx.uv,
+                };
+                let uv = [base_uv[0] * tiling, base_uv[1] * tiling];
                 let (rgb, alpha) = sample_texture(path, uv, cache);
                 let tint = tint.map(|c| clean(c, 0.0, 2.0));
                 values.insert(
@@ -1692,9 +2088,13 @@ impl ShaderGraph {
                 detail,
                 seed,
             } => {
+                let uv = match linked(0) {
+                    Some(SocketValue::Colour(c)) => [c[0], c[1]],
+                    _ => ctx.uv,
+                };
                 let value = procedural_noise(
                     *kind,
-                    ctx.uv,
+                    uv,
                     clean(*scale, 0.01, 256.0),
                     clean(*detail, 1.0, 8.0),
                     *seed,
@@ -1709,7 +2109,11 @@ impl ShaderGraph {
                 position,
                 amount,
             } => {
-                let factor = float_input(0, gradient_factor(*kind, ctx));
+                let uv = match linked(1) {
+                    Some(SocketValue::Colour(c)) => [c[0], c[1]],
+                    _ => ctx.uv,
+                };
+                let factor = float_input(0, gradient_factor_uv(*kind, ctx, uv));
                 let amount = clean(*amount, 0.0, 1.0);
                 let t = clean(
                     factor * amount + (1.0 - amount) * clean(*position, 0.0, 1.0),
@@ -1857,6 +2261,190 @@ impl ShaderGraph {
                     SocketValue::Colour([colour[0], colour[1], colour[2], 1.0]),
                 );
             }
+            ShaderNodeKind::Mapping {
+                scale,
+                offset,
+                rotation,
+            } => {
+                let uv = match linked(0) {
+                    Some(SocketValue::Colour(c)) => [c[0], c[1]],
+                    _ => ctx.uv,
+                };
+                let (sin, cos) = clean(*rotation, -360.0, 360.0).to_radians().sin_cos();
+                let dx = uv[0] - 0.5;
+                let dy = uv[1] - 0.5;
+                let sx = clean(scale[0], -64.0, 64.0);
+                let sy = clean(scale[1], -64.0, 64.0);
+                let ox = clean(offset[0], -64.0, 64.0);
+                let oy = clean(offset[1], -64.0, 64.0);
+                let u = (dx * cos - dy * sin) * sx + 0.5 + ox;
+                let v = (dx * sin + dy * cos) * sy + 0.5 + oy;
+                values.insert(
+                    (id, 0),
+                    SocketValue::Colour([clean(u, 0.0, 1.0), clean(v, 0.0, 1.0), 0.0, 1.0]),
+                );
+            }
+            ShaderNodeKind::Curvature { radius, strength } => {
+                let normal = normal_input(0, ctx.normal);
+                let radius = clean(*radius, 0.25, 16.0);
+                let strength = clean(*strength, 0.0, 2.0);
+                let bend = (1.0 - normal[1].abs()).clamp(0.0, 1.0);
+                let step = 0.02;
+                let h0 = value_noise(ctx.uv[0] * radius, ctx.uv[1] * radius, 13);
+                let hx = value_noise((ctx.uv[0] + step) * radius, ctx.uv[1] * radius, 13);
+                let hy = value_noise(ctx.uv[0] * radius, (ctx.uv[1] + step) * radius, 13);
+                let ridge = (((hx - h0).abs() + (hy - h0).abs()) * 9.0).clamp(0.0, 1.0);
+                let value = clean((bend * 0.65 + ridge * 0.35) * strength, 0.0, 1.0);
+                values.insert((id, 0), SocketValue::Float(value));
+            }
+            ShaderNodeKind::AmbientOcclusion { strength } => {
+                let strength = clean(*strength, 0.0, 1.0);
+                let value = clean(1.0 - (1.0 - clean(ctx.ao, 0.0, 1.0)) * strength, 0.0, 1.0);
+                values.insert((id, 0), SocketValue::Float(value));
+            }
+            ShaderNodeKind::ObjectRandom { offset } => {
+                let value =
+                    (clean(ctx.random, -64.0, 64.0) + clean(*offset, -64.0, 64.0)).rem_euclid(1.0);
+                values.insert((id, 0), SocketValue::Float(clean(value, 0.0, 1.0)));
+            }
+            ShaderNodeKind::HeightGradient { min_m, max_m } => {
+                let min_m = clean(*min_m, -1000.0, 1000.0);
+                let max_m = clean(*max_m, -1000.0, 1000.0);
+                let value = if (max_m - min_m).abs() < 1e-4 {
+                    0.5
+                } else {
+                    ((ctx.height_m - min_m) / (max_m - min_m)).clamp(0.0, 1.0)
+                };
+                values.insert((id, 0), SocketValue::Float(clean(value, 0.0, 1.0)));
+            }
+            ShaderNodeKind::ColorRamp { stops } => {
+                let t = clean(float_input(0, 0.5), 0.0, 1.0);
+                let mut ramp: Vec<RampStop> = if stops.is_empty() {
+                    default_ramp_stops()
+                } else {
+                    stops.clone()
+                };
+                for stop in &mut ramp {
+                    stop.position = clean(stop.position, 0.0, 1.0);
+                    for c in stop.color.iter_mut() {
+                        *c = clean(*c, 0.0, 1.0);
+                    }
+                }
+                ramp.sort_by(|a, b| {
+                    a.position
+                        .partial_cmp(&b.position)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                let mut colour = ramp[0].color;
+                if t <= ramp[0].position {
+                    colour = ramp[0].color;
+                } else if t >= ramp[ramp.len() - 1].position {
+                    colour = ramp[ramp.len() - 1].color;
+                } else {
+                    for pair in ramp.windows(2) {
+                        if t >= pair[0].position && t <= pair[1].position {
+                            let span = (pair[1].position - pair[0].position).max(1e-5);
+                            let f = (t - pair[0].position) / span;
+                            for c in 0..3 {
+                                colour[c] =
+                                    pair[0].color[c] + (pair[1].color[c] - pair[0].color[c]) * f;
+                            }
+                            break;
+                        }
+                    }
+                }
+                values.insert(
+                    (id, 0),
+                    SocketValue::Colour([
+                        clean(colour[0], 0.0, 1.0),
+                        clean(colour[1], 0.0, 1.0),
+                        clean(colour[2], 0.0, 1.0),
+                        1.0,
+                    ]),
+                );
+            }
+            ShaderNodeKind::Add { a, b } => {
+                let value = clean(float_input(0, *a) + float_input(1, *b), 0.0, 8.0);
+                values.insert((id, 0), SocketValue::Float(value));
+                values.insert(
+                    (id, 1),
+                    SocketValue::Colour([
+                        clean(value, 0.0, 1.0),
+                        clean(value, 0.0, 1.0),
+                        clean(value, 0.0, 1.0),
+                        1.0,
+                    ]),
+                );
+            }
+            ShaderNodeKind::Multiply { a, b } => {
+                let value = clean(float_input(0, *a) * float_input(1, *b), 0.0, 8.0);
+                values.insert((id, 0), SocketValue::Float(value));
+                values.insert(
+                    (id, 1),
+                    SocketValue::Colour([
+                        clean(value, 0.0, 1.0),
+                        clean(value, 0.0, 1.0),
+                        clean(value, 0.0, 1.0),
+                        1.0,
+                    ]),
+                );
+            }
+            ShaderNodeKind::Power { base, exponent } => {
+                let base = float_input(0, *base).max(0.0);
+                let exponent = clean(float_input(1, *exponent), 0.0, 8.0);
+                let value = clean(base.powf(exponent), 0.0, 8.0);
+                values.insert((id, 0), SocketValue::Float(value));
+                values.insert(
+                    (id, 1),
+                    SocketValue::Colour([
+                        clean(value, 0.0, 1.0),
+                        clean(value, 0.0, 1.0),
+                        clean(value, 0.0, 1.0),
+                        1.0,
+                    ]),
+                );
+            }
+            ShaderNodeKind::Clamp { min, max } => {
+                let low = clean(min.min(*max), -8.0, 8.0);
+                let high = clean(min.max(*max), -8.0, 8.0);
+                let value =
+                    clean(float_input(0, low), 0.0, 1.0).clamp(low.min(high), low.max(high));
+                values.insert((id, 0), SocketValue::Float(value));
+            }
+            ShaderNodeKind::SeparateColor => {
+                let colour = colour_input(0, ctx.fallback);
+                values.insert((id, 0), SocketValue::Float(clean(colour[0], 0.0, 1.0)));
+                values.insert((id, 1), SocketValue::Float(clean(colour[1], 0.0, 1.0)));
+                values.insert((id, 2), SocketValue::Float(clean(colour[2], 0.0, 1.0)));
+            }
+            ShaderNodeKind::CombineColor => {
+                let r = clean(float_input(0, ctx.fallback[0]), 0.0, 1.0);
+                let g = clean(float_input(1, ctx.fallback[1]), 0.0, 1.0);
+                let b = clean(float_input(2, ctx.fallback[2]), 0.0, 1.0);
+                values.insert((id, 0), SocketValue::Colour([r, g, b, 1.0]));
+            }
+            ShaderNodeKind::Bump { strength, distance } => {
+                let base = normal_input(0, ctx.normal);
+                let height = float_input(1, ctx.height_m);
+                let strength = clean(*strength, 0.0, 2.0);
+                let distance = clean(*distance, 0.0, 32.0);
+                let step = 0.02;
+                let scale = 4.0 + distance * 2.0;
+                let h0 = value_noise(ctx.uv[0] * scale, ctx.uv[1] * scale, 29);
+                let hx = value_noise((ctx.uv[0] + step) * scale, ctx.uv[1] * scale, 29);
+                let hy = value_noise(ctx.uv[0] * scale, (ctx.uv[1] + step) * scale, 29);
+                let gain = strength
+                    * (0.25 + distance.clamp(0.0, 8.0) * 0.2)
+                    * (0.4 + height.clamp(0.0, 2.0) * 0.3);
+                let du = (hx - h0) * gain * 18.0;
+                let dv = (hy - h0) * gain * 18.0;
+                let normal = if strength > 0.0 {
+                    normalize3([base[0] - du, base[1] + dv, base[2] - du * 0.5])
+                } else {
+                    base
+                };
+                values.insert((id, 0), SocketValue::Normal(normal));
+            }
             ShaderNodeKind::Output => {
                 let base = colour_input(0, ctx.fallback);
                 let normal = normal_input(1, ctx.normal);
@@ -1918,6 +2506,9 @@ impl ShaderGraph {
                     normal_strength =
                         normal_strength.max((strength * bump.max(0.25)).clamp(0.0, 1.0));
                 }
+                ShaderNodeKind::Bump { strength, .. } => {
+                    normal_strength = normal_strength.max(strength.clamp(0.0, 1.0));
+                }
                 _ => {}
             }
         }
@@ -1951,6 +2542,7 @@ impl ShaderGraph {
         };
         let evaluated = self.evaluate(&ctx);
         let mut dropped: Vec<ShaderDrop> = Vec::new();
+        let mut exact_nodes: Vec<String> = Vec::new();
         let mut exported: HashSet<u32> = HashSet::new();
         let mut base_color = evaluated.base_color;
         let mut roughness = evaluated.roughness;
@@ -1961,7 +2553,14 @@ impl ShaderGraph {
                 reason: "the graph has no Output node; the fallback material colour is used"
                     .to_owned(),
             });
-            return self.finish_report(fallback, evaluated, base_color, roughness, dropped);
+            return self.finish_report(
+                fallback,
+                evaluated,
+                base_color,
+                roughness,
+                dropped,
+                Vec::new(),
+            );
         };
         // Base Colour: a Colour node strays straight into baseColorFactor.
         match self.input_source(output.id, 0) {
@@ -1969,7 +2568,13 @@ impl ShaderGraph {
                 if let Some(node) = self.node(node_id) {
                     if let ShaderNodeKind::Colour { color, .. } = &node.kind {
                         base_color = color.map(|c| clean(c, 0.0, 1.0));
-                        exported.insert(node_id);
+                        if exported.insert(node_id) {
+                            exact_nodes.push(format!(
+                                "{} ({})",
+                                node.kind.label(),
+                                node.kind.node_name()
+                            ));
+                        }
                     }
                 }
             }
@@ -1986,7 +2591,9 @@ impl ShaderGraph {
         {
             if clean(*variation, 0.0, 1.0) <= 1e-6 {
                 roughness = clean(*value, 0.02, 1.0);
-                exported.insert(node_id);
+                if exported.insert(node_id) {
+                    exact_nodes.push(format!("{} ({})", node.kind.label(), node.kind.node_name()));
+                }
             } else {
                 roughness = evaluated.roughness;
                 dropped.push(ShaderDrop {
@@ -2074,6 +2681,55 @@ impl ShaderGraph {
                     "snow node is baked into baseColorFactor, the snow material colour and snow amount"
                         .to_owned(),
                 ),
+                ShaderNodeKind::Mapping { .. } => (
+                    "mapping",
+                    "Mapping".to_owned(),
+                    "UV mapping has no glTF equivalent; baked into baseColorFactor".to_owned(),
+                ),
+                ShaderNodeKind::Curvature { .. } => (
+                    "curvature",
+                    "Curvature".to_owned(),
+                    "procedural curvature has no glTF equivalent; baked into baseColorFactor"
+                        .to_owned(),
+                ),
+                ShaderNodeKind::AmbientOcclusion { .. } => (
+                    "ambient_occlusion",
+                    "Ambient Occlusion".to_owned(),
+                    "ambient occlusion is baked into vertex colours and extras; the node result is baked into baseColorFactor"
+                        .to_owned(),
+                ),
+                ShaderNodeKind::ObjectRandom { .. } => (
+                    "object_random",
+                    "Object Random".to_owned(),
+                    "per-plant randomness cannot be stored in glTF; baked into baseColorFactor"
+                        .to_owned(),
+                ),
+                ShaderNodeKind::HeightGradient { .. } => (
+                    "height_gradient",
+                    "Height Gradient".to_owned(),
+                    "height gradient is procedural; baked into baseColorFactor".to_owned(),
+                ),
+                ShaderNodeKind::ColorRamp { .. } => (
+                    "color_ramp",
+                    "Color Ramp".to_owned(),
+                    "colour ramp has no glTF equivalent; baked into baseColorFactor".to_owned(),
+                ),
+                ShaderNodeKind::Add { .. }
+                | ShaderNodeKind::Multiply { .. }
+                | ShaderNodeKind::Power { .. }
+                | ShaderNodeKind::Clamp { .. }
+                | ShaderNodeKind::SeparateColor
+                | ShaderNodeKind::CombineColor => (
+                    node.kind.node_name(),
+                    node.kind.label().to_owned(),
+                    "math and colour channel node has no glTF equivalent; baked into baseColorFactor and roughnessFactor".to_owned(),
+                ),
+                ShaderNodeKind::Bump { .. } => (
+                    "bump",
+                    "Bump".to_owned(),
+                    "bump node is not exported as normalTexture; baked into previews and extras"
+                        .to_owned(),
+                ),
                 ShaderNodeKind::Output => continue,
             };
             dropped.push(ShaderDrop {
@@ -2085,7 +2741,9 @@ impl ShaderGraph {
         // Normal and translucency links always count as drops, even when their
         // source node is already listed under another reason.
         if let Some((node_id, _)) = self.input_source(output.id, 1)
-            && !dropped.iter().any(|drop| drop.node == "normal")
+            && !dropped
+                .iter()
+                .any(|drop| drop.node == "normal" || drop.node == "bump")
             && let Some(node) = self.node(node_id)
         {
             dropped.push(ShaderDrop {
@@ -2095,7 +2753,14 @@ impl ShaderGraph {
                     .to_owned(),
             });
         }
-        self.finish_report(fallback, evaluated, base_color, roughness, dropped)
+        self.finish_report(
+            fallback,
+            evaluated,
+            base_color,
+            roughness,
+            dropped,
+            exact_nodes,
+        )
     }
 
     fn finish_report(
@@ -2105,7 +2770,10 @@ impl ShaderGraph {
         base_color: [f32; 3],
         roughness: f32,
         dropped: Vec<ShaderDrop>,
+        mut exact_nodes: Vec<String>,
     ) -> ShaderExportReport {
+        exact_nodes.sort();
+        exact_nodes.dedup();
         let exportable = dropped.is_empty();
         let hex = format!(
             "#{:02x}{:02x}{:02x}",
@@ -2113,31 +2781,39 @@ impl ShaderGraph {
             (base_color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
             (base_color[2].clamp(0.0, 1.0) * 255.0).round() as u8
         );
+        let exact_note = if exact_nodes.is_empty() {
+            String::new()
+        } else {
+            format!(", exact: {}", exact_nodes.join(", "))
+        };
         let summary = if exportable {
             format!(
-                "Shader graph ({}): glTF exact, base {}, roughness {:.2}",
+                "Shader graph ({}): glTF exact, base {}, roughness {:.2}{}",
                 self.target.id(),
                 hex,
-                roughness
+                roughness,
+                exact_note
             )
         } else {
             let mut names: Vec<String> = dropped.iter().map(|drop| drop.label.clone()).collect();
             names.sort();
             names.dedup();
             format!(
-                "Shader graph ({}): baked for glTF, base {}, roughness {:.2}, translucency {:.2} ({} dropped: {})",
+                "Shader graph ({}): baked for glTF, base {}, roughness {:.2}, translucency {:.2} ({} dropped: {}){}",
                 self.target.id(),
                 hex,
                 roughness,
                 evaluated.translucency,
                 dropped.len(),
-                names.join(", ")
+                names.join(", "),
+                exact_note
             )
         };
         ShaderExportReport {
             target: self.target,
             exportable,
             baked: !exportable,
+            exact_nodes,
             dropped,
             base_color,
             roughness,
@@ -2159,6 +2835,9 @@ impl ShaderExportReport {
     /// line of its own.
     pub fn lines(&self) -> Vec<String> {
         let mut out = vec![self.summary.clone()];
+        for exact in &self.exact_nodes {
+            out.push(format!("  exact {exact}"));
+        }
         for drop in &self.dropped {
             out.push(format!(
                 "  drop {} ({}): {}",
@@ -2182,6 +2861,8 @@ impl ShaderExportReport {
             "roughness": self.roughness,
             "translucency": self.translucency,
             "snow": self.snow,
+            "exact": self.exact_nodes,
+            "bakedNodes": self.dropped.iter().map(|drop| drop.label.clone()).collect::<Vec<_>>(),
             "dropped": self.dropped.iter().map(|drop| serde_json::json!({
                 "node": drop.node,
                 "label": drop.label,
@@ -2209,6 +2890,9 @@ pub struct ShaderExportReport {
     pub exportable: bool,
     /// True when the graph was baked into base colour and roughness.
     pub baked: bool,
+    /// The nodes glTF carries exactly, by label and kind.
+    pub exact_nodes: Vec<String>,
+    /// The nodes that were baked, each with its reason.
     pub dropped: Vec<ShaderDrop>,
     /// The exported base colour, in sRGB.
     pub base_color: [f32; 3],
@@ -2327,6 +3011,88 @@ pub fn evaluate_triangle(
         uv: [uv[0] / count, uv[1] / count],
         normal: normalize3([normal[0] / count, normal[1] / count, normal[2] / count]),
         height,
+        height_m: position[1] / count,
+        snow,
+        fallback: base,
+        ..ShadeContext::default()
+    };
+    graph.evaluate_cached(&ctx, cache)
+}
+
+/// A deterministic per-plant random value in 0..1 from a material seed.
+pub fn plant_random(seed: u64) -> f32 {
+    let mut x = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    (x >> 40) as f32 / (1u32 << 24) as f32
+}
+
+/// The triangle sampler with the Item 1 AO bake and a per-plant random value.
+/// Previews and billboards use this so AmbientOcclusion and ObjectRandom read
+/// the baked geometry instead of their defaults.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_triangle_with_context(
+    graph: &ShaderGraph,
+    base: [f32; 3],
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    uvs: &[[f32; 2]],
+    aos: &[f32],
+    triangle: &[u32],
+    min_y: f32,
+    span_y: f32,
+    snow: f32,
+    cache: &mut HashMap<String, Option<image::RgbaImage>>,
+    random: f32,
+) -> ShadeResult {
+    let mut ao_sum = 0.0f32;
+    let mut ao_count = 0.0f32;
+    for slot in triangle.iter().take(3) {
+        let index = *slot as usize;
+        ao_sum += aos.get(index).copied().unwrap_or(1.0);
+        ao_count += 1.0;
+    }
+    let ao = if ao_count > 0.0 {
+        ao_sum / ao_count
+    } else {
+        1.0
+    };
+    let mut position = [0.0f32; 3];
+    let mut normal = [0.0f32; 3];
+    let mut uv = [0.0f32; 2];
+    let mut count = 0.0f32;
+    for slot in triangle.iter().take(3) {
+        let index = *slot as usize;
+        if let Some(p) = positions.get(index) {
+            position[0] += p[0];
+            position[1] += p[1];
+            position[2] += p[2];
+        }
+        if let Some(n) = normals.get(index) {
+            normal[0] += n[0];
+            normal[1] += n[1];
+            normal[2] += n[2];
+        }
+        if let Some(t) = uvs.get(index) {
+            uv[0] += t[0];
+            uv[1] += t[1];
+        }
+        count += 1.0;
+    }
+    let count = count.max(1.0);
+    let height = if span_y.abs() > 1e-6 {
+        ((position[1] / count - min_y) / span_y).clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let ctx = ShadeContext {
+        uv: [uv[0] / count, uv[1] / count],
+        normal: normalize3([normal[0] / count, normal[1] / count, normal[2] / count]),
+        height,
+        height_m: position[1] / count,
+        ao: ao.clamp(0.0, 1.0),
+        random,
         snow,
         fallback: base,
         ..ShadeContext::default()
@@ -2343,6 +3109,12 @@ pub struct ShadeContext {
     pub light: [f32; 3],
     /// Height fraction from root to crown, 0 to 1.
     pub height: f32,
+    /// Height above the ground in metres, from the baked geometry.
+    pub height_m: f32,
+    /// Baked per-vertex ambient occlusion, 0 is fully occluded and 1 is open.
+    pub ao: f32,
+    /// Deterministic per-plant random value in 0 to 1.
+    pub random: f32,
     pub front: bool,
     pub snow: f32,
     /// The material's own base colour, used when an input has no link.
@@ -2357,6 +3129,9 @@ impl Default for ShadeContext {
             view: normalize3([0.45, 0.25, 0.86]),
             light: normalize3([0.45, 0.82, 0.36]),
             height: 0.5,
+            height_m: 5.0,
+            ao: 1.0,
+            random: 0.0,
             front: true,
             snow: 0.0,
             fallback: [0.5, 0.5, 0.5],
@@ -2512,19 +3287,87 @@ fn normalize_node(kind: &mut ShaderNodeKind) {
             *amount = clean(*amount, 0.0, 1.0);
             *threshold = clean(*threshold, 0.0, 0.85);
         }
+        ShaderNodeKind::Mapping {
+            scale,
+            offset,
+            rotation,
+        } => {
+            for c in scale.iter_mut() {
+                *c = clean(*c, -64.0, 64.0);
+            }
+            for c in offset.iter_mut() {
+                *c = clean(*c, -64.0, 64.0);
+            }
+            *rotation = clean(*rotation, -360.0, 360.0);
+        }
+        ShaderNodeKind::Curvature { radius, strength } => {
+            *radius = clean(*radius, 0.25, 16.0);
+            *strength = clean(*strength, 0.0, 2.0);
+        }
+        ShaderNodeKind::AmbientOcclusion { strength } => {
+            *strength = clean(*strength, 0.0, 1.0);
+        }
+        ShaderNodeKind::ObjectRandom { offset } => {
+            *offset = clean(*offset, -64.0, 64.0);
+        }
+        ShaderNodeKind::HeightGradient { min_m, max_m } => {
+            *min_m = clean(*min_m, -1000.0, 1000.0);
+            *max_m = clean(*max_m, -1000.0, 1000.0);
+            if *max_m < *min_m {
+                std::mem::swap(min_m, max_m);
+            }
+        }
+        ShaderNodeKind::ColorRamp { stops } => {
+            if stops.is_empty() {
+                *stops = default_ramp_stops();
+            }
+            if stops.len() > 32 {
+                stops.truncate(32);
+            }
+            for stop in stops.iter_mut() {
+                stop.position = clean(stop.position, 0.0, 1.0);
+                for c in stop.color.iter_mut() {
+                    *c = clean(*c, 0.0, 1.0);
+                }
+            }
+        }
+        ShaderNodeKind::Add { a, b } => {
+            *a = clean(*a, 0.0, 8.0);
+            *b = clean(*b, 0.0, 8.0);
+        }
+        ShaderNodeKind::Multiply { a, b } => {
+            *a = clean(*a, 0.0, 8.0);
+            *b = clean(*b, 0.0, 8.0);
+        }
+        ShaderNodeKind::Power { base, exponent } => {
+            *base = clean(*base, 0.0, 8.0);
+            *exponent = clean(*exponent, 0.0, 8.0);
+        }
+        ShaderNodeKind::Clamp { min, max } => {
+            *min = clean(*min, -8.0, 8.0);
+            *max = clean(*max, -8.0, 8.0);
+            if *max < *min {
+                std::mem::swap(min, max);
+            }
+        }
+        ShaderNodeKind::SeparateColor | ShaderNodeKind::CombineColor => {}
+        ShaderNodeKind::Bump { strength, distance } => {
+            *strength = clean(*strength, 0.0, 2.0);
+            *distance = clean(*distance, 0.0, 32.0);
+        }
         ShaderNodeKind::Output => {}
     }
 }
 
-fn gradient_factor(kind: GradientKind, ctx: &ShadeContext) -> f32 {
+fn gradient_factor_uv(kind: GradientKind, ctx: &ShadeContext, uv: [f32; 2]) -> f32 {
     match kind {
         GradientKind::Vertical => ctx.height,
         GradientKind::Radial => {
-            let dx = ctx.uv[0] - 0.5;
-            let dy = ctx.uv[1] - 0.5;
+            let dx = uv[0] - 0.5;
+            let dy = uv[1] - 0.5;
             ((dx * dx + dy * dy).sqrt() * 2.0).clamp(0.0, 1.0)
         }
-        GradientKind::Diagonal => ((ctx.uv[0] + ctx.uv[1]) * 0.5).clamp(0.0, 1.0),
+        GradientKind::Diagonal => ((uv[0] + uv[1]) * 0.5).clamp(0.0, 1.0),
         GradientKind::NormalUp => (ctx.normal[1] * 0.5 + 0.5).clamp(0.0, 1.0),
     }
 }

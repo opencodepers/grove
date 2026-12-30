@@ -7,6 +7,7 @@ use crate::export::gltf::export_gltf_named;
 use crate::lod::{LOD_COUNT, billboard_screen_size, screen_sizes};
 use crate::mesh::TreeMesh;
 use crate::model::Materials;
+use crate::tree::lod_materials::LodMaterialRecord;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -37,6 +38,9 @@ pub struct LodEntry {
     /// Atlas layout and view angles for a billboard entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub billboard: Option<BillboardMeta>,
+    /// The resolved per-LOD materials this level was exported with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub materials: Option<LodMaterialRecord>,
 }
 
 impl LodEntry {
@@ -71,20 +75,45 @@ pub fn export_lod_set(
 
     let sizes = screen_sizes(lods.len() as u32);
     let mut entries = Vec::with_capacity(lods.len() + 1);
+    let mut lod0_normals: Option<(String, String)> = None;
     for (level, tree) in lods.iter().enumerate() {
         let file = format!("{stem}_LOD{level}.glb");
+        // Each LOD file carries its own per-LOD materials: bark and leaf
+        // colour, roughness and leaf cards. LOD 0's bake is written first.
+        let level_materials = materials.for_lod(level);
+        let level_stem = format!("{stem}_LOD{level}");
         export_gltf_named(
             &directory.join(&file),
             tree,
-            materials,
+            &level_materials,
             &format!("LOD{level}"),
         )?;
+        let level_normals = if level_materials.bakes.clamped().normal_map {
+            let names = crate::tree::bake::normal_file_names(&level_stem);
+            if level == 0 {
+                lod0_normals = Some(names.clone());
+            } else if materials.material_for_lod(level).bake_source
+                == crate::tree::lod_materials::LodBakeSource::Lod0
+                && let Some((bark0, leaf0)) = &lod0_normals
+            {
+                // This level reuses LOD 0's normal maps: the level's own
+                // baked files take LOD 0's pixels.
+                let _ = fs::copy(directory.join(bark0), directory.join(&names.0));
+                let _ = fs::copy(directory.join(leaf0), directory.join(&names.1));
+            }
+            Some(names)
+        } else {
+            None
+        };
+        let mut record = materials.lod_record(level);
+        let _ = level_normals;
         entries.push(LodEntry {
             file,
             triangles: tree.triangle_count(),
             screen_size: sizes[level],
             kind: None,
             billboard: None,
+            materials: Some(std::mem::replace(&mut record, materials.lod_record(level))),
         });
     }
 
@@ -99,6 +128,7 @@ pub fn export_lod_set(
             // The 1-view export keeps the old manifest shape. Multi-view
             // atlases add the grid and angles the engine lookup needs.
             billboard: (billboard.views > 1).then(|| billboard.metadata()),
+            materials: Some(materials.lod_record(0)),
         });
     }
 

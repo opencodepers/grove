@@ -556,6 +556,249 @@ fn settings_tab(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState, changed:
                 *changed = true;
             }
 
+            // Bakes: per-vertex AO and tangent-space normal maps.
+            group(ui, theme, "Bakes");
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                let mut ao = state.materials.bakes.ao;
+                if crate::ui::kit::checkbox(ui, &mut ao, "Ambient occlusion")
+                    .on_hover_text("Bake per-vertex AO so cavities and dense crown areas go darker in the viewport, preview, billboards and exports.")
+                    .changed()
+                {
+                    state.materials.bakes.ao = ao;
+                    *changed = true;
+                }
+                let mut normal_map = state.materials.bakes.normal_map;
+                if crate::ui::kit::checkbox(ui, &mut normal_map, "Normal map")
+                    .on_hover_text("Bake bark ridge and leaf card tangent-space normal maps, written beside each export and referenced by the materials.")
+                    .changed()
+                {
+                    state.materials.bakes.normal_map = normal_map;
+                    *changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Resolution")
+                        .font(theme::caption())
+                        .color(theme.palette.text_secondary),
+                );
+                let mut resolution = state.materials.bakes.resolution as f32;
+                if ui
+                    .add(
+                        crate::ui::kit::Number::new(&mut resolution)
+                            .range(64.0..=1024.0)
+                            .speed(16.0)
+                            .fixed_decimals(0)
+                            .suffix(" px"),
+                    )
+                    .on_hover_text("Side of each baked normal map, in pixels.")
+                    .changed()
+                {
+                    state.materials.bakes.resolution =
+                        (resolution.round() as u32).clamp(64, 1024);
+                    *changed = true;
+                }
+            });
+            if surface_row(
+                ui,
+                theme,
+                "Strength",
+                &mut state.materials.bakes.strength,
+                "Strength of both bakes, from 0 to 1.",
+            ) {
+                *changed = true;
+            }
+            let settings = state.materials.bakes.clamped();
+            let nothing_to_bake = !settings.any_enabled();
+            let can_bake = !state.lods.is_empty();
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                if ui
+                    .add_enabled(
+                        can_bake,
+                        egui::Button::new(egui::RichText::new("Bake").font(theme::body())),
+                    )
+                    .on_hover_text("Bake the checked bakes into the current tree now.")
+                    .clicked()
+                {
+                    state.bake_materials_now();
+                    *changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(if nothing_to_bake {
+                        "Nothing to bake: turn on Ambient occlusion or Normal map first."
+                    } else if can_bake {
+                        "Bake writes AO into the geometry and prepares the normal maps."
+                    } else {
+                        "Nothing to bake: no tree mesh is loaded."
+                    })
+                    .font(theme::caption())
+                    .color(theme.palette.text_disabled),
+                );
+            });
+            for line in &state.bake_status {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(line)
+                                .font(theme::caption())
+                                .color(theme.palette.text_secondary),
+                        )
+                        .wrap(),
+                    );
+                });
+            }
+
+            // Per-LOD materials: each LOD level can carry its own bark and
+            // leaf colour, roughness, leaf cards, billboard tint and bake source.
+            group(ui, theme, "LOD materials");
+            let mut level = state.lod_material_level.min(
+                crate::tree::lod_materials::LOD_MATERIAL_COUNT - 1,
+            );
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Level")
+                        .font(theme::caption())
+                        .color(theme.palette.text_secondary),
+                );
+                for option in 0..crate::tree::lod_materials::LOD_MATERIAL_COUNT {
+                    if crate::ui::kit::selectable_label(ui, level == option, format!("LOD {option}"))
+                        .on_hover_text("Pick the LOD level whose material overrides to edit.")
+                        .clicked()
+                    {
+                        level = option;
+                    }
+                }
+            });
+            state.lod_material_level = level;
+            let resolved = state.materials.material_for_lod(level);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                let mut own = resolved.customised;
+                if crate::ui::kit::checkbox(ui, &mut own, "Own material for this LOD")
+                    .on_hover_text("Give this LOD level its own material values instead of the base materials.")
+                    .changed()
+                {
+                    if own {
+                        let default_cards = state.params.leaf_cards.clamp(1, 4);
+                        let entry = state.materials.lod_material_mut(level);
+                        entry.bark_color = Some(resolved.bark_color);
+                        entry.leaf_color = Some(resolved.leaf_color);
+                        entry.roughness = Some(resolved.roughness);
+                        entry.leaf_cards = Some(default_cards);
+                    } else if let Some(entry) = state.materials.lod_materials.get_mut(level) {
+                        *entry = crate::tree::lod_materials::LodMaterial::default();
+                        state.materials.clamp_lod_materials();
+                    }
+                    *changed = true;
+                }
+            });
+            if resolved.customised {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    let mut bark = resolved.bark_color;
+                    if crate::ui::kit::color_field(ui, &mut bark, "Bark", true, 52.0)
+                        .on_hover_text("Bark base colour on this LOD.")
+                        .changed()
+                    {
+                        state.materials.lod_material_mut(level).bark_color = Some(bark);
+                        *changed = true;
+                    }
+                    let mut leaf = resolved.leaf_color;
+                    if crate::ui::kit::color_field(ui, &mut leaf, "Leaf", true, 52.0)
+                        .on_hover_text("Leaf base colour on this LOD.")
+                        .changed()
+                    {
+                        state.materials.lod_material_mut(level).leaf_color = Some(leaf);
+                        *changed = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("Roughness")
+                            .font(theme::caption())
+                            .color(theme.palette.text_secondary),
+                    );
+                    let mut roughness = resolved.roughness;
+                    if ui
+                        .add(
+                            crate::ui::kit::Number::new(&mut roughness)
+                                .range(0.02..=1.0)
+                                .speed(0.01)
+                                .fixed_decimals(2),
+                        )
+                        .on_hover_text("Roughness on this LOD, 0.02 to 1.")
+                        .changed()
+                    {
+                        state.materials.lod_material_mut(level).roughness = Some(roughness);
+                        *changed = true;
+                    }
+                    let mut cards = resolved
+                        .leaf_cards
+                        .unwrap_or(state.params.leaf_cards.clamp(1, 4)) as f32;
+                    ui.label(
+                        egui::RichText::new("Cards")
+                            .font(theme::caption())
+                            .color(theme.palette.text_secondary),
+                    );
+                    if ui
+                        .add(
+                            crate::ui::kit::Number::new(&mut cards)
+                                .range(1.0..=4.0)
+                                .speed(0.1)
+                                .fixed_decimals(0),
+                        )
+                        .on_hover_text("Leaf cards per leaf on this LOD, 1 to 4.")
+                        .changed()
+                    {
+                        state.materials.lod_material_mut(level).leaf_cards =
+                            Some((cards.round() as u32).clamp(1, 4));
+                        *changed = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    let mut tint = resolved.billboard_tint;
+                    if crate::ui::kit::color_field(ui, &mut tint, "Tint", true, 52.0)
+                        .on_hover_text("Colour multiplier of the billboard baked from this level.")
+                        .changed()
+                    {
+                        state.materials.lod_material_mut(level).billboard_tint = Some(tint);
+                        *changed = true;
+                    }
+                    ui.label(
+                        egui::RichText::new("AO / normals")
+                            .font(theme::caption())
+                            .color(theme.palette.text_secondary),
+                    );
+                    for source in [
+                        crate::tree::lod_materials::LodBakeSource::Own,
+                        crate::tree::lod_materials::LodBakeSource::Lod0,
+                    ] {
+                        if crate::ui::kit::selectable_label(
+                            ui,
+                            resolved.bake_source == source,
+                            source.label(),
+                        )
+                        .on_hover_text("Use this LOD's own AO and normal bake, or reuse LOD 0's.")
+                        .clicked()
+                            && resolved.bake_source != source
+                        {
+                            state.materials.lod_material_mut(level).bake_source = source;
+                            *changed = true;
+                        }
+                    }
+                });
+            }
+
             // Variations.
             group(ui, theme, "Variations");
             let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());

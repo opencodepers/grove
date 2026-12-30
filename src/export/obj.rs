@@ -56,11 +56,16 @@ pub fn export_obj_scene(
         materials.snow_weight,
     );
     fs::write(path, obj).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
-    let mut mtl = mtl_text_with_snow(
+    let bake_report = crate::tree::bake::write_normal_maps(directory, stem, materials)?;
+    let bark_normal = bake_report.normal_files.first().map(String::as_str);
+    let leaf_normal = bake_report.normal_files.get(1).map(String::as_str);
+    let mut mtl = mtl_text_with_normals(
         materials,
         bark_map.as_deref(),
         leaf_map.as_deref(),
         materials.snow,
+        bark_normal,
+        leaf_normal,
     );
     if let Some(props) = props {
         if !props.grass.is_empty() {
@@ -190,7 +195,7 @@ fn write_prop_mesh(
     let _ = writeln!(out, "o {object}");
     for (index, p) in data.positions.iter().enumerate() {
         if with_colors {
-            let c = data.colors.get(index).copied().unwrap_or([1.0, 1.0, 1.0]);
+            let c = crate::tree::bake::vertex_colour(data, index);
             let _ = writeln!(
                 out,
                 "v {:.6} {:.6} {:.6} {:.6} {:.6} {:.6}",
@@ -223,10 +228,7 @@ fn write_prop_mesh(
 
 /// True when any vertex of the mesh carries a colour other than white.
 pub(crate) fn mesh_has_tint(data: &MeshData) -> bool {
-    !data.colors.is_empty()
-        && data.colors.iter().any(|c| {
-            (c[0] - 1.0).abs() > 1e-4 || (c[1] - 1.0).abs() > 1e-4 || (c[2] - 1.0).abs() > 1e-4
-        })
+    crate::tree::bake::mesh_has_vertex_shading(data)
 }
 
 fn write_mesh(
@@ -330,6 +332,19 @@ pub fn mtl_text_with_snow(
     leaf_map: Option<&str>,
     snow: f32,
 ) -> String {
+    mtl_text_with_normals(materials, bark_map, leaf_map, snow, None, None)
+}
+
+/// The MTL text with optional baked tangent-space normal maps, referenced by
+/// the Bark and Leaves materials with `norm`.
+pub fn mtl_text_with_normals(
+    materials: &Materials,
+    bark_map: Option<&str>,
+    leaf_map: Option<&str>,
+    snow: f32,
+    bark_normal: Option<&str>,
+    leaf_normal: Option<&str>,
+) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "# Grove material library");
     let snow = if materials.shaders.snow.is_some() {
@@ -384,6 +399,10 @@ pub fn mtl_text_with_snow(
             materials.bark_tiling, materials.bark_tiling
         );
     }
+    if let Some(normal) = bark_normal {
+        let _ = writeln!(out, "norm {normal}");
+        let _ = writeln!(out, "# grove_normal_map {normal}");
+    }
 
     let _ = writeln!(out, "newmtl Leaves");
     write_color(
@@ -429,6 +448,10 @@ pub fn mtl_text_with_snow(
         );
         // Alpha mask for leaf sprites; loaders that ignore it still get map_Kd.
         let _ = writeln!(out, "map_d {map}");
+    }
+    if let Some(normal) = leaf_normal {
+        let _ = writeln!(out, "norm {normal}");
+        let _ = writeln!(out, "# grove_normal_map {normal}");
     }
 
     if snow.is_finite() && snow > 0.0 {

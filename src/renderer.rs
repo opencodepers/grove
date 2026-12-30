@@ -2386,7 +2386,7 @@ fn gpu_vertices(data: &MeshData, leaf: bool) -> Vec<GpuVertex> {
             position: *p,
             normal: *n,
             uv: *uv,
-            color: data.colors.get(index).copied().unwrap_or([1.0; 3]),
+            color: crate::tree::bake::vertex_colour(data, index),
             wind_a: [
                 data.sway.get(index).copied().unwrap_or(0.0),
                 data.phase.get(index).copied().unwrap_or(0.0),

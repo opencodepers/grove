@@ -1,0 +1,42 @@
+{
+  "files": [
+    "lod-materials-light-1440x900.png",
+    "lod-materials-dark-1440x900.png",
+    "lod-materials-light-1280x800.png",
+    "lod-materials-dark-1280x800.png"
+  ],
+  "lod_materials": {
+    "0": {
+      "billboard_tint": [
+        0.62,
+        0.66,
+        0.58
+      ]
+    },
+    "1": {
+      "bake_source": "lod0",
+      "bark_color": [
+        0.22,
+        0.15,
+        0.09
+      ],
+      "leaf_cards": 1,
+      "leaf_color": [
+        0.15,
+        0.34,
+        0.12
+      ],
+      "roughness": 0.82
+    }
+  },
+  "notes": "Materials panel, Settings sub-tab, with the LOD materials group: LOD 1 chosen, Own material for this LOD on, Bark and Leaf colour, Roughness 0.82, Cards 1 and AO/normals From LOD 0. The viewport shows the per-LOD options and the LOD output carries them.",
+  "preset": "oak",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

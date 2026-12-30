@@ -1,6 +1,6 @@
 [package]
 name = "grove"
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -311,4 +311,9 @@ required-features = ["desktop"]
 [[bin]]
 name = "bench_streaming"
 path = "tools/bench_streaming.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "render_batch11"
+path = "tools/render_batch11.rs"
 required-features = ["desktop"]

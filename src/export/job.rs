@@ -175,6 +175,10 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         ),
         None => input.materials.clone(),
     };
+    let mut baked_tree = input.tree.clone();
+    crate::tree::generator::bake_tree(&mut baked_tree, &single_materials);
+    let mut baked_lods = input.lods.clone();
+    crate::tree::generator::apply_bakes(&mut baked_lods, &single_materials);
     std::fs::create_dir_all(&input.folder)
         .map_err(|error| format!("cannot make the folder {}: {error}", input.folder.display()))?;
     let shadow = if input.cast_shadow {
@@ -209,8 +213,8 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
             }
             let path = input.folder.join(format!("{}.obj", input.name));
             let props =
-                crate::tree::props::scene_props(&input.ground_props, &input.params, &input.tree);
-            export::export_obj_scene(&path, &input.tree, props.as_ref(), &single_materials)?;
+                crate::tree::props::scene_props(&input.ground_props, &input.params, &baked_tree);
+            export::export_obj_scene(&path, &baked_tree, props.as_ref(), &single_materials)?;
             Ok(format!("{}, {}{shadow}", path.display(), size_note(&path)))
         }
         ExportKind::Gltf => {
@@ -301,10 +305,10 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
             }
             let path = input.folder.join(format!("{}.glb", input.name));
             let props =
-                crate::tree::props::scene_props(&input.ground_props, &input.params, &input.tree);
+                crate::tree::props::scene_props(&input.ground_props, &input.params, &baked_tree);
             export::export_gltf_scene_with_animations_and_age(
                 &path,
-                &input.tree,
+                &baked_tree,
                 props.as_ref(),
                 &single_materials,
                 &input.wind,
@@ -319,7 +323,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
             let manifest = export::export_lod_set(
                 &input.folder,
                 &input.name,
-                &input.lods,
+                &baked_lods,
                 &single_materials,
                 input.billboard.as_ref(),
             )?;
@@ -327,7 +331,7 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
             let collision = format!("{}_collision.glb", input.name);
             let hulls = export::collision::export_collision(
                 &input.folder.join(&collision),
-                &input.tree,
+                &baked_tree,
                 &input.params,
                 &single_materials,
             )?;
