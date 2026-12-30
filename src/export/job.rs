@@ -150,11 +150,42 @@ pub fn start(input: ExportInput, kinds: Vec<ExportKind>) -> ExportJob {
     ExportJob { rx, running }
 }
 
-/// Run one export row, then add the node shader export report. Every node
-/// the graph cannot carry to glTF is listed in the Output log, never silent.
+/// Reasons a requested wind or growth bake cannot run on this export row.
+/// The desktop job and the browser export log both list them the same way
+/// shader drops are listed, so a dropped bake is never silent. The glTF row
+/// is the only row that writes animation clips; a forest glTF carries the
+/// growth clip only.
+pub fn bake_drop_lines(kind: ExportKind, input: &ExportInput) -> Vec<String> {
+    let mut lines = Vec::new();
+    if input.wind_bake.enabled {
+        if kind != ExportKind::Gltf {
+            lines.push(format!(
+                "  drop wind bake: {} does not carry the glTF wind clip; only the glTF row writes it",
+                kind.label()
+            ));
+        } else if input.forest.is_some() {
+            lines.push(
+                "  drop wind bake: the forest glTF carries the growth clip only; wind bake works on the single tree glTF row"
+                    .to_owned(),
+            );
+        }
+    }
+    if input.growth_bake.enabled && kind != ExportKind::Gltf {
+        lines.push(format!(
+            "  drop growth bake: {} does not carry the glTF growth clip; only the glTF row writes it",
+            kind.label()
+        ));
+    }
+    lines
+}
+
+/// Run one export row, then add the node shader export report and any dropped
+/// bake reasons. Every node or bake the row cannot carry is listed in the
+/// Output log, never silent.
 fn run(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
     let note = run_kind(kind, input)?;
-    let lines = input.materials.shader_report_lines();
+    let mut lines = input.materials.shader_report_lines();
+    lines.extend(bake_drop_lines(kind, input));
     if lines.is_empty() {
         Ok(note)
     } else {
@@ -219,12 +250,9 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         }
         ExportKind::Gltf => {
             if let Some(forest) = &input.forest {
-                if input.wind_bake.enabled {
-                    return Err(
-                        "wind bake works on the single tree glTF row, not the forest export"
-                            .to_owned(),
-                    );
-                }
+                // The wind bake is dropped for forests with a reason line from
+                // `bake_drop_lines`; the growth bake is written by the forest
+                // exporter.
                 // A streaming forest exports tile by tile: only one tile's
                 // meshes are alive at once, and forest.json streams the same
                 // tile order.

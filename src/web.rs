@@ -269,6 +269,36 @@ pub fn run() -> Result<(), JsValue> {
                             if let Some(value) = query_number("season-amount") {
                                 app.state.set_season_amount(value.clamp(0.0, 1.0));
                             }
+                            // Output panel review state: the glTF wind and growth
+                            // bakes and the scroll offset, e.g.
+                            // ?wind-bake=1&wind-seconds=2&growth-bake=1&growth-seconds=3.
+                            if let Some(value) = param("wind-bake") {
+                                app.state.export_wind_bake = matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "1" | "on" | "true" | "yes"
+                                );
+                            }
+                            if let Some(value) = query_number("wind-seconds") {
+                                app.state.export_wind_seconds = value;
+                            }
+                            if let Some(value) = query_number("wind-fps") {
+                                app.state.export_wind_fps = value.max(0.0).round() as u32;
+                            }
+                            if let Some(value) = param("growth-bake") {
+                                app.state.export_growth_bake = matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "1" | "on" | "true" | "yes"
+                                );
+                            }
+                            if let Some(value) = query_number("growth-seconds") {
+                                app.state.export_growth_seconds = value;
+                            }
+                            if let Some(value) = query_number("growth-years-per-second") {
+                                app.state.export_growth_years_per_second = value;
+                            }
+                            if let Some(value) = query_number("output-scroll") {
+                                app.state.output_scroll = Some(value);
+                            }
                             if let Some(value) = param("snow") {
                                 let on = matches!(
                                     value.trim().to_ascii_lowercase().as_str(),
@@ -1393,6 +1423,198 @@ pub fn lod_materials_smoke_test() -> String {
         "plain_lod1_leaves": leaf_verts(&plain[1]),
         "lod1_roughness": rough,
         "bark_color": resolved.bark_color,
+    })
+    .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Browser smoke-test exports for Batch 12, item 1: the wind and growth bakes
+// in the browser export. `tests/browser_wind_bake_smoke.mjs` calls this on the
+// built wasm module, captures the downloaded files and reads the clips back.
+// ---------------------------------------------------------------------------
+
+/// Run the browser wind and growth bakes through the real download path and
+/// read the clip names, channel counts and `extras.grove` blocks back from the
+/// same glTF builder the export uses.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_wind_growth_bake_smoke_test")]
+pub fn wind_growth_bake_smoke_test() -> String {
+    use crate::export::growth_bake::{GrowthAge, GrowthBake};
+    use crate::export::job::{ExportInput, ExportKind};
+    use crate::export::wind_bake::WindBake;
+    use crate::model::Wind;
+    use crate::tree::forest::ForestParams;
+    let mut failed: Vec<String> = Vec::new();
+    let mut materials = crate::model::Materials::default();
+    materials.bark_texture.clear();
+    materials.leaf_texture.clear();
+    let params = crate::model::TreeParams::default();
+    let tree = crate::tree::generator::generate_level_with_materials(&params, 0, 1.0, &materials);
+    let bones = tree.skeleton.bones.len();
+    let wind = Wind::default();
+    let wind_bake = WindBake {
+        enabled: true,
+        seconds: 2.0,
+        fps: 30,
+    };
+    let growth_bake = GrowthBake {
+        enabled: true,
+        seconds: 2.0,
+        years_per_second: None,
+    };
+    let growth_age = GrowthAge {
+        lifespan: 400.0,
+        growth_rate: 1.0,
+        end_age: None,
+        years_per_second: None,
+    };
+    let make_input = |name: &str, forest: Option<ForestParams>| ExportInput {
+        folder: Default::default(),
+        name: name.to_owned(),
+        tree: tree.clone(),
+        lods: vec![tree.clone()],
+        billboard: None,
+        materials: materials.clone(),
+        wind: wind.clone(),
+        wind_bake,
+        growth_bake,
+        growth_age,
+        cast_shadow: false,
+        billboard_planes: params.billboard_planes,
+        billboard_views: 1,
+        billboard_atlas_size: 1024,
+        growth: 1.0,
+        forest,
+        forest_lod: 0,
+        forest_shared: false,
+        forest_variation: Default::default(),
+        params: params.clone(),
+        ground_props: Default::default(),
+    };
+
+    // The same builder the browser export calls: read clip names and channels.
+    let (doc, _bin) = match crate::export::gltf::build_gltf_scene_with_animations_and_age(
+        &tree,
+        None,
+        &materials,
+        None,
+        "LOD0",
+        &wind,
+        &wind_bake,
+        params.seed,
+        &growth_bake,
+        &growth_age,
+    ) {
+        Ok(pair) => pair,
+        Err(error) => {
+            failed.push(format!("glTF build failed: {error}"));
+            (serde_json::json!({}), Vec::new())
+        }
+    };
+    let animations = doc["animations"].as_array().cloned().unwrap_or_default();
+    let names: Vec<String> = animations
+        .iter()
+        .filter_map(|clip| clip["name"].as_str().map(str::to_owned))
+        .collect();
+    let channels = |name: &str| -> usize {
+        animations
+            .iter()
+            .find(|clip| clip["name"].as_str() == Some(name))
+            .and_then(|clip| clip["channels"].as_array())
+            .map_or(0, |channels| channels.len())
+    };
+    let wind_channels = channels("wind");
+    let growth_channels = channels("growth");
+    if !names.iter().any(|name| name == "wind") || !names.iter().any(|name| name == "growth") {
+        failed.push(format!("expected wind and growth clips, got {names:?}"));
+    }
+    if wind_channels != bones {
+        failed.push(format!(
+            "wind has {wind_channels} channels for {bones} bones"
+        ));
+    }
+    if growth_channels != bones {
+        failed.push(format!(
+            "growth has {growth_channels} channels for {bones} bones"
+        ));
+    }
+    let wind_extra = doc["extras"]["grove"]["wind"].clone();
+    let growth_extra = doc["extras"]["grove"]["growth"].clone();
+    if (wind_extra["seconds"].as_f64().unwrap_or(0.0) - 2.0).abs() > 1e-4
+        || wind_extra["fps"].as_u64() != Some(30)
+    {
+        failed.push(format!("extras.grove.wind is {wind_extra}"));
+    }
+    if growth_extra["end_year"].as_f64().unwrap_or(0.0) <= 0.0 {
+        failed.push(format!("extras.grove.growth is {growth_extra}"));
+    }
+    let wind_clip_extra = animations
+        .iter()
+        .find(|clip| clip["name"].as_str() == Some("wind"))
+        .map(|clip| clip["extras"]["grove"]["wind"].clone())
+        .unwrap_or(serde_json::Value::Null);
+    if wind_clip_extra["keys"].as_u64() != Some(wind_bake.key_count() as u64) {
+        failed.push(format!("wind clip extras are {wind_clip_extra}"));
+    }
+
+    // Real browser downloads through the Output row path.
+    let single = make_input("grove_wind_growth", None);
+    let log_single = crate::web_export::run_export(&single, vec![ExportKind::Gltf]);
+    if log_single.iter().any(|(_, line)| line.contains("Bake:")) {
+        failed.push(format!("single tree log dropped a bake: {log_single:?}"));
+    }
+    let forest_params = ForestParams {
+        count: 20,
+        width: 20.0,
+        depth: 20.0,
+        spacing: 0.0,
+        cluster_strength: 0.0,
+        seed: 7,
+        ..ForestParams::default()
+    }
+    .clamped();
+    let forest = make_input("grove_wind_growth_forest", Some(forest_params));
+    let log_forest = crate::web_export::run_export(&forest, vec![ExportKind::Gltf]);
+    let forest_wind_drop = log_forest
+        .iter()
+        .any(|(warn, line)| *warn && line.starts_with("Bake:") && line.contains("drop wind bake"));
+    if !forest_wind_drop {
+        failed.push(format!(
+            "forest glTF did not drop the wind bake with a reason: {log_forest:?}"
+        ));
+    }
+    let obj = make_input("grove_wind_growth_obj", None);
+    let log_obj = crate::web_export::run_export(&obj, vec![ExportKind::Obj]);
+    let obj_wind_drop = log_obj
+        .iter()
+        .any(|(_, line)| line.contains("drop wind bake"));
+    let obj_growth_drop = log_obj
+        .iter()
+        .any(|(_, line)| line.contains("drop growth bake"));
+    if !obj_wind_drop || !obj_growth_drop {
+        failed.push(format!(
+            "OBJ row did not drop both bakes with reasons: {log_obj:?}"
+        ));
+    }
+    let collect = |log: &[(bool, String)]| -> Vec<String> {
+        log.iter().map(|(_, line)| line.clone()).collect()
+    };
+    serde_json::json!({
+        "ok": failed.is_empty(),
+        "failed": failed,
+        "bones": bones,
+        "names": names,
+        "wind_channels": wind_channels,
+        "growth_channels": growth_channels,
+        "wind_keys": wind_bake.key_count(),
+        "growth_keys": growth_bake.key_count(),
+        "extras_wind": wind_extra,
+        "extras_growth": growth_extra,
+        "clip_wind_extra": wind_clip_extra,
+        "single_name": "grove_wind_growth.glb",
+        "forest_name": "forest.glb",
+        "log_single": collect(&log_single),
+        "log_forest": collect(&log_forest),
+        "log_obj": collect(&log_obj),
     })
     .to_string()
 }

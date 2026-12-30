@@ -1,0 +1,37 @@
+{
+  "browser": {
+    "files": [
+      "browser-wind-bake-web-light-1440x900.png",
+      "browser-wind-bake-web-dark-1280x800.png"
+    ],
+    "notes": "Built wasm app in Chromium with the same Output rows on; the downloaded and read-back clips are in tests/browser_wind_bake_smoke.mjs.",
+    "query": "wind-bake=1&wind-seconds=2&wind-fps=30&growth-bake=1&growth-seconds=3&output-scroll=196"
+  },
+  "files": [
+    "browser-wind-bake-light-1440x900.png",
+    "browser-wind-bake-dark-1440x900.png",
+    "browser-wind-bake-light-1280x800.png",
+    "browser-wind-bake-dark-1280x800.png"
+  ],
+  "growth_bake": {
+    "enabled": true,
+    "seconds": 3.0,
+    "years_per_second": 0.0
+  },
+  "notes": "Output panel scrolled to the glTF bakes: Wind bake (glTF) on at 2.0 s and 30 fps, Growth bake (glTF) on at 3.0 s with the Year 0 readout. The browser Output panel shows the same labels and units and downloads the same baked GLB (`docs/shots/browser-wind-bake/browser-wind-bake-web-*.png`).",
+  "output_scroll_px": 196.0,
+  "preset": "oak",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "wind_bake": {
+    "enabled": true,
+    "fps": 30,
+    "seconds": 2.0
+  }
+}

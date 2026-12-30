@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.16.0] - 2026-12-30
+
+### Added
+
+- **Browser wind and growth bake.** The browser build runs the desktop wind and growth bake code and downloads the baked GLB: the single-tree GLB has a `wind` rotation clip and a `growth` scale clip on one skin, and the forest GLB has one `growth` clip for every tree. The root node and the clips carry `extras.grove.wind` (`seconds`, `fps`, `keys`, `bones`, `loop`) and `extras.grove.growth` (`seconds`, `lifespan`, `growth_rate`, `start_year`, `end_year`, `years_per_second`, `years`, and `trees` on a forest). The browser Output panel has the desktop **Wind bake (glTF)** and **Growth bake (glTF)** rows with the same labels and units. A bake that cannot run on a row or mode is dropped with its reason in the export log (`drop wind bake: ...`, `drop growth bake: ...`), the same way shader drops are reported; the single-tree OBJ/glTF export now uses the same baked tree and ground props as desktop. Proof in `tests/browser_wind_bake.rs` (2 tests) and the Chromium smoke `tests/browser_wind_bake_smoke.mjs` (downloads the GLB and reads its clips and channel counts back); shots in `docs/shots/browser-wind-bake/`.
+
 ## [0.15.0] - 2026-12-30
 
 ### Added

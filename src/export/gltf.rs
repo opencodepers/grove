@@ -704,11 +704,28 @@ fn build_gltf_impl(
                     })
                 })
                 .collect();
-            animations.push(json!({
+            // The wind clip's own extras block: clip length, key rate, key
+            // count and the number of rotation channels (one per bone).
+            let mut animation = json!({
                 "name": ANIMATION_NAME,
                 "samplers": samplers,
                 "channels": channels,
-            }));
+            });
+            if let Some((_, bake)) = wind {
+                let bake = bake.clamped();
+                animation["extras"] = json!({
+                    "grove": {
+                        "wind": {
+                            "seconds": bake.duration(),
+                            "fps": bake.fps,
+                            "keys": clip.times.len(),
+                            "bones": clip.rotations.len(),
+                            "loop": true,
+                        }
+                    }
+                });
+            }
+            animations.push(animation);
         }
 
         if let Some(clip) = &growth_clip {
@@ -895,6 +912,39 @@ fn build_gltf_impl(
                 "normalMaps": normal_uris
                     .map(|names| json!(names))
                     .unwrap_or_else(|| json!([])),
+            }),
+        );
+    }
+    // Root extras blocks for the baked clips, beside the clip-level growth
+    // readout: the wind block names the clip length, key rate, key count and
+    // bone count; the growth block names the clip length and the age range.
+    if let (Some(clip), Some((_, bake))) = (&clip, wind) {
+        let bake = bake.clamped();
+        grove_extras.insert(
+            "wind".to_owned(),
+            json!({
+                "seconds": bake.duration(),
+                "fps": bake.fps,
+                "keys": clip.times.len(),
+                "bones": clip.rotations.len(),
+                "loop": true,
+            }),
+        );
+    }
+    if let (Some(clip), Some((bake, age, _))) = (&growth_clip, growth) {
+        let bake = bake.clamped();
+        let age = age.clamped();
+        let start_year = clip.years.first().copied().unwrap_or(0.0);
+        grove_extras.insert(
+            "growth".to_owned(),
+            json!({
+                "seconds": bake.duration(),
+                "lifespan": age.lifespan,
+                "growth_rate": age.growth_rate,
+                "start_year": start_year,
+                "end_year": clip.end_age,
+                "years_per_second": clip.years_per_second,
+                "years": [start_year, clip.end_age],
             }),
         );
     }
@@ -1169,7 +1219,7 @@ pub(crate) fn push_indices(
     accessors.len() - 1
 }
 
-pub(crate) fn to_glb(document: &Value, bin: &[u8]) -> Result<Vec<u8>, String> {
+pub fn to_glb(document: &Value, bin: &[u8]) -> Result<Vec<u8>, String> {
     let json = serde_json::to_vec(document).map_err(|e| format!("Cannot write glTF JSON: {e}"))?;
     let mut json_chunk = json;
     while json_chunk.len() % 4 != 0 {

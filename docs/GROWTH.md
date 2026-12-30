@@ -412,9 +412,18 @@ and skin under the node, and one `growth` clip carries the scale channels of
 every tree, each along its own age (from Age spread or the stand age) and seed.
 `extras.grove.growth.trees` lists each tree's `lifespan`, `growth_rate`,
 `start_year`, `end_year` and `years_per_second`; the shared-mesh route writes
-the mesh once and still grows tree by tree. OBJ exports reject the bake, and
-wind bake stays on the single tree glTF row. The browser build downloads the
-same baked GLB.
+the mesh once and still grows tree by tree. OBJ exports drop both bakes with a
+reason in the export log, and wind bake stays on the single tree glTF row (a
+forest wind bake is dropped with its reason in the app and browser export log;
+the CLI rejects it). The root node and the wind clip carry
+`extras.grove.wind = { seconds, fps, keys, bones, loop }`, and the root carries
+`extras.grove.growth = { seconds, lifespan, growth_rate, start_year, end_year,
+years_per_second, years }` beside the clip-level growth block; a forest root
+carries `extras.grove.growth` too. The browser build runs the same bake code
+and Output panel rows and downloads the same baked GLB (`wind` and `growth`
+clips plus the `extras.grove` blocks); a bake that cannot run is dropped with
+`drop wind bake: ...` / `drop growth bake: ...` in the export log, the same way
+shader drops are reported.
 
 ## Proof and pictures
 
@@ -460,6 +469,20 @@ same baked GLB.
 - `docs/shots/growth-bake/` holds the 1440x900 and 1280x800 app screenshots
   with the single tree bent by GPU wind and the Output panel scrolled to the
   Wind bake and Growth bake rows, plus `scene.json`.
+- `tests/browser_wind_bake.rs` (2 tests) checks the browser export path
+  downloads a GLB with the `wind` and `growth` clips, their channel counts and
+  the root and clip `extras.grove.wind` / `extras.grove.growth` blocks, and
+  that a bake that cannot run (wind on a forest, either bake on OBJ) is dropped
+  with its reason. `tests/browser_wind_bake_smoke.mjs` drives the built wasm
+  app in Chromium: both Output rows on, glTF export clicked and the downloaded
+  GLB read back (single tree: 181 bones, `wind` 181 rotation channels, `growth`
+  181 scale channels; 20-tree forest: `growth` 3620 channels over 20 trees;
+  forest wind and OBJ bakes log their drop reasons).
+- `docs/shots/browser-wind-bake/` holds the 1440x900 and 1280x800 desktop
+  (`browser-wind-bake-<theme>-<size>.png`) and browser app
+  (`browser-wind-bake-web-<theme>-<size>.png`) shots in light and dark with the
+  Wind bake and Growth bake rows on, plus `scene.json`. `tools/render_batch12.rs`
+  draws the desktop shots.
 - `docs/shots/age/` holds the age proof shots at 1440x900 and 1280x800 in dark
   and light: `age-growth-<theme>-<size>.png` with the Growth window and age
   preview strip open, `age-tree-<theme>-<size>.png` with the viewport scrub bar

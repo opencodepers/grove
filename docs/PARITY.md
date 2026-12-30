@@ -486,7 +486,7 @@ responses extend it and no copy replaces it.
 ### What is not verified here
 
 - **Per-tree mesh variation in the viewport.** An instanced group of a species and LOD shares one canonical mesh; per-tree shape variation (height and width scale, slow twist, top lean and a branch-spread lump derived from the tree seed offset and index) is baked into its instance data and applied by the instanced vertex shader. Full per-tree variation-seed meshes (different branch counts or curves) are still built for exports, the billboard bake and the software preview, not for the instanced viewport groups.
-- **Browser runtime.** The browser build compiles the same instanced pipelines and WGSL shader; it was not driven interactively by an automated browser test here.
+- **Browser runtime.** The browser build compiles the same instanced pipelines and WGSL shader; the Chromium smoke test drives the Output panel bakes and downloads, not the interactive viewport.
 - **Vendor GPUs.** The GPU render check ran on Mesa lavapipe (software Vulkan) in this environment, not on a hardware card.
 
 ## GPU wind and growth bake
@@ -497,8 +497,10 @@ responses extend it and no copy replaces it.
 | Per-tree shape variation in instances | Height and width scale, twist, lean and lump in the instance data; one shared mesh and draw call per material part | n/a | Exports keep full per-tree meshes | Shared shader and instance data |
 | GPU pose matches CPU pose | `SceneRenderer::debug_world_positions` reads the instanced shader's world positions back from the GPU | `tests/wind_channels.rs` holds every bark, root and leaf vertex to `wind::apply_place` within 0.1 mm | n/a | Shared shader |
 | Growth animation bake | Output panel **Growth bake (glTF)** row with seconds (0.5 to 10) and **yr/s** | `--growth-bake on\|off`, `--growth-seconds`, `--growth-years-per-second`; MCP `growth_bake`, `growth_seconds`, `growth_years_per_second`; rejects OBJ | `growth` clip: one scale channel per skeleton joint, 30 keys/s, trunk first then branch order, leafy bones later, seed shifts timing, last key 1.0 | Same exporter and browser download |
-| Growth bake in a forest glTF/GLB | Same **Growth bake (glTF)** row in Forest mode | Same flags; wind bake is refused for forests | One `growth` clip for the whole stand, one skin and joint set per tree, each tree growing along its own age and seed, in the per-tree and shared-mesh routes; `extras.grove.growth.trees` lists each tree's years | Same exporter |
+| Growth bake in a forest glTF/GLB | Same **Growth bake (glTF)** row in Forest mode; wind bake is dropped with its reason in the Output log | Same flags; the CLI rejects wind bake for forests, while the app and browser drop it with the reason | One `growth` clip for the whole stand, one skin and joint set per tree, each tree growing along its own age and seed, in the per-tree and shared-mesh routes; `extras.grove.growth.trees` lists each tree's years | Same exporter |
 | Wind and growth in one GLB | Both rows on in the Output panel | `--wind-bake on --growth-bake on`; MCP both flags | One skin and joint set, `wind` rotation clips and `growth` scale clip side by side | Shared exporter |
+| Browser wind and growth bake | Output panel **Wind bake (glTF)** and **Growth bake (glTF)** rows, same labels and units | n/a (browser) | Downloads the same GLB: `wind` and `growth` clips on one skin, forest `growth` clip, `extras.grove.wind` and `extras.grove.growth` on the root and the clips | Same Rust bake code; `tests/browser_wind_bake_smoke.mjs` ticks both rows in Chromium, exports and reads the clip names and channel counts back from the downloaded GLB |
+| A bake that cannot run | Dropped with a reason in the Output log (`drop wind bake: ...`, `drop growth bake: ...`) | CLI rejects the same request with an error; MCP returns it | The export itself still succeeds without that clip | Same drop reasons in the export log |
 
 ### What is verified
 
@@ -510,6 +512,18 @@ responses extend it and no copy replaces it.
 - `tests/wind_channels.rs` checks the instanced GPU single-tree pose against
   `wind::apply_place` within 0.1 mm at three wind moments and checks that two
   trees of one instanced group differ in shape from instance data alone.
+- `tests/browser_wind_bake.rs` (2 tests) checks the browser export path
+  downloads a GLB with the `wind` and `growth` clips, their channel counts
+  and the `extras.grove.wind` / `extras.grove.growth` blocks, and that a bake
+  that cannot run (wind on a forest, either bake on OBJ) is dropped with its
+  reason. `tests/browser_wind_bake_smoke.mjs` drives the real wasm build in
+  Chromium: both Output rows on, glTF export clicked, downloaded GLB JSON chunk
+  read back (single tree: 181 bones, `wind` 181 rotation channels, `growth`
+  181 scale channels; 20-tree forest: `growth` 3620 channels over 20 trees;
+  the forest wind bake and both OBJ bakes log their drop reasons).
+- `docs/shots/browser-wind-bake/` holds the 1440x900 and 1280x800 shots in
+  light and dark: the desktop Output panel scrolled to both bake rows on, and
+  the built browser app with the same rows on, plus `scene.json`.
 - `docs/shots/growth-bake/` holds the 1440x900 and 1280x800 app screenshots
   (GPU-wound single tree, Output panel with Wind bake and Growth bake on) and
   `scene.json`. Both images were opened and checked.

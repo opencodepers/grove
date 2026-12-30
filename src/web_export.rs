@@ -261,6 +261,10 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
         ),
         None => input.materials.clone(),
     };
+    // The single-tree rows bake AO and normal maps exactly as the desktop job
+    // does, so the browser download carries the same vertex colours.
+    let mut baked_tree = input.tree.clone();
+    crate::tree::generator::bake_tree(&mut baked_tree, &single_materials);
     match kind {
         ExportKind::Obj => {
             if let Some(forest) = &input.forest {
@@ -295,18 +299,14 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 ));
             }
             let props =
-                crate::tree::props::scene_props(&input.ground_props, &input.params, &input.tree);
-            let files = export_obj_scene(name, &input.tree, props.as_ref(), &single_materials)?;
+                crate::tree::props::scene_props(&input.ground_props, &input.params, &baked_tree);
+            let files = export_obj_scene(name, &baked_tree, props.as_ref(), &single_materials)?;
             Ok(format!("OBJ: downloaded {files}."))
         }
         ExportKind::Gltf => {
             if let Some(forest) = &input.forest {
-                if input.wind_bake.enabled {
-                    return Err(
-                        "wind bake works on the single tree glTF row, not the forest export"
-                            .to_owned(),
-                    );
-                }
+                // Wind bake is dropped for forests by `bake_drop_lines`; the
+                // growth clip is baked by the forest exporter below.
                 let trees =
                     crate::tree::forest::ForestScene::build_export_at_with_variation_and_materials(
                         &input.params,
@@ -343,11 +343,11 @@ fn run_kind(kind: ExportKind, input: &ExportInput) -> Result<String, String> {
                 ));
             }
             let props =
-                crate::tree::props::scene_props(&input.ground_props, &input.params, &input.tree);
+                crate::tree::props::scene_props(&input.ground_props, &input.params, &baked_tree);
             let file = export_gltf_scene_with(
                 name,
                 "glb",
-                &input.tree,
+                &baked_tree,
                 props.as_ref(),
                 &input.materials,
                 &input.wind,
@@ -495,6 +495,11 @@ pub fn run_export(input: &ExportInput, kinds: Vec<ExportKind>) -> Vec<(bool, Str
                     for line in input.materials.shader_report_lines() {
                         lines.push((false, format!("Shader: {line}")));
                     }
+                }
+                // A bake that cannot run on this row is dropped with its reason
+                // in the log, the same way the shader drops are reported.
+                for line in crate::export::job::bake_drop_lines(kind, input) {
+                    lines.push((true, format!("Bake: {line}")));
                 }
             }
             Err(error) => lines.push((true, format!("{}: failed, {error}", kind.label()))),

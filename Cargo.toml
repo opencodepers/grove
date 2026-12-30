@@ -317,3 +317,8 @@ required-features = ["desktop"]
 name = "render_batch11"
 path = "tools/render_batch11.rs"
 required-features = ["desktop"]
+
+[[bin]]
+name = "render_batch12"
+path = "tools/render_batch12.rs"
+required-features = ["desktop"]

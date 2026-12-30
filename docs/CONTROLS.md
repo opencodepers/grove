@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 226 controls work, 0 is disabled.
+Totals: 227 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -215,7 +215,8 @@ Totals: 226 controls work, 0 is disabled.
 | Output | Export all | works | Runs every row in order. |
 | Output | Clear | works | Empties the log. |
 | Output | Copy | works | Copies the log to the clipboard. |
-| Output | Growth bake | works | Bakes the growth clip into glTF along the age curve and sets the clip length in seconds. |
+| Output | Wind bake | works | Bakes the wind rotation clip into glTF with its length in seconds and frames per second; the browser build runs the same bake and drops it with the reason in the log when the row cannot carry it. |
+| Output | Growth bake | works | Bakes the growth clip into glTF along the age curve and sets the clip length in seconds; the browser build runs the same bake and drops it with the reason in the log when the row cannot carry it. |
 | Output | Growth years per second | works | Years of life each second of clip time covers, with the clip's year readout; 0 spreads the whole life over the clip. |
 | Roots | On | works | Turns the procedural root system on. |
 | Roots | Off | works | Turns the root system off; the tree is exactly the classic tree. |

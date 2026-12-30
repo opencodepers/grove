@@ -907,6 +907,16 @@ fn finish_forest(
             Value::Object(lod_by_species),
         );
     }
+    // The stand growth block at the root, beside the clip-level trees list.
+    if let Some(growth) = animations
+        .iter()
+        .find(|animation| {
+            animation["name"].as_str() == Some(crate::export::growth_bake::ANIMATION_NAME)
+        })
+        .and_then(|animation| animation["extras"]["grove"]["growth"].as_object())
+    {
+        grove_extras.insert("growth".to_owned(), Value::Object(growth.clone()));
+    }
     if !grove_extras.is_empty() {
         document["extras"] = json!({ "grove": grove_extras });
     }
