@@ -1,0 +1,47 @@
+{
+  "browser": {
+    "files": [
+      "lod-fade-web-light-1440x900.png",
+      "lod-fade-web-dark-1280x800.png"
+    ],
+    "note": "Built wasm app in Chromium with the Forest panel scrolled to the LOD section: LOD fade 0.12, status bar 16 draw calls and 14 rebuilt.",
+    "query": "mode=forest&lod-fade=0.12&forest-count=14&forest-width=36&forest-depth=30&forest-age=45&forest-seed=41&forest-spacing=0.8&theme=light|dark"
+  },
+  "camera": {
+    "distance_m": 21.8,
+    "pitch": 0.24,
+    "yaw": 0.55,
+    "zoomed_from_m": 38.0
+  },
+  "files": [
+    "lod-fade-light-1440x900.png",
+    "lod-fade-dark-1440x900.png",
+    "lod-fade-light-1280x800.png",
+    "lod-fade-dark-1280x800.png"
+  ],
+  "forest": {
+    "age_years": 45.0,
+    "count": 14,
+    "depth_m": 30.0,
+    "lod_fade": 0.12,
+    "seed": 41,
+    "width_m": 36.0
+  },
+  "hard_switch": {
+    "files": [
+      "lod-fade-off-light-1440x900.png",
+      "lod-fade-off-dark-1280x800.png"
+    ],
+    "lod_fade": 0.0
+  },
+  "notes": "Forest mode after a zoom from 38 m to 21.8 m: the 14-oak stand has trees caught inside the LOD crossfade band, drawn as a pixel dissolve between the outgoing and incoming LOD in the same instanced groups (status bar draw calls unchanged), with the Forest panel scrolled to the LOD section showing LOD fade 0.12. The hard-switch pair (lod-fade-off-*.png) is the same forest and camera with LOD fade 0.00. The browser pair (lod-fade-web-*.png) is the same forest and fade in the built wasm app.",
+  "preset": "oak",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

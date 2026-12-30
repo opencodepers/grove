@@ -48,6 +48,9 @@ fn five_hundred_trees_draw_in_an_order_of_magnitude_fewer_calls() {
         spacing: 0.0,
         cluster_strength: 0.0,
         seed: 7,
+        // The hard switch: one group per tree. The crossfade band is proved
+        // in tests/lod_fade.rs.
+        lod_fade: 0.0,
         ..ForestParams::default()
     };
     let camera = ForestCamera::new(Vec3::new(0.0, 14.0, 78.0), 55.0, &params, 4);
@@ -262,7 +265,6 @@ fn a_one_species_change_rebuilds_only_trees_in_the_changed_tiles() {
             scale: 1.0,
             rotation: 0.0,
             species: 0,
-            ..PaintBrush::default()
         },
         1234,
         vec![[0.0, 0.0]],
@@ -303,7 +305,9 @@ fn lod_selection_is_stable_for_a_camera_moving_across_a_threshold() {
     let height = 10.0f32;
     let half = (camera.fov_degrees * 0.5).to_radians();
     let distance_for = |fraction: f32| height / (2.0 * half.tan() * fraction);
-    assert!(LOD_HYSTERESIS > 0.0);
+    const {
+        assert!(LOD_HYSTERESIS > 0.0);
+    };
 
     // Around the LOD0/LOD1 switch: a 5 percent wobble either side of the
     // threshold must not change a level that is already settled.
@@ -452,6 +456,7 @@ fn the_instanced_gpu_path_draws_and_bends_in_the_wind() {
             materials: group.materials,
             card_texture: group.card_texture,
             instances: group.instances,
+            fades: group.fades,
         })
         .collect();
     assert!(!groups.is_empty());

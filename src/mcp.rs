@@ -988,11 +988,14 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         forest_cluster: None,
         forest_cluster_size: None,
         forest_tilt: None,
+        lod_fade: None,
         forest_width: None,
         forest_depth: None,
         preset_file: None,
         season: None,
         season_amount: None,
+        season_blend: None,
+        season_blend_seconds: None,
         stage: None,
         stage_blend: None,
         stage_spread: None,
@@ -1033,6 +1036,10 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     }
     options.season_amount =
         optional_f32(args, "season_amount")?.or(optional_f32(args, "seasonAmount")?);
+    options.season_blend =
+        optional_f32(args, "season_blend")?.or(optional_f32(args, "seasonBlend")?);
+    options.season_blend_seconds =
+        optional_f32(args, "season_blend_seconds")?.or(optional_f32(args, "seasonBlendSeconds")?);
     if let Some(value) = optional_str(args, "stage") {
         options.stage = Some(
             crate::tree::growth::GrowthStage::parse(&value).ok_or_else(|| {
@@ -1579,6 +1586,7 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     options.forest_cluster_size =
         optional_f32(args, "forest_cluster_size")?.or(optional_f32(args, "forestClusterSize")?);
     options.forest_tilt = optional_f32(args, "forest_tilt")?.or(optional_f32(args, "forestTilt")?);
+    options.lod_fade = optional_f32(args, "lod_fade")?.or(optional_f32(args, "lodFade")?);
     options.forest_width =
         optional_f32(args, "forest_width")?.or(optional_f32(args, "forestWidth")?);
     options.forest_depth =
@@ -2039,6 +2047,7 @@ fn tool_list() -> Vec<Value> {
                     "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1; 0 keeps the even spread." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
+                    "lod_fade": { "type": "number", "description": "LOD crossfade band as a fraction of the switch distance, 0 to 0.12; 0 switches hard." },
                     "competition": { "type": "boolean", "description": "Competition over time: close same-layer trees shade each other, the smaller one grows slower and can die out. Off by default." },
                     "competition_strength": { "type": "number", "description": "How strongly shade slows the smaller tree, 0 to 1." },
                     "competition_shading": { "type": "number", "description": "How strongly close same-layer neighbours shade each other, 0 to 1." },
@@ -2060,6 +2069,8 @@ fn tool_list() -> Vec<Value> {
                     "snow_load": { "type": "number", "description": "Snow load amount, 0 to 1. 0 keeps the old shape; 1 uses the full season snow." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
+                    "season_blend": { "type": "number", "description": "GPU season blend for previews, 0 (previous season) to 1 (settled season), default 1. Exports write the settled season." },
+                    "season_blend_seconds": { "type": "number", "description": "Seconds a season change takes to animate in the viewport, 0 to 10, default 1.5." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
                     "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
                     "age": { "type": "number", "description": "Age in years, 0 to the lifespan. Drives the stage and blend along the age curve: fast when young, slow when old." },
@@ -2199,6 +2210,7 @@ fn tool_list() -> Vec<Value> {
                     "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1; 0 keeps the even spread." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
+                    "lod_fade": { "type": "number", "description": "LOD crossfade band as a fraction of the switch distance, 0 to 0.12; 0 switches hard." },
                     "competition": { "type": "boolean", "description": "Competition over time: close same-layer trees shade each other, the smaller one grows slower and can die out. Off by default." },
                     "competition_strength": { "type": "number", "description": "How strongly shade slows the smaller tree, 0 to 1." },
                     "competition_shading": { "type": "number", "description": "How strongly close same-layer neighbours shade each other, 0 to 1." },
@@ -2220,6 +2232,8 @@ fn tool_list() -> Vec<Value> {
                     "snow_load": { "type": "number", "description": "Snow load amount, 0 to 1. 0 keeps the old shape; 1 uses the full season snow." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
+                    "season_blend": { "type": "number", "description": "GPU season blend for previews, 0 (previous season) to 1 (settled season), default 1. Exports write the settled season." },
+                    "season_blend_seconds": { "type": "number", "description": "Seconds a season change takes to animate in the viewport, 0 to 10, default 1.5." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
                     "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
                     "age": { "type": "number", "description": "Age in years, 0 to the lifespan. Drives the stage and blend along the age curve: fast when young, slow when old." },
@@ -2335,6 +2349,7 @@ fn tool_list() -> Vec<Value> {
                     "forest_cluster": { "type": "number", "description": "Cluster strength from 0 to 1." },
                     "forest_cluster_size": { "type": "number", "description": "Cluster patch size in meters." },
                     "forest_tilt": { "type": "number", "description": "Natural tilt away from vertical in degrees." },
+                    "lod_fade": { "type": "number", "description": "LOD crossfade band as a fraction of the switch distance, 0 to 0.12; 0 switches hard." },
                     "competition": { "type": "boolean", "description": "Competition over time: close same-layer trees shade each other, the smaller one grows slower and can die out. Off by default." },
                     "competition_strength": { "type": "number", "description": "How strongly shade slows the smaller tree, 0 to 1." },
                     "competition_shading": { "type": "number", "description": "How strongly close same-layer neighbours shade each other, 0 to 1." },
@@ -2356,6 +2371,8 @@ fn tool_list() -> Vec<Value> {
                     "snow_load": { "type": "number", "description": "Snow load amount, 0 to 1. 0 keeps the old shape; 1 uses the full season snow." },
                     "season": string_arg("Optional season: spring, summer, autumn or winter."),
                     "season_amount": { "type": "number", "description": "Season blend from 0 (previous season) to 1 (selected season), default 1." },
+                    "season_blend": { "type": "number", "description": "GPU season blend for previews, 0 (previous season) to 1 (settled season), default 1. Exports write the settled season." },
+                    "season_blend_seconds": { "type": "number", "description": "Seconds a season change takes to animate in the viewport, 0 to 10, default 1.5." },
                     "stage": string_arg("Optional growth stage: seedling, sapling, young, mature or old."),
                     "stage_blend": { "type": "number", "description": "Growth stage blend from 0 (selected stage) to 1 (next older stage), default 0." },
                     "age": { "type": "number", "description": "Age in years, 0 to the lifespan. Drives the stage and blend along the age curve: fast when young, slow when old." },

@@ -144,7 +144,8 @@ struct GpuVertex {
 
 /// One tree's instance data in a GPU instance buffer: the transform rows with
 /// the translation in `w`, the tint with the wind seed phase in `w`, and the
-/// ground place (x, z metres, seed phase in turns, unused).
+/// ground place (x, z metres, seed phase in turns, signed LOD crossfade
+/// weight: 1.0 outside a fade band).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GpuInstance {
@@ -203,10 +204,23 @@ impl GpuInstance {
                 instance.tint[2],
                 seed_phase,
             ],
-            place: [instance.position[0], instance.position[1], seed_phase, 0.0],
+            place: [instance.position[0], instance.position[1], seed_phase, 1.0],
             shape,
             shape2,
         }
+    }
+
+    /// Set the signed LOD crossfade weight in the unused place slot: positive
+    /// keeps pixels where the dissolve noise is below the weight, negative
+    /// keeps pixels where it is above `1 - |weight|`, 1 draws whole. No
+    /// instance size changes, so the buffer layout stays as it was.
+    pub fn with_fade(mut self, fade: f32) -> Self {
+        self.place[3] = if fade.is_finite() {
+            fade.clamp(-1.0, 1.0)
+        } else {
+            1.0
+        };
+        self
     }
 
     /// The instance data of the single tree in the viewport: identity
@@ -223,7 +237,7 @@ impl GpuInstance {
                 [0.0, 0.0, 1.0, 0.0],
             ],
             tint_seed: [1.0, 1.0, 1.0, seed_phase],
-            place: [0.0, 0.0, seed_phase, 0.0],
+            place: [0.0, 0.0, seed_phase, 1.0],
             shape: [1.0, 1.0, 0.0, 0.0],
             shape2: [0.0, 0.0, 0.0, height.max(0.25)],
         }
@@ -276,6 +290,16 @@ struct ForestWindUniform {
     b: [f32; 4],
     /// (gust speed, time, wind speed, gust scale).
     c: [f32; 4],
+    /// Season blend carried in the same uniform as the wind. rgb fields are
+    /// effective sRGB colours; the alpha of the leaf rows is the season leaf
+    /// density and the alpha of the bark rows the snow amount.
+    s_leaf_from: [f32; 4],
+    s_leaf_to: [f32; 4],
+    s_bark_from: [f32; 4],
+    s_bark_to: [f32; 4],
+    /// x: 0..1 amount, y: 1 when the blend overrides the material colours,
+    /// snow and leaf density, zw: spare.
+    s_blend: [f32; 4],
 }
 
 #[repr(C)]
@@ -318,6 +342,9 @@ pub struct ForestGroup {
     pub card_texture: Option<image::RgbaImage>,
     /// One entry per tree: transform, tint and wind place.
     pub instances: Vec<TreeInstance>,
+    /// Parallel to `instances`: signed LOD crossfade weight of each tree, 1.0
+    /// (or shorter than `instances`) for a tree drawn whole.
+    pub fades: Vec<f32>,
 }
 
 impl ForestGroup {
@@ -330,6 +357,7 @@ impl ForestGroup {
 }
 
 struct GpuForestGroup {
+    name: String,
     bark: MaterialGpu,
     leaves: MaterialGpu,
     cards: MaterialGpu,
@@ -339,6 +367,40 @@ struct GpuForestGroup {
     instance_buffer: wgpu::Buffer,
     instance_count: u32,
     materials: Materials,
+    /// The tree instances the buffer was last filled from, so a fade-only
+    /// update can tell whether the buffer needs a rewrite.
+    instances: Vec<TreeInstance>,
+    /// Parallel to `instances`: the signed LOD crossfade weights in the buffer.
+    fades: Vec<f32>,
+    /// The reference height of the group's mesh, passed to each instance.
+    height: f32,
+    /// The seed of a single-tree group.
+    seed: u64,
+    /// True for the single tree's groups, which always hold one instance.
+    single: bool,
+}
+
+/// The one instance of a single-tree group: identity transform, white tint,
+/// the tree's own seed and no shape variation, so the GPU pose matches the CPU
+/// reference pose exactly.
+fn single_instance(seed: u64) -> TreeInstance {
+    TreeInstance {
+        index: 0,
+        position: [0.0, 0.0],
+        ground_height: 0.0,
+        rotation_degrees: 0.0,
+        scale: 1.0,
+        seed_offset: seed,
+        species: 0,
+        tint: [1.0; 3],
+        tilt_degrees: [0.0; 2],
+        shade: 0.0,
+        survival: 1.0,
+        competition_speed: 1.0,
+        soil_height: 1.0,
+        soil_leaf: 1.0,
+        age: None,
+    }
 }
 
 // GPU state for the 3D viewport.
@@ -379,6 +441,10 @@ pub struct SceneRenderer {
     camera_buffer: wgpu::Buffer,
     /// The forest wind uniform (group 0, binding 1).
     forest_wind: wgpu::Buffer,
+    /// The wind and season blend values last written into that uniform.
+    wind_uniform: ForestWindUniform,
+    /// The season blend last written into the wind uniform.
+    season_blend: crate::tree::season::SeasonBlend,
     /// The wind clock last written to the instanced shader, in seconds.
     wind_time: Cell<f32>,
     camera_bind_group: wgpu::BindGroup,
@@ -408,6 +474,9 @@ pub struct SceneRenderer {
     /// The single tree in the viewport, drawn through the same instanced
     /// wind shader as the forest. None keeps the non-instanced path.
     single_group: Option<GpuForestGroup>,
+    /// The neighbouring LOD of the single tree while the viewport is inside a
+    /// crossfade band: the same instanced path with the partner weight.
+    single_fade_group: Option<GpuForestGroup>,
     /// The layout shared by every material pipeline, kept so the debug
     /// readback pipeline can use the same bind groups.
     material_pipeline_layout: wgpu::PipelineLayout,
@@ -445,8 +514,10 @@ impl SceneRenderer {
             "camera layout",
             &[
                 uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
-                // The forest wind settings for the instanced vertex shader.
-                uniform_entry(1, wgpu::ShaderStages::VERTEX),
+                // The forest wind and season blend settings: the vertex
+                // shader sways the trees, the fragment shader mixes leaf
+                // colour, leaf drop and snow from the same uniform.
+                uniform_entry(1, wgpu::ShaderStages::VERTEX_FRAGMENT),
             ],
         );
         let material_layout = layout(
@@ -1005,6 +1076,17 @@ impl SceneRenderer {
             ao_uniform,
             camera_buffer,
             forest_wind,
+            wind_uniform: ForestWindUniform {
+                a: [0.0; 4],
+                b: [0.0; 4],
+                c: [0.0; 4],
+                s_leaf_from: [1.0, 1.0, 1.0, 1.0],
+                s_leaf_to: [1.0, 1.0, 1.0, 1.0],
+                s_bark_from: [1.0, 1.0, 1.0, 0.0],
+                s_bark_to: [1.0, 1.0, 1.0, 0.0],
+                s_blend: [1.0, 0.0, 0.0, 0.0],
+            },
+            season_blend: crate::tree::season::SeasonBlend::off(),
             wind_time: Cell::new(0.0),
             camera_bind_group,
             material_layout,
@@ -1023,6 +1105,7 @@ impl SceneRenderer {
             prop_grass_mesh: None,
             forest_groups: Vec::new(),
             single_group: None,
+            single_fade_group: None,
             material_pipeline_layout,
             draw_calls: Cell::new(0),
             grid,
@@ -1074,41 +1157,103 @@ impl SceneRenderer {
         materials: &Materials,
         seed: u64,
     ) {
+        self.upload_single_tree_lods(device, queue, &[(tree, 1.0)], cards, materials, seed);
+    }
+
+    /// Upload one or two LOD meshes of the single tree for the instanced GPU
+    /// wind path, each with its signed crossfade weight: the tree's current
+    /// level, and inside a fade band the neighbouring level next to it. Both
+    /// draw through the same instanced pipeline as the forest, one draw call
+    /// per material part each, and share the cards of the first.
+    pub fn upload_single_tree_lods(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lods: &[(&TreeMesh, f32)],
+        cards: &TreeMesh,
+        materials: &Materials,
+        seed: u64,
+    ) {
+        let Some((tree, _)) = lods.first() else {
+            return;
+        };
         self.upload_tree(device, queue, tree);
         self.card_mesh = GpuMesh::new(device, queue, "cards", &cards.leaves, true);
-        let group = ForestGroup {
-            name: "single tree".to_owned(),
-            bark: crate::tree::forest::merge_meshes(&tree.bark, &tree.roots),
-            leaves: tree.leaves.clone(),
-            cards: cards.leaves.clone(),
-            materials: materials.clone(),
-            card_texture: None,
-            instances: vec![TreeInstance {
-                index: 0,
-                position: [0.0, 0.0],
-                ground_height: 0.0,
-                rotation_degrees: 0.0,
-                scale: 1.0,
-                seed_offset: seed,
-                species: 0,
-                tint: [1.0; 3],
-                tilt_degrees: [0.0; 2],
-                shade: 0.0,
-                survival: 1.0,
-                competition_speed: 1.0,
-                soil_height: 1.0,
-                soil_leaf: 1.0,
-                age: None,
-            }],
+        let mut built = Vec::with_capacity(2);
+        for (index, (mesh, fade)) in lods.iter().take(2).enumerate() {
+            let group = ForestGroup {
+                name: if index == 0 {
+                    "single tree".to_owned()
+                } else {
+                    "single tree fade".to_owned()
+                },
+                bark: crate::tree::forest::merge_meshes(&mesh.bark, &mesh.roots),
+                leaves: mesh.leaves.clone(),
+                cards: if index == 0 {
+                    cards.leaves.clone()
+                } else {
+                    MeshData::default()
+                },
+                materials: materials.clone(),
+                card_texture: None,
+                instances: vec![single_instance(seed)],
+                fades: vec![*fade],
+            };
+            built.push(GpuForestGroup::new(
+                device,
+                queue,
+                &self.material_layout,
+                &self.sampler,
+                &group,
+                true,
+            ));
+        }
+        let mut built = built.into_iter();
+        self.single_group = built.next();
+        self.single_fade_group = built.next();
+    }
+
+    /// Rewrite the LOD crossfade weights of the single tree's groups in place,
+    /// without re-uploading any mesh. `primary` belongs to the group of the
+    /// current level and `partner` to the neighbouring level, present exactly
+    /// while the tree is inside a fade band. Returns false when the loaded
+    /// groups do not match the request, so the caller uploads the LODs again.
+    pub fn set_single_fade(
+        &mut self,
+        queue: &wgpu::Queue,
+        primary: f32,
+        partner: Option<f32>,
+    ) -> bool {
+        let Some(group) = self.single_group.as_mut() else {
+            return false;
         };
-        self.single_group = Some(GpuForestGroup::new(
-            device,
-            queue,
-            &self.material_layout,
-            &self.sampler,
-            &group,
-            true,
-        ));
+        if partner.is_some() != self.single_fade_group.is_some() {
+            return false;
+        }
+        let clean = |fade: f32| {
+            if fade.is_finite() {
+                fade.clamp(-1.0, 1.0)
+            } else {
+                1.0
+            }
+        };
+        let primary = clean(primary);
+        let data = [GpuInstance::single(group.seed, group.height).with_fade(primary)];
+        queue.write_buffer(&group.instance_buffer, 0, bytemuck::cast_slice(&data));
+        group.fades = vec![primary];
+        if let (Some(partner), Some(partner_group)) = (partner, self.single_fade_group.as_mut()) {
+            let partner = clean(partner);
+            let data = [
+                GpuInstance::single(partner_group.seed, partner_group.height).with_fade(partner),
+            ];
+            queue.write_buffer(
+                &partner_group.instance_buffer,
+                0,
+                bytemuck::cast_slice(&data),
+            );
+            partner_group.fades = vec![partner];
+        }
+        true
     }
 
     /// Replace the cards of the single-tree instanced group. An empty mesh
@@ -1159,7 +1304,10 @@ impl SceneRenderer {
         let groups: Vec<&GpuForestGroup> = if !self.forest_groups.is_empty() {
             self.forest_groups.iter().collect()
         } else {
-            self.single_group.iter().collect()
+            self.single_group
+                .iter()
+                .chain(self.single_fade_group.iter())
+                .collect()
         };
         let mut out = Vec::new();
         if groups.is_empty() {
@@ -1437,6 +1585,71 @@ impl SceneRenderer {
             .collect();
     }
 
+    /// Refresh the instance buffers of the current forest groups from a new
+    /// group plan for a moved camera: same groups, same meshes, only the
+    /// crossfade weights and, at a level flip, the membership of each group
+    /// change. Returns false when the plan does not name exactly the loaded
+    /// groups, so the caller uploads the whole forest again.
+    pub fn update_forest_fades(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        plan: &[crate::tree::forest::GroupPlan],
+    ) -> bool {
+        if self.forest_groups.is_empty() || plan.len() != self.forest_groups.len() {
+            return false;
+        }
+        let mut order = Vec::with_capacity(plan.len());
+        for planned in plan {
+            let Some(index) = self
+                .forest_groups
+                .iter()
+                .position(|group| group.name == planned.name)
+            else {
+                return false;
+            };
+            if order.contains(&index) {
+                return false;
+            }
+            order.push(index);
+        }
+        for (planned, &index) in plan.iter().zip(&order) {
+            let group = &mut self.forest_groups[index];
+            if group.single {
+                continue;
+            }
+            let fades: Vec<f32> = (0..planned.instances.len())
+                .map(|index| planned.fades.get(index).copied().unwrap_or(1.0))
+                .collect();
+            if group.instances == planned.instances && group.fades == fades {
+                continue;
+            }
+            let data: Vec<GpuInstance> = planned
+                .instances
+                .iter()
+                .enumerate()
+                .map(|(index, instance)| {
+                    GpuInstance::from_tree(instance, group.height).with_fade(fades[index])
+                })
+                .collect();
+            if data.len() == group.instance_count as usize {
+                queue.write_buffer(&group.instance_buffer, 0, bytemuck::cast_slice(&data));
+            } else {
+                group.instance_buffer = create_buffer(
+                    device,
+                    queue,
+                    &format!("{} instances", group.name),
+                    bytemuck::cast_slice(&data),
+                    wgpu::BufferUsages::VERTEX,
+                );
+                group.instance_count = data.len() as u32;
+            }
+            group.instances = planned.instances.clone();
+            group.fades = fades;
+        }
+        true
+    }
+
     /// Drop the forest groups, so the next frame draws the single tree again.
     pub fn clear_forest(&mut self) {
         self.forest_groups.clear();
@@ -1452,23 +1665,85 @@ impl SceneRenderer {
         }
         let time = if time.is_finite() { time.max(0.0) } else { 0.0 };
         let direction = wind.direction();
-        let uniform = ForestWindUniform {
-            a: [
-                direction.x,
-                direction.z,
-                wind.strength,
-                wind.trunk.clamp(0.0, 2.0),
-            ],
-            b: [
-                wind.gust_amount,
-                wind.flutter.clamp(0.0, 2.0),
-                wind.gust_strength,
-                wind.gust_length,
-            ],
-            c: [wind.gust_speed, time, wind.speed, wind.gust_scale],
-        };
-        queue.write_buffer(&self.forest_wind, 0, bytemuck::bytes_of(&uniform));
+        self.wind_uniform.a = [
+            direction.x,
+            direction.z,
+            wind.strength,
+            wind.trunk.clamp(0.0, 2.0),
+        ];
+        self.wind_uniform.b = [
+            wind.gust_amount,
+            wind.flutter.clamp(0.0, 2.0),
+            wind.gust_strength,
+            wind.gust_length,
+        ];
+        self.wind_uniform.c = [wind.gust_speed, time, wind.speed, wind.gust_scale];
+        queue.write_buffer(&self.forest_wind, 0, bytemuck::bytes_of(&self.wind_uniform));
         self.wind_time.set(time);
+    }
+
+    /// Write the GPU season blend into the same uniform the wind uses. The
+    /// shader tints leaves and bark, drops leaves and mixes snow per frame
+    /// from these values, so a season change never rebuilds a mesh. A blend
+    /// with amount 1 turns the override off and leaves the material uniforms
+    /// in charge.
+    pub fn set_season_blend(
+        &mut self,
+        queue: &wgpu::Queue,
+        blend: &crate::tree::season::SeasonBlend,
+    ) {
+        let clean3 = |colour: [f32; 3]| -> [f32; 4] {
+            [
+                if colour[0].is_finite() {
+                    colour[0].clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+                if colour[1].is_finite() {
+                    colour[1].clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+                if colour[2].is_finite() {
+                    colour[2].clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+                0.0,
+            ]
+        };
+        let unit = |value: f32| -> f32 {
+            if value.is_finite() {
+                value.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let mut leaf_from = clean3(blend.leaf_from);
+        leaf_from[3] = unit(blend.density_from);
+        let mut leaf_to = clean3(blend.leaf_to);
+        leaf_to[3] = unit(blend.density_to);
+        let mut bark_from = clean3(blend.bark_from);
+        bark_from[3] = unit(blend.snow_from);
+        let mut bark_to = clean3(blend.bark_to);
+        bark_to[3] = unit(blend.snow_to);
+        self.wind_uniform.s_leaf_from = leaf_from;
+        self.wind_uniform.s_leaf_to = leaf_to;
+        self.wind_uniform.s_bark_from = bark_from;
+        self.wind_uniform.s_bark_to = bark_to;
+        self.wind_uniform.s_blend = [
+            blend.t(),
+            if blend.is_active() { 1.0 } else { 0.0 },
+            0.0,
+            0.0,
+        ];
+        self.season_blend = *blend;
+        queue.write_buffer(&self.forest_wind, 0, bytemuck::bytes_of(&self.wind_uniform));
+    }
+
+    /// The season blend last written into the wind uniform.
+    pub fn season_blend(&self) -> &crate::tree::season::SeasonBlend {
+        &self.season_blend
     }
 
     /// The wind clock last written to the instanced shader, in seconds.
@@ -1521,7 +1796,10 @@ impl SceneRenderer {
             &mut self.cards,
             image,
         );
-        if let Some(group) = &mut self.single_group {
+        for group in [self.single_group.as_mut(), self.single_fade_group.as_mut()]
+            .into_iter()
+            .flatten()
+        {
             upload_card_into(
                 device,
                 queue,
@@ -1555,7 +1833,10 @@ impl SceneRenderer {
             slot,
             path,
         )?;
-        if let Some(group) = &mut self.single_group {
+        for group in [self.single_group.as_mut(), self.single_fade_group.as_mut()]
+            .into_iter()
+            .flatten()
+        {
             let material = match slot {
                 MaterialSlot::Bark => &mut group.bark,
                 MaterialSlot::Leaves => &mut group.leaves,
@@ -1647,7 +1928,11 @@ impl SceneRenderer {
         }
         // The single tree follows the live material settings, exactly like
         // the non-instanced material uniforms above.
-        if let Some(group) = &self.single_group {
+        for group in self
+            .single_group
+            .iter()
+            .chain(self.single_fade_group.iter())
+        {
             queue.write_buffer(
                 &group.bark.uniform,
                 0,
@@ -1784,7 +2069,10 @@ impl SceneRenderer {
             let single_draw = self.forest_groups.is_empty() && self.single_group.is_some();
             if tree_visible && (!self.forest_groups.is_empty() || single_draw) {
                 let groups: Vec<&GpuForestGroup> = if single_draw {
-                    self.single_group.iter().collect()
+                    self.single_group
+                        .iter()
+                        .chain(self.single_fade_group.iter())
+                        .collect()
                 } else {
                     self.forest_groups.iter().collect()
                 };
@@ -2014,6 +2302,31 @@ impl Viewport {
             .upload_single_tree(&rs.device, &rs.queue, tree, cards, materials, seed);
     }
 
+    /// Upload one or two LOD meshes of the single tree with their signed
+    /// crossfade weights, through the same instanced path as the forest.
+    pub fn upload_single_tree_lods(
+        &mut self,
+        rs: &RenderState,
+        lods: &[(&TreeMesh, f32)],
+        cards: &TreeMesh,
+        materials: &Materials,
+        seed: u64,
+    ) {
+        self.renderer
+            .upload_single_tree_lods(&rs.device, &rs.queue, lods, cards, materials, seed);
+    }
+
+    /// Rewrite the single tree's crossfade weights in place, without
+    /// re-uploading any mesh.
+    pub fn set_single_fade(
+        &mut self,
+        rs: &RenderState,
+        primary: f32,
+        partner: Option<f32>,
+    ) -> bool {
+        self.renderer.set_single_fade(&rs.queue, primary, partner)
+    }
+
     /// Replace the vertices of the current mesh, keeping its buffers and
     /// indices. Used for wind poses.
     pub fn update_vertices(&mut self, rs: &RenderState, tree: &TreeMesh) {
@@ -2047,14 +2360,35 @@ impl Viewport {
         self.renderer.upload_forest(&rs.device, &rs.queue, groups);
     }
 
+    /// Refresh the forest groups' instance buffers from a new group plan for
+    /// a moved camera. Returns false when the caller should upload the groups.
+    pub fn update_forest_fades(
+        &mut self,
+        rs: &RenderState,
+        plan: &[crate::tree::forest::GroupPlan],
+    ) -> bool {
+        self.renderer
+            .update_forest_fades(&rs.device, &rs.queue, plan)
+    }
+
     /// Set the wind the instanced forest vertex shader uses.
     pub fn set_forest_wind(&mut self, rs: &RenderState, wind: &Wind, time: f32) {
         self.renderer.set_forest_wind(&rs.queue, wind, time);
     }
 
+    /// Set the GPU season blend carried in the same uniform as the wind.
+    pub fn set_season_blend(&mut self, rs: &RenderState, blend: &crate::tree::season::SeasonBlend) {
+        self.renderer.set_season_blend(&rs.queue, blend);
+    }
+
     /// The wind clock last given to the instanced shader, in seconds.
     pub fn wind_time(&self) -> f32 {
         self.renderer.wind_time()
+    }
+
+    /// The season blend last written into the wind uniform.
+    pub fn season_blend(&self) -> crate::tree::season::SeasonBlend {
+        *self.renderer.season_blend()
     }
 
     /// Draw calls issued by the last draw.
@@ -2224,16 +2558,24 @@ impl GpuForestGroup {
             .iter()
             .map(|p| p[1])
             .fold(0.0f32, f32::max);
+        let seed = group.instances.first().map_or(0, |i| i.seed_offset);
+        let fades: Vec<f32> = if single {
+            vec![group.fades.first().copied().unwrap_or(1.0)]
+        } else {
+            (0..group.instances.len())
+                .map(|index| group.fades.get(index).copied().unwrap_or(1.0))
+                .collect()
+        };
         let instances: Vec<GpuInstance> = if single {
-            vec![GpuInstance::single(
-                group.instances.first().map_or(0, |i| i.seed_offset),
-                height,
-            )]
+            vec![GpuInstance::single(seed, height).with_fade(fades[0])]
         } else {
             group
                 .instances
                 .iter()
-                .map(|instance| GpuInstance::from_tree(instance, height))
+                .enumerate()
+                .map(|(index, instance)| {
+                    GpuInstance::from_tree(instance, height).with_fade(fades[index])
+                })
                 .collect()
         };
         let instance_count = instances.len() as u32;
@@ -2248,6 +2590,7 @@ impl GpuForestGroup {
         let leaf_mesh = GpuMesh::new(device, queue, "forest leaves", &group.leaves, true);
         let card_mesh = GpuMesh::new(device, queue, "forest cards", &group.cards, true);
         Self {
+            name: group.name.clone(),
             bark,
             leaves,
             cards,
@@ -2257,6 +2600,11 @@ impl GpuForestGroup {
             instance_buffer,
             instance_count,
             materials: group.materials.clone(),
+            instances: group.instances.clone(),
+            fades,
+            height,
+            seed,
+            single,
         }
     }
 }
@@ -2571,7 +2919,9 @@ fn bark_uniform(materials: &Materials, mode: DisplayMode) -> MaterialUniform {
         shader_b,
         shader_tint,
         snow_tint,
-        detail: [1.0, 0.0, 0.0, 0.0],
+        // z marks a tree material: the GPU season blend overrides its colour
+        // and snow. Props and cards keep z 0 and stay as they are.
+        detail: [1.0, 0.0, 1.0, 0.0],
     }
 }
 
@@ -2632,7 +2982,9 @@ fn leaf_uniform(materials: &Materials, mode: DisplayMode) -> MaterialUniform {
         shader_b,
         shader_tint,
         snow_tint,
-        detail: [0.0; 4],
+        // z marks a tree material: the GPU season blend overrides the leaf
+        // colour, snow and leaf density. Cards and props keep z 0.
+        detail: [0.0, 0.0, 1.0, 0.0],
     }
 }
 
@@ -3098,6 +3450,16 @@ struct ForestWind {
     a: vec4<f32>,
     b: vec4<f32>,
     c: vec4<f32>,
+    // Season blend carried in the same uniform as the wind. rgb fields are
+    // effective sRGB colours; the alpha of the leaf rows is the season leaf
+    // density and the alpha of the bark rows the snow amount.
+    s_leaf_from: vec4<f32>,
+    s_leaf_to: vec4<f32>,
+    s_bark_from: vec4<f32>,
+    s_bark_to: vec4<f32>,
+    // x: 0..1 amount, y: 1 when the blend overrides the material colours,
+    // snow and leaf density.
+    s_blend: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -3124,7 +3486,84 @@ struct MeshOut {
     @location(3) color: vec3<f32>,
     @location(4) world: vec3<f32>,
     @location(5) shade: f32,
+    // The LOD crossfade weight is one value per instance, so it passes from
+    // the vertex to the fragment stage flat: interpolating a constant varying
+    // can round past -1 or 1 on some rasterizers and leak or drop a whole
+    // fragment at the end of a fade.
+    @location(6) @interpolate(flat) fade: f32,
 };
+
+// LOD crossfade dissolve. `fade` is the signed weight from the instance
+// data: positive keeps pixels whose noise is below the weight (the outgoing
+// tree), negative keeps pixels whose noise is above 1 - |weight| (the
+// incoming partner). The two masks never overlap and cover every pixel
+// between them, so the two LODs blend over the band without changing the
+// draw-call count: each is still one instanced call per material part. The
+// noise is interleaved gradient noise in framebuffer pixels, so the dissolve
+// has no visible pattern at any weight.
+fn lod_visible(fade: f32, frag: vec2<f32>) -> bool {
+    if (fade >= 1.0) {
+        return true;
+    }
+    if (fade <= -1.0) {
+        return false;
+    }
+    let noise = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715))));
+    if (fade >= 0.0) {
+        return noise < fade;
+    }
+    return noise > 1.0 + fade;
+}
+
+// GPU season blend. The wind uniform carries the from and to season looks
+// (effective sRGB colours, leaf density and snow) and a 0..1 amount, so leaf
+// colour, leaf drop and snow mix per frame without a mesh rebuild or upload.
+// The sRGB curve matches `srgb_to_linear` in src/tree/model.rs.
+fn season_srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+fn season_active() -> bool {
+    return forest_wind.s_blend.y > 0.5;
+}
+
+fn season_t() -> f32 {
+    return clamp(forest_wind.s_blend.x, 0.0, 1.0);
+}
+
+fn season_leaf_colour() -> vec3<f32> {
+    let mixed = mix(forest_wind.s_leaf_from.rgb, forest_wind.s_leaf_to.rgb, season_t());
+    return season_srgb_to_linear(clamp(mixed, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
+fn season_bark_colour() -> vec3<f32> {
+    let mixed = mix(forest_wind.s_bark_from.rgb, forest_wind.s_bark_to.rgb, season_t());
+    return season_srgb_to_linear(clamp(mixed, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
+fn season_snow() -> f32 {
+    return clamp(mix(forest_wind.s_bark_from.a, forest_wind.s_bark_to.a, season_t()), 0.0, 1.0);
+}
+
+// Leaf drop: the same interleaved gradient noise as the LOD dissolve, in
+// framebuffer pixels. A leaf fragment stays while the noise is below the
+// blended leaf density, so the count follows the mix every frame.
+fn season_visible(frag: vec2<f32>) -> bool {
+    if (!season_active()) {
+        return true;
+    }
+    let keep = clamp(mix(forest_wind.s_leaf_from.a, forest_wind.s_leaf_to.a, season_t()), 0.0, 1.0);
+    if (keep >= 1.0) {
+        return true;
+    }
+    if (keep <= 0.0) {
+        return false;
+    }
+    let noise = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715))));
+    return noise < keep;
+}
 
 // The wind constants, the gust and the bend formula follow `src/wind.rs`:
 // the CPU forest pose, the software preview, the engine shaders and this
@@ -3198,6 +3637,7 @@ fn mesh_vs(in: MeshIn) -> MeshOut {
     out.color = in.color;
     out.world = in.position;
     out.shade = in.shade;
+    out.fade = 1.0;
     return out;
 }
 
@@ -3323,6 +3763,7 @@ fn mesh_instanced_vs(in: InstancedIn) -> MeshOut {
     out.color = in.color * in.tint_seed.rgb;
     out.world = world;
     out.shade = in.shade;
+    out.fade = in.place.w;
     return out;
 }
 
@@ -3491,13 +3932,27 @@ fn bark_ridge(world: vec3<f32>, around: f32) -> f32 {
 
 @fragment
 fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    // The discard waits until the shading is done: an early discard removes
+    // lanes from the quad, which changes texture mip selection and normal-map
+    // derivatives on the kept lanes and would make a faded pixel differ from
+    // the same pixel drawn whole. Shading first keeps every kept pixel
+    // identical to the hard-switch frame.
+    let visible = lod_visible(in.fade, in.clip_position.xy);
     let mode = material.params.z;
     if (mode > 1.5 && mode < 2.5) {
+        if (!visible) { discard; }
         return vec4<f32>(normalize(in.normal) * 0.5 + vec3<f32>(0.5), 1.0);
     }
     let texel = textureSample(material_texture, material_sampler, surface_uv(in.uv));
+    // The GPU season blend overrides the tree bark colour and snow per frame;
+    // props, rocks, cards and the grid keep their own materials.
+    let season_tree = season_active() && material.detail.z > 0.5;
+    var surface_colour = material.color.rgb;
+    if (season_tree) {
+        surface_colour = season_bark_colour();
+    }
     var raw = graph_layer(
-        material.color.rgb * texel.rgb * in.color,
+        surface_colour * texel.rgb * in.color,
         in.uv,
         clamp(in.height * 0.25, 0.0, 1.0),
         in.normal,
@@ -3541,8 +3996,13 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         );
         raw = mix(raw, raw * vec3<f32>(0.66, 1.06, 0.36) + vec3<f32>(0.015, 0.045, 0.0), moss * 0.75);
     }
-    let base = snow_layer(raw, in.normal, front, material.maps.z);
+    var snow_amount = material.maps.z;
+    if (season_tree) {
+        snow_amount = season_snow();
+    }
+    let base = snow_layer(raw, in.normal, front, snow_amount);
     if (mode > 0.5 && mode < 1.5) {
+        if (!visible) { discard; }
         return vec4<f32>(encode(base), 1.0);
     }
     // Soft daylight: direct sun and sky fill, reduced under the canopy by the
@@ -3596,6 +4056,7 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (material.shader_a.x > 0.5) {
         lit = lit * (1.0 + (1.0 - material.shader_b.x) * 0.25);
     }
+    if (!visible) { discard; }
     return vec4<f32>(encode(lit), 1.0);
 }
 
@@ -3660,14 +4121,30 @@ fn perturbed_normal(
 
 @fragment
 fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    // The discard waits until the shading is done: an early discard removes
+    // lanes from the quad, which changes texture mip selection and normal-map
+    // derivatives on the kept lanes and would make a faded pixel differ from
+    // the same pixel drawn whole. Shading first keeps every kept pixel
+    // identical to the hard-switch frame.
+    // The leaf drop of the GPU season blend is deferred to the returns with
+    // the LOD dissolve: dropping early would change the texture derivatives
+    // of the kept lanes of the same quad.
+    let visible = lod_visible(in.fade, in.clip_position.xy)
+        && (material.detail.z < 0.5 || season_visible(in.clip_position.xy));
     let mode = material.params.z;
     if (mode > 1.5 && mode < 2.5) {
+        if (!visible) { discard; }
         return vec4<f32>(normalize(in.normal) * 0.5 + vec3<f32>(0.5), 1.0);
     }
     let uv = leaf_surface_uv(in.uv);
     let texel = textureSample(material_texture, material_sampler, uv);
-    // A back face shows the Back material when it has its own colour.
-    var base = material.color.rgb * texel.rgb * in.color;
+    // A back face shows the Back material when it has its own colour. The GPU
+    // season blend overrides the tree leaf colour per frame.
+    var leaf_colour = material.color.rgb;
+    if (material.detail.z > 0.5 && season_active()) {
+        leaf_colour = season_leaf_colour();
+    }
+    var base = leaf_colour * texel.rgb * in.color;
     if (!front && material.back.w > 0.5) {
         base = material.back.rgb * texel.rgb * in.color;
     }
@@ -3688,12 +4165,18 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     );
     // The Two-sided tick: off, the back of a card is shaded as a back face.
     let face = front || material.extra.z > 0.5;
-    base = snow_layer(raw, in.normal, face, material.maps.z);
+    var leaf_snow = material.maps.z;
+    if (material.detail.z > 0.5 && season_active()) {
+        leaf_snow = season_snow();
+    }
+    base = snow_layer(raw, in.normal, face, leaf_snow);
     if (mode > 0.5 && mode < 1.5) {
+        if (!visible) { discard; }
         return vec4<f32>(encode(base), 1.0);
     }
     // A baked billboard card already holds its light, so it keeps the texel.
     if (material.extra.w > 0.5) {
+        if (!visible) { discard; }
         return vec4<f32>(encode(base), 1.0);
     }
     // The leaf normal and roughness maps shape the Lit leaf. Without a map
@@ -3745,6 +4228,7 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     lit = lit + vec3<f32>(0.95, 0.98, 0.80) * sheen;
     // The Height slot lifts the upper leaves a little.
     lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);
+    if (!visible) { discard; }
     return vec4<f32>(encode(lit), 1.0);
 }
 

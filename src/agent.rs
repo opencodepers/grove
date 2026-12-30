@@ -120,10 +120,11 @@ pub fn usage() -> String {
         "         variation options: --variation-seed N, --individual N, --seed-mode fixed|random",
         "         forest options: --forest [on|off], --forest-seed N, --forest-count N",
         "         mixed forest: --forest-species FILE[:SHARE] (repeat), --forest-file FILE,",
-        "         --forest-density N, --forest-spacing M, --forest-cluster 0..1, --forest-cluster-size M, --forest-tilt DEG,
+        "         --forest-density N, --forest-spacing M, --forest-cluster 0..1, --forest-cluster-size M, --forest-tilt DEG, --lod-fade FRAC,
          --competition on|off, --competition-strength F, --competition-shading F, --competition-die-out F, --competition-tolerance F",
         "         --soil on|off, --soil-seed N, --soil-scale M, --soil-depth-min F, --soil-depth-max F, --soil-quality-min F, --soil-quality-max F, --soil-water-min F, --soil-water-max F, --soil-depth-map PATH, --soil-quality-map PATH, --soil-water-map PATH",
         "         --snow on|off, --snow-load F (0..1; weight is season snow times load, 0 in summer)",
+        "         season options: --season spring|summer|autumn|winter, --season-amount 0..1, --season-blend 0..1 (preview mix), --season-blend-seconds S (transition seconds)",
         "         shader options: --shader-preset bark|leaf|snow, --shader-graph FILE, --shader-target bark|leaf|snow,",
         "         --shader-colour R,G,B, --shader-roughness 0..1, --shader-noise 0..1 (export report lists every drop)",
         "         bake options: --bake-ao on|off, --bake-normal-map on|off, --bake-resolution 64..1024, --bake-strength 0..1",
@@ -2027,6 +2028,8 @@ pub struct SceneOptions {
     pub forest_cluster_size: Option<f32>,
     /// Tilt away from vertical in degrees.
     pub forest_tilt: Option<f32>,
+    /// LOD crossfade band as a fraction of the switch distance, 0 to 0.12.
+    pub lod_fade: Option<f32>,
     /// Width of the forest area in meters.
     pub forest_width: Option<f32>,
     /// Depth of the forest area in meters.
@@ -2037,6 +2040,10 @@ pub struct SceneOptions {
     pub season: Option<crate::tree::season::Season>,
     /// Season blend amount, 0 to 1.
     pub season_amount: Option<f32>,
+    /// GPU season blend for previews, 0 (previous season) to 1 (settled).
+    pub season_blend: Option<f32>,
+    /// Seconds a season change takes to animate in the viewport.
+    pub season_blend_seconds: Option<f32>,
     /// Growth stage override: seedling, sapling, young, mature or old.
     pub stage: Option<crate::tree::growth::GrowthStage>,
     /// Growth stage blend, 0 for the chosen stage to 1 for the next one.
@@ -2207,6 +2214,10 @@ impl SceneOptions {
             .option("forest-tilt")
             .map(|value| parse_f32(value, "forest-tilt"))
             .transpose()?;
+        options.lod_fade = parsed
+            .option("lod-fade")
+            .map(|value| parse_f32(value, "lod-fade"))
+            .transpose()?;
         options.forest_width = parsed
             .option("forest-width")
             .map(|value| parse_f32(value, "forest-width"))
@@ -2229,6 +2240,24 @@ impl SceneOptions {
                 ));
             }
             options.season_amount = Some(amount);
+        }
+        if let Some(value) = parsed.option("season-blend") {
+            let blend = parse_f32(value, "season-blend")?;
+            if !(0.0..=1.0).contains(&blend) {
+                return Err(format!(
+                    "Cannot read --season-blend '{value}'. Use a number from 0 to 1."
+                ));
+            }
+            options.season_blend = Some(blend);
+        }
+        if let Some(value) = parsed.option("season-blend-seconds") {
+            let seconds = parse_f32(value, "season-blend-seconds")?;
+            if !(0.0..=10.0).contains(&seconds) {
+                return Err(format!(
+                    "Cannot read --season-blend-seconds '{value}'. Use a number from 0 to 10."
+                ));
+            }
+            options.season_blend_seconds = Some(seconds);
         }
         if let Some(value) = parsed.option("stage") {
             options.stage = Some(crate::tree::growth::GrowthStage::parse(value).ok_or_else(|| {
@@ -2998,6 +3027,18 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
             scene.mode = SceneMode::Forest;
         }
     }
+    if let Some(fade) = options.lod_fade {
+        if !fade.is_finite() || !(0.0..=crate::tree::forest::LOD_FADE_MAX).contains(&fade) {
+            return Err(format!(
+                "--lod-fade {fade} is out of range. Use 0 to {}.",
+                crate::tree::forest::LOD_FADE_MAX
+            ));
+        }
+        scene.forest.lod_fade = fade;
+        if options.forest != Some(false) {
+            scene.mode = SceneMode::Forest;
+        }
+    }
     if let Some(width) = options.forest_width {
         scene.forest.width = width;
     }
@@ -3011,6 +3052,12 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
     if let Some(amount) = options.season_amount {
         scene.season_amount = amount.clamp(0.0, 1.0);
         scene.forest.season_amount = amount.clamp(0.0, 1.0);
+    }
+    if let Some(blend) = options.season_blend {
+        scene.season_blend = blend.clamp(0.0, 1.0);
+    }
+    if let Some(seconds) = options.season_blend_seconds {
+        scene.season_blend_seconds = seconds.clamp(0.0, 10.0);
     }
     if let Some(stage) = options.stage {
         scene.stage = stage;
@@ -3511,11 +3558,14 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "forest-cluster",
         "forest-cluster-size",
         "forest-tilt",
+        "lod-fade",
         "forest-width",
         "forest-depth",
         "preset-file",
         "season",
         "season-amount",
+        "season-blend",
+        "season-blend-seconds",
         "stage",
         "stage-blend",
         "stage-spread",
@@ -3676,11 +3726,14 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "forest-cluster",
         "forest-cluster-size",
         "forest-tilt",
+        "lod-fade",
         "forest-width",
         "forest-depth",
         "preset-file",
         "season",
         "season-amount",
+        "season-blend",
+        "season-blend-seconds",
         "stage",
         "stage-blend",
         "stage-spread",
@@ -3896,11 +3949,14 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "forest-cluster",
         "forest-cluster-size",
         "forest-tilt",
+        "lod-fade",
         "forest-width",
         "forest-depth",
         "preset-file",
         "season",
         "season-amount",
+        "season-blend",
+        "season-blend-seconds",
         "stage",
         "stage-blend",
         "stage-spread",
@@ -4015,11 +4071,14 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "forest-cluster",
         "forest-cluster-size",
         "forest-tilt",
+        "lod-fade",
         "forest-width",
         "forest-depth",
         "preset-file",
         "season",
         "season-amount",
+        "season-blend",
+        "season-blend-seconds",
         "stage",
         "stage-blend",
         "stage-spread",
@@ -4135,6 +4194,7 @@ fn cmd_preset(args: &[String]) -> Result<(), String> {
                 "forest-cluster",
                 "forest-cluster-size",
                 "forest-tilt",
+                "lod-fade",
                 "forest-width",
                 "forest-depth",
             ])?;
@@ -5025,6 +5085,11 @@ pub fn render_scene(
     if !mode.trim().eq_ignore_ascii_case("lit") {
         return Err(format!("Unknown render mode '{}'. Use lit.", mode.trim()));
     }
+    // A preview at the season blend shows the mid-transition mix (the CPU
+    // reference of the GPU blend). Exports never call this, so they always
+    // write the settled season.
+    let preview = scene.preview_scene();
+    let scene = &preview;
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;

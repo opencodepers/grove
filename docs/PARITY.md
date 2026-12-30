@@ -541,6 +541,26 @@ responses extend it and no copy replaces it.
   `growth` clip only; wind bake stays on the single-tree export, so a forest
   GLB never carries both clips.
 
+## Instanced LOD crossfade
+
+| Capability | Desktop app | CLI, headless and MCP | Exports and files | Browser build |
+| --- | --- | --- | --- | --- |
+| LOD fade control | Forest panel **LOD** section: **LOD fade** slider 0 to 0.12 (default 0.12, 0 = hard switch) | `--lod-fade 0..0.12`, out of range is an error; MCP `lod_fade` / `lodFade`; saved in scene and forest files | The blend is a viewport effect: single-LOD exports and LOD sets stay as they are | Same slider, query `?lod-fade=0.12` and wasm export `grove_lod_fade_smoke_test` |
+| Band placement | Fine side `[T, T + 12%]` for the stored level and coarse side `[T - 12%, T]` inside `LOD_HYSTERESIS`, for a switch distance `T`; single-tree preview uses `[T - W, T + W]` around the switch screen height | Same `ForestParams.lod_fade` in shared forest code | n/a | Same Rust forest code |
+| Dissolve | Trees inside a band send one instance to both LOD groups; the fragment shader keeps each fragment by a screen-space hash of the fade weight; the fade fills the reserved fourth slot of `GpuInstance.place` (112 bytes per tree, +112 bytes for a tree in a band) | n/a | n/a | Same WGSL shader |
+| GPU proof | `tests/lod_fade.rs` reads frames back from the instanced shader at several fade weights and compares them with the noise mask: 0 mismatches | n/a | n/a | `tests/browser_lod_fade_smoke.mjs`: 4 trees in the band draw in 2 groups and 4 calls (8 calls one per tree), 896 instance bytes inside the band (112 per tree) |
+| Measured cost | 120-oak benchmark at the camera with 27 trees inside a band: 3 groups and 6 draw calls with fade on and off, instance bytes 13,440 to 16,464, CPU plan 0.008 ms | n/a | n/a | n/a |
+
+**Verified:** `tests/lod_fade.rs` (6 tests: band inside the hysteresis edges; no-pop camera sweep with the hard switch for comparison; single-tree preview; scene plan puts two levels inside a band and one outside with flat draw calls; GPU dissolve frames match the noise mask exactly; GPU single-tree path), `tests/browser_lod_fade_smoke.mjs`, full test suite, shots in `docs/shots/lod-fade/` (desktop and browser, 1440x900 and 1280x800, light and dark, plus the hard-switch pair and `scene.json`), numbers in `docs/PERFORMANCE.md`. **Limit:** the crossfade is a viewport blend and exports do not carry it, and no GPU frame time was recorded on the cloud machine (no graphics card).
+
+## GPU seasonal transition
+
+| Capability | Desktop app | CLI, headless and MCP | Exports and files | Browser build |
+| --- | --- | --- | --- | --- |
+| GPU season blend | Generation panel **Season blend** slider (0..1) next to **Season**; the season buttons animate from the old season to the chosen one over **Season blend seconds** (default 1.5 s, 0 settles at once); the viewport shows a base-density mesh and the fragment shader mixes leaf and bark tint, leaf drop and snow per frame from the wind uniform; a tree edit, a switch to Forest mode or the end of the animation settles the season on the normal seasonal mesh | `--season-blend 0..1` and `--season-blend-seconds 0..10` on `new`, `export` and `render`; MCP `season_blend` / `seasonBlend` and `season_blend_seconds` / `seasonBlendSeconds` on `new_tree`, `export` and `render_preview`; `grove render` draws the CPU reference of the mix, exports write the settled season | Scene and forest files save `season_blend` and `season_blend_seconds`; `preview_scene()` applies the mix; glTF/GLB, OBJ, LOD, billboard and forest exports write the settled season's colours, leaf drop and snow | Same scene state, shared viewport shader and query parameters (`?season-blend=0.5&season-blend-seconds=1.5`); wasm `grove_season_blend_smoke_test()`; Chromium smoke `tests/browser_season_blend_smoke.mjs` |
+
+**Verified:** `tests/season_blend.rs` (5 tests: CPU mix reference, scene preview against the settled export, GPU readback frames that match the expected mix and leaf-drop mask at 0.25/0.5/0.75, an app animation test with unchanged mesh bytes, and CLI/MCP fields), full test suite, desktop and browser shots in `docs/shots/season-blend/` (1440x900 and 1280x800, light and dark, with `scene.json`). **Limits:** the in-viewport GPU blend runs on the single tree; Forest mode settles its season on its next rebuild; exported shaders and the software preview use the CPU season Amount mix; leaf drop is a per-pixel hash dissolve, so a leaf pixel is kept or dropped whole rather than alpha-faded.
+
 ## Related docs
 
 - [`ENVIRONMENT.md`](ENVIRONMENT.md) — terrain, surface, light and obstacle growth controls, files, flags and proofs.

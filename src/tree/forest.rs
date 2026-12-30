@@ -33,6 +33,16 @@ pub const BILLBOARD_LEVEL: usize = 4;
 /// before a tree changes level. 0.12 is 12 percent of the threshold.
 pub const LOD_HYSTERESIS: f32 = 0.12;
 
+/// Widest LOD crossfade band, as a fraction of the switch distance: the
+/// hysteresis width, so the blend toward the finer level and the blend toward
+/// the coarser level of one threshold never overlap.
+pub const LOD_FADE_MAX: f32 = LOD_HYSTERESIS;
+
+/// The default crossfade band: the full hysteresis width.
+pub fn default_lod_fade() -> f32 {
+    LOD_FADE_MAX
+}
+
 /// Bytes one instance takes in a GPU instance buffer: three transform rows,
 /// a tint and seed word, and the ground place for the travelling gust.
 pub const INSTANCE_BYTES: usize = 28 * 4;
@@ -376,6 +386,9 @@ pub struct ForestParams {
     pub cluster_size: f32,
     /// Largest tilt away from vertical, in degrees. 0 keeps trees upright.
     pub tilt_degrees: f32,
+    /// Crossfade band either side of each LOD switch, as a fraction of the
+    /// switch distance, 0 to [`LOD_FADE_MAX`]. 0 keeps the old hard switch.
+    pub lod_fade: f32,
     /// The forest season. Every species follows it unless its entry overrides
     /// the season.
     #[serde(default)]
@@ -512,6 +525,7 @@ impl Default for ForestParams {
             cluster_strength: 0.0,
             cluster_size: 14.0,
             tilt_degrees: 0.0,
+            lod_fade: default_lod_fade(),
             season: crate::tree::season::Season::Summer,
             season_amount: crate::tree::season::default_amount(),
             stage: crate::tree::growth::GrowthStage::Mature,
@@ -646,6 +660,11 @@ impl ForestParams {
                     .clamp(*Self::TILT.start(), *Self::TILT.end())
             } else {
                 0.0
+            },
+            lod_fade: if self.lod_fade.is_finite() {
+                self.lod_fade.clamp(0.0, LOD_FADE_MAX)
+            } else {
+                default_lod_fade()
             },
             season: self.season,
             season_amount: if self.season_amount.is_finite() {
@@ -2513,6 +2532,9 @@ pub struct ForestScene {
     variation: Option<ForestVariation>,
     /// The resolved species of the forest, in the same order as the entries.
     species: Vec<SpeciesSetup>,
+    /// The camera of the last build or relevel: its field of view, switch
+    /// sizes and billboard size pick the LOD crossfade bands.
+    camera: ForestCamera,
 }
 
 /// The billboard for one species index, when one was baked.
@@ -2718,7 +2740,7 @@ impl ForestScene {
                 shade: instance.shade,
             });
         }
-        Self::from_trees(
+        let mut scene = Self::from_trees(
             forest.clone(),
             growth,
             trees,
@@ -2726,7 +2748,9 @@ impl ForestScene {
             started.elapsed().as_secs_f64() * 1000.0,
             variation.copied(),
             species,
-        )
+        );
+        scene.camera = *camera;
+        scene
     }
 
     /// Build every tree at LOD0 from species variation, with no billboard.
@@ -3003,6 +3027,12 @@ impl ForestScene {
             caches,
             variation,
             species,
+            camera: ForestCamera::new(
+                Vec3::new(0.0, 5.0, 30.0),
+                45.0,
+                &TreeParams::default(),
+                LOD_COUNT,
+            ),
         };
         scene.count_levels();
         scene
@@ -3014,6 +3044,7 @@ impl ForestScene {
     ///
     /// Returns true when any tree changed level.
     pub fn relevel(&mut self, camera: &ForestCamera) -> bool {
+        self.camera = *camera;
         let height = self.tallest().max(0.5);
         let mut changed = false;
         for index in 0..self.trees.len() {
@@ -3906,14 +3937,14 @@ impl ForestScene {
         groups
     }
 
-    /// One instanced draw group per species and LOD (and billboard view).
-    /// Every tree of a group shares the same mesh: the species' LOD mesh for a
-    /// non-billboard group or the billboard card for its view. The per-tree
-    /// differences live in the group's instance list: transform, tint and the
-    /// wind place (ground origin and seed phase), so the whole group draws in
-    /// one instanced call per material part.
-    pub fn instance_groups(&self, eye: Vec3) -> Vec<InstanceGroup> {
-        let textures = self.species_billboard_textures();
+    /// One plan entry per instanced draw group for the camera at `eye`: the
+    /// group key, its name and the trees with each one's signed LOD crossfade
+    /// weight. No shared mesh is built, so a camera move inside a fade band
+    /// refreshes the instance buffers without rebuilding any tree.
+    pub fn group_plan(&self, eye: Vec3) -> Vec<GroupPlan> {
+        let camera = ForestCamera { eye, ..self.camera };
+        let height = self.tallest().max(0.5);
+        let fade = self.forest.lod_fade;
         // With variation on, each species and LOD is split into a few shape
         // variants. Every variant has its own canonical mesh and leaf colour,
         // so the instanced forest shows plants of different sizes, angles and
@@ -3927,7 +3958,7 @@ impl ForestScene {
         } else {
             1
         };
-        let mut groups: std::collections::BTreeMap<(usize, usize, usize, usize), InstanceGroup> =
+        let mut groups: std::collections::BTreeMap<(usize, usize, usize, usize), GroupPlan> =
             std::collections::BTreeMap::new();
         for tree in &self.trees {
             if self.species.is_empty() {
@@ -3944,10 +3975,11 @@ impl ForestScene {
             } else {
                 0
             };
+            let cap = (setup.lod as usize).min(LOD_COUNT as usize - 1);
             let level = if is_billboard {
                 BILLBOARD_LEVEL
             } else if tree.is_billboard() {
-                (setup.lod as usize).min(LOD_COUNT as usize - 1)
+                cap
             } else {
                 tree.level.min(LOD_COUNT as usize - 1)
             };
@@ -3956,85 +3988,53 @@ impl ForestScene {
             } else {
                 tree.instance.index as usize % variants
             };
-            let key = (species_index, level, view, variant);
-            let group = groups.entry(key).or_insert_with(|| {
-                // The canonical mesh of this species, LOD and shape variant,
-                // built from a neutral instance, so every tree in the group
-                // shares one mesh while trees in other variants differ.
-                let canonical = TreeInstance {
-                    index: variant as u32,
-                    position: [0.0, 0.0],
-                    ground_height: 0.0,
-                    rotation_degrees: 0.0,
-                    scale: 1.0,
-                    seed_offset: variant as u64,
-                    species: species_index as u32,
-                    tint: [1.0, 1.0, 1.0],
-                    tilt_degrees: [0.0, 0.0],
-                    shade: 0.0,
-                    survival: 1.0,
-                    competition_speed: 1.0,
-                    soil_height: 1.0,
-                    soil_leaf: 1.0,
-                    age: None,
-                };
-                let (bark, leaves, cards) = if is_billboard {
-                    let cards = billboard
-                        .map(|b| b.view_mesh(view).leaves)
-                        .unwrap_or_default();
-                    (MeshData::default(), MeshData::default(), cards)
-                } else {
-                    let mesh = build_species_tree(
-                        setup,
-                        self.forest.seed,
-                        &canonical,
-                        level,
-                        self.growth,
-                        self.variation.as_ref(),
-                        setup.stage,
-                        setup.stage_blend,
-                    );
-                    (
-                        merge_meshes(&mesh.bark, &mesh.roots),
-                        mesh.leaves,
-                        MeshData::default(),
-                    )
-                };
-                let name = if is_billboard {
-                    format!("{}_billboard_{}", setup.name, view)
-                } else if variants > 1 {
-                    format!("{}_lod{}_variant{}", setup.name, level, variant)
-                } else {
-                    format!("{}_lod{}", setup.name, level)
-                };
-                let materials = if is_billboard {
-                    setup.materials.clone()
-                } else {
-                    tree_materials(setup, self.forest.seed, &canonical, self.variation.as_ref())
-                };
-                InstanceGroup {
-                    species: species_index,
-                    level,
-                    view,
-                    name,
-                    materials,
-                    card_texture: if is_billboard {
-                        textures.get(species_index).cloned().flatten()
+            let fraction =
+                camera.screen_fraction(camera.distance_to(&tree.instance, height), height);
+            let billboard_available = setup.billboards && billboard.is_some();
+            let (targets, target_count) = lod_fade_targets(
+                if is_billboard { BILLBOARD_LEVEL } else { level },
+                fraction,
+                camera.lod_switch,
+                camera.billboard_size,
+                cap,
+                billboard_available,
+                fade,
+            );
+            for &(target_level, signed_fade) in &targets[..target_count] {
+                let target_billboard = target_level == BILLBOARD_LEVEL && billboard_available;
+                let target_view = if target_billboard { view } else { 0 };
+                let target_variant = if target_billboard { 0 } else { variant };
+                let key = (species_index, target_level, target_view, target_variant);
+                let group = groups.entry(key).or_insert_with(|| {
+                    let name = if target_billboard {
+                        format!("{}_billboard_{}", setup.name, target_view)
+                    } else if variants > 1 {
+                        format!(
+                            "{}_lod{}_variant{}",
+                            setup.name, target_level, target_variant
+                        )
                     } else {
-                        None
-                    },
-                    bark,
-                    leaves,
-                    cards,
-                    instances: Vec::new(),
-                }
-            });
-            group.instances.push(tree.instance);
+                        format!("{}_lod{}", setup.name, target_level)
+                    };
+                    GroupPlan {
+                        species: species_index,
+                        level: target_level,
+                        view: target_view,
+                        variant: target_variant,
+                        name,
+                        instances: Vec::new(),
+                        fades: Vec::new(),
+                    }
+                });
+                group.instances.push(tree.instance);
+                group.fades.push(signed_fade);
+            }
         }
         // Ground cover draws in the viewport too: the base layer and every
         // painted ground stroke, one still group per kind, each with its own
         // colour and world-space mesh. The identity instance places the
-        // already world-space geometry at the origin with no wind phase.
+        // already world-space geometry at the origin with no wind phase and no
+        // LOD fade.
         let identity = TreeInstance {
             index: 0,
             position: [0.0, 0.0],
@@ -4057,31 +4057,135 @@ impl ForestScene {
             .into_iter()
             .enumerate()
         {
-            let mut materials = Materials {
-                bark_color: kind.color,
-                leaf_color: kind.color,
-                ..Default::default()
-            };
-            materials.bark_texture.clear();
-            materials.leaf_texture.clear();
-            materials.two_sided = true;
             groups.insert(
                 (usize::MAX, kind_index, 0, 0),
-                InstanceGroup {
+                GroupPlan {
                     species: usize::MAX,
                     level: kind_index,
                     view: 0,
+                    variant: 0,
                     name: format!("ground_{}", kind.kind.id()),
+                    instances: vec![identity],
+                    fades: vec![1.0],
+                },
+            );
+        }
+        groups.into_values().collect()
+    }
+
+    /// One instanced draw group per species and LOD (and billboard view).
+    /// Every tree of a group shares the same mesh: the species' LOD mesh for a
+    /// non-billboard group or the billboard card for its view. The per-tree
+    /// differences live in the group's instance list: transform, tint, the
+    /// wind place (ground origin and seed phase) and the LOD crossfade weight,
+    /// so the whole group draws in one instanced call per material part. A
+    /// tree inside a fade band sits in two groups, its own level and the
+    /// neighbouring level, with complementary weights.
+    pub fn instance_groups(&self, eye: Vec3) -> Vec<InstanceGroup> {
+        let plan = self.group_plan(eye);
+        let textures = self.species_billboard_textures();
+        let mut ground = crate::tree::ground::layer(&self.forest).kinds.into_iter();
+        let mut out = Vec::with_capacity(plan.len());
+        for planned in plan {
+            if planned.species == usize::MAX {
+                let Some(kind) = ground.next() else {
+                    continue;
+                };
+                let mut materials = Materials {
+                    bark_color: kind.color,
+                    leaf_color: kind.color,
+                    ..Default::default()
+                };
+                materials.bark_texture.clear();
+                materials.leaf_texture.clear();
+                materials.two_sided = true;
+                out.push(InstanceGroup {
+                    species: usize::MAX,
+                    level: planned.level,
+                    view: 0,
+                    name: planned.name,
                     materials,
                     card_texture: None,
                     bark: MeshData::default(),
                     leaves: kind.mesh,
                     cards: MeshData::default(),
-                    instances: vec![identity],
+                    instances: planned.instances,
+                    fades: planned.fades,
+                });
+                continue;
+            }
+            let species_index = planned.species.min(self.species.len() - 1);
+            let setup = &self.species[species_index];
+            let billboard = billboard_for(&self.billboards, species_index);
+            let is_billboard = planned.level == BILLBOARD_LEVEL && billboard.is_some();
+            let level = planned.level.min(LOD_COUNT as usize - 1);
+            let variant = planned.variant;
+            // The canonical mesh of this species, LOD and shape variant, built
+            // from a neutral instance, so every tree in the group shares one
+            // mesh while trees in other variants differ.
+            let canonical = TreeInstance {
+                index: variant as u32,
+                position: [0.0, 0.0],
+                ground_height: 0.0,
+                rotation_degrees: 0.0,
+                scale: 1.0,
+                seed_offset: variant as u64,
+                species: species_index as u32,
+                tint: [1.0, 1.0, 1.0],
+                tilt_degrees: [0.0, 0.0],
+                shade: 0.0,
+                survival: 1.0,
+                competition_speed: 1.0,
+                soil_height: 1.0,
+                soil_leaf: 1.0,
+                age: None,
+            };
+            let (bark, leaves, cards) = if is_billboard {
+                let cards = billboard
+                    .map(|b| b.view_mesh(planned.view).leaves)
+                    .unwrap_or_default();
+                (MeshData::default(), MeshData::default(), cards)
+            } else {
+                let mesh = build_species_tree(
+                    setup,
+                    self.forest.seed,
+                    &canonical,
+                    level,
+                    self.growth,
+                    self.variation.as_ref(),
+                    setup.stage,
+                    setup.stage_blend,
+                );
+                (
+                    merge_meshes(&mesh.bark, &mesh.roots),
+                    mesh.leaves,
+                    MeshData::default(),
+                )
+            };
+            let materials = if is_billboard {
+                setup.materials.clone()
+            } else {
+                tree_materials(setup, self.forest.seed, &canonical, self.variation.as_ref())
+            };
+            out.push(InstanceGroup {
+                species: species_index,
+                level: planned.level,
+                view: planned.view,
+                name: planned.name,
+                materials,
+                card_texture: if is_billboard {
+                    textures.get(species_index).cloned().flatten()
+                } else {
+                    None
                 },
-            );
+                bark,
+                leaves,
+                cards,
+                instances: planned.instances,
+                fades: planned.fades,
+            });
         }
-        groups.into_values().collect()
+        out
     }
 
     /// The cost of the forest as it is drawn: one draw call per material part
@@ -4266,6 +4370,161 @@ fn camera_local_azimuth(instance: &TreeInstance, eye: Vec3) -> f32 {
     (dx.atan2(dz).to_degrees() - instance.rotation_degrees).rem_euclid(360.0)
 }
 
+/// One instanced draw group's members at the current camera, before the
+/// shared mesh is built: the group key, its name and the trees with their
+/// signed LOD crossfade weights.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupPlan {
+    pub species: usize,
+    pub level: usize,
+    pub view: usize,
+    pub variant: usize,
+    pub name: String,
+    /// One entry per tree: transform, tint and wind place.
+    pub instances: Vec<TreeInstance>,
+    /// Parallel to `instances`: a positive weight is an outgoing tree (it
+    /// keeps the pixels where the dissolve noise is below the weight); a
+    /// negative weight is the incoming partner (it keeps the pixels where the
+    /// noise is above `1 - |weight|`). A tree outside any fade band has 1.0.
+    pub fades: Vec<f32>,
+}
+
+/// The draw targets of one forest tree at this camera, as `(level, signed
+/// fade)` pairs: 1 entry outside a fade band (fade 1), or 2 entries inside one
+/// with the two visibility weights adding to 1. The first entry is always the
+/// tree's own level (positive fade), the second the neighbouring level
+/// (negative fade), so the two dissolve masks cover every pixel between them.
+///
+/// `current` is the tree's hysteresis level: 0 to 3, or `BILLBOARD_LEVEL`.
+/// `cap` is the coarsest mesh level the species allows and `billboard` says
+/// whether a billboard group can draw for it. The fade band sits just inside
+/// the hysteresis edge where [`ForestCamera::level_for_stable`] flips the
+/// level, as wide as `lod_fade` of the switch distance, so the blend finishes
+/// exactly when the level flips and nothing pops. With `lod_fade` at 0 the
+/// tree draws at its level with fade 1 everywhere (the old hard switch).
+pub fn lod_fade_targets(
+    current: usize,
+    fraction: f32,
+    lod_switch: [f32; 3],
+    billboard_size: f32,
+    cap: usize,
+    billboard: bool,
+    lod_fade: f32,
+) -> ([(usize, f32); 2], usize) {
+    let cap = cap.min(LOD_COUNT as usize - 1);
+    let fade = if lod_fade.is_finite() {
+        lod_fade.clamp(0.0, LOD_FADE_MAX)
+    } else {
+        0.0
+    };
+    let is_billboard = current == BILLBOARD_LEVEL && billboard;
+    let level = current.min(cap);
+    let whole = if is_billboard {
+        [(BILLBOARD_LEVEL, 1.0), (BILLBOARD_LEVEL, 0.0)]
+    } else {
+        [(level, 1.0), (level, 0.0)]
+    };
+    if fade <= 0.0 || !fraction.is_finite() {
+        return (whole, 1);
+    }
+    let margin = LOD_HYSTERESIS;
+    // Fine side: toward the switch edge where the next finer level takes
+    // over. The billboard fades into the coarsest mesh, a mesh level into the
+    // next finer mesh.
+    let fine = if is_billboard {
+        Some((cap, billboard_size))
+    } else if level > 0 {
+        Some((level - 1, lod_switch[level - 1]))
+    } else {
+        None
+    };
+    if let Some((next, threshold)) = fine {
+        let width = threshold * fade;
+        let edge = threshold * (1.0 + margin);
+        let share = ((fraction - (edge - width)) / width).clamp(0.0, 1.0);
+        if share >= 1.0 {
+            return ([(next, 1.0), (next, 0.0)], 1);
+        }
+        if share > 0.0 {
+            let own = if is_billboard { BILLBOARD_LEVEL } else { level };
+            return ([(own, 1.0 - share), (next, -share)], 2);
+        }
+    }
+    // Coarse side: toward the switch edge where the next coarser level takes
+    // over. The coarsest mesh fades into the billboard when one is available.
+    let coarse_billboard = billboard && (is_billboard || level == cap);
+    let coarse = if !is_billboard && level < cap {
+        Some((level + 1, lod_switch[level]))
+    } else if !is_billboard && level == cap && coarse_billboard {
+        Some((BILLBOARD_LEVEL, billboard_size))
+    } else {
+        None
+    };
+    if let Some((next, threshold)) = coarse {
+        let width = threshold * fade;
+        let edge = threshold * (1.0 - margin);
+        let share = ((edge + width - fraction) / width).clamp(0.0, 1.0);
+        if share >= 1.0 {
+            return ([(next, 1.0), (next, 0.0)], 1);
+        }
+        if share > 0.0 {
+            return ([(level, 1.0 - share), (next, -share)], 2);
+        }
+    }
+    (whole, 1)
+}
+
+/// The single-tree LOD preview's draw targets at a projected screen fraction:
+/// the same dissolve band as the forest, centred on each switch size because
+/// the preview keeps no hysteresis state. `level` is the hard-switch level,
+/// `levels` the number of built LODs (1 to 4). Returns 1 or 2 `(level, signed
+/// fade)` entries like [`lod_fade_targets`]; `lod_fade` 0 keeps the hard
+/// switch.
+pub fn single_lod_fade_targets(
+    level: usize,
+    fraction: f32,
+    lod_switch: [f32; 3],
+    levels: usize,
+    lod_fade: f32,
+) -> ([(usize, f32); 2], usize) {
+    let count = levels.clamp(1, LOD_COUNT as usize);
+    let level = level.min(count - 1);
+    let whole = [(level, 1.0), (level, 0.0)];
+    let fade = if lod_fade.is_finite() {
+        lod_fade.clamp(0.0, LOD_FADE_MAX)
+    } else {
+        0.0
+    };
+    if fade <= 0.0 || count <= 1 || !fraction.is_finite() {
+        return (whole, 1);
+    }
+    // The current level is the coarser of the two: blend to the finer level
+    // (level - 1) as the fraction rises toward the switch size.
+    if level > 0 {
+        let threshold = lod_switch[level - 1];
+        let width = threshold * fade;
+        if width > 0.0 && fraction < threshold && fraction > threshold - width {
+            let share = ((fraction - (threshold - width)) / (2.0 * width)).clamp(0.0, 1.0);
+            if share > 0.0 {
+                return ([(level, 1.0 - share), (level - 1, -share)], 2);
+            }
+        }
+    }
+    // The current level is the finer of the two: blend to the coarser level
+    // (level + 1) as the fraction falls toward the switch size.
+    if level + 1 < count {
+        let threshold = lod_switch[level];
+        let width = threshold * fade;
+        if width > 0.0 && fraction >= threshold && fraction < threshold + width {
+            let share = ((fraction - (threshold - width)) / (2.0 * width)).clamp(0.0, 1.0);
+            if share < 1.0 {
+                return ([(level, share), (level + 1, -(1.0 - share))], 2);
+            }
+        }
+    }
+    (whole, 1)
+}
+
 /// One instanced draw group: a species at one LOD, or one billboard view.
 /// All trees of the group draw one shared mesh with their own instance data.
 pub struct InstanceGroup {
@@ -4284,6 +4543,9 @@ pub struct InstanceGroup {
     pub cards: MeshData,
     /// One entry per tree: transform, tint and wind place.
     pub instances: Vec<TreeInstance>,
+    /// Parallel to `instances`: signed LOD crossfade weight of each tree, 1.0
+    /// for a tree drawn whole. See [`GroupPlan::fades`].
+    pub fades: Vec<f32>,
 }
 
 impl InstanceGroup {

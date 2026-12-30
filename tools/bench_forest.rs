@@ -190,5 +190,85 @@ fn main() -> Result<(), String> {
         "500 trees, one paint stroke: {built} new trees built in {:.1} ms, the rest kept",
         paint_ms
     );
+
+    // LOD crossfade cost: the same 500 trees with the band on (0.12, the
+    // default) and the old hard switch (0.0). Sweep the camera in from the
+    // wide view and keep the camera where the most trees are inside a band;
+    // then build both settings from the far view to that camera (the same
+    // hysteresis history a real camera move makes) and compare groups, draw
+    // calls, instance bytes and the per-frame CPU plan time.
+    let inside = |scene: &ForestScene, eye: Vec3| -> usize {
+        scene
+            .group_plan(eye)
+            .iter()
+            .filter(|group| group.species != usize::MAX)
+            .map(|group| group.fades.iter().filter(|fade| **fade < 0.0).count())
+            .sum()
+    };
+    // A smaller stand keeps the band sweep quick: the cost per tree in a band
+    // (bytes, plan time) and the draw-call count are the numbers that matter.
+    let with_fade = |fade: f32| ForestParams {
+        count: 120,
+        lod_fade: fade,
+        ..ForestParams::default()
+    };
+    let far_eye = EYE;
+    let far_camera = ForestCamera::new(far_eye, FOV, &params, 4);
+    let mut sweep_scene = ForestScene::build(
+        &params,
+        &with_fade(grove::tree::forest::LOD_FADE_MAX),
+        1.0,
+        &far_camera,
+        Some(&billboard),
+    );
+    let mut best = (0.0f32, 0usize, far_eye);
+    let mut z = 72.0f32;
+    while z > 8.0 {
+        let eye = Vec3::new(EYE.x, EYE.y, z);
+        let camera = ForestCamera::new(eye, FOV, &params, 4);
+        sweep_scene.relevel(&camera);
+        let count = inside(&sweep_scene, eye);
+        if count > best.1 {
+            best = (z, count, eye);
+        }
+        z -= 0.5;
+    }
+    let (best_z, best_inside, _) = best;
+    let band_eye = Vec3::new(EYE.x, EYE.y, best_z);
+    let band_camera = ForestCamera::new(band_eye, FOV, &params, 4);
+    let mut fade_scene = ForestScene::build(
+        &params,
+        &with_fade(grove::tree::forest::LOD_FADE_MAX),
+        1.0,
+        &far_camera,
+        Some(&billboard),
+    );
+    fade_scene.relevel(&band_camera);
+    let fade_report = fade_scene.perf_report(band_eye);
+    let mut hard_scene =
+        ForestScene::build(&params, &with_fade(0.0), 1.0, &far_camera, Some(&billboard));
+    hard_scene.relevel(&band_camera);
+    let hard_report = hard_scene.perf_report(band_eye);
+    let mut plan_runs = Vec::new();
+    for _ in 0..51 {
+        let started = Instant::now();
+        let plan = fade_scene.group_plan(band_eye);
+        std::hint::black_box(plan);
+        plan_runs.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    plan_runs.sort_by(|a, b| a.total_cmp(b));
+    println!(
+        "120 trees, LOD crossfade at eye z {:.1} ({} trees inside a band): fade 0.12 {} groups, {} draw calls, {} instance bytes (hard switch {} groups, {} draw calls, {} bytes, +{} bytes); plan median {:.3} ms",
+        best_z,
+        best_inside,
+        fade_report.groups,
+        fade_report.draw_calls,
+        fade_report.instance_bytes,
+        hard_report.groups,
+        hard_report.draw_calls,
+        hard_report.instance_bytes,
+        fade_report.instance_bytes as i64 - hard_report.instance_bytes as i64,
+        plan_runs[plan_runs.len() / 2],
+    );
     Ok(())
 }

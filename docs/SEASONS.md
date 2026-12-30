@@ -177,3 +177,47 @@ the desktop build and the viewport shows the selected season. See
   `docs/shots/seasons/season-comparison.png`, with `scene.json` recording the
   preset, blend and palette. Regenerate them with
   `cargo run --release --bin render_seasons`.
+
+## GPU season blend (viewport transition)
+
+Changing season in the viewport no longer jumps. The season buttons start a
+blend from the old season to the newly selected one, and the **Season blend**
+slider (0 to 1, next to **Season** in the Generation panel) scrubs the same
+blend by hand or holds it mid-way for a screenshot. `season_blend_seconds`
+(default 1.5 s) is the animation time; 0 settles at once.
+
+`SeasonBlend` in `src/tree/season.rs` holds the two season looks (leaf and
+bark sRGB colours with palette overrides, leaf density and snow, resolved at
+the season Amount slider) and a 0..1 amount. `SeasonBlend::new` builds the
+endpoints with `season_colours` and `look_at`, and `look()` is the expected
+linear mix. The app writes the blend into the same uniform the wind uses
+(`ForestWindUniform` gains `s_leaf_from`, `s_leaf_to`, `s_bark_from`,
+`s_bark_to` and `s_blend`), so one uniform write per frame drives the
+transition. The viewport fragment shader converts the endpoint colours to
+linear light, mixes them by the amount, multiplies the leaf material by the
+mixed tint and the snow by the mixed snow amount, and drops each leaf fragment
+by the same screen-space hash noise as the LOD dissolve when the noise is
+above `mix(density_from, density_to, t)`. While the blend runs the viewport
+shows a base-density tree built once; no vertex buffer is rebuilt or uploaded
+as the amount moves. Tree edits, a mode switch to Forest and the end of the
+animation settle the season on the normal seasonal mesh.
+
+| Surface | Behaviour |
+| --- | --- |
+| Viewport | Season buttons animate Autumn -> Winter etc. over `season_blend_seconds`; the **Season blend** slider scrubs 0..1; mid-blend frames are the shader mix |
+| Scene files | `season_blend` and `season_blend_seconds` save and load (defaults 1.0 and 1.5); `preview_scene()` applies the mix to `season_amount` |
+| Exports | glTF/GLB, OBJ, LOD sets, billboards and forest exports always write the settled season |
+| Headless render | `grove render --season-blend 0.5` draws the CPU reference of the mix |
+| CLI and MCP | `--season-blend 0..1`, `--season-blend-seconds 0..10`; MCP `season_blend` / `seasonBlend`, `season_blend_seconds` / `seasonBlendSeconds` |
+| Browser | Same scene state, query parameters `?season-blend=0.5&season-blend-seconds=1.5`, shared shader, and `grove_season_blend_smoke_test()` |
+
+Proof: `tests/season_blend.rs` (5 tests) checks the CPU reference, the scene
+preview against the settled export, GPU readback frames at 0.25, 0.5 and 0.75
+whose kept pixels equal the expected mix and whose dropped pixels match the
+hash mask, an app animation whose mesh bytes stay identical across frames, and
+the CLI and MCP fields; `tests/browser_season_blend_smoke.mjs` runs the wasm
+check in Chromium. Shots: `docs/shots/season-blend/`.
+
+Limit: the in-viewport GPU blend is a single-tree feature. Forest mode
+settles its season on its next rebuild, and exported shaders and the software
+preview use the CPU season Amount mix rather than a per-frame uniform.

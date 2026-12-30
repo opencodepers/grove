@@ -144,6 +144,8 @@ pub struct RenderOptions {
     pub forest_cluster_size: Option<f32>,
     /// Tilt override for a forest image.
     pub forest_tilt: Option<f32>,
+    /// LOD crossfade band override for a forest image, 0 to 0.12.
+    pub forest_lod_fade: Option<f32>,
     /// Density override for a forest image.
     pub forest_density: Option<f32>,
     /// Spacing override for a forest image.
@@ -176,6 +178,10 @@ pub struct RenderOptions {
     pub season: Option<crate::tree::season::Season>,
     /// Season blend amount, 0 to 1.
     pub season_amount: Option<f32>,
+    /// GPU season blend for the viewport, 0 (previous season) to 1 (settled).
+    pub season_blend: Option<f32>,
+    /// Seconds a season change takes to animate in the viewport.
+    pub season_blend_seconds: Option<f32>,
     /// Open the Season window with the four real-renderer previews.
     pub season_window: bool,
     /// Growth stage shown in the image, by name.
@@ -291,6 +297,11 @@ pub struct RenderOptions {
     pub camera_pitch: Option<f32>,
     /// Camera distance, in metres.
     pub camera_distance: Option<f32>,
+    /// Start the first layout pass at this camera distance and then move to
+    /// `camera_distance` for the draw pass. The first pass levels the forest
+    /// from the farther view, so trees whose screen fraction crossed a LOD
+    /// switch on the move are caught inside the crossfade band.
+    pub camera_zooms_from: Option<f32>,
     /// Start the Roots and Environment area of the Generation panel scrolled
     /// by this many pixels.
     pub generation_scroll: Option<f32>,
@@ -390,6 +401,7 @@ impl Default for RenderOptions {
             forest_cluster: None,
             forest_cluster_size: None,
             forest_tilt: None,
+            forest_lod_fade: None,
             forest_density: None,
             forest_spacing: None,
             forest_width: None,
@@ -400,6 +412,8 @@ impl Default for RenderOptions {
             atlas_preview: false,
             season: None,
             season_amount: None,
+            season_blend: None,
+            season_blend_seconds: None,
             season_window: false,
             stage: None,
             stage_blend: None,
@@ -453,6 +467,7 @@ impl Default for RenderOptions {
             camera_yaw: None,
             camera_pitch: None,
             camera_distance: None,
+            camera_zooms_from: None,
             generation_scroll: None,
             generation_height: None,
             forest_controls_scroll: None,
@@ -666,6 +681,9 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
             if let Some(value) = options.forest_tilt {
                 forest.tilt_degrees = value;
             }
+            if let Some(value) = options.forest_lod_fade {
+                forest.lod_fade = value;
+            }
             if let Some(value) = options.forest_density {
                 forest.placement = crate::tree::forest::ScatterMode::Density;
                 forest.density = value;
@@ -733,7 +751,7 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     if let Some(pitch) = options.camera_pitch {
         state.camera.pitch = pitch;
     }
-    if let Some(distance) = options.camera_distance {
+    if let Some(distance) = options.camera_zooms_from.or(options.camera_distance) {
         state.camera.distance = distance;
     }
     state.generation_scroll = options.generation_scroll;
@@ -1007,6 +1025,12 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     if let Some(amount) = options.season_amount {
         state.set_season_amount(amount);
     }
+    if let Some(seconds) = options.season_blend_seconds {
+        state.set_season_blend_seconds(seconds);
+    }
+    if let Some(blend) = options.season_blend {
+        state.set_season_blend(blend);
+    }
     if let Some(snow) = options.snow {
         state.set_snow_load(snow.on, snow.load);
     }
@@ -1121,6 +1145,12 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     let first = ctx.run_pass(first_input, |ctx| {
         ctx.root_ui(|ui| ui::build(ui, &mut state))
     });
+    // A zoom between the passes: the first pass levelled the forest from the
+    // farther camera, so the move puts the trees that crossed a switch into
+    // the crossfade band for the draw pass.
+    if let Some(from) = options.camera_zooms_from {
+        state.camera.distance = options.camera_distance.unwrap_or(from);
+    }
     // Apply one live edit between the passes, so the draw pass shows the
     // incremental rebuild note, the new tree meshes and the new selection.
     if let Some(age) = options.live_edit_age {

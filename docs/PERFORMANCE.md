@@ -344,3 +344,34 @@ tiles:
 The GLB is one valid glTF 2.0 file with every tile's trees as
 `tile_<x>_<z>_tree_...` nodes, one copy of each material and the ground layer
 written once; only one tile's meshes are alive at a time.
+
+## Instanced LOD crossfade
+
+The LOD crossfade replaces the hard switch with a pixel dissolve between the
+outgoing and incoming LOD inside the existing hysteresis band. For a switch
+distance `T`, the fine side covers `[T, T + 0.12 T]` for the stored level and
+the coarse side covers `[T - 0.12 T, T]`; the band width is
+`LOD_FADE_MAX = 0.12` and 0 restores the hard switch. A tree inside a band
+sends one instance to both LOD groups, and the fragment shader keeps each
+fragment from the finer or coarser mesh by a hash; the fade weight fills the
+reserved fourth `place` slot of the existing 112-byte instance, so the layout
+and the bytes per tree outside a band do not change.
+
+Measured with `cargo run --release --bin bench_forest` on the Freebuff cloud
+build machine (Linux x86-64, 4 CPU threads, no graphics card), 120 oak trees,
+camera swept in from the wide view to eye z 29.0 m where 27 trees sit inside a
+band, both settings built from the wide view so the hysteresis history is the
+same:
+
+| Measure | Hard switch (fade 0) | Crossfade (fade 0.12) | Cost |
+| --- | --- | --- | --- |
+| LOD groups | 3 | 3 | same: both levels already exist for the stand |
+| Draw calls | 6 | 6 | none at this camera; a partner level adds a group only when no other tree in the stand uses that level |
+| Instance bytes | 13,440 | 16,464 | +3,024 bytes (+112 bytes x 27 trees in a band) |
+| CPU plan for a camera move (`group_plan`, 120 trees) | n/a | 0.008 ms median of 51 runs | runs per frame while the camera moves; no mesh rebuild and no shared mesh upload |
+
+The fragment shader pays one hash and one compare per fragment; each pixel is
+still shaded by exactly one LOD, so fill cost does not grow. No GPU frame time
+was recorded on this machine (it has no graphics card); the GPU proof runs on
+Mesa lavapipe and checks that the mid-fade frames equal the dissolve mask
+(`tests/lod_fade.rs`).

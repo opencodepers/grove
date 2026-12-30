@@ -703,6 +703,17 @@ pub struct AppState {
     pub(crate) season_applied_bark: [f32; 3],
     /// The effective leaf density the season layer last wrote into `params`.
     pub(crate) season_applied_density: f32,
+    /// GPU season blend amount: 0 is the from season, 1 the settled season.
+    pub(crate) season_blend: f32,
+    /// Seconds a season change takes to animate in the viewport (0 = instant).
+    pub(crate) season_blend_seconds: f32,
+    /// The season the GPU blend starts from: the season shown before the
+    /// change, or the previous season of the selected one when scrubbing.
+    pub(crate) season_blend_from: Season,
+    /// True while a season change is animating.
+    pub(crate) season_animating: bool,
+    /// Base-density single-tree LODs shown while the GPU season blend runs.
+    pub(crate) season_blend_lods: Option<Vec<TreeMesh>>,
     /// The Season window with the same tree in all four seasons.
     pub season_window: bool,
     /// The four season previews rendered with the real GPU pipeline.
@@ -843,6 +854,10 @@ pub struct AppState {
     pub(crate) last_rebuilt_trees: usize,
     /// Whether the viewport holds the LOD preview mesh.
     pub(crate) built_lod_preview: bool,
+    /// The single-tree LOD draws loaded in the viewport: `(level, signed
+    /// crossfade weight)` per instanced group. One entry outside a fade band,
+    /// two inside one.
+    pub(crate) built_single_lods: Vec<(usize, f32)>,
     /// Ground props of the single-tree scene: grass tufts around the base,
     /// plus rocks and stones. Saved in the scene file.
     pub ground_props: crate::tree::props::GroundProps,
@@ -1264,6 +1279,11 @@ impl AppState {
             season_applied_leaf: base_leaf,
             season_applied_bark: base_bark,
             season_applied_density: 1.0,
+            season_blend: 1.0,
+            season_blend_seconds: crate::tree::season::default_blend_seconds(),
+            season_blend_from: Season::Summer,
+            season_animating: false,
+            season_blend_lods: None,
             season_window: false,
             season_thumbs: Vec::new(),
             season_thumb_key: None,
@@ -1341,6 +1361,7 @@ impl AppState {
             last_paint_built: 0,
             last_rebuilt_trees: 0,
             built_lod_preview: false,
+            built_single_lods: vec![(0, 1.0)],
             ground_props: crate::tree::props::GroundProps::default(),
             props_open: false,
             ground_props_mesh: crate::tree::props::GroundPropsMesh::default(),
@@ -1479,6 +1500,12 @@ impl AppState {
 
     fn rebuild_if_changed(&mut self) {
         if self.scene_mode.is_forest() {
+            // The forest settles its season with its own rebuild, so the
+            // single-tree GPU blend stops here.
+            self.season_animating = false;
+            self.season_blend = 1.0;
+            self.season_blend_from = self.season.previous();
+            self.season_blend_lods = None;
             self.rebuild_forest();
             return;
         }
@@ -1491,9 +1518,21 @@ impl AppState {
             || self.built_variation != Some(key_variation)
             || self.built_lod_count != Some(self.lod_count)
             || self.built_growth != Some(self.growth);
+        if tree_stale && (self.season_animating || self.season_blend_lods.is_some()) {
+            // A tree edit during a season blend settles the season at once;
+            // the rebuild below uploads the settled seasonal mesh. A running
+            // blend with no edit is left alone: the blend only moves uniform
+            // values and keeps its base-density mesh.
+            self.season_animating = false;
+            self.season_blend = 1.0;
+            self.season_blend_from = self.season.previous();
+            self.season_blend_lods = None;
+            self.push_forest_wind();
+        }
         let preview_stale = self.built_lod_preview != self.toggles.lod_preview;
         let key = self.billboard_key();
         if !tree_stale && !preview_stale && self.built_billboard.as_ref() == Some(&key) {
+            self.sync_single_lod_fade();
             return;
         }
         if tree_stale {
@@ -1550,28 +1589,14 @@ impl AppState {
             self.built_growth = Some(self.growth);
             self.graph = generator::node_graph(&effective, self.growth);
             self.stats = generator::mesh_stats(&effective, self.growth, 0);
-            let shown = self.shown_tree().clone();
-            self.viewport.upload_single_tree(
-                &self.render_state,
-                &shown,
-                &self.forest_cards,
-                &self.shown_materials(),
-                self.params.seed,
-            );
+            self.upload_single_lods();
             // The billboard is baked from the still tree, so a new tree makes
             // the old bake stale even when its own settings did not change.
             self.built_billboard = None;
         }
         if preview_stale {
             self.built_lod_preview = self.toggles.lod_preview;
-            let shown = self.shown_tree().clone();
-            self.viewport.upload_single_tree(
-                &self.render_state,
-                &shown,
-                &self.forest_cards,
-                &self.shown_materials(),
-                self.params.seed,
-            );
+            self.upload_single_lods();
             self.tree_posed = false;
         }
         if self.built_billboard.as_ref() != Some(&key) {
@@ -1589,6 +1614,87 @@ impl AppState {
         } else {
             &self.still_tree
         }
+    }
+
+    /// The single-tree LOD draws for the current camera: level 0 alone with
+    /// LOD preview off, the hard-switch level alone outside a fade band, or
+    /// the outgoing and incoming levels with complementary signed weights
+    /// inside one. Mirrors the forest's band, centred on each switch size
+    /// because the preview keeps no hysteresis state.
+    pub fn single_lod_draws(&self) -> Vec<(usize, f32)> {
+        let count = self.lods.len().min(crate::lod::LOD_COUNT as usize);
+        if !self.toggles.lod_preview || count <= 1 {
+            return vec![(0, 1.0)];
+        }
+        let height = self.params.trunk_height.max(0.1);
+        let distance = self.camera.distance.max(0.1);
+        let half_fov = 22.5_f32.to_radians();
+        let fraction = (height / (2.0 * distance * half_fov.tan())).clamp(0.0, 1.0);
+        let level = self.lod_for_projected_height();
+        let (targets, used) = crate::tree::forest::single_lod_fade_targets(
+            level,
+            fraction,
+            self.params.lod_switch,
+            count,
+            self.forest.lod_fade,
+        );
+        targets[..used].to_vec()
+    }
+
+    /// Upload the single tree's LOD draws through the instanced path: one
+    /// group outside a fade band, two inside one.
+    fn upload_single_lods(&mut self) {
+        let draws = self.single_lod_draws();
+        let view_lods: &[TreeMesh] = match (&self.season_blend_lods, self.scene_mode.is_forest()) {
+            (Some(lods), false) => lods.as_slice(),
+            _ => &self.lods,
+        };
+        let entries: Vec<(&TreeMesh, f32)> = draws
+            .iter()
+            .map(|(level, fade)| (view_lods.get(*level).unwrap_or(&self.still_tree), *fade))
+            .collect();
+        let materials = self
+            .effective_materials()
+            .for_lod(draws.first().map_or(0, |(level, _)| *level));
+        self.viewport.upload_single_tree_lods(
+            &self.render_state,
+            &entries,
+            &self.forest_cards,
+            &materials,
+            self.params.seed,
+        );
+        self.built_single_lods = draws;
+        self.tree_posed = false;
+    }
+
+    /// Refresh the single tree's crossfade weights after a camera move. A
+    /// weight change only rewrites the instance buffer; a change of level
+    /// uploads the LOD draws again. Does nothing while the forest is shown.
+    fn sync_single_lod_fade(&mut self) {
+        if self.scene_mode.is_forest() {
+            return;
+        }
+        let draws = self.single_lod_draws();
+        if draws == self.built_single_lods {
+            return;
+        }
+        let same_levels = draws.len() == self.built_single_lods.len()
+            && draws
+                .iter()
+                .zip(&self.built_single_lods)
+                .all(|(left, right)| left.0 == right.0);
+        if same_levels
+            && !draws.is_empty()
+            && self.viewport.set_single_fade(
+                &self.render_state,
+                draws[0].1,
+                draws.get(1).map(|(_, fade)| *fade),
+            )
+        {
+            self.built_single_lods = draws;
+            return;
+        }
+        self.upload_single_lods();
     }
 
     fn billboard_key(&self) -> BillboardKey {
@@ -2069,6 +2175,13 @@ impl AppState {
                     self.viewport
                         .upload_cards(&self.render_state, &self.forest_cards);
                     self.upload_forest_groups();
+                } else if let Some(scene) = &self.forest_scene {
+                    // Same groups, moved camera: only the crossfade weights in
+                    // the instance buffers change, no tree is rebuilt.
+                    let plan = scene.group_plan(eye);
+                    if !self.viewport.update_forest_fades(&self.render_state, &plan) {
+                        self.upload_forest_groups();
+                    }
                 }
                 self.built_forest_eye = eye.to_array();
                 self.built_forest_fov = self.camera.fov_degrees;
@@ -2223,6 +2336,7 @@ impl AppState {
                     materials: group.materials,
                     card_texture: group.card_texture,
                     instances: group.instances,
+                    fades: group.fades,
                 })
                 .collect(),
             _ => Vec::new(),
@@ -2240,6 +2354,8 @@ impl AppState {
         }
         self.viewport
             .set_forest_wind(&self.render_state, &wind, self.timeline.time);
+        let season = self.season_blend_state();
+        self.viewport.set_season_blend(&self.render_state, &season);
     }
 
     /// Pose the forest for this frame. The instanced trees bend on the GPU from
@@ -3281,6 +3397,12 @@ impl AppState {
         self.built_forest_distance = 0.0;
         self.tree_posed = false;
         if mode.is_forest() {
+            // The forest settles its season with its own rebuild, so the
+            // single-tree GPU blend stops here.
+            self.season_animating = false;
+            self.season_blend = 1.0;
+            self.season_blend_from = self.season.previous();
+            self.season_blend_lods = None;
             self.library_open = true;
             let area = self.forest.width.max(self.forest.depth).max(2.0);
             self.camera.target = glam::Vec3::new(0.0, self.params.trunk_height * 0.4, 0.0);
@@ -3300,13 +3422,11 @@ impl AppState {
             self.forest_cards = TreeMesh::default();
             self.viewport
                 .upload_cards(&self.render_state, &self.forest_cards);
-            self.viewport.upload_single_tree(
-                &self.render_state,
-                &self.tree,
-                &self.forest_cards,
-                &self.materials.for_lod(0),
-                self.params.seed,
-            );
+            if self.season_blend < 1.0 - 1e-4 {
+                self.refresh_single_blend_lods();
+            } else {
+                self.upload_single_lods();
+            }
             self.viewport.clear_forest();
             self.viewport.upload_terrain(&self.render_state, &[]);
             self.camera.frame(self.params.trunk_height);
@@ -3334,6 +3454,11 @@ impl AppState {
         if self.ecosystem_playing {
             let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
             self.tick_ecosystem_playback(dt);
+            ui.ctx().request_repaint();
+        }
+        if self.season_animating {
+            let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
+            self.advance_season_blend(dt);
             ui.ctx().request_repaint();
         }
         if !self.timeline.playing {
@@ -3402,6 +3527,11 @@ impl AppState {
         self.branch_pick = None;
         self.branch_ui_dragging = false;
         self.season_density = self.params.leaf_density;
+        self.season_blend = 1.0;
+        self.season_blend_seconds = crate::tree::season::default_blend_seconds();
+        self.season_blend_from = self.season.previous();
+        self.season_animating = false;
+        self.season_blend_lods = None;
         self.season = file.season;
         self.season_amount = file.season_amount;
         self.forest.season = file.season;
@@ -5034,6 +5164,11 @@ impl AppState {
         self.forest.lifespan = self.lifespan;
         self.forest.growth_rate = self.growth_rate;
         self.season_density = self.params.leaf_density;
+        self.season_blend = 1.0;
+        self.season_blend_seconds = crate::tree::season::default_blend_seconds();
+        self.season_blend_from = self.season.previous();
+        self.season_animating = false;
+        self.season_blend_lods = None;
         self.season_base_leaf = self.materials.leaf_color;
         self.season_base_bark = self.materials.bark_color;
         self.materials.snow = 0.0;
@@ -5977,6 +6112,12 @@ Variation seed {} · base seed {} · shape seed {}",
         scene.graph = Some(self.graph_doc.clone());
         scene.season = self.season;
         scene.season_amount = self.season_amount;
+        scene.season_blend = if self.scene_mode.is_forest() {
+            1.0
+        } else {
+            self.season_blend
+        };
+        scene.season_blend_seconds = self.season_blend_seconds;
         scene.stage = self.stage;
         scene.stage_blend = self.stage_blend;
         scene.stage_spread = self.stage_spread;
@@ -6122,8 +6263,26 @@ Variation seed {} · base seed {} · shape seed {}",
             };
         self.forest = scene.forest;
         self.season_density = self.params.leaf_density;
+        self.season_blend = 1.0;
+        self.season_blend_seconds = crate::tree::season::default_blend_seconds();
+        self.season_blend_from = self.season.previous();
+        self.season_animating = false;
+        self.season_blend_lods = None;
         self.season = scene_season;
         self.season_amount = scene_amount;
+        self.season_blend = if scene.mode.is_forest() || !scene.season_blend.is_finite() {
+            1.0
+        } else {
+            scene.season_blend.clamp(0.0, 1.0)
+        };
+        self.season_blend_seconds = if scene.season_blend_seconds.is_finite() {
+            scene.season_blend_seconds.clamp(0.0, 10.0)
+        } else {
+            crate::tree::season::default_blend_seconds()
+        };
+        self.season_blend_from = self.season.previous();
+        self.season_animating = false;
+        self.season_blend_lods = None;
         self.forest.season = self.season;
         self.forest.season_amount = self.season_amount;
         self.stage = scene_stage;
@@ -6188,6 +6347,9 @@ Variation seed {} · base seed {} · shape seed {}",
         self.reload_textures();
         if self.params.zones.is_empty() {
             self.params.seed_zones();
+        }
+        if self.season_blend < 1.0 - 1e-4 && !self.scene_mode.is_forest() {
+            self.refresh_single_blend_lods();
         }
         self.selected_zone = 0;
         Ok(())
@@ -6729,6 +6891,11 @@ Variation seed {} · base seed {} · shape seed {}",
         self.branch_pick = None;
         self.branch_ui_dragging = false;
         self.season_density = self.params.leaf_density;
+        self.season_blend = 1.0;
+        self.season_blend_seconds = crate::tree::season::default_blend_seconds();
+        self.season_blend_from = self.season.previous();
+        self.season_animating = false;
+        self.season_blend_lods = None;
         self.season = file.season;
         self.season_amount = file.season_amount;
         self.forest.season = file.season;
@@ -7030,6 +7197,11 @@ impl AppState {
         self.lifespan = crate::tree::growth::default_lifespan();
         self.growth_rate = crate::tree::growth::default_growth_rate();
         self.season_density = self.params.leaf_density;
+        self.season_blend = 1.0;
+        self.season_blend_seconds = crate::tree::season::default_blend_seconds();
+        self.season_blend_from = self.season.previous();
+        self.season_animating = false;
+        self.season_blend_lods = None;
         self.season_base_leaf = self.materials.leaf_color;
         self.season_base_bark = self.materials.bark_color;
         self.apply_season_layer();
@@ -7133,6 +7305,11 @@ impl AppState {
         self.begin_edit();
         preset.apply(&mut self.params, &mut self.materials);
         self.season_density = self.params.leaf_density;
+        self.season_blend = 1.0;
+        self.season_blend_seconds = crate::tree::season::default_blend_seconds();
+        self.season_blend_from = self.season.previous();
+        self.season_animating = false;
+        self.season_blend_lods = None;
         self.season_base_leaf = self.materials.leaf_color;
         self.season_base_bark = self.materials.bark_color;
         self.materials.snow = 0.0;
@@ -7472,6 +7649,10 @@ impl AppState {
         }
         self.snapshot();
         self.sync_season_base();
+        self.season_animating = false;
+        self.season_blend = 1.0;
+        self.season_blend_from = season.previous();
+        self.season_blend_lods = None;
         self.season = season;
         self.forest.season = season;
         self.apply_season_layer();
@@ -7539,6 +7720,184 @@ impl AppState {
     /// The blend amount, 0 to 1.
     pub fn season_amount(&self) -> f32 {
         self.season_amount
+    }
+
+    /// The GPU season blend amount: 0 is the from season, 1 the settled one.
+    pub fn season_blend(&self) -> f32 {
+        self.season_blend
+    }
+
+    /// Seconds a season change takes to animate in the viewport.
+    pub fn season_blend_seconds(&self) -> f32 {
+        self.season_blend_seconds
+    }
+
+    /// True while a season change is animating.
+    pub fn season_animating(&self) -> bool {
+        self.season_animating
+    }
+
+    /// The season blend the viewport shader last received in the wind uniform.
+    pub fn gpu_season_blend(&self) -> crate::tree::season::SeasonBlend {
+        self.viewport.season_blend()
+    }
+
+    /// The base-density mesh the viewport shows while a GPU season blend runs,
+    /// or None when the settled seasonal mesh is shown.
+    pub fn season_blend_mesh(&self) -> Option<&TreeMesh> {
+        self.season_blend_lods
+            .as_ref()
+            .and_then(|lods| lods.first())
+    }
+
+    /// Set how many seconds a season change takes to animate (0 to 10; 0
+    /// makes the change instant).
+    pub fn set_season_blend_seconds(&mut self, seconds: f32) {
+        self.season_blend_seconds = if seconds.is_finite() {
+            seconds.clamp(0.0, 10.0)
+        } else {
+            crate::tree::season::default_blend_seconds()
+        };
+    }
+
+    /// The season blend the viewport shader receives in the wind uniform.
+    /// In forest mode the blend is off: the forest settles its season through
+    /// its own per-tile rebuild.
+    pub fn season_blend_state(&self) -> crate::tree::season::SeasonBlend {
+        if self.scene_mode.is_forest()
+            || !self.season_blend.is_finite()
+            || self.season_blend >= 1.0 - 1e-4
+        {
+            return crate::tree::season::SeasonBlend::off();
+        }
+        crate::tree::season::SeasonBlend::new(
+            self.season_base_leaf,
+            self.season_base_bark,
+            &self.materials.season_colors,
+            self.season_blend_from,
+            self.season,
+            self.season_amount,
+            self.season_blend,
+        )
+    }
+
+    /// True when the single-tree viewport shows the GPU season blend.
+    fn single_season_blend_active(&self) -> bool {
+        !self.scene_mode.is_forest()
+            && self.season_blend.is_finite()
+            && self.season_blend < 1.0 - 1e-4
+    }
+
+    /// Begin a season change from the Season buttons. The settled season
+    /// updates at once, so files, exports and the settled tree are always the
+    /// chosen season; the viewport then animates from the old season to the
+    /// new one over the Season blend seconds with the GPU blend, so no mesh
+    /// is rebuilt per frame.
+    pub fn begin_season_change(&mut self, season: Season) {
+        if self.season == season {
+            return;
+        }
+        let from = self.season;
+        self.set_season(season);
+        if self.season_blend_seconds > 0.0 && !self.scene_mode.is_forest() {
+            self.season_blend_from = from;
+            self.season_blend = 0.0;
+            self.season_animating = true;
+            self.refresh_single_blend_lods();
+            self.push_forest_wind();
+        }
+    }
+
+    /// Scrub the GPU season blend by hand (the Season blend slider): 0 shows
+    /// the previous season, 1 the settled season. Stops any running season
+    /// animation. The blend runs from the previous season into the selected
+    /// one, like the Amount slider.
+    pub fn set_season_blend(&mut self, amount: f32) {
+        let amount = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let was = self.single_season_blend_active();
+        self.season_animating = false;
+        self.season_blend = amount;
+        self.season_blend_from = self.season.previous();
+        if amount < 1.0 - 1e-4 {
+            if self.scene_mode.is_forest() {
+                self.season_blend = 1.0;
+                self.push_forest_wind();
+                return;
+            }
+            let needs_mesh = !was || self.season_blend_lods.is_none();
+            if needs_mesh {
+                self.refresh_single_blend_lods();
+            }
+        } else if self.season_blend_lods.take().is_some() && !self.scene_mode.is_forest() {
+            self.upload_single_lods();
+        }
+        self.push_forest_wind();
+    }
+
+    /// Advance a running season animation by `dt` seconds. The app calls this
+    /// every frame while the blend runs; until it reaches 1 the blend only
+    /// writes the GPU uniform, then the settled seasonal mesh is shown.
+    pub fn advance_season_blend(&mut self, dt: f32) {
+        if !self.season_animating {
+            return;
+        }
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let seconds = self.season_blend_seconds.max(0.0);
+        self.season_blend = if seconds <= 0.0 {
+            1.0
+        } else {
+            self.season_blend + dt / seconds
+        };
+        if self.season_blend >= 1.0 {
+            self.finish_season_blend();
+        } else {
+            self.push_forest_wind();
+        }
+    }
+
+    /// Settle the viewport on the seasonal mesh when an animation finishes.
+    fn finish_season_blend(&mut self) {
+        self.season_animating = false;
+        self.season_blend = 1.0;
+        self.season_blend_from = self.season.previous();
+        if self.season_blend_lods.take().is_some() && !self.scene_mode.is_forest() {
+            self.upload_single_lods();
+        }
+        self.push_forest_wind();
+    }
+
+    /// Build the base-density tree the viewport shows while the GPU season
+    /// blend runs: full base leaves and base materials, so the shader can
+    /// tint, drop leaves and add snow between the two seasons at any amount.
+    fn refresh_single_blend_lods(&mut self) {
+        if self.scene_mode.is_forest() {
+            self.season_blend_lods = None;
+            return;
+        }
+        let base_params = self.season_base_params();
+        let individual =
+            self.variation
+                .apply_individual(&base_params, self.seed_mode, self.variation_index);
+        let effective = self.look_params(&individual);
+        let materials = self.season_base_materials();
+        let mut lods = generator::generate_lods_with_materials(
+            &effective,
+            self.lod_count,
+            self.growth,
+            &materials,
+        );
+        generator::apply_bakes(&mut lods, &materials);
+        self.season_blend_lods = Some(lods);
+        self.upload_single_lods();
+        self.push_forest_wind();
     }
 
     /// The base materials, before the season: the authored leaf and bark

@@ -91,7 +91,8 @@ pub fn run() -> Result<(), JsValue> {
                                 || param("streaming").is_some()
                                 || param("timeline").is_some()
                                 || param("paint-target").is_some()
-                                || param("ground-paint-demo").is_some();
+                                || param("ground-paint-demo").is_some()
+                                || param("lod-fade").is_some();
                             if let Some(value) = query_number("forest-count") {
                                 app.state.forest.count = value.round().max(1.0) as u32;
                             }
@@ -100,6 +101,21 @@ pub fn run() -> Result<(), JsValue> {
                             }
                             if let Some(value) = query_number("forest-depth") {
                                 app.state.forest.depth = value;
+                            }
+                            if let Some(value) = query_number("lod-fade") {
+                                app.state.forest.lod_fade = value;
+                            }
+                            // Forest panel scroll offset and the preset library
+                            // list for review shots, e.g.
+                            // ?mode=forest&lod-fade=0.12&library=0&forest-scroll=930.
+                            if let Some(value) = query_number("forest-scroll") {
+                                app.state.forest_controls_scroll = Some(value);
+                            }
+                            if let Some(value) = param("library") {
+                                app.state.library_open = !matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "0" | "off" | "false" | "closed" | "no"
+                                );
                             }
                             if let Some(value) = query_number("forest-seed") {
                                 app.state.forest.seed = value.max(0.0).round() as u64;
@@ -268,6 +284,12 @@ pub fn run() -> Result<(), JsValue> {
                             }
                             if let Some(value) = query_number("season-amount") {
                                 app.state.set_season_amount(value.clamp(0.0, 1.0));
+                            }
+                            if let Some(value) = query_number("season-blend-seconds") {
+                                app.state.set_season_blend_seconds(value);
+                            }
+                            if let Some(value) = query_number("season-blend") {
+                                app.state.set_season_blend(value);
                             }
                             // Output panel review state: the glTF wind and growth
                             // bakes and the scroll offset, e.g.
@@ -1615,6 +1637,404 @@ pub fn wind_growth_bake_smoke_test() -> String {
         "log_single": collect(&log_single),
         "log_forest": collect(&log_forest),
         "log_obj": collect(&log_obj),
+    })
+    .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Browser smoke-test export for Batch 12, item 2: the instanced LOD
+// crossfade. `tests/browser_lod_fade_smoke.mjs` calls this on the built wasm
+// module: the same Rust plan code the browser viewport draws with must put a
+// tree inside the band in two LOD groups with complementary weights, keep it
+// in one group outside, keep the draw-call count at one call per material
+// part, and give the hard-switch plan when LOD fade is 0.
+// ---------------------------------------------------------------------------
+
+/// Check the forest LOD crossfade plan in the browser build: the fade band
+/// sits inside the 12 percent hysteresis edges, a tree inside the band is
+/// drawn at both LOD levels with weights that add up to one, a tree outside
+/// it at one level, the draw calls stay flat, and fade 0 is the hard switch.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_lod_fade_smoke_test")]
+pub fn lod_fade_smoke_test() -> String {
+    use crate::tree::forest::{
+        ForestCamera, ForestParams, ForestScene, ForestSpecies, GroupPlan, INSTANCE_BYTES,
+        LOD_FADE_MAX, LOD_HYSTERESIS, lod_fade_targets, single_lod_fade_targets,
+    };
+    use glam::Vec3;
+
+    let mut failed: Vec<String> = Vec::new();
+    let params = crate::model::TreeParams::default();
+    let switch = params.lod_switch;
+    let billboard = crate::lod::billboard_screen_size(4);
+    let cap = 1usize;
+
+    // The band on the fine side of level 1 toward level 0: both levels,
+    // complementary weights, and the hard switch at fade 0.
+    let threshold = switch[0];
+    let edge = threshold * (1.0 + LOD_HYSTERESIS);
+    let width = threshold * LOD_FADE_MAX;
+    let middle = edge - width * 0.5;
+    let (targets, count) = lod_fade_targets(1, middle, switch, billboard, cap, false, LOD_FADE_MAX);
+    let both_levels = count == 2 && targets[0].0 == 1 && targets[1].0 == 0;
+    if !both_levels {
+        failed.push(format!("inside band gave {count} targets"));
+    }
+    let weights_sum = targets[0].1 + (-targets[1].1);
+    let weights_ok = targets[0].1 > 0.0
+        && targets[0].1 < 1.0
+        && targets[1].1 < 0.0
+        && targets[1].1 > -1.0
+        && (weights_sum - 1.0).abs() < 1e-5;
+    if !weights_ok {
+        failed.push(format!(
+            "band weights are {} and {}",
+            targets[0].1, targets[1].1
+        ));
+    }
+    let (zero, zero_count) = lod_fade_targets(1, middle, switch, billboard, cap, false, 0.0);
+    let fade_zero_hard = zero_count == 1 && zero[0] == (1, 1.0);
+    if !fade_zero_hard {
+        failed.push(format!("fade 0 gave {zero_count} targets"));
+    }
+    let (_, nan_count) = lod_fade_targets(1, middle, switch, billboard, cap, false, f32::NAN);
+    if nan_count != 1 {
+        failed.push("a NaN fade did not fall back to the hard switch".to_owned());
+    }
+    let (clamped, huge_count) = lod_fade_targets(1, middle, switch, billboard, cap, false, 10.0);
+    if huge_count != 2 || clamped[..2] != targets[..2] {
+        failed.push("a huge fade did not clamp to the hysteresis width".to_owned());
+    }
+    let (_, outside_count) = lod_fade_targets(
+        1,
+        edge - width - 1e-4,
+        switch,
+        billboard,
+        cap,
+        false,
+        LOD_FADE_MAX,
+    );
+    if outside_count != 1 {
+        failed.push("outside the band a tree drew two groups".to_owned());
+    }
+    // The single-tree preview uses the same dissolve band, centred on the
+    // switch size.
+    let (single, single_targets) =
+        single_lod_fade_targets(1, threshold * 0.95, switch, 4, LOD_FADE_MAX);
+    if single_targets != 2 || single[0].0 != 1 || single[1].0 != 0 {
+        failed.push(format!(
+            "the single-tree preview gave {single_targets} targets"
+        ));
+    }
+
+    // A small 4-tree stand of one species capped at LOD 1, no billboards.
+    let forest = |fade: f32| ForestParams {
+        count: 4,
+        width: 4.0,
+        depth: 1.0,
+        jitter: 0.0,
+        spacing: 0.0,
+        cluster_strength: 0.0,
+        seed: 5,
+        lod_fade: fade,
+        species: vec![ForestSpecies {
+            name: "test".to_owned(),
+            share: 100.0,
+            scale_min: 1.0,
+            scale_max: 1.0,
+            lod: 1,
+            billboards: false,
+            ..ForestSpecies::default()
+        }],
+        ..ForestParams::default()
+    };
+    let eye_at = |z: f32| Vec3::new(0.0, 4.0, z);
+    let start = ForestCamera::new(eye_at(34.0), 45.0, &params, 4);
+    let mut fade_scene = ForestScene::build(&params, &forest(LOD_FADE_MAX), 1.0, &start, None);
+    let far = ForestCamera::new(eye_at(40.0), 45.0, &params, 4);
+    fade_scene.relevel(&far);
+
+    let inside_trees = |plan: &[GroupPlan]| -> usize {
+        plan.iter()
+            .filter(|group| group.species != usize::MAX)
+            .map(|group| group.fades.iter().filter(|fade| **fade < 0.0).count())
+            .sum()
+    };
+    let mut band_inside = 0usize;
+    let mut band_eye = None;
+    let mut outside_eye = None;
+    let mut z = 40.0f32;
+    while z > 4.0 {
+        let eye = eye_at(z);
+        let camera = ForestCamera::new(eye, 45.0, &params, 4);
+        fade_scene.relevel(&camera);
+        let plan = fade_scene.group_plan(eye);
+        let inside = inside_trees(&plan);
+        if inside > band_inside {
+            band_inside = inside;
+            band_eye = Some(eye);
+        }
+        if inside == 0
+            && outside_eye.is_none()
+            && plan
+                .iter()
+                .filter(|group| group.species != usize::MAX)
+                .all(|group| group.level <= 1 && group.instances.len() == 4)
+        {
+            outside_eye = Some(eye);
+        }
+        z -= 0.05;
+    }
+    if band_inside < 2 {
+        failed.push(format!(
+            "the sweep crossed no fade band with trees in it: best {band_inside}"
+        ));
+    }
+
+    // Inside the band: each tree in it has one entry at its own level and one
+    // at the neighbour level, the weights add up to one, and the whole stand
+    // stays in two groups and four draw calls however many trees blend.
+    let mut band_entries = 0usize;
+    let mut band_groups = 0usize;
+    let mut draw_calls_inside = 0usize;
+    let mut instance_bytes_inside = 0usize;
+    let mut flat_draw_calls = false;
+    let mut weights_per_tree = false;
+    if let Some(eye) = band_eye {
+        // Run the stored levels from the far camera to the band camera again,
+        // so the hysteresis history is the same as on the way in.
+        fade_scene.relevel(&far);
+        let camera = ForestCamera::new(eye, 45.0, &params, 4);
+        fade_scene.relevel(&camera);
+        let plan = fade_scene.group_plan(eye);
+        let inside = inside_trees(&plan);
+        band_inside = inside;
+        let groups: Vec<&GroupPlan> = plan
+            .iter()
+            .filter(|group| group.species != usize::MAX)
+            .collect();
+        band_groups = groups.len();
+        band_entries = groups.iter().map(|group| group.instances.len()).sum();
+        let mut per_tree: Vec<Vec<(usize, f32)>> = vec![Vec::new(); 4];
+        for group in &groups {
+            for (index, entry) in group.instances.iter().enumerate() {
+                if let Some(list) = per_tree.get_mut(entry.index as usize) {
+                    list.push((group.level, group.fades[index]));
+                }
+            }
+        }
+        weights_per_tree = per_tree.iter().all(|list| match list.len() {
+            1 => list[0].1 == 1.0,
+            2 => {
+                let (a, b) = (list[0], list[1]);
+                a.0.abs_diff(b.0) == 1
+                    && ((a.1 > 0.0 && b.1 < 0.0) || (b.1 > 0.0 && a.1 < 0.0))
+                    && (a.1.abs() + b.1.abs() - 1.0).abs() < 1e-5
+            }
+            _ => false,
+        });
+        if !weights_per_tree {
+            failed.push("a tree in the band did not get two complementary LOD weights".to_owned());
+        }
+        let report = fade_scene.perf_report(eye);
+        draw_calls_inside = report.draw_calls;
+        instance_bytes_inside = report.instance_bytes;
+        flat_draw_calls = band_groups == 2
+            && report.draw_calls == band_groups * 2
+            && report.draw_calls * 2 <= report.draw_calls_one_per_tree;
+        if !flat_draw_calls {
+            failed.push(format!(
+                "{} draw calls for {} trees in {} groups (one call per tree would be {})",
+                report.draw_calls, report.trees, band_groups, report.draw_calls_one_per_tree
+            ));
+        }
+        if report.instance_bytes != (4 + inside) * INSTANCE_BYTES {
+            failed.push(format!(
+                "{} instance bytes for {} trees inside the band",
+                report.instance_bytes, inside
+            ));
+        }
+    } else {
+        failed.push("no camera inside a fade band".to_owned());
+    }
+
+    // Outside every band: one group per tree, weight 1, and the fade scene
+    // builds exactly the hard-switch plan.
+    let mut draw_calls_outside = 0usize;
+    let mut groups_outside = 0usize;
+    let mut hard_plan_outside = false;
+    if let Some(eye) = outside_eye {
+        let camera = ForestCamera::new(eye, 45.0, &params, 4);
+        let fade_out = ForestScene::build(&params, &forest(LOD_FADE_MAX), 1.0, &camera, None);
+        let hard_out = ForestScene::build(&params, &forest(0.0), 1.0, &camera, None);
+        let fade_plan = fade_out.group_plan(eye);
+        let hard_plan = hard_out.group_plan(eye);
+        let fade_report = fade_out.perf_report(eye);
+        let hard_report = hard_out.perf_report(eye);
+        draw_calls_outside = fade_report.draw_calls;
+        groups_outside = fade_report.groups;
+        hard_plan_outside = inside_trees(&fade_plan) == 0
+            && fade_plan == hard_plan
+            && fade_report.draw_calls == hard_report.draw_calls
+            && fade_report.groups == hard_report.groups
+            && fade_report.instance_bytes == 4 * INSTANCE_BYTES;
+        if !hard_plan_outside {
+            failed.push("outside the band the fade plan is not the hard-switch plan".to_owned());
+        }
+    } else {
+        failed.push("no camera outside the fade bands".to_owned());
+    }
+
+    serde_json::json!({
+        "ok": failed.is_empty(),
+        "failed": failed,
+        "both_levels": both_levels,
+        "weights_ok": weights_ok,
+        "weights_sum": weights_sum,
+        "fade_zero_hard": fade_zero_hard,
+        "single_tree_targets": single_targets,
+        "band_inside": band_inside,
+        "band_entries": band_entries,
+        "band_groups": band_groups,
+        "weights_per_tree": weights_per_tree,
+        "flat_draw_calls": flat_draw_calls,
+        "draw_calls_inside": draw_calls_inside,
+        "instance_bytes_inside": instance_bytes_inside,
+        "draw_calls_outside": draw_calls_outside,
+        "groups_outside": groups_outside,
+        "hard_plan_outside": hard_plan_outside,
+        "lod_fade_max": LOD_FADE_MAX,
+        "hysteresis": LOD_HYSTERESIS,
+        "instance_bytes": INSTANCE_BYTES,
+    })
+    .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Browser smoke-test export for Batch 12, item 3: the GPU season blend.
+// `tests/browser_season_blend_smoke.mjs` calls this on the built wasm module.
+// ---------------------------------------------------------------------------
+
+/// Check the season blend data the browser viewport shader receives in the
+/// wind uniform: the mid-blend colours, leaf density and snow equal the CPU
+/// season Amount reference at 0.5, the blend is active below 1 and off at 1,
+/// and a scene at blend 0.5 previews the mix while its settled season stays
+/// the chosen one (what glTF export writes).
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_season_blend_smoke_test")]
+pub fn season_blend_smoke_test() -> String {
+    use crate::tree::season::{
+        Season, SeasonBlend, season_colours, seasonal_leaf_density, seasonal_snow,
+    };
+    let mut failed: Vec<String> = Vec::new();
+    let materials = crate::model::Materials::default();
+    let mut scene = crate::tree::scene::SceneFile::new(
+        crate::model::TreeParams::default(),
+        materials.clone(),
+        crate::model::Wind::default(),
+        1,
+        1.0,
+    );
+    scene.season = Season::Winter;
+    scene.season_amount = 1.0;
+    scene.season_blend = 0.5;
+    scene.season_blend_seconds = 1.5;
+    let base_leaf = materials.leaf_color;
+    let base_bark = materials.bark_color;
+    let palette = materials.season_colors.clone();
+    let blend = SeasonBlend::new(
+        base_leaf,
+        base_bark,
+        &palette,
+        Season::Autumn,
+        Season::Winter,
+        1.0,
+        0.5,
+    );
+    let look = blend.look();
+    let (leaf, bark) = season_colours(base_leaf, base_bark, &palette, Season::Winter, 0.5);
+    let density = seasonal_leaf_density(1.0, Season::Winter, 0.5);
+    let snow = seasonal_snow(Season::Winter, 0.5);
+    let colour_error = look
+        .leaf
+        .iter()
+        .zip(leaf.iter())
+        .chain(look.bark.iter().zip(bark.iter()))
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    let density_error = (look.leaf_density - density).abs();
+    let snow_error = (look.snow - snow).abs();
+    if colour_error > 1e-5 {
+        failed.push(format!(
+            "mid-blend leaf and bark colours differ from the CPU mix by {colour_error}"
+        ));
+    }
+    if density_error > 1e-5 {
+        failed.push(format!(
+            "mid-blend leaf density differs from the CPU mix by {density_error}"
+        ));
+    }
+    if snow_error > 1e-5 {
+        failed.push(format!(
+            "mid-blend snow differs from the CPU mix by {snow_error}"
+        ));
+    }
+    if !blend.is_active() {
+        failed.push("the blend at 0.5 is not active".to_owned());
+    }
+    let settled_blend = SeasonBlend::new(
+        base_leaf,
+        base_bark,
+        &palette,
+        Season::Autumn,
+        Season::Winter,
+        1.0,
+        1.0,
+    );
+    if settled_blend.is_active() {
+        failed.push("the blend at 1.0 is still active".to_owned());
+    }
+    let settled = scene.seasonal_materials();
+    let preview = scene.preview_scene();
+    let preview_materials = preview.seasonal_materials();
+    let expected_preview = season_colours(base_leaf, base_bark, &palette, Season::Winter, 0.5).0;
+    if settled.leaf_color == preview_materials.leaf_color {
+        failed.push("the preview blend did not change the preview leaf colour".to_owned());
+    }
+    if (preview_materials.leaf_color[0] - expected_preview[0]).abs() > 1e-5
+        || (preview_materials.leaf_color[1] - expected_preview[1]).abs() > 1e-5
+        || (preview_materials.leaf_color[2] - expected_preview[2]).abs() > 1e-5
+    {
+        failed.push("the preview blend leaf colour is not the 0.5 mix".to_owned());
+    }
+    if preview.season_blend_seconds != 1.5 || preview.season_blend < 1.0 - 1e-4 {
+        failed.push("the preview scene did not carry the blend fields".to_owned());
+    }
+    if (preview.season_amount - 0.5).abs() > 1e-5 {
+        failed.push("the preview scene amount is not the 0.5 mix".to_owned());
+    }
+    let saved = scene.to_json().unwrap_or_default();
+    let back = crate::tree::scene::SceneFile::from_json(&saved).ok();
+    let round_trip = back.is_some_and(|back| {
+        back.season == Season::Winter
+            && (back.season_blend - 0.5).abs() < 1e-6
+            && (back.season_blend_seconds - 1.5).abs() < 1e-6
+    });
+    if !round_trip {
+        failed.push("scene JSON did not round-trip the blend fields".to_owned());
+    }
+    serde_json::json!({
+        "ok": failed.is_empty(),
+        "failed": failed,
+        "colour_error": colour_error,
+        "density_error": density_error,
+        "snow_error": snow_error,
+        "settled_leaf": settled.leaf_color,
+        "preview_leaf": preview_materials.leaf_color,
+        "expected_preview_leaf": expected_preview,
+        "mid_leaf_density": look.leaf_density,
+        "mid_snow": look.snow,
+        "active_at_half": blend.is_active(),
+        "active_at_one": settled_blend.is_active(),
+        "round_trip": round_trip,
     })
     .to_string()
 }

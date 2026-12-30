@@ -1403,6 +1403,16 @@ fn forest_controls(ui: &mut egui::Ui, state: &mut AppState, area: Rect) {
                 }
             });
 
+            forest_heading(ui, &theme, "LOD");
+            slider_row(
+                ui,
+                "LOD fade",
+                &mut forest.lod_fade,
+                0.0..=crate::tree::forest::LOD_FADE_MAX,
+                &mut started,
+                &mut changed,
+            );
+
             forest_heading(ui, &theme, "GROUND");
             ui.horizontal(|ui| {
                 let spacing = ui.spacing().item_spacing.x;
@@ -2492,9 +2502,40 @@ fn season_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 .clicked()
                 && !selected
             {
-                state.set_season(season);
+                state.begin_season_change(season);
             }
         }
+    });
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let label_width = text_width(ui, "Season blend", 10.0);
+        let value_width = text_width(ui, "0.00", 10.0);
+        ui.spacing_mut().slider_width =
+            (ui.available_width() - label_width - value_width - 18.0).clamp(44.0, 170.0);
+        let mut blend = state.season_blend();
+        ui.label(
+            egui::RichText::new("Season blend")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        let response =
+            crate::ui::kit::slider_inline(ui, &mut blend, 0.0..=1.0, ui.spacing().slider_width)
+                .on_hover_text(format!(
+                    "GPU season blend from {} (0) to {} (1), mixed per frame in the viewport without rebuilding the mesh. Changing season animates over {:.1} s; 1 is the settled season.",
+                    state.season().previous().label(),
+                    state.season().label(),
+                    state.season_blend_seconds()
+                ));
+        if response.changed() {
+            state.set_season_blend(blend);
+        }
+        ui.label(
+            egui::RichText::new(format!("{:.2}", state.season_blend()))
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
     });
     ui.add_space(2.0);
     ui.horizontal(|ui| {

@@ -402,3 +402,134 @@ pub fn snow_cover(normal_y: f32, snow: f32) -> f32 {
 pub fn snow_color() -> [f32; 3] {
     [0.90, 0.93, 0.98]
 }
+
+/// Default seconds a season change takes to animate in the viewport.
+pub fn default_blend_seconds() -> f32 {
+    1.5
+}
+
+/// One look blended from two seasons by a 0..1 amount: the CPU reference of
+/// the GPU season blend.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeasonBlendLook {
+    pub leaf: [f32; 3],
+    pub bark: [f32; 3],
+    /// Fraction of the base leaves kept at the blend amount.
+    pub leaf_density: f32,
+    pub snow: f32,
+}
+
+/// The season blend the viewport shader receives in the wind uniform: the
+/// settled look of `from` mixed into `to` (resolved at the season Amount
+/// slider `to_amount`) by a 0..1 `amount`. The shader tints leaves and bark,
+/// drops leaves and mixes snow per frame from it, so a season change never
+/// rebuilds the mesh.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeasonBlend {
+    pub from: Season,
+    pub to: Season,
+    /// Effective sRGB leaf colours of the two seasons, palette included.
+    pub leaf_from: [f32; 3],
+    pub leaf_to: [f32; 3],
+    pub bark_from: [f32; 3],
+    pub bark_to: [f32; 3],
+    pub density_from: f32,
+    pub density_to: f32,
+    pub snow_from: f32,
+    pub snow_to: f32,
+    pub amount: f32,
+}
+
+impl SeasonBlend {
+    /// A blend that is off: the viewport materials carry the settled season.
+    pub fn off() -> Self {
+        let look = Season::Summer.look();
+        Self {
+            from: Season::Summer,
+            to: Season::Summer,
+            leaf_from: [1.0; 3],
+            leaf_to: [1.0; 3],
+            bark_from: [1.0; 3],
+            bark_to: [1.0; 3],
+            density_from: look.leaf_density,
+            density_to: look.leaf_density,
+            snow_from: 0.0,
+            snow_to: 0.0,
+            amount: 1.0,
+        }
+    }
+
+    /// The blend from season `from` to season `to` at `amount`. `to` is first
+    /// resolved at the season Amount slider (`to_amount`); colours carry the
+    /// palette overrides.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        base_leaf: [f32; 3],
+        base_bark: [f32; 3],
+        palette: &SeasonPalette,
+        from: Season,
+        to: Season,
+        to_amount: f32,
+        amount: f32,
+    ) -> Self {
+        let (leaf_from, bark_from) = season_colours(base_leaf, base_bark, palette, from, 1.0);
+        let (leaf_to, bark_to) = season_colours(base_leaf, base_bark, palette, to, to_amount);
+        let from_look = from.look();
+        let to_look = if to_amount.is_finite() {
+            to.look_at(to_amount)
+        } else {
+            to.look()
+        };
+        Self {
+            from,
+            to,
+            leaf_from,
+            leaf_to,
+            bark_from,
+            bark_to,
+            density_from: from_look.leaf_density.clamp(0.0, 1.0),
+            density_to: to_look.leaf_density.clamp(0.0, 1.0),
+            snow_from: from_look.snow.clamp(0.0, 1.0),
+            snow_to: to_look.snow.clamp(0.0, 1.0),
+            amount: if amount.is_finite() {
+                amount.clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
+        }
+    }
+
+    /// The blend amount, clamped 0 to 1.
+    pub fn t(&self) -> f32 {
+        if self.amount.is_finite() {
+            self.amount.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// True while the blend is part-way through and overrides the material
+    /// colours, snow and leaf density in the shader.
+    pub fn is_active(&self) -> bool {
+        self.t() < 1.0 - 1e-4
+    }
+
+    /// The expected look at the current amount: the reference for the GPU
+    /// blend. Leaf and bark colours mix in sRGB like `season_colours`; the
+    /// leaf keep fraction and the snow mix linearly.
+    pub fn look(&self) -> SeasonBlendLook {
+        let t = self.t();
+        SeasonBlendLook {
+            leaf: clean_colour(lerp3(self.leaf_from, self.leaf_to, t)),
+            bark: clean_colour(lerp3(self.bark_from, self.bark_to, t)),
+            leaf_density: lerp(self.density_from, self.density_to, t).clamp(0.0, 1.0),
+            snow: lerp(self.snow_from, self.snow_to, t).clamp(0.0, 1.0),
+        }
+    }
+}
+
+impl Default for SeasonBlend {
+    fn default() -> Self {
+        Self::off()
+    }
+}

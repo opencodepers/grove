@@ -646,6 +646,7 @@ fn instanced_forest_bakes_per_tree_shape_variation_into_instances() {
         materials: Materials::default(),
         card_texture: None,
         instances: vec![instance(0, 11), instance(1, 12)],
+        fades: vec![1.0, 1.0],
     };
     let mut renderer = grove::renderer::SceneRenderer::new(&rs.device, &rs.queue);
     renderer.upload_forest(&rs.device, &rs.queue, &[group]);

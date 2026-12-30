@@ -6,8 +6,8 @@ use crate::model::{Materials, SCENE_VERSION, TreeParams, Wind};
 use crate::species::{SeedMode, Variation};
 use crate::tree::forest::{ForestParams, ForestVariation, SceneMode};
 use crate::tree::season::{
-    Season, SeasonLook, default_amount, seasonal_leaf_density, seasonal_materials, seasonal_params,
-    seasonal_snow,
+    Season, SeasonLook, default_amount, default_blend_seconds, seasonal_leaf_density,
+    seasonal_materials, seasonal_params, seasonal_snow,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -35,6 +35,13 @@ pub struct SceneFile {
     /// Blend amount between the previous season (0) and `season` (1).
     #[serde(default = "default_amount")]
     pub season_amount: f32,
+    /// GPU season blend amount for previews, 0 (the previous season) to 1
+    /// (the settled season). Exports ignore it and write the settled season.
+    #[serde(default = "default_amount")]
+    pub season_blend: f32,
+    /// Seconds a season change takes to animate in the viewport.
+    #[serde(default = "default_blend_seconds")]
+    pub season_blend_seconds: f32,
     /// The growth stage. Older scenes load as Mature, the unchanged output.
     #[serde(default)]
     pub stage: crate::tree::growth::GrowthStage,
@@ -124,6 +131,8 @@ impl SceneFile {
             graph: None,
             season: Season::default(),
             season_amount: default_amount(),
+            season_blend: default_amount(),
+            season_blend_seconds: default_blend_seconds(),
             stage: crate::tree::growth::GrowthStage::Mature,
             stage_blend: 0.0,
             stage_spread: 0.0,
@@ -148,6 +157,22 @@ impl SceneFile {
     pub fn individual_params(&self) -> TreeParams {
         self.variation
             .apply_individual(&self.params, self.seed_mode, self.variation_index)
+    }
+
+    /// The scene at the preview season blend: `season_amount` is scaled by
+    /// `season_blend`, which is the CPU reference of the GPU blend (previous
+    /// season to the settled one). Exports read `seasonal_materials` and
+    /// `seasonal_params` directly, so they always write the settled season.
+    pub fn preview_scene(&self) -> SceneFile {
+        if !self.season_blend.is_finite() || self.season_blend >= 1.0 - 1e-4 {
+            return self.clone();
+        }
+        let mut scene = self.clone();
+        let t = self.season_blend.clamp(0.0, 1.0);
+        scene.season_amount = (self.season_amount * t).clamp(0.0, 1.0);
+        scene.forest.season_amount = (self.forest.season_amount * t).clamp(0.0, 1.0);
+        scene.season_blend = 1.0;
+        scene
     }
 
     /// The season look at the scene's blend amount.
@@ -356,6 +381,16 @@ impl SceneFile {
                 scene.season_amount.clamp(0.0, 1.0)
             } else {
                 1.0
+            },
+            season_blend: if scene.season_blend.is_finite() {
+                scene.season_blend.clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
+            season_blend_seconds: if scene.season_blend_seconds.is_finite() {
+                scene.season_blend_seconds.clamp(0.0, 10.0)
+            } else {
+                default_blend_seconds()
             },
             stage: scene.stage,
             stage_blend: if scene.stage_blend.is_finite() {

@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 227 controls work, 0 is disabled.
+Totals: 229 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -50,6 +50,7 @@ Totals: 227 controls work, 0 is disabled.
 | Mode | Light / Unlit / Wireframe / Normals / Alpha Cutout | works | The five viewport display modes. |
 | Generation | Season | works | Segmented control: Spring, Summer, Autumn or Winter. Applies the season's leaf colour, leaf density, bark tint and snow. |
 | Generation | Season amount | works | Blends from the previous season (0) to the selected season (1). |
+| Generation | Season blend | works | 0 to 1: GPU blend from the previous season (0) to the selected season (1), mixed per frame in the viewport without rebuilding the mesh. Changing season animates it over the blend seconds; 1 is the settled season. |
 | Generation | Season window | works | Opens the Season window with the same tree in all four seasons, drawn by the real renderer. |
 | Generation | Growth | works | Segmented control: Seedling, Sapling, Young, Mature or Old. Changes the real generator inputs for trunk, branches, leaves and root flare through `stage_params`. |
 | Generation | Growth blend | works | Blends from the selected stage (0) to the next older stage (1). |
@@ -78,6 +79,7 @@ Totals: 227 controls work, 0 is disabled.
 | Generation | Ground colour | works | Per-plant colour variation around each kind's base colour, 0 to 1. |
 | Generation | Ground patches | works | Gathers the ground into patches of one kind, 0 to 1. |
 | Generation | Ground clearings | works | Leaves patches of bare ground as clearings, 0 to 1. |
+| Generation | LOD fade | works | Forest mode only: LOD crossfade band as a fraction of the switch distance, 0 to 0.12. 0 switches hard; the band sits inside the 12 percent hysteresis edges. |
 | Generation | Paint | works | Forest mode only: turns the viewport ground into the paint brush. A primary drag paints; right or middle drag pans; the wheel zooms. |
 | Generation | Paint mode | works | Add places trees of the picked species; Erase removes trees under the brush. |
 | Generation | Paint radius | works | Brush radius on the ground, 1 to 30 m. The viewport ring shows it, with an inner soft-edge ring. |
