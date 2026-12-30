@@ -1,0 +1,31 @@
+{
+  "die_off": 0.35,
+  "files": [
+    "timeline-year-0-light-1440x900.png",
+    "timeline-year-25-light-1440x900.png",
+    "timeline-year-50-light-1440x900.png",
+    "timeline-year-0-dark-1440x900.png",
+    "timeline-year-25-dark-1440x900.png",
+    "timeline-year-50-dark-1440x900.png",
+    "timeline-year-0-light-1280x800.png",
+    "timeline-year-25-light-1280x800.png",
+    "timeline-year-50-light-1280x800.png",
+    "timeline-year-0-dark-1280x800.png",
+    "timeline-year-25-dark-1280x800.png",
+    "timeline-year-50-dark-1280x800.png"
+  ],
+  "notes": "Forest mode with the ecosystem timeline on, scrubbed to year 0, 25 and 50. The Forest panel shows the ECOSYSTEM TIMELINE section (On, Play, Step, Year 0, Years, Year, Seed fall, Spread, Die-off and the year readout) and the viewport scrub bar sits above the growth bar.",
+  "seed": 41,
+  "seed_fall": 0.5,
+  "species": [
+    "examples/species/meadow_oak.species.json",
+    "examples/species/island_palm.species.json"
+  ],
+  "spread_m": 12.0,
+  "states": [
+    "year-0",
+    "year-25",
+    "year-50"
+  ],
+  "years": 50.0
+}

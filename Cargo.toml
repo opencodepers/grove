@@ -299,6 +299,11 @@ path = "tools/render_ground_paint.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "render_timeline"
+path = "tools/render_timeline.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "render_streaming"
 path = "tools/render_streaming.rs"
 required-features = ["desktop"]
