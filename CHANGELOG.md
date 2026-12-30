@@ -9,7 +9,7 @@
 - **Incremental updates for every former full-rebuild case.** Layout, variation, growth multiplier, LOD, billboard, sculpt, material and season changes reuse stored generator output where they can; a wholesale change runs one full pass and says so in the status bar. A 500-tree test fails if the incremental path is more than 20 percent slower than a full rebuild. Numbers in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md); docs in [`docs/INCREMENTAL.md`](docs/INCREMENTAL.md).
 - **Browser Individuals survive a reload.** Captured individuals store in IndexedDB with a localStorage mirror and fallback, so after a reload you can list, open, rename, delete and place them back, and import or export the whole library as one file. Smoke script `tests/browser_individuals_smoke.mjs`; docs in [`docs/INDIVIDUALS.md`](docs/INDIVIDUALS.md).
 
-## Unreleased
+## [0.13.0] - 2026-12-29
 
 ### Added
 

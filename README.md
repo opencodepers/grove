@@ -56,10 +56,10 @@ The shaders in [`engine/`](engine/) run the same wind maths as the app, on the G
 
 **Try it in your browser:** <https://opencodepers.github.io/grove/>. The same editor, viewport and exporters run in the web build. Project page: <https://opencodepers.github.io/projects/grove.html>.
 
-Version 0.12.0 adds multi-species ecosystem presets, live growth and environment controls with a timeline scrub row, incremental reuse for every former full-rebuild case, and browser Individuals that survive a reload in IndexedDB. Version 0.11.0 added a gallery of saved single plants, click selection and selective regrowth in forests, environment edits that refresh only the trees that change, and faster growth updates. The unreleased batch after 0.12.0 grows the species library from 14 to 36 plants across seven groups, adds a branch editor that hides, moves, scales and swaps picked branches and leaf clusters, a leaf mesh editor that draws or picks a leaf outline and leaf texture and builds a real leaf mesh from it, and procedural habit controls: gravity droop, wind-swept lean, a pollard cut, a hedgerow cut and topiary ball, cone and cube shapes. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+Version 0.13.0 adds competition over time in forests, soil and water fields under the forest, and snow load in winter. It also grows the species library from 14 to 36 plants across seven groups, adds a branch editor that hides, moves, scales and swaps picked branches and leaf clusters, a leaf mesh editor that draws or picks a leaf outline and leaf texture and builds a real leaf mesh from it, and procedural habit controls: gravity droop, wind-swept lean, a pollard cut, a hedgerow cut and topiary ball, cone and cube shapes. Version 0.12.0 added multi-species ecosystem presets, live growth and environment controls with a timeline scrub row, incremental reuse for every former full-rebuild case, and browser Individuals that survive a reload in IndexedDB. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 Leaves are real 3D meshes, one wind moves the whole stand, the viewport switches LODs by distance, and the forest exports as one `.glb` or one mesh per tree.
 
-## What is new (unreleased)
+## What is in 0.13.0
 
 ![The Grove window in Forest mode with the COMPETITION group in the Forest panel and a thinned oak stand](docs/shots/competition-over-time/competition-on-light-1440x900.png)
 
