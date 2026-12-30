@@ -1,0 +1,18 @@
+{
+  "area_km2": 1.440000057220459,
+  "area_m": [
+    1200.0,
+    1200.0
+  ],
+  "files": [
+    "streaming-light-1440x900.png",
+    "streaming-dark-1440x900.png",
+    "streaming-light-1280x800.png",
+    "streaming-dark-1280x800.png"
+  ],
+  "notes": "Forest mode with streaming on: 20,000 trees over 1.44 km2 in 32 m stream tiles. The Forest panel shows the STREAMING section with On selected, Tile size and View dist sliders and the live line of visible tiles and built trees; only the tiles in the camera view hold meshes.",
+  "seed": 41,
+  "tile_size_m": 32.0,
+  "trees": 20000,
+  "view_distance_m": 150.0
+}

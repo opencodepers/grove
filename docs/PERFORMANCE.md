@@ -299,3 +299,48 @@ Notes:
 - The test fails when the incremental time is more than 1.2 times the full
   rebuild time for any of these cases. A wholesale fallback also triggers
   when 80 percent or more of the trees would rebuild.
+
+## Streaming forests
+
+Measured with `cargo run --release --bin bench_streaming` on the Linux build
+VM (release profile, `opt-level = 3`, single process). The interactive run is
+a **20,000-tree** forest, 1,200 m a side (1,444 stream tiles of 32 m), seed
+41, no spacing or clustering, view distance 80 m and a mid-detail tree
+(6 first branches, 2 children per split, 3 levels, leaf density 0.45, 6
+radial segments, 3 segments per branch). The full Oak preset was too large
+in memory at 194 visible trees for this 16 GB machine (each full oak tree is
+several MB of CPU mesh data), so the run uses this lighter tree; the index,
+culling, tile and edit behaviour is the same.
+
+| Step (20,000 trees) | Time | What changed |
+| --- | --- | --- |
+| Index the whole stand into tiles | 3.2 ms | 20,000 trees in 1,444 tiles, no mesh built |
+| Cull to camera (first view) | 0.3 ms | 14 tiles and 194 trees resident, 1,430 tiles not built |
+| First visible-tile build | 248.1 ms | 194 trees built (load time) |
+| Small camera pan, 8 m | 0.3 ms cull | 1 tile enters, 1 tile leaves |
+| Pan refresh | 38.8 ms | 35 trees built, 159 kept |
+| Camera jump across the stand | 0.5 ms cull | 14 tiles enter, 14 tiles leave, 206 trees resident |
+| Jump refresh | 195.6 ms | 206 trees built (whole new view) |
+| One paint dab, radius 3 m | 0.1 ms apply | 1 stream tile touched |
+| Edit refresh | 9.7 ms | 1 tree rebuilt, all other residents reused |
+
+So moving the camera or editing a tile costs a fraction of a millisecond to
+cull and one visible-tree build per changed tile: a small pan rebuilds 35 of
+194 trees in 39 ms, and a one-tile edit rebuilds one tree in 10 ms. The first
+build of a view and a jump to a completely different view pay the full
+visible-tile build.
+
+Streaming export, `bench_streaming export`, a 2,000-tree light stand
+(3 first branches, 2 children, 2 levels, leaf density 0.3) over 300 m in 100
+tiles:
+
+| Measure | Value |
+| --- | --- |
+| Tiles written one at a time | 100 |
+| Most trees alive at once | 26 of 2,000 |
+| Merged GLB write | 466,499,584 bytes, 2,551.8 ms |
+| `forest.json` write | 1,182,746 bytes, 740.0 ms, 2,000 live trees |
+
+The GLB is one valid glTF 2.0 file with every tile's trees as
+`tile_<x>_<z>_tree_...` nodes, one copy of each material and the ground layer
+written once; only one tile's meshes are alive at a time.
