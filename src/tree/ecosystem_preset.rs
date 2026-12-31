@@ -782,7 +782,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "meadow_grass",
             Ground,
-            0.03,
+            0.06,
             [0.6, 1.0],
             [0.45, 1.0],
             [0.0, 34.0],
