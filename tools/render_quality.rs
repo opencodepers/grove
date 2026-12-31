@@ -280,7 +280,11 @@ fn main() -> Result<(), String> {
         )?;
     }
 
-    if wanted("vegetation") || wanted("closeups") {
+    // A single plant id as the filter renders just that close-up.
+    let plant_filter = filter
+        .as_deref()
+        .filter(|value| NEW_PLANTS.contains(value));
+    if wanted("vegetation") || wanted("closeups") || plant_filter.is_some() {
         // A close-up beauty shot for each new plant, through the app's own
         // viewport and species library.
         let closeup_dir = Path::new(DIR);
@@ -301,6 +305,11 @@ fn main() -> Result<(), String> {
         closeup_props.grass_density = 0.4;
         closeup_props.rock_scatter = 0.15;
         for id in NEW_PLANTS {
+            if let Some(only) = plant_filter
+                && only != id
+            {
+                continue;
+            }
             let (_, target_y, distance) = cameras
                 .iter()
                 .find(|(plant, _, _)| *plant == id)

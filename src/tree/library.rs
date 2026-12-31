@@ -320,6 +320,13 @@ fn materials(
     }
 }
 
+/// Mark a species material with its built-in leaf picture, so the viewport,
+/// the previews and the exports cut the leaf silhouette from the texture.
+fn leaf_tex(mut materials: Materials, path: &str) -> Materials {
+    materials.leaf_texture = path.to_owned();
+    materials
+}
+
 fn file(
     name: &'static str,
     form: PlantForm,
@@ -2504,6 +2511,7 @@ fn monstera() -> SpeciesFile {
         "Monstera",
         PlantForm::Bush,
         params,
+        leaf_tex(
         materials(
             [0.22, 0.30, 0.15],
             [0.13, 0.36, 0.14],
@@ -2518,6 +2526,8 @@ fn monstera() -> SpeciesFile {
             0.2,
             0.24,
         ),
+        "builtin:leaf_monstera",
+    ),
         25.0,
         1.3,
         variation(120_210, PlantForm::Bush, 0.1),
@@ -2563,6 +2573,7 @@ fn banana() -> SpeciesFile {
         "Banana",
         PlantForm::Palm,
         params,
+        leaf_tex(
         materials(
             [0.36, 0.40, 0.22],
             [0.28, 0.54, 0.14],
@@ -2572,6 +2583,8 @@ fn banana() -> SpeciesFile {
             0.16,
             0.22,
         ),
+        "builtin:leaf_banana",
+    ),
         15.0,
         1.5,
         variation(121_220, PlantForm::Palm, 0.09),
@@ -2618,6 +2631,7 @@ fn areca_palm() -> SpeciesFile {
         "Areca Palm",
         PlantForm::Palm,
         params,
+        leaf_tex(
         materials(
             [0.42, 0.42, 0.30],
             [0.19, 0.43, 0.13],
@@ -2627,6 +2641,8 @@ fn areca_palm() -> SpeciesFile {
             0.2,
             0.22,
         ),
+        "builtin:leaf_areca",
+    ),
         60.0,
         1.15,
         variation(122_230, PlantForm::Palm, 0.09),
@@ -2673,6 +2689,7 @@ fn tree_fern() -> SpeciesFile {
         "Tree fern",
         PlantForm::Palm,
         params,
+        leaf_tex(
         materials(
             [0.26, 0.22, 0.16],
             [0.23, 0.5, 0.15],
@@ -2682,6 +2699,8 @@ fn tree_fern() -> SpeciesFile {
             0.22,
             0.24,
         ),
+        "builtin:leaf_fern",
+    ),
         90.0,
         1.3,
         variation(123_240, PlantForm::Palm, 0.1),
@@ -2719,6 +2738,7 @@ fn calathea() -> SpeciesFile {
         "Calathea",
         PlantForm::Bush,
         params,
+        leaf_tex(
         materials(
             [0.24, 0.30, 0.18],
             [0.17, 0.42, 0.20],
@@ -2733,6 +2753,8 @@ fn calathea() -> SpeciesFile {
             0.18,
             0.24,
         ),
+        "builtin:leaf_calathea",
+    ),
         20.0,
         1.3,
         variation(124_250, PlantForm::Bush, 0.1),
@@ -2774,6 +2796,7 @@ fn red_ti() -> SpeciesFile {
         "Red Ti plant",
         PlantForm::Shrub,
         params,
+        leaf_tex(
         materials(
             [0.28, 0.22, 0.18],
             [0.44, 0.11, 0.17],
@@ -2788,6 +2811,8 @@ fn red_ti() -> SpeciesFile {
             0.16,
             0.26,
         ),
+        "builtin:leaf_red_ti",
+    ),
         12.0,
         1.5,
         variation(125_260, PlantForm::Shrub, 0.1),
@@ -2829,6 +2854,7 @@ fn hibiscus() -> SpeciesFile {
         "Hibiscus",
         PlantForm::Flower,
         params,
+        leaf_tex(
         materials(
             [0.30, 0.26, 0.18],
             [0.18, 0.44, 0.17],
@@ -2843,6 +2869,8 @@ fn hibiscus() -> SpeciesFile {
             0.16,
             0.22,
         ),
+        "builtin:leaf_broadleaf",
+    ),
         15.0,
         1.6,
         variation(126_270, PlantForm::Flower, 0.09),
@@ -2878,6 +2906,7 @@ fn clover() -> SpeciesFile {
         "Clover",
         PlantForm::Ground,
         params,
+        leaf_tex(
         materials(
             [0.24, 0.32, 0.16],
             [0.20, 0.48, 0.16],
@@ -2892,6 +2921,8 @@ fn clover() -> SpeciesFile {
             0.12,
             0.2,
         ),
+        "builtin:leaf_clover",
+    ),
         6.0,
         1.6,
         variation(127_280, PlantForm::Ground, 0.08),

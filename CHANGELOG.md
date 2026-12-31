@@ -16,6 +16,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Species leaf pictures.** Built-in procedural leaf images with alpha silhouettes, midribs, veins and colour variation for monstera (split heart with fenestrations), broadleaf/hibiscus, banana (paddle with wind tears and parallel veins), areca palm (paired pinnae), tree fern (feathery fronds), calathea (silver-green feather bands), red ti (crimson with pink midrib) and clover (heart leaflet with chevron), plus a conifer needle. The eight tropical library species name their picture in `materials.leaf_texture` (`builtin:leaf_*`), so the Materials panel, the viewport, the previews and the exports cut the leaf silhouette from the texture instead of showing bare mesh triangles. Proof: `tests/leaves.rs`, `tests/library.rs`.
+
 ### Changed
 
 - **Universal vegetation roadmap.** Defined Grove's long-term architecture for morphology-neutral plant data, reusable organs, specialised growth engines, custom species authoring, plant lifecycles, environmental response, mixed-morphology ecosystems and universal production/export support. These are planned items, not shipped capabilities.

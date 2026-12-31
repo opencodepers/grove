@@ -389,8 +389,334 @@ pub fn builtin_texture_image(path: &str) -> Option<RgbaImage> {
         "builtin:leaf_veined" => Some(procedural_leaf_texture("veined")),
         "builtin:leaf_gold" => Some(procedural_leaf_texture("gold")),
         "builtin:leaf_frost" => Some(procedural_leaf_texture("frost")),
-        _ => None,
+        other => species_leaf_picture(other),
     }
+}
+
+/// The built-in leaf picture a leaf shape uses when a species does not name
+/// its own. Every shape maps to a picture whose alpha cutout follows the same
+/// silhouette, so a leaf reads as a leaf in the viewport, the previews and
+/// the exports.
+pub fn default_leaf_texture_path(kind: LeafShapeKind) -> &'static str {
+    match kind {
+        LeafShapeKind::Split => "builtin:leaf_monstera",
+        LeafShapeKind::Broad => "builtin:leaf_broadleaf",
+        LeafShapeKind::Palm => "builtin:leaf_areca",
+        LeafShapeKind::Frond => "builtin:leaf_fern",
+        LeafShapeKind::Heart | LeafShapeKind::Oval => "builtin:leaf_broadleaf",
+        LeafShapeKind::Needle => "builtin:leaf_needle",
+        LeafShapeKind::Oak
+        | LeafShapeKind::Maple
+        | LeafShapeKind::Fan
+        | LeafShapeKind::Lance
+        | LeafShapeKind::Sawtooth => "builtin:leaf_veined",
+    }
+}
+
+/// The species leaf pictures: one RGBA image per plant with the blade
+/// silhouette in the alpha channel and glossy colour, midribs and veins in
+/// RGB. Image top is the leaf base (v = 0) and image bottom is the tip
+/// (v = 1), matching the leaf mesh UVs. `u` runs 0 at the midrib to 1 at the
+/// blade edge.
+fn species_leaf_picture(path: &str) -> Option<RgbaImage> {
+    let id = path.trim().strip_prefix("builtin:leaf_")?;
+    let plot: fn(f32, f32) -> ([f32; 3], f32) = match id {
+        "monstera" => monstera_picture,
+        "broadleaf" => broadleaf_picture,
+        "banana" => banana_picture,
+        "areca" => areca_picture,
+        "fern" => fern_picture,
+        "calathea" => calathea_picture,
+        "red_ti" => red_ti_picture,
+        "clover" => clover_picture,
+        "needle" => needle_picture,
+        _ => return None,
+    };
+    let size: u32 = 256;
+    let half = size as f32 * 0.5;
+    let mut image = RgbaImage::from_pixel(size, size, Rgba([0, 0, 0, 0]));
+    for y in 0..size {
+        for x in 0..size {
+            let lx = (x as f32 + 0.5 - half) / half;
+            // Top row is the leaf base (t = 0), bottom row the tip (t = 1).
+            let t = ((y as f32 + 0.5) / size as f32).clamp(0.0, 1.0);
+            let (colour, alpha) = plot(lx.abs(), t);
+            let alpha = alpha.clamp(0.0, 1.0);
+            if alpha <= 0.004 {
+                continue;
+            }
+            let mottle = (((x * 73 + y * 151) % 29) as f32 / 28.0 - 0.5) * 10.0;
+            image.put_pixel(
+                x,
+                y,
+                Rgba([
+                    (colour[0] + mottle).clamp(0.0, 255.0).round() as u8,
+                    (colour[1] + mottle).clamp(0.0, 255.0).round() as u8,
+                    (colour[2] + mottle * 0.6).clamp(0.0, 255.0).round() as u8,
+                    (alpha * 255.0).round() as u8,
+                ]),
+            );
+        }
+    }
+    Some(image)
+}
+
+fn leaf_sm(edge0: f32, edge1: f32, x: f32) -> f32 {
+    if (edge1 - edge0).abs() < 1e-9 {
+        return if x >= edge1 { 1.0 } else { 0.0 };
+    }
+    let value = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    value * value * (3.0 - 2.0 * value)
+}
+
+fn leaf_mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+fn leaf_pi() -> f32 {
+    std::f32::consts::PI
+}
+
+/// Monstera: a glossy deep-green heart with deep edge splits sweeping toward
+/// the midrib and oval fenestrations beside it.
+fn monstera_picture(u: f32, t: f32) -> ([f32; 3], f32) {
+    let pi = leaf_pi();
+    let body = (pi * t.powf(0.82)).sin().max(0.0).powf(0.60);
+    let lobe = 0.30 * (-((t - 0.085) / 0.105).powi(2)).exp() * leaf_sm(0.0, 0.05, t);
+    let w = 0.80 * body + lobe;
+    if w <= 0.004 || t >= 0.99 {
+        return ([0.0; 3], 0.0);
+    }
+    let mut alpha = leaf_sm(w + 0.012, w - 0.022, u) * leaf_sm(0.0, 0.03, t);
+    // The heart notch at the base.
+    let notch = (-(u / 0.085).powi(2)).exp() * leaf_sm(0.135, 0.03, t);
+    alpha *= 1.0 - notch;
+    if u > 0.10 && u < w + 0.02 {
+        for i in 0..6 {
+            let ti = 0.20 + 0.108 * i as f32;
+            let wi = 0.80 * (pi * ti.powf(0.82)).sin().max(0.0).powf(0.60);
+            let line = ti + 0.62 * (wi - u);
+            let half_w = 0.010 + 0.030 * (u / wi.max(0.01)).clamp(0.0, 1.0);
+            let d = (t - line).abs() / half_w;
+            let reach = leaf_sm(0.105, 0.150, u) * leaf_sm(wi * 1.06, wi * 0.86, u);
+            alpha *= 1.0 - (1.0 - leaf_sm(0.85, 1.10, d)) * reach;
+        }
+        for &(hu, ht, rx, ry) in &[
+            (0.27f32, 0.34f32, 0.055f32, 0.050f32),
+            (0.31, 0.49, 0.060, 0.052),
+            (0.27, 0.63, 0.050, 0.045),
+        ] {
+            let du = (u - hu) / rx;
+            let dt = (t - ht) / ry;
+            let h = (du * du + dt * dt).sqrt();
+            alpha *= leaf_sm(0.82, 1.18, h);
+        }
+    }
+    let inner = [122.0, 196.0, 112.0];
+    let edge = [64.0, 132.0, 74.0];
+    let mut colour = leaf_mix(edge, inner, leaf_sm(1.0, 0.15, u / w.max(0.01)));
+    // Glossy sheen bands that catch the light across the blade.
+    let sheen = (t * 9.0 + u * 3.0).sin() * 0.5 + 0.5;
+    colour = leaf_mix(colour, [160.0, 218.0, 136.0], sheen * 0.12);
+    let rib = 0.030 * (1.0 - 0.55 * t);
+    colour = leaf_mix(
+        colour,
+        [206.0, 228.0, 156.0],
+        leaf_sm(rib + 0.010, rib * 0.5, u) * 0.9,
+    );
+    (colour, alpha)
+}
+
+/// A broad ovate jungle leaf with a fine toothed edge (hibiscus, elephant
+/// ear and the generic broad leaf).
+fn broadleaf_picture(u: f32, t: f32) -> ([f32; 3], f32) {
+    let base = (t.powf(0.52) * (1.0 - t).powf(0.72) * 2.16).min(1.08);
+    let w = 0.76 * base * (1.0 + 0.022 * (t * 44.0).sin());
+    if w <= 0.004 {
+        return ([0.0; 3], 0.0);
+    }
+    let alpha = leaf_sm(w + 0.012, w - 0.022, u);
+    let edge = [58.0, 128.0, 56.0];
+    let inner = [126.0, 198.0, 104.0];
+    let mut colour = leaf_mix(edge, inner, leaf_sm(1.0, 0.10, u / w.max(0.01)));
+    colour = leaf_mix(colour, [166.0, 220.0, 128.0], leaf_sm(0.2, 0.9, t) * 0.14);
+    // Side veins sweep from the midrib toward the tip.
+    let phase = (t - 0.50 * u) * 15.0;
+    let vein = (phase - phase.round()).abs();
+    let vein = leaf_sm(0.10, 0.02, vein) * leaf_sm(0.04, 0.12, u) * leaf_sm(0.96, 0.78, u / w.max(0.01));
+    colour = leaf_mix(colour, [190.0, 226.0, 150.0], vein * 0.55);
+    let rib = 0.034 * (1.0 - 0.55 * t);
+    colour = leaf_mix(
+        colour,
+        [210.0, 232.0, 160.0],
+        leaf_sm(rib + 0.012, rib * 0.5, u) * 0.9,
+    );
+    (colour, alpha)
+}
+
+/// Banana: a huge paddle blade with a pale midrib, fine parallel side veins
+/// and wind tears along the edge.
+fn banana_picture(u: f32, t: f32) -> ([f32; 3], f32) {
+    let w = 0.70 * (leaf_pi() * t).sin().max(0.0).powf(0.46);
+    if w <= 0.004 {
+        return ([0.0; 3], 0.0);
+    }
+    let mut alpha = leaf_sm(w + 0.012, w - 0.020, u) * leaf_sm(0.0, 0.025, t) * leaf_sm(1.0, 0.975, t);
+    if u > 0.06 && u < w + 0.02 {
+        for i in 0..11 {
+            let ti = 0.10 + 0.074 * i as f32;
+            let reach = if i % 3 == 1 { 0.30 } else { 0.09 };
+            let line = ti + 0.14 * (w - u);
+            let hw = 0.0040 + 0.0060 * (u / w.max(0.01));
+            let d = (t - line).abs() / hw;
+            let region = leaf_sm(reach * 0.75, reach * 1.2, u) * leaf_sm(w * 1.06, w * 0.90, u);
+            alpha *= 1.0 - (1.0 - leaf_sm(0.7, 1.2, d)) * region;
+        }
+    }
+    let mut colour = leaf_mix([60.0, 132.0, 48.0], [150.0, 206.0, 90.0], leaf_sm(1.0, 0.0, u / w.max(0.01)));
+    let phase = (t - 0.20 * u) * 30.0;
+    let vein = (phase - phase.round()).abs();
+    let vein = leaf_sm(0.15, 0.02, vein) * leaf_sm(0.02, 0.06, u) * 0.50;
+    colour = leaf_mix(colour, [200.0, 228.0, 146.0], vein);
+    let rib = 0.040 * (1.0 - 0.5 * t);
+    colour = leaf_mix(colour, [216.0, 234.0, 160.0], leaf_sm(rib + 0.014, rib * 0.55, u) * 0.92);
+    (colour, alpha)
+}
+
+/// Areca palm: one frond of paired narrow pinnae sweeping toward the tip.
+fn areca_picture(u: f32, t: f32) -> ([f32; 3], f32) {
+    let rach = 0.030 * (1.0 - 0.62 * t) + 0.010;
+    let mut alpha = leaf_sm(rach + 0.010, rach * 0.6, u) * leaf_sm(-0.005, 0.008, t) * leaf_sm(1.0, 0.985, t);
+    let mut blade = 0.0f32;
+    let mut vein = 0.0f32;
+    let pairs = 17;
+    for i in 0..pairs {
+        let ti = 0.05 + 0.86 * i as f32 / (pairs as f32 - 1.0);
+        let span = (leaf_pi() * (0.08 + 0.84 * ti)).sin().max(0.0).powf(0.75);
+        let len = 0.10 + 0.86 * span;
+        if u >= len {
+            continue;
+        }
+        let sweep = 0.10 + 0.17 * len;
+        let line = ti + sweep * (u / len);
+        let taper = (1.0 - (u / len).powf(1.7)).max(0.0).sqrt();
+        let hw = (0.030 + 0.014 * (1.0 - ti)) * taper + 0.003;
+        let d = (t - line).abs() / hw;
+        let mask = leaf_sm(1.12, 0.80, d);
+        if mask > 0.0 {
+            blade = blade.max(mask);
+            vein = vein.max(mask * leaf_sm(0.22, 0.02, d * 0.5));
+        }
+    }
+    alpha = alpha.max(blade * leaf_sm(1.0, 0.985, t));
+    let colour = leaf_mix([54.0, 124.0, 40.0], [142.0, 198.0, 86.0], vein * 0.7);
+    let colour = leaf_mix(colour, [190.0, 190.0, 112.0], leaf_sm(rach + 0.006, rach * 0.5, u) * 0.85);
+    (colour, alpha)
+}
+
+/// Tree fern: a feathery compound frond with many toothed pinnae on a
+/// brown-green rachis.
+fn fern_picture(u: f32, t: f32) -> ([f32; 3], f32) {
+    let rach = 0.024 * (1.0 - 0.6 * t) + 0.008;
+    let mut alpha = leaf_sm(rach + 0.010, rach * 0.6, u) * leaf_sm(-0.005, 0.008, t) * leaf_sm(1.0, 0.985, t);
+    let mut blade = 0.0f32;
+    let mut vein = 0.0f32;
+    let pairs = 22;
+    for i in 0..pairs {
+        let ti = 0.04 + 0.88 * i as f32 / (pairs as f32 - 1.0);
+        let span = (leaf_pi() * (0.10 + 0.82 * ti)).sin().max(0.0).powf(0.80);
+        let len = 0.07 + 0.88 * span;
+        if u >= len {
+            continue;
+        }
+        let sweep = 0.06 + 0.13 * len;
+        let line = ti + sweep * (u / len);
+        let taper = (1.0 - (u / len).powf(1.4)).max(0.0).sqrt();
+        let teeth = 0.82 + 0.18 * (u * 96.0).sin();
+        let hw = 0.023 * taper * teeth + 0.002;
+        let d = (t - line).abs() / hw;
+        let mask = leaf_sm(1.15, 0.82, d);
+        if mask > 0.0 {
+            blade = blade.max(mask);
+            vein = vein.max(mask * leaf_sm(0.24, 0.02, d * 0.5));
+        }
+    }
+    alpha = alpha.max(blade * leaf_sm(1.0, 0.985, t));
+    let colour = leaf_mix([92.0, 156.0, 64.0], [176.0, 214.0, 112.0], vein * 0.65);
+    let colour = leaf_mix(colour, [164.0, 150.0, 92.0], leaf_sm(rach + 0.006, rach * 0.5, u) * 0.85);
+    (colour, alpha)
+}
+
+/// Calathea: an oval wavy leaf with silver-green feather bands along the side
+/// veins and a dark green margin.
+fn calathea_picture(u: f32, t: f32) -> ([f32; 3], f32) {
+    let w = 0.72 * (leaf_pi() * t.powf(0.86)).sin().max(0.0).powf(0.52) * (1.0 + 0.035 * (t * 54.0).sin());
+    if w <= 0.004 {
+        return ([0.0; 3], 0.0);
+    }
+    let alpha = leaf_sm(w + 0.012, w - 0.022, u);
+    let ratio = u / w.max(0.01);
+    let mut colour = leaf_mix([44.0, 108.0, 60.0], [98.0, 158.0, 90.0], leaf_sm(0.0, 0.9, t));
+    let band = ((t - 0.60 * u) * 34.0).sin().max(0.0).powf(2.2);
+    colour = leaf_mix(colour, [164.0, 200.0, 158.0], band * 0.52 * (1.0 - leaf_sm(0.70, 0.98, ratio) * 0.7));
+    colour = leaf_mix(colour, [26.0, 70.0, 42.0], leaf_sm(0.72, 1.0, ratio) * 0.75);
+    let rib = 0.032 * (1.0 - 0.5 * t);
+    colour = leaf_mix(colour, [196.0, 214.0, 178.0], leaf_sm(rib + 0.010, rib * 0.5, u) * 0.88);
+    (colour, alpha)
+}
+
+/// Red ti: a long crimson-burgundy blade with hot pink midrib and veins.
+fn red_ti_picture(u: f32, t: f32) -> ([f32; 3], f32) {
+    let w = 0.62 * (leaf_pi() * t.powf(0.86)).sin().max(0.0).powf(0.58);
+    if w <= 0.004 {
+        return ([0.0; 3], 0.0);
+    }
+    let alpha = leaf_sm(w + 0.012, w - 0.022, u);
+    let ratio = u / w.max(0.01);
+    let mut colour = leaf_mix([92.0, 18.0, 40.0], [182.0, 40.0, 68.0], leaf_sm(1.0, 0.05, ratio));
+    let streak = ((t - 0.45 * u) * 40.0).sin().max(0.0).powf(3.0);
+    colour = leaf_mix(colour, [224.0, 96.0, 116.0], streak * 0.36 * leaf_sm(0.95, 0.15, ratio));
+    let rib = 0.030 * (1.0 - 0.5 * t);
+    colour = leaf_mix(colour, [246.0, 144.0, 160.0], leaf_sm(rib + 0.010, rib * 0.5, u) * 0.9);
+    (colour, alpha)
+}
+
+/// Clover: a fresh green heart leaflet with the pale chevron mark.
+fn clover_picture(u: f32, t: f32) -> ([f32; 3], f32) {
+    let pi = leaf_pi();
+    let body = (pi * t.powf(0.88)).sin().max(0.0).powf(0.55);
+    let lobe = 0.22 * (-((t - 0.10) / 0.12).powi(2)).exp() * leaf_sm(0.0, 0.05, t);
+    let w = 0.84 * body + lobe;
+    if w <= 0.004 || t >= 0.99 {
+        return ([0.0; 3], 0.0);
+    }
+    let mut alpha = leaf_sm(w + 0.012, w - 0.022, u) * leaf_sm(0.0, 0.03, t);
+    let notch = (-(u / 0.13).powi(2)).exp() * leaf_sm(0.15, 0.0, t);
+    alpha *= 1.0 - notch;
+    let ratio = u / w.max(0.01);
+    let mut colour = leaf_mix([52.0, 126.0, 48.0], [122.0, 186.0, 86.0], leaf_sm(1.0, 0.1, ratio));
+    let chevron = (t - 0.48 + 0.34 * u).abs();
+    colour = leaf_mix(colour, [190.0, 218.0, 160.0], leaf_sm(0.055, 0.0, chevron) * 0.55);
+    let rib = 0.030 * (1.0 - 0.5 * t);
+    colour = leaf_mix(colour, [204.0, 228.0, 160.0], leaf_sm(rib + 0.010, rib * 0.5, u) * 0.85);
+    (colour, alpha)
+}
+
+/// Needle: a slim dark conifer needle.
+fn needle_picture(u: f32, t: f32) -> ([f32; 3], f32) {
+    let w = 0.11 * (leaf_pi() * t).sin().max(0.0).powf(0.35);
+    if w <= 0.002 {
+        return ([0.0; 3], 0.0);
+    }
+    let alpha = leaf_sm(w + 0.012, w - 0.018, u);
+    let colour = leaf_mix([30.0, 88.0, 42.0], [104.0, 160.0, 74.0], leaf_sm(1.0, 0.0, u / w.max(0.01)));
+    let colour = leaf_mix(colour, [176.0, 204.0, 128.0], leaf_sm(0.030, 0.010, u) * 0.7);
+    (colour, alpha)
 }
 
 /// PNG bytes for a built-in generated texture, for exporters that embed or
