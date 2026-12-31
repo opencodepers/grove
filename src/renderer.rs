@@ -512,6 +512,9 @@ pub struct SceneRenderer {
 
 /// GPU state for the 3D viewport: the shared scene renderer plus the egui
 /// texture that shows it.
+/// Supersampling factor of the viewport image.
+const VIEWPORT_SSAA: u32 = 2;
+
 pub struct Viewport {
     size: [u32; 2],
     texture_id: Option<egui::TextureId>,
@@ -2531,6 +2534,16 @@ impl Viewport {
     fn ensure_target(&mut self, rs: &RenderState, size: [u32; 2]) {
         // Stay inside the guaranteed wgpu texture limit.
         let size = [size[0].clamp(1, 8192), size[1].clamp(1, 8192)];
+        // Supersampling: the viewport renders at twice the size and egui's
+        // linear filter averages each 2x2 block of samples back down, which
+        // anti-aliases leaf, needle and stem edges in the desktop and browser
+        // builds alike. Large viewports keep one sample per pixel.
+        let scale = if size[0] * VIEWPORT_SSAA <= 2048 && size[1] * VIEWPORT_SSAA <= 2048 {
+            VIEWPORT_SSAA
+        } else {
+            1
+        };
+        let size = [size[0] * scale, size[1] * scale];
         if self.size == size && self.texture_id.is_some() {
             return;
         }
@@ -4410,6 +4423,13 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let gloss = (1.0 - rough) * graph_rough;
     let sheen = pow(clamp(ndl * 0.5 + 0.5, 0.0, 1.0), 5.0) * gloss * 0.20 * light_on * canopy;
     lit = lit + sunlight * sheen;
+    // A view-dependent glossy highlight: waxy leaves catch a bright gleam
+    // where the half vector lines up with the tilted, bump-mapped normal.
+    let half_dir = normalize(light + view);
+    let shininess = mix(56.0, 7.0, clamp(rough, 0.0, 1.0));
+    let gleam = pow(max(dot(n, half_dir), 0.0), shininess) * gloss * 0.60
+        * light_on * mix(0.30, 1.0, canopy);
+    lit = lit + sunlight * gleam;
     // The Height slot lifts the upper leaves a little.
     lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);
     if (!visible) { discard; }

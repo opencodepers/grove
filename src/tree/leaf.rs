@@ -598,6 +598,13 @@ pub fn append_leaf(
     // flat frozen cut-outs.
     let curl = (phase * 1.7).sin() * 0.6 + (phase * 2.9 + 0.6).sin() * 0.4;
     let cup = (phase * 0.9 + 1.3).sin();
+    // A per-leaf normal tilt drawn from the leaf's own phase, so two leaves at
+    // the same angle still catch the sun and the gloss highlight differently.
+    let tilt_short = (phase * 2.3 + 0.4).sin() * 0.12;
+    let tilt_long = (phase * 1.37 + 1.9).cos() * 0.08;
+    // Keep the normal's length so the tilt turns the leaf normal sideways
+    // without lowering its upward part (snow sits on the same upward faces).
+    let tilt_len = (1.0 + tilt_short * tilt_short + tilt_long * tilt_long).sqrt();
     let length = spec.length.max(1e-5);
     for index in 0..local.positions.len() {
         let mut point = Vec3::from_array(local.positions[index]) * scale;
@@ -606,7 +613,9 @@ pub fn append_leaf(
         point.z += spec.length * (curl * 0.15 * yn * yn + cup * 0.09 * xn * xn);
         let position = center + short * point.x + long * point.y + normal * point.z;
         let local_normal = Vec3::from_array(local.normals[index]);
-        let world_normal = short * local_normal.x + long * local_normal.y + normal * local_normal.z;
+        let world_normal = short * (local_normal.x + tilt_short * local_normal.z)
+            + long * (local_normal.y + tilt_long * local_normal.z)
+            + normal * (local_normal.z * tilt_len);
         target.positions.push(position.to_array());
         target
             .normals
