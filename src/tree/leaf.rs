@@ -30,7 +30,6 @@ enum LeafCacheKey {
         thickness: u32,
         stem: u32,
         aspect: u32,
-        detail: bool,
     },
     Custom {
         hash: u64,
@@ -39,7 +38,6 @@ enum LeafCacheKey {
         thickness: u32,
         stem: u32,
         aspect: u32,
-        detail: bool,
     },
 }
 
@@ -64,9 +62,6 @@ fn custom_outline_hash(custom: &CustomLeafShape) -> u64 {
 fn unit_leaf_mesh(spec: &LeafSpec) -> MeshData {
     let length = spec.length.max(1e-6);
     let aspect = (spec.width / length).clamp(0.01, 1.0);
-    // Only the big tropical blades get interior points: a small leaf reads
-    // its bend from the vertex normals, and a forest of them stays light.
-    let detail = spec.length >= 0.28;
     let key = match spec.custom.as_deref().filter(|custom| custom.is_usable()) {
         Some(custom) => LeafCacheKey::Custom {
             hash: custom_outline_hash(custom),
@@ -75,7 +70,6 @@ fn unit_leaf_mesh(spec: &LeafSpec) -> MeshData {
             thickness: spec.thickness.to_bits(),
             stem: spec.stem.to_bits(),
             aspect: aspect.to_bits(),
-            detail: detail,
         },
         None => LeafCacheKey::Builtin {
             kind: spec.kind as u8,
@@ -84,7 +78,6 @@ fn unit_leaf_mesh(spec: &LeafSpec) -> MeshData {
             thickness: spec.thickness.to_bits(),
             stem: spec.stem.to_bits(),
             aspect: aspect.to_bits(),
-            detail: detail,
         },
     };
     LEAF_MESH_CACHE.with(|cache| {
@@ -96,7 +89,7 @@ fn unit_leaf_mesh(spec: &LeafSpec) -> MeshData {
             width: aspect,
             ..spec.clone()
         };
-        let mesh = leaf_mesh_detail(&unit, detail);
+        let mesh = leaf_mesh(&unit);
         cache.borrow_mut().insert(key, mesh.clone());
         mesh
     })
@@ -407,106 +400,18 @@ pub fn outline(kind: LeafShapeKind) -> Vec<[f32; 2]> {
     points
 }
 
-/// Length of the edge between two blade vertices, in metres.
-fn blade_edge(verts: &[[f32; 2]], a: u32, b: u32, width: f32, length: f32) -> f32 {
-    let (pa, pb) = (verts[a as usize], verts[b as usize]);
-    let dx = (pa[0] - pb[0]) * width;
-    let dy = (pa[1] - pb[1]) * length;
-    (dx * dx + dy * dy).sqrt()
-}
-
-/// Split the ear-clipped blade along its longest edges so the surface has
-/// interior vertices. Only edges longer than a quarter of the leaf length are
-/// split, so a narrow leaf stays light and a broad blade gets enough points
-/// to bend across its width.
-fn subdivided_blade(
-    points: &[[f32; 2]],
-    width: f32,
-    length: f32,
-) -> (Vec<[f32; 2]>, Vec<[u32; 3]>) {
-    let mut verts: Vec<[f32; 2]> = points.to_vec();
-    let mut triangles: Vec<[u32; 3]> = triangulate(points)
-        .into_iter()
-        .map(|t| [t[0] as u32, t[1] as u32, t[2] as u32])
-        .collect();
-    // Small leaves keep their ear-clipped outline: no edge under 5 cm is ever
-    // split, so ground cover and small-leaved trees stay light.
-    let limit = (0.30 * length.max(1e-6)).max(0.06);
-    let mut midpoints: std::collections::HashMap<(u32, u32), u32> =
-        std::collections::HashMap::new();
-    // At most a small fixed budget of interior points per blade: enough for the
-    // fold and the droop to show, never so many that a whole forest's leaves
-    // grow heavy.
-    let budget = points.len() + 8;
-    for _ in 0..4 {
-        let mut next = Vec::with_capacity(triangles.len() + 4);
-        let mut changed = false;
-        for triangle in &triangles {
-            let edges = [
-                (triangle[0], triangle[1]),
-                (triangle[1], triangle[2]),
-                (triangle[2], triangle[0]),
-            ];
-            let mut best = 0;
-            let mut best_len = blade_edge(&verts, edges[0].0, edges[0].1, width, length);
-            for (index, &(a, b)) in edges.iter().enumerate().skip(1) {
-                let len = blade_edge(&verts, a, b, width, length);
-                if len > best_len {
-                    best = index;
-                    best_len = len;
-                }
-            }
-            if best_len <= limit || verts.len() >= budget {
-                next.push(*triangle);
-                continue;
-            }
-            let (a, b) = edges[best];
-            let key = if a < b { (a, b) } else { (b, a) };
-            let mid = *midpoints.entry(key).or_insert_with(|| {
-                let (pa, pb) = (verts[a as usize], verts[b as usize]);
-                let index = verts.len() as u32;
-                verts.push([(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5]);
-                index
-            });
-            let opp = triangle[(best + 2) % 3];
-            next.push([opp, a, mid]);
-            next.push([opp, mid, b]);
-            changed = true;
-        }
-        triangles = next;
-        if !changed {
-            break;
-        }
-    }
-    (verts, triangles)
-}
-
 /// One leaf mesh in local space: x is width, y is length and z is the normal.
 /// The mesh is centred on the leaf, with the stem below the base.
 pub fn leaf_mesh(spec: &LeafSpec) -> MeshData {
-    leaf_mesh_detail(spec, spec.length >= 0.28)
-}
-
-/// One leaf mesh; `detail` adds interior vertices to the blade so the bend
-/// has somewhere to show (big leaves), while small leaves keep their outline.
-fn leaf_mesh_detail(spec: &LeafSpec, detail: bool) -> MeshData {
     if spec.is_frond() {
         return frond_mesh(spec);
     }
     let points = spec.outline_points();
-    // With detail the blade is subdivided so it has interior vertices: the
-    // per-leaf fold, cup, droop and curl then bend the surface itself, not
-    // only the outline, and the shading turns across the blade. The outline
-    // keeps the first indices, so the rim strip still follows it.
-    let (blade, triangles) = if detail {
-        subdivided_blade(&points, spec.width, spec.length)
-    } else {
-        let plain = triangulate(&points)
-            .into_iter()
-            .map(|t| [t[0] as u32, t[1] as u32, t[2] as u32])
-            .collect();
-        (points.clone(), plain)
-    };
+    // The blade keeps its ear-clipped outline, so scaling a branch never
+    // changes the triangle count; the per-leaf bend comes from the vertex
+    // displacement and the exact slope normal in `append_leaf`.
+    let blade = points.clone();
+    let triangles = triangulate(&points);
     let solid = spec.thickness > 1e-5;
     let half_thickness = spec.thickness.max(0.0) * 0.5;
     let fold = if spec.form == LeafForm::Folded {
@@ -544,17 +449,17 @@ fn leaf_mesh_detail(spec: &LeafSpec, detail: bool) -> MeshData {
 
     for triangle in &triangles {
         mesh.indices.extend_from_slice(&[
-            front[triangle[0] as usize],
-            front[triangle[1] as usize],
-            front[triangle[2] as usize],
+            front[triangle[0]],
+            front[triangle[1]],
+            front[triangle[2]],
         ]);
     }
     if solid {
         for triangle in &triangles {
             mesh.indices.extend_from_slice(&[
-                back[triangle[2] as usize],
-                back[triangle[1] as usize],
-                back[triangle[0] as usize],
+                back[triangle[2]],
+                back[triangle[1]],
+                back[triangle[0]],
             ]);
         }
         for index in 0..points.len() {
