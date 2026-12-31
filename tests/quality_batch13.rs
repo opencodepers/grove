@@ -380,6 +380,7 @@ fn the_look_is_saved_with_the_scene_and_clamps() {
         sky_colour: [0.3, 0.42, 0.68],
         horizon_colour: [0.98, 0.62, 0.36],
         sky_brightness: 1.2,
+        light_shafts: 0.6,
         backdrop: LookBackdrop::StudioNeutral,
         ambient_intensity: 0.55,
         ambient_colour: [0.7, 0.78, 0.95],
