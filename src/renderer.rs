@@ -4781,16 +4781,19 @@ fn sky_fs(in: SkyOut) -> @location(0) vec4<f32> {
     let sun_h = normalize(vec2<f32>(sun.x, sun.z) + vec2<f32>(1e-5, 0.0));
     let side = clamp(dot(dir_h, sun_h) * 0.5 + 0.5, 0.0, 1.0);
     let shafts = camera.camera_pos.w * camera.light_dir.w;
+    // The glows follow the sun's strength, so a dim or night sun leaves a
+    // dark sky instead of a white haze.
+    let sun_power = clamp(max(camera.sun.x, max(camera.sun.y, camera.sun.z)), 0.0, 1.2);
     let low = pow(1.0 - up, 5.0);
     let warm = mix(horizon, sun_hue, 0.45 + 0.35 * side);
-    // The zenith colour takes over quickly above the horizon, so the warm
-    // band stays a low glow and the sky above it is the sky colour.
-    let rise = 1.0 - exp(-up * 7.0);
+    // The zenith colour takes over above the horizon, so the warm band stays
+    // a low glow and the sky above it is the sky colour.
+    let rise = 1.0 - exp(-up * 6.0);
     var c = mix(horizon, zenith, rise);
-    c = c + warm * low * (0.12 + 0.30 * side * side) * (0.50 + 0.50 * shafts);
+    c = c + warm * low * (0.08 + 0.22 * side * side) * (0.50 + 0.50 * shafts) * sun_power;
     // A soft sun glow, strongest with the light shafts on.
     let toward = max(dot(dir, sun), 0.0);
-    c = c + sun_hue * pow(toward, 24.0) * (0.06 + 0.34 * shafts);
+    c = c + sun_hue * pow(toward, 24.0) * (0.04 + 0.26 * shafts) * sun_power;
     c = c * camera.ambient.w * camera.tone.x;
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
