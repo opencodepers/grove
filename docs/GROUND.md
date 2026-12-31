@@ -212,3 +212,19 @@ grow. Strokes store in `ground_paint_strokes` inside the forest, scenes,
 presets and `forest.json`, and the painted kinds draw through the viewport
 `ground_<kind>` instance groups and the GLB `ground_<kind>` nodes. Details and
 limits are in [`PAINT.md`](PAINT.md); proof in `tests/ground_paint.rs`.
+
+## Ground cover and ground material (0.17.0)
+
+- Grass tufts use five-row curved blades with per-blade colour variation and
+  straw accents (`src/tree/props.rs`, `src/tree/ground.rs`); clover patches and
+  leafy rosettes are scattered with the grass, and rocks are lumpy boulders with
+  noise that sit in the soil with a grounded base.
+- The Ground props group of the Generation panel has **Grass density**, **Rock
+  scatter** and **Ground colour** controls. Scene JSON stores them in
+  `ground_props` (`grass_density`, `rock_scatter`, `ground_color`, plus the
+  clover and rosette counts). CLI: `--grass-density`, `--rock-scatter`,
+  `--ground-material-colour r,g,b`. MCP: `grass_density`, `rock_scatter`,
+  `ground_material_colour`. Review URL: `?grass-density=0.8&rock-scatter=0.5`.
+- `GroundProps::tuft_count` and `placed_rock_count` report the counts, and the
+  new ground draws in the viewport, software preview, glTF/GLB and OBJ.
+- Proof: `tests/ground_props.rs`, `tests/ground.rs`, `tests/quality_batch13.rs`.

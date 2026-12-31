@@ -172,7 +172,10 @@ pub(super) fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
     ui.painter()
         .layout_no_wrap(
             text.to_owned(),
-            FontId::proportional(size),
+            crate::ui::typography::snap_font(
+                ui.ctx().pixels_per_point(),
+                FontId::proportional(size),
+            ),
             theme::IMAGE_TINT,
         )
         .size()

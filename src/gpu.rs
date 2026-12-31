@@ -53,6 +53,27 @@ pub fn render(
     render_with_backends(tree, materials, view_proj, size, backdrop, backends())
 }
 
+/// Draw `tree` offscreen with the real viewport pipeline under a chosen
+/// lighting and look, for previews and lighting tests.
+pub fn render_look(
+    tree: &TreeMesh,
+    materials: &Materials,
+    view_proj: Mat4,
+    size: [u32; 2],
+    backdrop: Backdrop,
+    look: &crate::tree::look::Look,
+) -> Result<GpuFrame, String> {
+    render_with_backends_look(
+        tree,
+        materials,
+        view_proj,
+        size,
+        backdrop,
+        backends(),
+        Some(look),
+    )
+}
+
 /// Draw the same tree in all four seasons with the real viewport pipeline.
 ///
 /// `params` and `materials` are the base plant, before any season. Every
@@ -252,6 +273,18 @@ pub fn render_with_backends(
     backdrop: Backdrop,
     backends: wgpu::Backends,
 ) -> Result<GpuFrame, String> {
+    render_with_backends_look(tree, materials, view_proj, size, backdrop, backends, None)
+}
+
+fn render_with_backends_look(
+    tree: &TreeMesh,
+    materials: &Materials,
+    view_proj: Mat4,
+    size: [u32; 2],
+    backdrop: Backdrop,
+    backends: wgpu::Backends,
+    look: Option<&crate::tree::look::Look>,
+) -> Result<GpuFrame, String> {
     let size = [size[0].clamp(1, 8192), size[1].clamp(1, 8192)];
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends,
@@ -303,6 +336,9 @@ pub fn render_with_backends(
     let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
 
     let mut renderer = SceneRenderer::new(&device, &queue);
+    if let Some(look) = look {
+        renderer.set_look(look);
+    }
     renderer.load_texture(&device, &queue, MaterialSlot::Bark, &materials.bark_texture)?;
     renderer.load_texture(
         &device,

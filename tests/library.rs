@@ -38,14 +38,14 @@ fn fingerprint(mesh: &grove::mesh::TreeMesh) -> u64 {
 #[test]
 fn every_library_species_builds_its_own_shape_and_materials() {
     let entries = library::all();
-    assert_eq!(entries.len(), 36);
+    assert_eq!(entries.len(), 44);
     assert_eq!(library::group(SpeciesGroup::Tree).len(), 16);
-    assert_eq!(library::group(SpeciesGroup::Palm).len(), 2);
-    assert_eq!(library::group(SpeciesGroup::Shrub).len(), 5);
+    assert_eq!(library::group(SpeciesGroup::Palm).len(), 3);
+    assert_eq!(library::group(SpeciesGroup::Shrub).len(), 6);
     assert_eq!(library::group(SpeciesGroup::Climber).len(), 3);
     assert_eq!(library::group(SpeciesGroup::Grass).len(), 4);
-    assert_eq!(library::group(SpeciesGroup::Ground).len(), 4);
-    assert_eq!(library::group(SpeciesGroup::Flower).len(), 2);
+    assert_eq!(library::group(SpeciesGroup::Ground).len(), 9);
+    assert_eq!(library::group(SpeciesGroup::Flower).len(), 3);
 
     let mut shapes = BTreeSet::new();
     let mut colours = BTreeSet::new();
@@ -107,11 +107,11 @@ fn every_library_species_builds_its_own_shape_and_materials() {
         );
         panels.insert(entry.params.as_ptr() as usize);
     }
-    assert_eq!(shapes.len(), 36, "every species has its own shape");
+    assert_eq!(shapes.len(), 44, "every species has its own shape");
     assert!(colours.len() >= 24, "species share too many leaf colours");
     assert!(autumns.len() >= 24, "species share too many autumn colours");
     assert!(panels.len() >= 8, "species share too few panels");
-    assert_eq!(variation_seeds.len(), 36);
+    assert_eq!(variation_seeds.len(), 44);
 }
 
 fn parameters_for_form_are_sane(params: &grove::model::TreeParams) -> bool {
@@ -507,15 +507,15 @@ fn the_library_smoke_report_proves_viewport_render_exports_and_browser_parity() 
             "smoke report misses {key}: {text}"
         );
     }
-    assert_eq!(report["species"], 36);
+    assert_eq!(report["species"], 44);
     assert_eq!(report["groups"], 7);
-    assert_eq!(report["built"], 36, "{text}");
-    assert_eq!(report["rendered"], 36, "software thumbnails: {text}");
-    assert_eq!(report["distinct_shapes"], 36, "{text}");
-    assert_eq!(report["leaf_meshes"], 36, "{text}");
-    assert_eq!(report["autumn_responses"], 36, "{text}");
-    assert_eq!(report["glb_exports"], 36, "{text}");
-    assert_eq!(report["obj_exports"], 36, "{text}");
+    assert_eq!(report["built"], 44, "{text}");
+    assert_eq!(report["rendered"], 44, "software thumbnails: {text}");
+    assert_eq!(report["distinct_shapes"], 44, "{text}");
+    assert_eq!(report["leaf_meshes"], 44, "{text}");
+    assert_eq!(report["autumn_responses"], 44, "{text}");
+    assert_eq!(report["glb_exports"], 44, "{text}");
+    assert_eq!(report["obj_exports"], 44, "{text}");
     assert_eq!(report["failed"].as_array().map(Vec::len), Some(0), "{text}");
 }
 

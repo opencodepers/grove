@@ -698,7 +698,7 @@ fn mix(
     entry
 }
 
-/// The five built-in ecosystem presets.
+/// The six built-in ecosystem presets.
 pub fn builtin_presets() -> Vec<EcosystemPreset> {
     use EcosystemLayer::{Canopy, Ground, Shrub, Understory};
     let mut base = EcosystemPreset::default();
@@ -1148,7 +1148,135 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         ),
     ];
 
-    [oak, hedge, birch, meadow, conifer]
+    // The lush tropical understory from the reference photo: banana and palms
+    // overhead, tree ferns and broadleaf plants in the middle, split-leaf
+    // monstera, red ti and hibiscus accents, ferns and clover at the foot.
+    let mut jungle = base.clone();
+    jungle.name = "Tropical jungle".to_owned();
+    jungle.description =
+        "Layered tropical jungle: banana, areca and coconut canopy over tree ferns, monstera, calathea, red ti and hibiscus, with ferns, clover and grass at the foot."
+            .to_owned();
+    jungle.seed = 4404;
+    jungle.width = 64.0;
+    jungle.depth = 64.0;
+    jungle.density = 2.2;
+    jungle.hill_height = 1.6;
+    jungle.hill_scale = 30.0;
+    jungle.slope_max = 26.0;
+    jungle.cluster_strength = 0.45;
+    jungle.cluster_size = 9.0;
+    jungle.spacing = 0.9;
+    jungle.ecosystem.spacing = 1.1;
+    jungle.environment.temperature = 26.0;
+    jungle.environment.moisture = 0.85;
+    jungle.environment.light = 0.7;
+    jungle.ecosystem.exclusions = vec![Exclusion::Circle {
+        center: [8.0, -5.0],
+        radius: 5.0,
+    }];
+    jungle.mix = vec![
+        mix(
+            "banana",
+            Canopy,
+            0.14,
+            [0.8, 1.15],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+        mix(
+            "areca_palm",
+            Canopy,
+            0.12,
+            [0.8, 1.2],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+        mix(
+            "coconut_palm",
+            Canopy,
+            0.10,
+            [0.75, 1.1],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+        mix(
+            "tree_fern",
+            Understory,
+            0.16,
+            [0.7, 1.1],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+        mix(
+            "monstera",
+            Shrub,
+            0.14,
+            [0.7, 1.1],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+        mix(
+            "calathea",
+            Shrub,
+            0.10,
+            [0.65, 1.05],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+        mix(
+            "red_ti",
+            Shrub,
+            0.08,
+            [0.65, 1.05],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+        mix(
+            "hibiscus",
+            Shrub,
+            0.04,
+            [0.65, 1.0],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+        mix(
+            "fern",
+            Ground,
+            0.05,
+            [0.6, 1.0],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+        mix(
+            "clover",
+            Ground,
+            0.05,
+            [0.7, 1.1],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+        mix(
+            "meadow_grass",
+            Ground,
+            0.02,
+            [0.6, 0.95],
+            [0.1, 1.0],
+            [0.0, 90.0],
+            [0.0, 1.0],
+        ),
+    ];
+
+    [oak, hedge, birch, meadow, conifer, jungle]
         .into_iter()
         .map(|preset| preset.clamped())
         .collect()

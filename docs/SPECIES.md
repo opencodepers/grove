@@ -1,6 +1,6 @@
 # Species library
 
-Grove ships 36 built-in species across seven groups: trees, palms, shrubs,
+Grove ships 44 built-in species across seven groups: trees, palms, shrubs,
 climbers, grasses, ground plants and flowers. Every entry is a complete
 `SpeciesFile` with its own branching habit, trunk taper, root flare, real leaf
 mesh, bark and leaf colours, season response, default variation ranges and its
@@ -19,7 +19,7 @@ own parameter panel in the Properties column.
 | Flowers | 2 | Foxglove, Thistle |
 
 The contact sheets `docs/shots/species-library/species-contact-sheet-light.png`
-and `docs/shots/species-library/species-contact-sheet-dark.png` show all 36 in
+and `docs/shots/species-library/species-contact-sheet-dark.png` show all 44 in
 library order, six per row, drawn by the real software renderer.
 
 ## What a new species carries
@@ -94,7 +94,7 @@ grove export --species-library coconut_palm --format glb --out palm.glb
 grove render --species-library norway_spruce --out spruce.png
 ```
 
-`--species-library` takes any of the 36 ids. MCP tools that accept
+`--species-library` takes any of the 44 ids. MCP tools that accept
 `species_library` (`new_tree`, `export`, `render_preview`, `save_preset`,
 `save_individual`, `build_ecosystem`, `swap_trees` and others) accept the same
 ids. The CLI and MCP help describe the library from `library::all()`.
@@ -106,7 +106,7 @@ ids. The CLI and MCP help describe the library from `library::all()`.
 bark and leaf geometry, builds a non-blank 64×48 software thumbnail, and
 builds a GLB (via the same in-memory glTF writer the browser download uses)
 and an OBJ text. `tests/browser_species_smoke.mjs` calls it on the built wasm
-module and checks all 36 pass in all steps.
+module and checks all 44 pass in all steps.
 
 Proof tests:
 
@@ -118,7 +118,7 @@ Proof tests:
   `every_species_renders_headless_and_exports_to_gltf_and_obj`,
   `seasons_change_library_species_by_their_own_palette`,
   `a_library_species_builds_in_every_season` and the CLI list and save test.
-- `src/tree/library.rs` unit tests check the 36 entries, the seven groups,
+- `src/tree/library.rs` unit tests check the 44 entries, the seven groups,
   every panel and every autumn response.
 - `src/tree/forms.rs` and `tests/forms.rs` cover the nine plant forms.
 
@@ -143,3 +143,21 @@ Shots:
 - In the browser build, species exports download files from the same code as
   the desktop writers; the smoke export checks the in-memory writers, not a
   browser download dialog.
+
+## New in 0.17.0
+
+Eight new species join the library (44 total, seven groups):
+
+- **Trees**: tree fern. **Palms**: areca palm, banana, monstera (split-leaf
+  climber grown as a shrub). **Shrubs**: calathea, red ti, hibiscus.
+  **Ground**: clover.
+- New leaf shapes: `broad` (banana, elephant ear, calathea), `split` (monstera
+  side notches), `frond` (compound fern frond mesh with paired pinnae) and
+  `palm` (long split-tip palm blades), plus per-leaf bend and cup. CLI
+  `set_param leaf_shape_kind` accepts `broad`, `split`, `frond` and `palm`.
+- New built-in ecosystem preset **Tropical jungle**: 11 species layered from
+  banana and areca canopy down to tree ferns, monstera, calathea, red ti,
+  hibiscus, ferns, clover and grass. Load it in the Forest panel, or with
+  `?ecosystem-preset=Tropical+jungle&ecosystem-density=9&ecosystem-width=24&ecosystem-depth=24`.
+- Close-up beauty shots: `docs/shots/quality/plant-{monstera,banana,areca_palm,tree_fern,calathea,red_ti,hibiscus,clover}-1440x900.png`;
+  jungle scene: `docs/shots/quality/jungle-scene-*.png`.

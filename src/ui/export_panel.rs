@@ -65,11 +65,18 @@ pub(super) fn game_export_section(ui: &mut egui::Ui, state: &mut AppState, theme
                 .font(theme::caption())
                 .color(theme.palette.text_secondary),
         );
-        let width = (ui.available_width() - 12.0).max(80.0);
+        // Fit the field inside the row: the remaining width after the label,
+        // less the item gap and the panel's inner margin. A long path shows a
+        // leading-ellipsis summary while idle instead of clipping at the frame
+        // edge, and scrolls in the editable text on focus.
+        let width = (ui.available_width() - ui.spacing().item_spacing.x - 2.0).max(60.0);
         crate::ui::kit::text_field_with(
             ui,
             &mut state.export_path,
-            crate::ui::kit::TextInputOptions::new(width).code(true),
+            crate::ui::kit::TextInputOptions::new(width)
+                .code(true)
+                .idle_ellipsis(true)
+                .label("Export path"),
         )
         .on_hover_text("The .glb file to write. The billboard atlas PNG goes beside it.");
     });

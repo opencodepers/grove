@@ -1,0 +1,23 @@
+{
+  "files": [
+    "lighting-golden-light-1440x900.png",
+    "lighting-golden-dark-1440x900.png",
+    "lighting-golden-light-1280x800.png",
+    "lighting-golden-dark-1280x800.png"
+  ],
+  "look": {
+    "lighting_open": true,
+    "sky_preset": "golden_hour",
+    "time_of_day": 18.1
+  },
+  "notes": "The Lighting section of the Generation panel open over the viewport: Golden Hour sky, time of day 18.1, sun elevation and azimuth, softness, sky colours, backdrop, ambient and bounce, exposure, contrast, gamma, saturation, shadow strength and softness and fog, every value a live control. The viewport shows the live golden light, rim-lit leaf edges and the soft ground shadow.",
+  "preset": "oak",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

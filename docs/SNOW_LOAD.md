@@ -114,3 +114,31 @@ export `grove_snow_smoke_test()` returns the shared smoke report as JSON.
 - Leaves thin by cluster hash, not by a physical branch-load model.
 - The snow weight is the same for all tree forms; there is no per-species
   snow stiffness.
+
+## Snow crust (0.17.0)
+
+Snow is more than a colour mix on upward faces. A snow crust sits as real
+thickness on top of branches, twigs and leaf clusters:
+
+- The viewport vertex shader lifts snow-bearing vertices along their normals
+  (`snow_thickness`) and the fragment shaders draw a noisy white crust
+  (`snow_cover_at`, `snow_layer`) with soft edges in world space, a bright top
+  and blue shaded flanks. The cover is thicker on flat and windward faces and
+  fades on steep and leeward faces; the shading uses the look's sun colour,
+  intensity and shadows.
+- `src/export/snow.rs` is the CPU twin: `snow_cover_cpu`, `snow_albedo_cpu` and
+  `build_snow_crust` (prisms with bright tops and blue side walls). The software
+  preview draws the crust triangles, glTF/GLB writes its own snow primitive with
+  `COLOR_0` for bark and leaves, OBJ writes `o SnowBark` and `o SnowLeaves`
+  under `usemtl Snow`, and billboards apply the same cover and albedo to their
+  baked card.
+- Evergreen species (`TreeParams.evergreen`, e.g. Scots Pine, fir, spruce,
+  holly) keep their dark needles through winter and hold snow on top
+  (`season::look_evergreen`, `seasonal_leaf_density_for`). Deciduous trees drop
+  their leaves and show bare twigs.
+- The snow load bend in `src/tree/snow.rs` is unchanged.
+
+Proof: `tests/quality_batch13.rs` (snow cover rule, crust geometry on bark and
+leaves, glTF/OBJ crust, preview and billboard white pixels, evergreen winter)
+and the existing snow, season and blend tests. Shots:
+`docs/shots/quality/snow-winter-*` and `snow-evergreen-*`.

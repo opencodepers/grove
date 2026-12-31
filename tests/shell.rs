@@ -1976,3 +1976,44 @@ fn the_about_panel_shows_the_crate_version() {
     let version = format!("Grove {}", env!("CARGO_PKG_VERSION"));
     harness.root().get_by_label(&version);
 }
+
+#[test]
+fn the_output_path_field_fits_inside_the_panel_with_a_long_path() {
+    for size in SIZES {
+        let Some(mut harness) = harness(size) else {
+            return;
+        };
+        harness.state_mut().export_path =
+            "examples/export/a_very_long_folder_name/grove_tree_game_export.glb".to_owned();
+        harness.run();
+        let layout = harness.state().layout();
+        let panel_left = size.0 - layout.right_width;
+        let field = harness.root().get_by_label("Export path").rect();
+        assert!(
+            field.left() >= panel_left - 0.5,
+            "{size:?}: the path field starts left of its panel: {field:?} vs {panel_left}"
+        );
+        assert!(
+            field.right() <= size.0 + 0.5,
+            "{size:?}: the path field runs past the window edge: {field:?}"
+        );
+        assert!(
+            field.width() >= 60.0,
+            "{size:?}: the path field is too narrow to type in: {field:?}"
+        );
+        // Idle shows the ellipsis summary; one click opens the editable field.
+        harness.root().get_by_label("Export path").click();
+        harness.run();
+        let editing = harness
+            .root()
+            .query_all_by_role(egui::Role::TextInput)
+            .any(|node| {
+                let rect = node.rect();
+                rect.right() <= size.0 + 0.5 && rect.width() >= 60.0
+            });
+        assert!(
+            editing,
+            "{size:?}: clicking the idle path field did not open its editor"
+        );
+    }
+}

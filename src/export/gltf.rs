@@ -392,15 +392,15 @@ fn build_gltf_impl(
             attributes["WEIGHTS_0"] = json!(weight_accessor);
         }
         let effective_snow = materials.effective_snow();
-        let snow_indices: Vec<u32> = if effective_snow > 0.0 {
-            data.indices
-                .chunks_exact(3)
-                .filter(|tri| crate::export::snow::triangle_snowy(data, tri, effective_snow))
-                .flatten()
-                .copied()
-                .collect()
+        // Snow crust: a thick white layer on top of branches and leaf clusters,
+        // built as its own geometry (bright top, blue sides in COLOR_0) so the
+        // exported model keeps real snow thickness.
+        let crust = if effective_snow > 0.0 && name != "roots" {
+            let thickness = (mesh.bounds.size().y * 0.011).clamp(0.02, 0.09);
+            let seed = if name == "leaves" { 23 } else { 11 };
+            crate::export::snow::build_snow_crust(data, effective_snow, thickness, seed)
         } else {
-            Vec::new()
+            crate::mesh::MeshData::default()
         };
         let mut primitives = vec![json!({
             "attributes": attributes.clone(),
@@ -408,12 +408,26 @@ fn build_gltf_impl(
             "material": material_index,
             "mode": 4,
         })];
-        if !snow_indices.is_empty() {
-            let snow_accessor =
-                push_indices(&mut bin, &mut buffer_views, &mut accessors, &snow_indices);
+        if !crust.is_empty() {
+            let position = push_vec3(&mut bin, &mut buffer_views, &mut accessors, &crust, true);
+            let normal = push_vec3(&mut bin, &mut buffer_views, &mut accessors, &crust, false);
+            let texcoord = push_vec2(&mut bin, &mut buffer_views, &mut accessors, &crust);
+            let colours: Vec<[f32; 3]> = crust
+                .colors
+                .iter()
+                .map(|colour| colour.map(crate::model::srgb_to_linear))
+                .collect();
+            let colours = push_vec3_values(&mut bin, &mut buffer_views, &mut accessors, &colours);
+            let indices = push_indices(&mut bin, &mut buffer_views, &mut accessors, &crust.indices);
+            let snow_attributes = json!({
+                "POSITION": position,
+                "NORMAL": normal,
+                "TEXCOORD_0": texcoord,
+                "COLOR_0": colours,
+            });
             primitives.push(json!({
-                "attributes": attributes,
-                "indices": snow_accessor,
+                "attributes": snow_attributes,
+                "indices": indices,
                 "material": 2,
                 "mode": 4,
             }));

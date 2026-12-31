@@ -110,6 +110,31 @@ pub fn render_scene_materials(
     height: usize,
     framing: Bounds,
 ) -> RgbImage {
+    render_scene_materials_look(
+        tree,
+        props,
+        materials,
+        &crate::tree::look::Look::default(),
+        width,
+        height,
+        framing,
+    )
+}
+
+/// Render the single-tree scene with the lighting and look: sun colour and
+/// strength, ambient fill, sky bounce, shadow, fog and the image grade. The
+/// software preview follows the same look as the viewport, so a headless
+/// render or a thumbnail keeps the chosen light.
+#[allow(clippy::too_many_arguments)]
+pub fn render_scene_materials_look(
+    tree: &TreeMesh,
+    props: Option<&crate::tree::props::GroundPropsMesh>,
+    materials: &crate::model::Materials,
+    look: &crate::tree::look::Look,
+    width: usize,
+    height: usize,
+    framing: Bounds,
+) -> RgbImage {
     let resolved = materials.for_lod(0);
     let materials = &resolved;
     let mut triangles = Vec::with_capacity(tree.triangle_count());
@@ -208,18 +233,76 @@ pub fn render_scene_materials(
                 })
                 .sum::<f32>()
                 / 3.0;
-            let cover = crate::tree::season::snow_cover(normal_y, snow);
+            let normal_avg = triangle
+                .iter()
+                .map(|index| {
+                    mesh.normals
+                        .get(*index as usize)
+                        .map(|normal| Vec3::from_array(*normal))
+                        .unwrap_or(Vec3::ZERO)
+                })
+                .sum::<Vec3>()
+                / 3.0;
+            let centre = (point(triangle[0]) + point(triangle[1]) + point(triangle[2])) / 3.0;
+            let cover =
+                crate::export::snow::snow_cover_cpu(normal_avg.to_array(), centre.to_array(), snow);
             if cover > 0.0 {
+                // Snow albedo: a bright top and blue shade on the flanks.
+                let albedo = crate::export::snow::snow_albedo_cpu(normal_avg.to_array(), canopy);
                 for channel in 0..3 {
-                    color[channel] += (snow_color[channel] - color[channel]) * cover;
+                    let snow_c = snow_color[channel] * albedo[channel];
+                    color[channel] += (snow_c - color[channel]) * cover;
                 }
             }
+            let _ = normal_y;
             triangles.push(Triangle {
                 points: [point(triangle[0]), point(triangle[1]), point(triangle[2])],
                 uvs: None,
                 color,
                 lit: true,
             });
+        }
+    }
+    // Snow crust: real thickness on top of the snowy bark faces and leaf
+    // clusters, with a bright top and blue flanks. The same crust builder the
+    // glTF and OBJ writers use draws here, so the preview shows real snow.
+    if snow > 0.0 {
+        let thickness = (tree.bounds.size().y * 0.011).clamp(0.02, 0.09);
+        for (mesh, seed) in [(&tree.bark, 11u64), (&tree.leaves, 23u64)] {
+            let crust = crate::export::snow::build_snow_crust(mesh, snow, thickness, seed);
+            for triangle in crust.indices.chunks_exact(3) {
+                let point = |slot: u32| {
+                    crust
+                        .positions
+                        .get(slot as usize)
+                        .map(|p| Vec3::from_array(*p))
+                        .unwrap_or(Vec3::ZERO)
+                };
+                let mut colour = [0.0f32; 3];
+                for index in triangle {
+                    let c = crust
+                        .colors
+                        .get(*index as usize)
+                        .copied()
+                        .unwrap_or([1.0, 1.0, 1.0]);
+                    for channel in 0..3 {
+                        colour[channel] += c[channel] / 3.0;
+                    }
+                }
+                // The snow material colour is the same sRGB snow colour the
+                // shader and the glTF material use.
+                let colour = [
+                    (colour[0] * snow_color[0]).clamp(0.0, 1.0),
+                    (colour[1] * snow_color[1]).clamp(0.0, 1.0),
+                    (colour[2] * snow_color[2]).clamp(0.0, 1.0),
+                ];
+                triangles.push(Triangle {
+                    points: [point(triangle[0]), point(triangle[1]), point(triangle[2])],
+                    uvs: None,
+                    color: colour,
+                    lit: true,
+                });
+            }
         }
     }
     // Ground props: vertex colours are sRGB, and the software preview lights
@@ -262,6 +345,7 @@ pub fn render_scene_materials(
         framing,
         DEFAULT_AZIMUTH,
         false,
+        look.preview(),
     )
 }
 
@@ -307,6 +391,7 @@ pub fn render_tree_view(
         framing,
         azimuth_degrees,
         false,
+        crate::tree::look::PreviewLight::default(),
     )
 }
 
@@ -387,6 +472,7 @@ pub fn render_textured_view(
         framing,
         azimuth_degrees,
         false,
+        crate::tree::look::PreviewLight::default(),
     )
 }
 
@@ -424,7 +510,16 @@ pub fn render_tree_ortho(
             });
         }
     }
-    rasterize(triangles, None, width, height, framing, 0.0, true)
+    rasterize(
+        triangles,
+        None,
+        width,
+        height,
+        framing,
+        0.0,
+        true,
+        crate::tree::look::PreviewLight::default(),
+    )
 }
 
 /// Render a textured mesh from the front with the same orthographic camera as
@@ -462,7 +557,16 @@ pub fn render_textured_ortho(
             });
         }
     }
-    rasterize(triangles, Some(texture), width, height, framing, 0.0, true)
+    rasterize(
+        triangles,
+        Some(texture),
+        width,
+        height,
+        framing,
+        0.0,
+        true,
+        crate::tree::look::PreviewLight::default(),
+    )
 }
 
 fn rasterize(
@@ -473,11 +577,12 @@ fn rasterize(
     framing: Bounds,
     azimuth_degrees: f32,
     orthographic: bool,
+    light: crate::tree::look::PreviewLight,
 ) -> RgbImage {
     let width = width.max(1);
     let height = height.max(1);
     if triangles.is_empty() {
-        return image_from(background(width, height), width, height);
+        return image_from(background(width, height, light.backdrop), width, height);
     }
 
     let bounds = if framing.is_valid() {
@@ -492,10 +597,10 @@ fn rasterize(
         bounds
     };
     if !bounds.is_valid() {
-        return image_from(background(width, height), width, height);
+        return image_from(background(width, height, light.backdrop), width, height);
     }
     let cam = Framing::new(bounds, width, height, azimuth_degrees, orthographic);
-    fill(&cam, &triangles, texture, width, height)
+    fill(&cam, &triangles, texture, width, height, light)
 }
 
 /// Fill one frame with the placed camera. This is the shared body of every
@@ -506,8 +611,9 @@ fn fill(
     texture: Option<&RgbaImage>,
     width: usize,
     height: usize,
+    light: crate::tree::look::PreviewLight,
 ) -> RgbImage {
-    let mut pixels = background(width, height);
+    let mut pixels = background(width, height, light.backdrop);
     let eye = cam.eye;
     let forward = cam.forward;
     let right = cam.right;
@@ -518,7 +624,7 @@ fn fill(
     let offset_y = cam.offset_y;
 
     let mut depth = vec![f32::NEG_INFINITY; width * height];
-    let light = Vec3::new(0.45, 0.82, 0.36).normalize();
+    let sun_vec = Vec3::from_array(light.sun_dir).normalize_or_zero();
 
     for triangle in triangles {
         let mut corners = [(0.0f32, 0.0f32, Vec2::ZERO, 0.0f32); 3];
@@ -540,11 +646,23 @@ fn fill(
         let normal = (triangle.points[1] - triangle.points[0])
             .cross(triangle.points[2] - triangle.points[0])
             .normalize_or_zero();
-        let shade = if triangle.lit {
-            0.45 + 0.55 * normal.dot(light).abs()
-        } else {
-            1.0
-        };
+        // Sun, ambient fill and ground bounce from the look. The preview
+        // treats a surface as two-sided like the old fixed light did.
+        let mut lit_rgb = [1.0f32; 3];
+        if triangle.lit {
+            let ndl = normal.dot(sun_vec).abs();
+            let wrap = ((ndl + 0.30 * 0.30) / 1.09).clamp(0.0, 1.0);
+            let soft = wrap * wrap * (3.0 - 2.0 * wrap);
+            let sky = 0.55 + 0.35 * normal.y.abs().clamp(0.0, 1.0);
+            let bounce = normal.y.min(0.0).abs();
+            for channel in 0..3 {
+                lit_rgb[channel] = light.sun[channel] * soft * 0.95
+                    + light.ambient[channel] * sky * 0.46
+                    + light.bounce[channel] * bounce * 0.30;
+            }
+        }
+        let centroid = (triangle.points[0] + triangle.points[1] + triangle.points[2]) / 3.0;
+        let fog = light.fog((eye - centroid).length());
 
         let min_x = pa.0.min(pb.0).min(pc.0).floor().max(0.0) as i32;
         let max_x = (pa.0.max(pb.0).max(pc.0).ceil() as i32).min(width as i32 - 1);
@@ -584,7 +702,18 @@ fn fill(
                 let index = y as usize * width + x as usize;
                 if depth_value > depth[index] {
                     depth[index] = depth_value;
-                    let shaded = [color[0] * shade, color[1] * shade, color[2] * shade];
+                    let mut shaded = [
+                        color[0] * lit_rgb[0],
+                        color[1] * lit_rgb[1],
+                        color[2] * lit_rgb[2],
+                    ];
+                    if fog > 0.0 {
+                        for channel in 0..3 {
+                            shaded[channel] =
+                                shaded[channel] * (1.0 - fog) + light.fog_colour[channel] * fog;
+                        }
+                    }
+                    let shaded = light.finish(shaded);
                     let i = index * 3;
                     pixels[i] = (shaded[0] * 255.0).clamp(0.0, 255.0) as u8;
                     pixels[i + 1] = (shaded[1] * 255.0).clamp(0.0, 255.0) as u8;
@@ -776,7 +905,14 @@ pub fn render_soup(
     let height = height.max(1);
     let list: Vec<Triangle> = triangles.iter().copied().map(Triangle::from).collect();
     let cam = Framing::from_camera(camera, width, height);
-    fill(&cam, &list, texture, width, height)
+    fill(
+        &cam,
+        &list,
+        texture,
+        width,
+        height,
+        crate::tree::look::PreviewLight::default(),
+    )
 }
 
 /// Draw the same frame as lines, with the same camera and a z-buffer. This is
@@ -795,7 +931,7 @@ pub fn render_soup_wire(
 }
 
 fn stroke(cam: &Framing, triangles: &[Triangle], width: usize, height: usize) -> RgbImage {
-    let mut pixels = background(width, height);
+    let mut pixels = background(width, height, crate::tree::look::LookBackdrop::SkyGradient);
     // A darker floor, so a line on the background still reads.
     for pixel in pixels.chunks_exact_mut(3) {
         for channel in pixel.iter_mut() {
@@ -1060,14 +1196,20 @@ fn sample(texture: &RgbaImage, uv: Vec2) -> [u8; 4] {
     texture.get_pixel(x, y).0
 }
 
-fn background(width: usize, height: usize) -> Vec<u8> {
+fn background(width: usize, height: usize, backdrop: crate::tree::look::LookBackdrop) -> Vec<u8> {
+    use crate::tree::look::LookBackdrop;
     let mut pixels = vec![0u8; width * height * 3];
+    let (top, bottom) = match backdrop {
+        LookBackdrop::SkyGradient => ([36.0, 39.0, 44.0], [22.0, 23.0, 26.0]),
+        LookBackdrop::StudioNeutral => ([238.0, 237.0, 233.0], [198.0, 199.0, 197.0]),
+        LookBackdrop::DarkViewport => ([20.0, 22.0, 26.0], [10.0, 11.0, 13.0]),
+    };
     for y in 0..height {
         let t = y as f32 / height as f32;
         let color = [
-            (36.0 - 14.0 * t) as u8,
-            (39.0 - 16.0 * t) as u8,
-            (44.0 - 18.0 * t) as u8,
+            (top[0] + (bottom[0] - top[0]) * t) as u8,
+            (top[1] + (bottom[1] - top[1]) * t) as u8,
+            (top[2] + (bottom[2] - top[2]) * t) as u8,
         ];
         for x in 0..width {
             let i = (y * width + x) * 3;

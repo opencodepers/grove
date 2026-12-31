@@ -2356,6 +2356,11 @@ impl<'a> Builder<'a> {
             if !self.budget_left() {
                 return;
             }
+            // Seeded gaps inside a cluster: a leaf is left out so branches and
+            // twigs show through the foliage. Zero keeps every leaf.
+            if p.leaf_gap > 0.0 && self.rng.unit() < p.leaf_gap.clamp(0.0, 0.6) {
+                continue;
+            }
             let along = self.rng.range(from, to);
             let (center, radius) = sample_polyline(spine, radii, along);
             let tangent = sample_tangent(spine, along);

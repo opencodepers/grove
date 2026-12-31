@@ -11,6 +11,8 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
+        // No dithering: the 1-LSB noise smeared small UI text.
+        dithering: false,
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1440.0, 880.0])
             .with_min_inner_size([1000.0, 620.0])

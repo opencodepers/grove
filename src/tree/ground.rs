@@ -615,25 +615,58 @@ fn push_quad(data: &mut MeshData, corners: [[f32; 3]; 4], color: [f32; 3]) {
 fn add_grass(data: &mut MeshData, plant: &GroundPlantInstance, cos: f32, sin: f32) {
     let center = [plant.position[0], plant.ground_height, plant.position[1]];
     let scale = plant.scale;
+    let base_tone = plant.color;
     for blade in 0..7 {
         let angle = plant.rotation_degrees.to_radians() + blade as f32 * 2.399;
         let dir = [angle.cos(), angle.sin()];
         let side = [-dir[1], dir[0]];
+        // Per-blade tone: deep green through fresh light green to a dry straw
+        // accent, seeded from the plant so the tuft is never one flat colour.
+        let tone = cell_random(plant.seed, blade, 0, 0x6A55_0001);
+        let lighter = [
+            (base_tone[0] * 1.20 + 0.03).min(1.0),
+            (base_tone[1] * 1.14 + 0.02).min(1.0),
+            (base_tone[2] * 0.94).min(1.0),
+        ];
+        let deeper = [
+            base_tone[0] * 0.70,
+            base_tone[1] * 0.78,
+            base_tone[2] * 0.72,
+        ];
+        let mut colour = [
+            deeper[0] + (lighter[0] - deeper[0]) * tone,
+            deeper[1] + (lighter[1] - deeper[1]) * tone,
+            deeper[2] + (lighter[2] - deeper[2]) * tone,
+        ];
+        if tone > 0.88 {
+            let dry = (tone - 0.88) / 0.12 * 0.65;
+            colour = [
+                colour[0] + (0.70 - colour[0]) * dry,
+                colour[1] + (0.62 - colour[1]) * dry,
+                colour[2] + (0.34 - colour[2]) * dry,
+            ];
+        }
+        let colour = colour.map(|c| c.clamp(0.0, 1.0));
         let base_radius = 0.11 * scale * (0.4 + 0.6 * ((blade * 37 % 11) as f32 / 11.0));
         let height = scale * (0.55 + 0.35 * ((blade * 53 % 13) as f32 / 13.0));
         let width = 0.065 * scale;
-        let lean = 0.38 * scale;
+        // Each blade arches on its own line: a slight sideways bow, a bend
+        // that grows toward the tip and a drooping end.
+        let lean = 0.38 * scale * (0.72 + 0.56 * cell_random(plant.seed, blade, 1, 0x6A55_0002));
+        let bow = cell_random(plant.seed, blade, 2, 0x6A55_0003) - 0.5;
+        let droop = scale * 0.10 * (0.4 + 0.6 * cell_random(plant.seed, blade, 3, 0x6A55_0004));
         let base = [dir[0] * base_radius, 0.0, dir[1] * base_radius];
         let mid = [
-            dir[0] * (base_radius + lean * 0.35),
+            dir[0] * (base_radius + lean * 0.35) + side[0] * bow * 0.08 * scale,
             height * 0.55,
-            dir[1] * (base_radius + lean * 0.35),
+            dir[1] * (base_radius + lean * 0.35) + side[1] * bow * 0.08 * scale,
         ];
         let tip = [
-            dir[0] * (base_radius + lean),
-            height,
-            dir[1] * (base_radius + lean),
+            dir[0] * (base_radius + lean) + side[0] * bow * 0.22 * scale,
+            height - droop,
+            dir[1] * (base_radius + lean) + side[1] * bow * 0.22 * scale,
         ];
+        let _ = bow;
         let p = |local: [f32; 3]| local_to_world(center, local, cos, sin, scale);
         let left = |point: [f32; 3], k: f32| -> [f32; 3] {
             [point[0] + side[0] * k, point[1], point[2] + side[1] * k]
@@ -643,26 +676,31 @@ fn add_grass(data: &mut MeshData, plant: &GroundPlantInstance, cos: f32, sin: f3
         let ml = p(left(mid, -width * 0.65));
         let mr = p(left(mid, width * 0.65));
         let top = p(tip);
+        let root = [
+            (colour[0] * 0.62).clamp(0.0, 1.0),
+            (colour[1] * 0.66).clamp(0.0, 1.0),
+            (colour[2] * 0.62).clamp(0.0, 1.0),
+        ];
         push_triangle(
             data,
             (bl, [0.0, 0.0]),
             (br, [1.0, 0.0]),
             (mr, [1.0, 0.55]),
-            plant.color,
+            root,
         );
         push_triangle(
             data,
             (bl, [0.0, 0.0]),
             (mr, [1.0, 0.55]),
             (ml, [0.0, 0.55]),
-            plant.color,
+            root,
         );
         push_triangle(
             data,
             (ml, [0.0, 0.55]),
             (mr, [1.0, 0.55]),
             (top, [0.5, 1.0]),
-            plant.color,
+            colour,
         );
     }
 }

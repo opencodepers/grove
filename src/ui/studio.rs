@@ -16,7 +16,7 @@ use crate::tree::studio::{
     StudioPage,
 };
 use eframe::egui;
-use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 /// The map slot picture, in pixels.
 const SLOT_PICTURE: f32 = 18.0;
@@ -223,7 +223,7 @@ fn draw_preview(ui: &mut egui::Ui, theme: &Theme, state: &AppState, rect: Rect) 
     let count = format!("{} tris", thousands(state.stats.total()));
     let galley = painter.layout_no_wrap(
         count,
-        FontId::proportional(11.0),
+        crate::ui::typography::caption(painter.ctx()),
         theme.palette.text_primary,
     );
     let count_pill = Rect::from_min_size(
@@ -1197,7 +1197,7 @@ fn map_cell(
         pos2(name_rect.left(), name_rect.center().y),
         Align2::LEFT_CENTER,
         &slot.name,
-        FontId::proportional(11.0),
+        crate::ui::typography::caption(ui.painter().ctx()),
         if slot.on {
             theme.palette.text_primary
         } else {
@@ -1352,7 +1352,7 @@ fn atlas_cells(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
             cell.center(),
             Align2::CENTER_CENTER,
             index.to_string(),
-            FontId::proportional(11.0),
+            crate::ui::typography::caption(ui.painter().ctx()),
             if selected {
                 theme.palette.text_primary
             } else {
@@ -1396,7 +1396,7 @@ fn atlas_cells(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         whole.center(),
         Align2::CENTER_CENTER,
         "Whole",
-        FontId::proportional(11.0),
+        crate::ui::typography::caption(ui.painter().ctx()),
         theme.palette.text_primary,
     );
     let response = response.on_hover_text("Use the whole leaf image, not one cell.");
@@ -1784,7 +1784,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         pos2(leaf.right() + 6.0, row.center().y + 6.0),
                         Align2::LEFT_CENTER,
                         format!("bark · leaf · {card}"),
-                        FontId::proportional(11.0),
+                        crate::ui::typography::caption(ui.painter().ctx()),
                         theme.palette.text_secondary,
                     );
                 if active {
@@ -1798,7 +1798,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         tag.center(),
                         Align2::CENTER_CENTER,
                         "Active",
-                        FontId::proportional(11.0),
+                        crate::ui::typography::caption(ui.painter().ctx()),
                         theme.palette.accent_text,
                     );
                 } else if response.hovered() {
@@ -1806,7 +1806,7 @@ fn sets_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         pos2(row.right() - 32.0, row.top() + 14.0),
                         Align2::CENTER_CENTER,
                         "Use",
-                        FontId::proportional(11.0),
+                        crate::ui::typography::caption(ui.painter().ctx()),
                         theme.palette.accent_default,
                     );
                 }
@@ -1916,7 +1916,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         crate::mesh::LeafShape { kind, ..shape }.triangles(),
                         crate::mesh::LeafShape { kind, ..shape }.triangles() * leaves
                     ),
-                    FontId::proportional(11.0),
+                    crate::ui::typography::caption(ui.painter().ctx()),
                     theme.palette.text_secondary,
                 );
                 if selected {
@@ -1924,7 +1924,7 @@ fn meshes_page(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                         pos2(row.right() - 8.0, row.center().y),
                         Align2::RIGHT_CENTER,
                         "In use",
-                        FontId::proportional(11.0),
+                        crate::ui::typography::caption(ui.painter().ctx()),
                         theme.palette.text_primary,
                     );
                 }

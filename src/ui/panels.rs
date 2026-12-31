@@ -3838,9 +3838,309 @@ fn ground_props_controls(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState)
         2,
         "Base size of a rock, in metres.",
     );
+    // Ground material: the soil colour, grass density and rock scatter, so a
+    // scene can be shaped toward a reference look.
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Grass density",
+        &mut props.grass_density,
+        0.0..=1.0,
+        2,
+        "Multiplier on the grass, clover and rosette cover, 0 to 1. 0 leaves bare ground.",
+    );
+    changed |= ground_slider(
+        ui,
+        theme,
+        "Rock scatter",
+        &mut props.rock_scatter,
+        0.0..=1.0,
+        2,
+        "Multiplier on the rock scatter, 0 to 1. 0 removes the rocks.",
+    );
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(
+            egui::RichText::new("Ground colour")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        if crate::ui::kit::color_field(ui, &mut props.ground_color, "Ground colour", true, 52.0)
+            .on_hover_text(
+                "The soil colour the ground props grow from: it tints blade roots, clover stems and the soil-stained foot of each rock.",
+            )
+            .changed()
+        {
+            changed = true;
+        }
+    });
     if changed {
         let clamped = props.clamped();
         state.set_ground_props(clamped);
+    }
+}
+
+/// The Lighting row above the Generation panel's controls: a summary of the
+/// current time of day and sky and the switch that opens the full Lighting
+/// controls.
+fn lighting_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.label(
+            egui::RichText::new("Lighting")
+                .font(theme::micro())
+                .color(theme.palette.text_muted),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "{:.1} h · {}",
+                state.look.time_of_day,
+                state.look.sky_preset.label()
+            ))
+            .font(theme::micro())
+            .color(theme.palette.text_secondary),
+        );
+        crate::ui::kit::checkbox(ui, &mut state.lighting_open, "Controls")
+            .on_hover_text(
+                "Show or hide the Lighting controls: time of day, sun, sky, ambient and fill, exposure and grade, shadows and fog. Every value is saved with the scene and drives the viewport and the preview.",
+            );
+    });
+    ui.add_space(2.0);
+}
+
+/// The Lighting controls: every look value as a real control with live
+/// preview. Time of day drives the sun, sky and ambient together; a sky
+/// preset sets the sky and fill; every value can then be tuned on its own.
+fn lighting_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
+    use crate::tree::look::{LookBackdrop, SkyPreset};
+    if !state.lighting_open {
+        return;
+    }
+    let mut look = state.look.clamped();
+    let mut changed = false;
+    let hint = |text: &str| text.to_owned();
+    // Time of day first: it moves the sun, sky and ambient together.
+    let before_time = look.time_of_day;
+    if ground_slider(
+        ui,
+        theme,
+        "Time of day",
+        &mut look.time_of_day,
+        0.0..=24.0,
+        1,
+        "Hours 0 to 24. Moving it drives the sun position, sun colour, sky colours and ambient fill together: sunrise at 06:00, noon at 12:30, sunset around 19:00.",
+    ) {
+        changed = true;
+    }
+    if (look.time_of_day - before_time).abs() > 1e-6 {
+        look.apply_time_of_day();
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(
+            egui::RichText::new("Sky")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        let options: Vec<(SkyPreset, &str)> =
+            SkyPreset::ALL.iter().map(|preset| (*preset, preset.label())).collect();
+        if crate::ui::kit::select(ui, &mut look.sky_preset, &options, 112.0, true, "Sky preset")
+            .on_hover_text(
+                "Preset skies: Clear, Golden hour, Overcast, Jungle, Studio and Night. Each sets the sky colours, brightness, ambient fill, bounce and backdrop.",
+            )
+            .changed()
+        {
+            look.apply_sky_preset(look.sky_preset);
+            changed = true;
+        }
+        let backdrops: Vec<(LookBackdrop, &str)> = LookBackdrop::ALL
+            .iter()
+            .map(|backdrop| (*backdrop, backdrop.label()))
+            .collect();
+        if crate::ui::kit::select(
+            ui,
+            &mut look.backdrop,
+            &backdrops,
+            104.0,
+            true,
+            "Backdrop",
+        )
+        .on_hover_text("What fills the viewport behind the plant: a sky gradient, a neutral studio sweep or the dark viewport.")
+        .changed()
+        {
+            changed = true;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(9.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(
+            egui::RichText::new("Sun colour")
+                .font(theme::micro())
+                .color(theme.palette.text_secondary),
+        );
+        let mut colour = look.sun_colour.map(|c| c.clamp(0.0, 1.0));
+        if crate::ui::kit::color_field(ui, &mut colour, "Sun colour", true, 52.0)
+            .on_hover_text("The colour of the sunlight.")
+            .changed()
+        {
+            look.sun_colour = colour;
+            changed = true;
+        }
+    });
+    let mut row = |label: &str,
+                   value: &mut f32,
+                   range: std::ops::RangeInclusive<f32>,
+                   decimals: usize,
+                   text: &str| {
+        changed |= ground_slider(ui, theme, label, value, range, decimals, &hint(text));
+    };
+    row(
+        "Sun elevation",
+        &mut look.sun_elevation,
+        -10.0..=90.0,
+        0,
+        "Sun height above the horizon in degrees.",
+    );
+    row(
+        "Sun azimuth",
+        &mut look.sun_azimuth,
+        0.0..=360.0,
+        0,
+        "Sun direction around the plant in degrees.",
+    );
+    row(
+        "Sun intensity",
+        &mut look.sun_intensity,
+        0.0..=4.0,
+        2,
+        "Strength of direct sunlight.",
+    );
+    row(
+        "Sun softness",
+        &mut look.sun_softness,
+        0.0..=1.0,
+        2,
+        "Softens the light terminator and rim light.",
+    );
+    row(
+        "Sky brightness",
+        &mut look.sky_brightness,
+        0.2..=2.0,
+        2,
+        "Brightness multiplier of the sky and backdrop.",
+    );
+    row(
+        "Ambient",
+        &mut look.ambient_intensity,
+        0.0..=2.0,
+        2,
+        "Strength of the sky fill light.",
+    );
+    row(
+        "Exposure",
+        &mut look.exposure,
+        -3.0..=3.0,
+        2,
+        "Exposure in stops. 0 leaves the image as it is.",
+    );
+    row(
+        "Contrast",
+        &mut look.contrast,
+        0.5..=1.8,
+        2,
+        "Contrast around mid grey.",
+    );
+    row(
+        "Gamma",
+        &mut look.gamma,
+        0.6..=1.6,
+        2,
+        "Display gamma curve.",
+    );
+    row(
+        "Saturation",
+        &mut look.saturation,
+        0.0..=2.0,
+        2,
+        "Colour saturation of the viewport image.",
+    );
+    row(
+        "Shadow strength",
+        &mut look.shadow_strength,
+        0.0..=1.0,
+        2,
+        "Darkness of the soft ground contact shadow under the plant.",
+    );
+    row(
+        "Shadow softness",
+        &mut look.shadow_softness,
+        0.0..=1.0,
+        2,
+        "How far the ground shadow fades out at its rim.",
+    );
+    row(
+        "Fog density",
+        &mut look.fog_density,
+        0.0..=0.15,
+        3,
+        "Aerial depth: how fast the image fades toward the fog colour with distance, per metre.",
+    );
+    let mut colour_row = |ui: &mut egui::Ui, label: &str, colour: &mut [f32; 3], text: &str| {
+        ui.horizontal(|ui| {
+            ui.add_space(9.0);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(
+                egui::RichText::new(label)
+                    .font(theme::micro())
+                    .color(theme.palette.text_secondary),
+            );
+            let mut shown = colour.map(|c| c.clamp(0.0, 1.0));
+            if crate::ui::kit::color_field(ui, &mut shown, label, true, 52.0)
+                .on_hover_text(text)
+                .changed()
+            {
+                *colour = shown;
+                changed = true;
+            }
+        });
+    };
+    colour_row(
+        ui,
+        "Sky colour",
+        &mut look.sky_colour,
+        "The sky zenith colour.",
+    );
+    colour_row(
+        ui,
+        "Horizon colour",
+        &mut look.horizon_colour,
+        "The sky colour at the horizon.",
+    );
+    colour_row(
+        ui,
+        "Ambient colour",
+        &mut look.ambient_colour,
+        "The colour of the sky fill light.",
+    );
+    colour_row(
+        ui,
+        "Ground bounce",
+        &mut look.ground_bounce,
+        "Warm light reflected up from the ground.",
+    );
+    colour_row(
+        ui,
+        "Fog colour",
+        &mut look.fog_colour,
+        "The colour the distance fades toward.",
+    );
+    if changed {
+        state.look = look.clamped();
     }
 }
 
@@ -3874,21 +4174,26 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         ui.add_space(2.0);
         growth_row(ui, &theme, state);
         ui.add_space(2.0);
+        lighting_row(ui, &theme, state);
         let props_open = state.props_open;
         if state.scene_mode().is_forest() {
             ground_row(ui, &theme, state);
             ui.add_space(2.0);
         } else {
-            if !state.environment_settings().on && !state.roots_settings().on && !props_open {
-                // Every section is at rest: keep the layout as it was so the
-                // node graph below keeps its room.
-                roots_section(ui, &theme, state);
-                ui.add_space(2.0);
+            if !state.environment_settings().on
+                && !state.roots_settings().on
+                && !props_open
+                && !state.lighting_open
+            {
+                // Every section is at rest: draw no section rows here, so the
+                // node graph below keeps its room. (The Lighting row above
+                // took the place the collapsed Roots row used to hold.)
             } else {
-                // Roots, Environment and the Ground props together are taller
-                // than the panel on a laptop screen, so they scroll in their
-                // own area and stay reachable without dragging the splitter.
-                let max_height = (ui.available_height() - 60.0).clamp(96.0, 420.0);
+                // Roots, Environment, Lighting and the Ground props together
+                // are taller than the panel on a laptop screen, so they scroll
+                // in their own area and stay reachable without dragging the
+                // splitter.
+                let max_height = (ui.available_height() - 60.0).clamp(96.0, 460.0);
                 let mut area = egui::ScrollArea::vertical()
                     .id_salt("generation_controls")
                     .max_height(max_height)
@@ -3897,6 +4202,8 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                     area = area.vertical_scroll_offset(offset);
                 }
                 area.show(ui, |ui| {
+                    lighting_section(ui, &theme, state);
+                    ui.add_space(2.0);
                     roots_section(ui, &theme, state);
                     ui.add_space(2.0);
                     ground_props_controls(ui, &theme, state);
@@ -4450,7 +4757,7 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             tile_rect.min + vec2(11.0, 26.0) * zoom,
             Align2::LEFT_TOP,
             detail,
-            FontId::proportional(11.0 * zoom),
+            crate::ui::typography::snapped(painter.ctx(), FontId::proportional(11.0 * zoom)),
             theme.palette.text_secondary,
         );
         if state.graph_edit.selected == Some(index) {
@@ -4475,7 +4782,7 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     let count = format!("{} nodes", state.graph_doc.nodes.len());
     let galley = painter.layout_no_wrap(
         count,
-        FontId::proportional(11.0),
+        crate::ui::typography::snapped(painter.ctx(), FontId::proportional(11.0)),
         theme.palette.text_secondary,
     );
     let pill = Rect::from_min_size(
@@ -4503,7 +4810,7 @@ pub(super) fn node_canvas(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     // readable.
     let hint_galley = painter.layout_no_wrap(
         "Drag a port to link. Delete cuts.".to_owned(),
-        FontId::proportional(11.0),
+        crate::ui::typography::snapped(painter.ctx(), FontId::proportional(11.0)),
         theme.palette.text_secondary,
     );
     let hint_pill = Rect::from_min_size(

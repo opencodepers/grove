@@ -753,6 +753,7 @@ fn birch() -> SpeciesFile {
 fn scots_pine() -> SpeciesFile {
     let params = TreeParams {
         seed: 44_301,
+        evergreen: true,
         trunk_height: 17.5,
         base_radius: 0.34,
         taper: 0.07,
@@ -1356,6 +1357,7 @@ fn sweet_chestnut() -> SpeciesFile {
 fn norway_spruce() -> SpeciesFile {
     let params = TreeParams {
         seed: 103_030,
+        evergreen: true,
         trunk_height: 20.0,
         base_radius: 0.4,
         taper: 0.05,
@@ -1418,6 +1420,7 @@ fn norway_spruce() -> SpeciesFile {
 fn silver_fir() -> SpeciesFile {
     let params = TreeParams {
         seed: 104_040,
+        evergreen: true,
         trunk_height: 22.0,
         base_radius: 0.44,
         taper: 0.04,
@@ -1542,6 +1545,7 @@ fn european_larch() -> SpeciesFile {
 fn atlas_cedar() -> SpeciesFile {
     let params = TreeParams {
         seed: 106_060,
+        evergreen: true,
         trunk_height: 15.0,
         base_radius: 0.55,
         taper: 0.06,
@@ -1604,6 +1608,7 @@ fn atlas_cedar() -> SpeciesFile {
 fn lawson_cypress() -> SpeciesFile {
     let params = TreeParams {
         seed: 107_070,
+        evergreen: true,
         trunk_height: 14.5,
         base_radius: 0.24,
         taper: 0.25,
@@ -1666,6 +1671,7 @@ fn lawson_cypress() -> SpeciesFile {
 fn olive() -> SpeciesFile {
     let params = TreeParams {
         seed: 108_080,
+        evergreen: true,
         trunk_height: 5.8,
         base_radius: 0.42,
         taper: 0.2,
@@ -1786,6 +1792,7 @@ fn coconut_palm() -> SpeciesFile {
     let params = TreeParams {
         form: PlantForm::Palm,
         seed: 110_100,
+        evergreen: true,
         trunk_height: 11.5,
         base_radius: 0.24,
         taper: 0.72,
@@ -1838,6 +1845,7 @@ fn windmill_palm() -> SpeciesFile {
     let params = TreeParams {
         form: PlantForm::Palm,
         seed: 111_110,
+        evergreen: true,
         trunk_height: 5.6,
         base_radius: 0.27,
         taper: 0.85,
@@ -1890,6 +1898,7 @@ fn juniper() -> SpeciesFile {
     let params = TreeParams {
         form: PlantForm::Shrub,
         seed: 112_120,
+        evergreen: true,
         trunk_height: 1.4,
         base_radius: 0.08,
         taper: 0.3,
@@ -1945,6 +1954,7 @@ fn boxwood() -> SpeciesFile {
     let params = TreeParams {
         form: PlantForm::Shrub,
         seed: 113_130,
+        evergreen: true,
         trunk_height: 1.6,
         base_radius: 0.07,
         taper: 0.25,
@@ -2000,6 +2010,7 @@ fn ivy() -> SpeciesFile {
     let params = TreeParams {
         form: PlantForm::Climber,
         seed: 114_140,
+        evergreen: true,
         trunk_height: 4.6,
         base_radius: 0.06,
         taper: 0.5,
@@ -2459,6 +2470,434 @@ fn thistle() -> SpeciesFile {
 
 /// Every library species, in family order: trees, palms, shrubs, climbers,
 /// grasses, ground plants, then flowers.
+// ---- tropical understory and jungle library --------------------------------
+
+/// A broad, split-leaf understory plant: a low clump of stems carrying large
+/// monstera leaf meshes that stay green all year.
+fn monstera() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Bush,
+        seed: 120_210,
+        trunk_height: 1.7,
+        base_radius: 0.05,
+        taper: 0.72,
+        spread: 0.5,
+        branch_droop: 0.45,
+        gnarl: 0.2,
+        leaf_density: 0.9,
+        leaf_size: 0.66,
+        leaf_aspect: 0.86,
+        leaf_shape_kind: LeafShapeKind::Split,
+        leaf_fold_degrees: 14.0,
+        leaf_roll_degrees: 34.0,
+        leaf_pitch_degrees: 30.0,
+        leaf_scale_variation: 0.26,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 12.0,
+        evergreen: true,
+        radial_segments: 6,
+        segments_per_branch: 6,
+        ..TreeParams::default()
+    };
+    file(
+        "Monstera",
+        PlantForm::Bush,
+        params,
+        materials(
+            [0.22, 0.30, 0.15],
+            [0.13, 0.36, 0.14],
+            palette(
+                Some([0.18, 0.42, 0.16]),
+                Some([0.13, 0.36, 0.14]),
+                [0.20, 0.38, 0.15],
+                Some([0.14, 0.35, 0.15]),
+            ),
+            0.55,
+            0.5,
+            0.2,
+            0.24,
+        ),
+        25.0,
+        1.3,
+        variation(120_210, PlantForm::Bush, 0.1),
+    )
+}
+
+/// A banana plant: a tall soft trunk topped with huge broad tropical blades.
+fn banana() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Palm,
+        seed: 121_220,
+        trunk_height: 4.8,
+        base_radius: 0.2,
+        taper: 0.8,
+        curve: 0.1,
+        lean_degrees: 3.0,
+        spread: 0.74,
+        branch_droop: 0.62,
+        leaf_density: 0.95,
+        leaf_size: 1.25,
+        leaf_aspect: 0.4,
+        leaf_shape_kind: LeafShapeKind::Broad,
+        leaf_fold_degrees: 20.0,
+        leaf_stem: 0.14,
+        leaf_roll_degrees: 30.0,
+        leaf_pitch_degrees: 36.0,
+        leaf_scale_variation: 0.22,
+        leaf_tint_amount: 0.18,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 15.0,
+        evergreen: true,
+        radial_segments: 8,
+        segments_per_branch: 10,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.34, 0.58, 0.16]),
+        Some([0.28, 0.54, 0.14]),
+        [0.48, 0.5, 0.14],
+        Some([0.28, 0.5, 0.15]),
+    );
+    file(
+        "Banana",
+        PlantForm::Palm,
+        params,
+        materials(
+            [0.36, 0.40, 0.22],
+            [0.28, 0.54, 0.14],
+            seasons,
+            0.62,
+            0.55,
+            0.16,
+            0.22,
+        ),
+        15.0,
+        1.5,
+        variation(121_220, PlantForm::Palm, 0.09),
+    )
+}
+
+/// An areca palm: a slender ringed trunk and arching fronds of long palm
+/// blades.
+fn areca_palm() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Palm,
+        seed: 122_230,
+        trunk_height: 6.4,
+        base_radius: 0.14,
+        taper: 0.82,
+        curve: 0.24,
+        lean_degrees: 5.0,
+        spread: 0.66,
+        branch_droop: 0.58,
+        leaf_density: 0.94,
+        leaf_size: 0.56,
+        leaf_aspect: 0.24,
+        leaf_shape_kind: LeafShapeKind::Palm,
+        leaf_fold_degrees: 16.0,
+        leaf_stem: 0.0,
+        leaf_roll_degrees: 38.0,
+        leaf_pitch_degrees: 30.0,
+        leaf_scale_variation: 0.22,
+        leaf_tint_amount: 0.18,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 34.0,
+        evergreen: true,
+        radial_segments: 8,
+        segments_per_branch: 12,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.22, 0.46, 0.15]),
+        Some([0.19, 0.43, 0.13]),
+        [0.22, 0.44, 0.14],
+        Some([0.19, 0.42, 0.14]),
+    );
+    file(
+        "Areca Palm",
+        PlantForm::Palm,
+        params,
+        materials(
+            [0.42, 0.42, 0.30],
+            [0.19, 0.43, 0.13],
+            seasons,
+            0.46,
+            0.5,
+            0.2,
+            0.22,
+        ),
+        60.0,
+        1.15,
+        variation(122_230, PlantForm::Palm, 0.09),
+    )
+}
+
+/// A tree fern: a short fibrous trunk carrying a crown of large compound
+/// fronds that stay green through winter.
+fn tree_fern() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Palm,
+        seed: 123_240,
+        trunk_height: 3.1,
+        base_radius: 0.16,
+        taper: 0.86,
+        curve: 0.12,
+        lean_degrees: 2.0,
+        spread: 0.76,
+        branch_droop: 0.64,
+        leaf_density: 0.92,
+        leaf_size: 1.15,
+        leaf_aspect: 0.44,
+        leaf_shape_kind: LeafShapeKind::Frond,
+        leaf_fold_degrees: 10.0,
+        leaf_stem: 0.0,
+        leaf_roll_degrees: 32.0,
+        leaf_pitch_degrees: 34.0,
+        leaf_scale_variation: 0.24,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 12.0,
+        evergreen: true,
+        radial_segments: 8,
+        segments_per_branch: 10,
+        ..TreeParams::default()
+    };
+    let seasons = palette(
+        Some([0.28, 0.56, 0.17]),
+        Some([0.23, 0.5, 0.15]),
+        [0.26, 0.5, 0.15],
+        Some([0.23, 0.48, 0.16]),
+    );
+    file(
+        "Tree fern",
+        PlantForm::Palm,
+        params,
+        materials(
+            [0.26, 0.22, 0.16],
+            [0.23, 0.5, 0.15],
+            seasons,
+            0.5,
+            0.52,
+            0.22,
+            0.24,
+        ),
+        90.0,
+        1.3,
+        variation(123_240, PlantForm::Palm, 0.1),
+    )
+}
+
+/// A calathea: a low clump of broad, wavy tropical leaves for the shade.
+fn calathea() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Bush,
+        seed: 124_250,
+        trunk_height: 1.25,
+        base_radius: 0.04,
+        taper: 0.78,
+        spread: 0.5,
+        branch_droop: 0.42,
+        gnarl: 0.16,
+        leaf_density: 0.9,
+        leaf_size: 0.36,
+        leaf_aspect: 0.62,
+        leaf_shape_kind: LeafShapeKind::Broad,
+        leaf_fold_degrees: 12.0,
+        leaf_roll_degrees: 32.0,
+        leaf_pitch_degrees: 32.0,
+        leaf_scale_variation: 0.26,
+        leaf_tint_amount: 0.22,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 14.0,
+        evergreen: true,
+        radial_segments: 6,
+        segments_per_branch: 6,
+        ..TreeParams::default()
+    };
+    file(
+        "Calathea",
+        PlantForm::Bush,
+        params,
+        materials(
+            [0.24, 0.30, 0.18],
+            [0.17, 0.42, 0.20],
+            palette(
+                Some([0.22, 0.48, 0.22]),
+                Some([0.17, 0.42, 0.20]),
+                [0.28, 0.42, 0.18],
+                Some([0.18, 0.40, 0.20]),
+            ),
+            0.52,
+            0.5,
+            0.18,
+            0.24,
+        ),
+        20.0,
+        1.3,
+        variation(124_250, PlantForm::Bush, 0.1),
+    )
+}
+
+/// A red ti plant: upright woody stems with broad burgundy-bronze leaves and
+/// pink-red new growth, the red accent of a tropical understory.
+fn red_ti() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Shrub,
+        seed: 125_260,
+        trunk_height: 1.7,
+        base_radius: 0.05,
+        taper: 0.7,
+        curve: 0.18,
+        lean_degrees: 4.0,
+        spread: 0.42,
+        branch_droop: 0.3,
+        gnarl: 0.18,
+        leaf_density: 0.9,
+        leaf_size: 0.34,
+        leaf_aspect: 0.36,
+        leaf_shape_kind: LeafShapeKind::Broad,
+        leaf_fold_degrees: 16.0,
+        leaf_roll_degrees: 38.0,
+        leaf_pitch_degrees: 30.0,
+        leaf_scale_variation: 0.24,
+        leaf_tint_amount: 0.24,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 26.0,
+        leaf_gap: 0.12,
+        evergreen: true,
+        radial_segments: 6,
+        segments_per_branch: 6,
+        ..TreeParams::default()
+    };
+    file(
+        "Red Ti plant",
+        PlantForm::Shrub,
+        params,
+        materials(
+            [0.28, 0.22, 0.18],
+            [0.44, 0.11, 0.17],
+            palette(
+                Some([0.62, 0.18, 0.26]),
+                Some([0.44, 0.11, 0.17]),
+                [0.52, 0.14, 0.18],
+                Some([0.40, 0.11, 0.16]),
+            ),
+            0.55,
+            0.56,
+            0.16,
+            0.26,
+        ),
+        12.0,
+        1.5,
+        variation(125_260, PlantForm::Shrub, 0.1),
+    )
+}
+
+/// A hibiscus: a leafy flowering shrub with broad leaves and bright red
+/// trumpet blooms.
+fn hibiscus() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Flower,
+        seed: 126_270,
+        trunk_height: 1.55,
+        base_radius: 0.05,
+        taper: 0.55,
+        curve: 0.16,
+        lean_degrees: 3.0,
+        spread: 0.46,
+        branch_droop: 0.34,
+        gnarl: 0.16,
+        leaf_density: 0.86,
+        leaf_size: 0.22,
+        leaf_aspect: 0.72,
+        leaf_shape_kind: LeafShapeKind::Heart,
+        leaf_fold_degrees: 14.0,
+        leaf_roll_degrees: 34.0,
+        leaf_pitch_degrees: 24.0,
+        leaf_scale_variation: 0.22,
+        leaf_tint_amount: 0.18,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 28.0,
+        flower_tint: [3.4, 0.52, 0.5],
+        evergreen: true,
+        radial_segments: 6,
+        segments_per_branch: 6,
+        ..TreeParams::default()
+    };
+    file(
+        "Hibiscus",
+        PlantForm::Flower,
+        params,
+        materials(
+            [0.30, 0.26, 0.18],
+            [0.18, 0.44, 0.17],
+            palette(
+                Some([0.24, 0.5, 0.2]),
+                Some([0.18, 0.44, 0.17]),
+                [0.32, 0.44, 0.18],
+                Some([0.19, 0.42, 0.18]),
+            ),
+            0.5,
+            0.52,
+            0.16,
+            0.22,
+        ),
+        15.0,
+        1.6,
+        variation(126_270, PlantForm::Flower, 0.09),
+    )
+}
+
+/// Clover: a low carpet of small heart-shaped leaves with pale bloom heads.
+fn clover() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Ground,
+        seed: 127_280,
+        trunk_height: 0.22,
+        base_radius: 0.02,
+        taper: 0.6,
+        spread: 0.52,
+        branch_droop: 0.4,
+        gnarl: 0.1,
+        leaf_density: 0.9,
+        leaf_size: 0.07,
+        leaf_aspect: 0.9,
+        leaf_shape_kind: LeafShapeKind::Heart,
+        leaf_roll_degrees: 34.0,
+        leaf_pitch_degrees: 22.0,
+        leaf_scale_variation: 0.26,
+        leaf_tint_amount: 0.2,
+        leaf_placement: LeafPlacement::Card,
+        flower_tint: [2.3, 2.1, 2.5],
+        radial_segments: 4,
+        segments_per_branch: 5,
+        ..TreeParams::default()
+    };
+    file(
+        "Clover",
+        PlantForm::Ground,
+        params,
+        materials(
+            [0.24, 0.32, 0.16],
+            [0.20, 0.48, 0.16],
+            palette(
+                Some([0.26, 0.54, 0.18]),
+                Some([0.20, 0.48, 0.16]),
+                [0.34, 0.5, 0.2],
+                Some([0.22, 0.44, 0.18]),
+            ),
+            0.42,
+            0.5,
+            0.12,
+            0.2,
+        ),
+        6.0,
+        1.6,
+        variation(127_280, PlantForm::Ground, 0.08),
+    )
+}
+
 pub fn all() -> Vec<LibrarySpecies> {
     vec![
         LibrarySpecies {
@@ -2785,6 +3224,78 @@ pub fn all() -> Vec<LibrarySpecies> {
             params: FLOWER_PANEL,
             build: thistle,
         },
+        LibrarySpecies {
+            id: "monstera",
+            name: "Monstera",
+            family: "Arum family · Araceae",
+            group: SpeciesGroup::Ground,
+            summary: "Low clump of huge split leaves with deep notches, for the shade under the canopy.",
+            params: SHRUB_PANEL,
+            build: monstera,
+        },
+        LibrarySpecies {
+            id: "calathea",
+            name: "Calathea",
+            family: "Prayer plant family · Marantaceae",
+            group: SpeciesGroup::Ground,
+            summary: "Low clump of broad wavy tropical leaves that keeps its colour all year.",
+            params: SHRUB_PANEL,
+            build: calathea,
+        },
+        LibrarySpecies {
+            id: "clover",
+            name: "Clover",
+            family: "Pea family · Fabaceae",
+            group: SpeciesGroup::Ground,
+            summary: "Low carpet of small heart leaves with pale bloom heads, light enough to scatter.",
+            params: GROUND_PANEL,
+            build: clover,
+        },
+        LibrarySpecies {
+            id: "tree_fern",
+            name: "Tree fern",
+            family: "Tree fern family · Cyatheaceae",
+            group: SpeciesGroup::Ground,
+            summary: "Short fibrous trunk with a crown of large compound fronds that stay green in winter.",
+            params: PALM_PANEL,
+            build: tree_fern,
+        },
+        LibrarySpecies {
+            id: "banana",
+            name: "Banana",
+            family: "Banana family · Musaceae",
+            group: SpeciesGroup::Ground,
+            summary: "Tall soft trunk topped with huge broad tropical blades for the canopy.",
+            params: PALM_PANEL,
+            build: banana,
+        },
+        LibrarySpecies {
+            id: "areca_palm",
+            name: "Areca Palm",
+            family: "Palm family · Arecaceae",
+            group: SpeciesGroup::Palm,
+            summary: "Slender ringed trunk with arching fronds of long palm blades.",
+            params: PALM_PANEL,
+            build: areca_palm,
+        },
+        LibrarySpecies {
+            id: "red_ti",
+            name: "Red Ti plant",
+            family: "Asparagus family · Asparagaceae",
+            group: SpeciesGroup::Shrub,
+            summary: "Upright stems of broad burgundy-bronze leaves, the red accent of the understory.",
+            params: SHRUB_PANEL,
+            build: red_ti,
+        },
+        LibrarySpecies {
+            id: "hibiscus",
+            name: "Hibiscus",
+            family: "Mallow family · Malvaceae",
+            group: SpeciesGroup::Flower,
+            summary: "Leafy flowering shrub with broad leaves and bright red trumpet blooms.",
+            params: FLOWER_PANEL,
+            build: hibiscus,
+        },
     ]
 }
 
@@ -2963,16 +3474,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_library_has_thirty_six_species_across_seven_groups() {
+    fn the_library_has_forty_four_species_across_seven_groups() {
         let species = all();
-        assert_eq!(species.len(), 36);
+        assert_eq!(species.len(), 44);
         assert_eq!(group(SpeciesGroup::Tree).len(), 16);
-        assert_eq!(group(SpeciesGroup::Palm).len(), 2);
-        assert_eq!(group(SpeciesGroup::Shrub).len(), 5);
+        assert_eq!(group(SpeciesGroup::Palm).len(), 3);
+        assert_eq!(group(SpeciesGroup::Shrub).len(), 6);
         assert_eq!(group(SpeciesGroup::Climber).len(), 3);
         assert_eq!(group(SpeciesGroup::Grass).len(), 4);
-        assert_eq!(group(SpeciesGroup::Ground).len(), 4);
-        assert_eq!(group(SpeciesGroup::Flower).len(), 2);
+        assert_eq!(group(SpeciesGroup::Ground).len(), 9);
+        assert_eq!(group(SpeciesGroup::Flower).len(), 3);
         let trees = group(SpeciesGroup::Tree);
         assert_eq!(
             trees.iter().map(|s| s.name).collect::<Vec<_>>(),
@@ -3000,21 +3511,38 @@ mod tests {
                 .iter()
                 .map(|s| s.name)
                 .collect::<Vec<_>>(),
-            vec!["Hawthorn", "Hazel", "Gorse", "Common Juniper", "Boxwood"]
+            vec![
+                "Hawthorn",
+                "Hazel",
+                "Gorse",
+                "Common Juniper",
+                "Boxwood",
+                "Red Ti plant"
+            ]
         );
         assert_eq!(
             group(SpeciesGroup::Ground)
                 .iter()
                 .map(|s| s.name)
                 .collect::<Vec<_>>(),
-            vec!["Fern", "Wild garlic", "Bluebell", "Wood sorrel"]
+            vec![
+                "Fern",
+                "Wild garlic",
+                "Bluebell",
+                "Wood sorrel",
+                "Monstera",
+                "Calathea",
+                "Clover",
+                "Tree fern",
+                "Banana"
+            ]
         );
         assert_eq!(
             group(SpeciesGroup::Flower)
                 .iter()
                 .map(|s| s.name)
                 .collect::<Vec<_>>(),
-            vec!["Foxglove", "Thistle"]
+            vec!["Foxglove", "Thistle", "Hibiscus"]
         );
         assert_eq!(find("Scots Pine").unwrap().id, "scots_pine");
         assert_eq!(find("sweet chestnut").unwrap().id, "sweet_chestnut");
@@ -3025,10 +3553,10 @@ mod tests {
         );
         assert_eq!(
             search("palm").len(),
-            3,
-            "two palms and the maple's palmate leaves"
+            4,
+            "three palms and the maple's palmate leaves"
         );
-        assert_eq!(search("").len(), 36);
+        assert_eq!(search("").len(), 44);
     }
 
     #[test]

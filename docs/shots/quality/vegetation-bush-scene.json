@@ -1,0 +1,22 @@
+{
+  "files": [
+    "vegetation-bush-light-1440x900.png",
+    "vegetation-bush-dark-1440x900.png",
+    "vegetation-bush-light-1280x800.png",
+    "vegetation-bush-dark-1280x800.png"
+  ],
+  "ground_props": {
+    "grass_density": 1.0,
+    "rock_scatter": 0.1
+  },
+  "notes": "A layered undergrowth plant with the new ground cover: finer curved grass blades with colour variation, clover patches and small rosettes, lumpy grounded rocks in soil, and the Ground colour, Grass density and Rock scatter controls in the Generation panel.",
+  "preset": "bush",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

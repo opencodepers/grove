@@ -3,7 +3,7 @@
 // It serves the built browser app (`dist-web`, make it with
 // `tools/build-web.sh dist-web`), opens it in Chromium through Playwright and
 // calls `grove_species_library_smoke_test()` on the wasm module. That export
-// runs the same Rust smoke report as the desktop test: every one of the 36
+// runs the same Rust smoke report as the desktop test: every one of the 44
 // built-in species builds a mesh, builds a real leaf mesh, renders a non-blank
 // software thumbnail, and writes a GLB and an OBJ in memory in the browser.
 //
@@ -97,13 +97,13 @@ async function main() {
       return await module.grove_species_library_smoke_test();
     });
     const report = JSON.parse(text);
-    check(report.species === 36, `expected 36 species: ${text}`);
+    check(report.species === 44, `expected 44 species: ${text}`);
     check(report.groups === 7, `expected 7 groups: ${text}`);
-    check(report.built === 36, `expected 36 built meshes: ${text}`);
-    check(report.rendered === 36, `expected 36 software thumbnails: ${text}`);
-    check(report.distinct_shapes === 36, `expected 36 distinct shapes: ${text}`);
-    check(report.glb_exports === 36, `expected 36 GLB exports in the browser: ${text}`);
-    check(report.obj_exports === 36, `expected 36 OBJ exports in the browser: ${text}`);
+    check(report.built === 44, `expected 44 built meshes: ${text}`);
+    check(report.rendered === 44, `expected 44 software thumbnails: ${text}`);
+    check(report.distinct_shapes === 44, `expected 44 distinct shapes: ${text}`);
+    check(report.glb_exports === 44, `expected 44 GLB exports in the browser: ${text}`);
+    check(report.obj_exports === 44, `expected 44 OBJ exports in the browser: ${text}`);
     check(Array.isArray(report.failed) && report.failed.length === 0, `failed: ${text}`);
     check(errors.length === 0, `page errors: ${errors.join(' | ')}`);
     console.log(

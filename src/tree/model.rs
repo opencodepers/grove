@@ -59,10 +59,22 @@ pub enum LeafShapeKind {
     Lance,
     /// A broad blade with a toothed edge, for elm and bramble.
     Sawtooth,
+    /// A broad tropical blade with a drawn-out tip and a wavy edge: banana,
+    /// elephant ear and calathea leaves use it.
+    Broad,
+    /// A split tropical blade: deep side notches cut toward the midrib, as on
+    /// a monstera leaf.
+    Split,
+    /// A compound fern frond: a midrib with paired pinnae leaflets, built as
+    /// its own mesh rather than one outline.
+    Frond,
+    /// A long palm blade with a strong midrib and split tips: areca and
+    /// coconut palms use it.
+    Palm,
 }
 
 impl LeafShapeKind {
-    pub const ALL: [LeafShapeKind; 8] = [
+    pub const ALL: [LeafShapeKind; 12] = [
         LeafShapeKind::Oval,
         LeafShapeKind::Heart,
         LeafShapeKind::Maple,
@@ -71,6 +83,10 @@ impl LeafShapeKind {
         LeafShapeKind::Oak,
         LeafShapeKind::Lance,
         LeafShapeKind::Sawtooth,
+        LeafShapeKind::Broad,
+        LeafShapeKind::Split,
+        LeafShapeKind::Frond,
+        LeafShapeKind::Palm,
     ];
 
     pub fn label(self) -> &'static str {
@@ -83,6 +99,10 @@ impl LeafShapeKind {
             LeafShapeKind::Oak => "Oak",
             LeafShapeKind::Lance => "Lance",
             LeafShapeKind::Sawtooth => "Sawtooth",
+            LeafShapeKind::Broad => "Broad",
+            LeafShapeKind::Split => "Split",
+            LeafShapeKind::Frond => "Frond",
+            LeafShapeKind::Palm => "Palm",
         }
     }
 
@@ -96,6 +116,10 @@ impl LeafShapeKind {
             LeafShapeKind::Oak => "oak",
             LeafShapeKind::Lance => "lance",
             LeafShapeKind::Sawtooth => "sawtooth",
+            LeafShapeKind::Broad => "broad",
+            LeafShapeKind::Split => "split",
+            LeafShapeKind::Frond => "frond",
+            LeafShapeKind::Palm => "palm",
         }
     }
 
@@ -121,6 +145,10 @@ impl LeafShapeKind {
             LeafShapeKind::Oak => "a rounded lobed oak blade",
             LeafShapeKind::Lance => "a long pointed lance blade",
             LeafShapeKind::Sawtooth => "a broad blade with a toothed edge",
+            LeafShapeKind::Broad => "a broad tropical blade with a wavy edge",
+            LeafShapeKind::Split => "a split monstera blade with deep notches",
+            LeafShapeKind::Frond => "a compound fern frond with paired leaflets",
+            LeafShapeKind::Palm => "a long palm blade with a split tip",
         }
     }
 }
@@ -668,6 +696,14 @@ pub struct TreeParams {
     /// 0 keeps them close to the branch; 1 spreads them widest.
     #[serde(default)]
     pub leaf_spread: f32,
+    /// Fraction of leaves left out inside a cluster so branches and twigs show
+    /// through the gaps. 0 keeps every leaf, as before.
+    #[serde(default)]
+    pub leaf_gap: f32,
+    /// Evergreen plants keep their leaves and needle colour through winter
+    /// and hold snow on top instead of dropping bare.
+    #[serde(default)]
+    pub evergreen: bool,
     /// Colour multiplier for the petal cards of ground plants and flowers.
     /// The leaf material times this tint gives the blossom colour: white
     /// wild garlic, violet bluebell, pink foxglove or purple thistle.
@@ -905,6 +941,8 @@ impl Default for TreeParams {
             leaf_count_per_meter: 42.0,
             leaf_offset: 0.0,
             leaf_spread: 0.0,
+            leaf_gap: 0.0,
+            evergreen: false,
             flower_tint: default_flower_tint(),
             displacement_bakes: Vec::new(),
             bend_curve: None,
@@ -1056,6 +1094,11 @@ impl TreeParams {
         p.leaf_count_per_meter = p.leaf_count_per_meter.clamp(0.0, 120.0);
         p.leaf_offset = p.leaf_offset.clamp(0.0, 0.5);
         p.leaf_spread = p.leaf_spread.clamp(0.0, 1.0);
+        p.leaf_gap = if p.leaf_gap.is_finite() {
+            p.leaf_gap.clamp(0.0, 0.6)
+        } else {
+            0.0
+        };
         p.radial_segments = p.radial_segments.clamp(3, 12);
         p.segments_per_branch = p.segments_per_branch.clamp(2, 8);
         p.level_overrides.truncate(MAX_BRANCH_LEVELS as usize);

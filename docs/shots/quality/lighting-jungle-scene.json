@@ -1,0 +1,22 @@
+{
+  "files": [
+    "lighting-jungle-light-1440x900.png",
+    "lighting-jungle-dark-1440x900.png",
+    "lighting-jungle-light-1280x800.png",
+    "lighting-jungle-dark-1280x800.png"
+  ],
+  "look": {
+    "lighting_open": true,
+    "sky_preset": "jungle"
+  },
+  "notes": "The Lighting section with the Jungle sky preset on a monstera: bright humid sky, green ambient bounce, lowered sun, light fog and deeper saturation, all set from the panel and saved with the plant.",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "species": "monstera",
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

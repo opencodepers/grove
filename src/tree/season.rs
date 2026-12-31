@@ -158,6 +158,64 @@ impl Default for SeasonLook {
     }
 }
 
+impl Season {
+    /// The full look of an evergreen plant: it keeps its dark needles or
+    /// leaves through winter instead of dropping them, so winter only cools
+    /// and darkens the colour a little and adds snow on top.
+    pub fn look_evergreen(self) -> SeasonLook {
+        match self {
+            Season::Spring => SeasonLook {
+                leaf_tint: [1.04, 1.08, 0.92],
+                leaf_density: 0.98,
+                bark_tint: [0.98, 1.0, 0.96],
+                snow: 0.0,
+            },
+            Season::Summer => SeasonLook {
+                leaf_tint: [1.0, 1.0, 1.0],
+                leaf_density: 1.0,
+                bark_tint: [1.0, 1.0, 1.0],
+                snow: 0.0,
+            },
+            Season::Autumn => SeasonLook {
+                leaf_tint: [0.94, 0.98, 0.90],
+                leaf_density: 1.0,
+                bark_tint: [0.97, 0.95, 0.92],
+                snow: 0.0,
+            },
+            Season::Winter => SeasonLook {
+                leaf_tint: [0.82, 0.90, 0.88],
+                leaf_density: 0.96,
+                bark_tint: [0.80, 0.84, 0.92],
+                snow: 0.85,
+            },
+        }
+    }
+
+    /// The evergreen look at a blend amount: 0 is the previous season, 1 this
+    /// season, and values in between mix the two.
+    pub fn look_evergreen_at(self, amount: f32) -> SeasonLook {
+        let t = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if t <= 0.0 {
+            return self.previous().look_evergreen();
+        }
+        if t >= 1.0 {
+            return self.look_evergreen();
+        }
+        let from = self.previous().look_evergreen();
+        let to = self.look_evergreen();
+        SeasonLook {
+            leaf_tint: lerp3(from.leaf_tint, to.leaf_tint, t),
+            leaf_density: lerp(from.leaf_density, to.leaf_density, t),
+            bark_tint: lerp3(from.bark_tint, to.bark_tint, t),
+            snow: lerp(from.snow, to.snow, t),
+        }
+    }
+}
+
 /// An absolute colour override for one season. Leaf and bark are sRGB colours;
 /// `None` keeps the tinted base colour.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -326,14 +384,26 @@ pub fn season_colours(
 }
 
 /// The leaf density after a season: the base density multiplied by the
-/// blended seasonal density, clamped to 0..1.
+/// blended seasonal density, clamped to 0..1. An evergreen plant keeps its
+/// leaves through winter, so its winter density stays near 1.
 pub fn seasonal_leaf_density(base: f32, season: Season, amount: f32) -> f32 {
+    seasonal_leaf_density_for(base, season, amount, false)
+}
+
+/// The leaf density after a season for a deciduous or evergreen plant.
+pub fn seasonal_leaf_density_for(base: f32, season: Season, amount: f32, evergreen: bool) -> f32 {
     let base = if base.is_finite() {
         base.clamp(0.0, 1.0)
     } else {
         0.0
     };
-    let look = if amount.is_finite() {
+    let look = if evergreen {
+        if amount.is_finite() {
+            season.look_evergreen_at(amount)
+        } else {
+            season.look_evergreen()
+        }
+    } else if amount.is_finite() {
         season.look_at(amount)
     } else {
         season.look()
@@ -353,6 +423,67 @@ pub fn seasonal_snow(season: Season, amount: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+/// The season colours for a deciduous or evergreen plant. An evergreen plant
+/// tints its dark needles instead of dropping them.
+pub fn season_colours_for(
+    base_leaf: [f32; 3],
+    base_bark: [f32; 3],
+    palette: &SeasonPalette,
+    season: Season,
+    amount: f32,
+    evergreen: bool,
+) -> ([f32; 3], [f32; 3]) {
+    if !evergreen {
+        return season_colours(base_leaf, base_bark, palette, season, amount);
+    }
+    let t = if amount.is_finite() {
+        amount.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let leaf_of = |s: Season| match palette.get(s).and_then(|colour| colour.leaf) {
+        Some(colour) => clean_colour(colour),
+        None => tint_colour(base_leaf, s.look_evergreen().leaf_tint),
+    };
+    let previous = season.previous();
+    let bark_to = season_bark(base_bark, palette, season);
+    if t <= 0.0 {
+        return (leaf_of(previous), season_bark(base_bark, palette, previous));
+    }
+    let leaf_to = leaf_of(season);
+    if t >= 1.0 {
+        return (leaf_to, bark_to);
+    }
+    let bark_from = season_bark(base_bark, palette, previous);
+    (
+        blend_colour(leaf_of(previous), leaf_to, t),
+        blend_colour(bark_from, bark_to, t),
+    )
+}
+
+/// The season colours and snow of a plant: evergreen plants keep their dark
+/// needles, deciduous plants drop their leaves.
+pub fn seasonal_materials_for(
+    materials: &Materials,
+    evergreen: bool,
+    season: Season,
+    amount: f32,
+) -> Materials {
+    let (leaf, bark) = season_colours_for(
+        materials.leaf_color,
+        materials.bark_color,
+        &materials.season_colors,
+        season,
+        amount,
+        evergreen,
+    );
+    let mut tinted = materials.clone();
+    tinted.leaf_color = leaf;
+    tinted.bark_color = bark;
+    tinted.snow = seasonal_snow(season, amount);
+    tinted
 }
 
 /// A copy of the materials with the season's leaf colour, bark colour and
@@ -378,7 +509,8 @@ pub fn seasonal_materials(materials: &Materials, season: Season, amount: f32) ->
 /// slider, so it is zero in summer and zero when the load is off.
 pub fn seasonal_params(params: &TreeParams, season: Season, amount: f32) -> TreeParams {
     let mut adjusted = params.clone();
-    adjusted.leaf_density = seasonal_leaf_density(params.leaf_density, season, amount);
+    adjusted.leaf_density =
+        seasonal_leaf_density_for(params.leaf_density, season, amount, params.evergreen);
     adjusted.snow_weight = params.snow.weight(season, amount);
     adjusted
 }
@@ -459,9 +591,8 @@ impl SeasonBlend {
         }
     }
 
-    /// The blend from season `from` to season `to` at `amount`. `to` is first
-    /// resolved at the season Amount slider (`to_amount`); colours carry the
-    /// palette overrides.
+    /// The blend from season `from` to season `to` at `amount` for a
+    /// deciduous plant.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         base_leaf: [f32; 3],

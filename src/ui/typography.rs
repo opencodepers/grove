@@ -91,6 +91,74 @@ impl Face {
     }
 }
 
+/// Round a type size so the glyphs rasterize on whole physical pixels.
+///
+/// epaint rasterizes each glyph at `size * pixels_per_point` (see
+/// `epaint::text::font_face`) and does not round it. At Windows scaling of
+/// 125% or 150% an integer point size becomes a fractional pixel size (11 pt
+/// at 125% is 13.75 px), so the font rasterizer hints and anti-aliases stems
+/// onto half pixels and small text reads soft. Snapping the logical size to
+/// `round(size * ppp) / ppp` keeps the same visual size within half a
+/// physical pixel and makes every glyph whole-pixel at 100%, 125% and 150%.
+pub fn snapped_size(ppp: f32, size: f32) -> f32 {
+    let ppp = if ppp.is_finite() && ppp > 0.0 {
+        ppp.max(0.5)
+    } else {
+        1.0
+    };
+    let size = if size.is_finite() {
+        size.max(1.0)
+    } else {
+        11.0
+    };
+    let pixels = (size * ppp).round().max(1.0);
+    pixels / ppp
+}
+
+/// `font` at the same family, with its size snapped to whole physical pixels
+/// at `ppp`.
+pub fn snap_font(ppp: f32, font: FontId) -> FontId {
+    FontId::new(snapped_size(ppp, font.size), font.family)
+}
+
+std::thread_local! {
+    /// The scale factor of the last context this thread drew on. The theme
+    /// helpers (`theme::caption()`, `theme::body()`, …) have no context
+    /// argument, so they read this to return whole-pixel fonts at the window's
+    /// real scale. 1.0 until a context is installed or painted.
+    static CURRENT_PPP: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Remember the physical-pixel scale of `ctx`, so role fonts built without a
+/// context snap to the same grid.
+pub fn sync_scale(ctx: &egui::Context) {
+    let ppp = ctx.pixels_per_point();
+    if ppp.is_finite() && ppp > 0.0 {
+        CURRENT_PPP.with(|cell| cell.set(ppp));
+    }
+}
+
+/// The scale factor role fonts snap to on this thread.
+pub fn current_ppp() -> f32 {
+    CURRENT_PPP.with(|cell| cell.get())
+}
+
+/// `font` snapped to whole physical pixels on `ctx`.
+pub fn snapped(ctx: &egui::Context, font: FontId) -> FontId {
+    sync_scale(ctx);
+    snap_font(ctx.pixels_per_point(), font)
+}
+
+/// The caption role (Source Sans 3, 11 pt) snapped to whole pixels on `ctx`.
+pub fn caption(ctx: &egui::Context) -> FontId {
+    snapped(ctx, TypeRole::Caption.font())
+}
+
+/// The body role (Source Sans 3, 12 pt) snapped to whole pixels on `ctx`.
+pub fn body(ctx: &egui::Context) -> FontId {
+    snapped(ctx, TypeRole::Body.font())
+}
+
 fn crisp() -> egui::FontTweak {
     egui::FontTweak {
         hinting_target: egui::epaint::text::HintingTarget::Smooth(
@@ -107,6 +175,7 @@ fn crisp() -> egui::FontTweak {
 /// Install Grove's bundled fonts on `ctx`. Always (re)installs, so call it
 /// after any other font setup; `theme::apply` calls it on every theme change.
 pub fn install(ctx: &egui::Context) {
+    sync_scale(ctx);
     ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     let mut fonts = FontDefinitions::default();
     let mut add = |name: &str, bytes: &'static [u8]| {
@@ -295,6 +364,11 @@ impl TypeRole {
         style.face.font(style.size)
     }
 
+    /// The font for this role, snapped to whole physical pixels at `ppp`.
+    pub fn font_at(self, ppp: f32) -> FontId {
+        snap_font(ppp, self.font())
+    }
+
     /// Every token of the scale (`type.<role>.size`, `.line-height`,
     /// `.tracking`, `.face`).
     pub fn tokens(self) -> Vec<(String, f32)> {
@@ -324,11 +398,12 @@ impl TypeRole {
 
 /// The width of `text` set in `role`, with tracking applied.
 pub fn measure(ctx: &egui::Context, text: &str, role: TypeRole) -> f32 {
+    sync_scale(ctx);
     let style = role.style();
     let mut layout = egui::text::LayoutJob::single_section(
         text.to_owned(),
         TextFormat {
-            font_id: style.face.font(style.size),
+            font_id: snap_font(ctx.pixels_per_point(), style.face.font(style.size)),
             color: Color32::PLACEHOLDER,
             extra_letter_spacing: style.tracking,
             ..Default::default()
@@ -383,6 +458,57 @@ pub fn truncate_to_width(
     out
 }
 
+/// Truncate `text` from the start to `max_width` with a leading ellipsis, so
+/// the end of a path (the file name) stays visible. The result never exceeds
+/// `max_width` when measured in the same role, and has a single row. Text
+/// that already fits is returned unchanged. When a path separator survives
+/// just after the ellipsis, the cut lands on it rather than mid-name.
+pub fn truncate_start_to_width(
+    ctx: &egui::Context,
+    text: &str,
+    role: TypeRole,
+    max_width: f32,
+) -> String {
+    if text.is_empty() || max_width <= 0.0 {
+        return String::new();
+    }
+    if measure(ctx, text, role) <= max_width {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    // Longest suffix whose leading-ellipsis form fits.
+    let mut lo = 0usize;
+    let mut hi = chars.len();
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let mut candidate = String::from("…");
+        candidate.extend(&chars[chars.len() - mid..]);
+        if measure(ctx, &candidate, role) <= max_width {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if lo == 0 {
+        return "…".to_owned();
+    }
+    let mut start = chars.len() - lo;
+    // Prefer a cut on a path separator: drop the partial name after the
+    // ellipsis when a separator follows it closely.
+    if let Some(offset) = chars[start..]
+        .iter()
+        .take(12)
+        .position(|c| *c == '/' || *c == '\\')
+    {
+        if offset > 0 {
+            start += offset + 1;
+        }
+    }
+    let mut out = String::from("…");
+    out.extend(&chars[start..]);
+    out
+}
+
 /// Lay `text` out on one row in `role`. When `max_width` is set the text is
 /// truncated with an ellipsis rather than wrapped or clipped.
 pub fn layout(
@@ -392,6 +518,7 @@ pub fn layout(
     color: Color32,
     max_width: Option<f32>,
 ) -> Arc<Galley> {
+    sync_scale(ui.ctx());
     let shown = match max_width {
         Some(width) => truncate_to_width(ui.ctx(), text, role, width),
         None => text.to_owned(),
@@ -400,7 +527,7 @@ pub fn layout(
     let mut layout = egui::text::LayoutJob::single_section(
         shown,
         TextFormat {
-            font_id: style.face.font(style.size),
+            font_id: snap_font(ui.ctx().pixels_per_point(), style.face.font(style.size)),
             color,
             extra_letter_spacing: style.tracking,
             ..Default::default()
@@ -426,6 +553,7 @@ pub fn paint_in(
     align: egui::Align2,
     truncate: bool,
 ) -> Arc<Galley> {
+    sync_scale(ctx);
     let width = rect.width().max(0.0);
     // A tenth of a pixel of slack: a box sized to the measured text width
     // must never lose its last glyph or its ellipsis to float rounding.
@@ -439,7 +567,7 @@ pub fn paint_in(
     let mut layout = egui::text::LayoutJob::single_section(
         shown,
         TextFormat {
-            font_id: style.face.font(style.size),
+            font_id: snap_font(ctx.pixels_per_point(), style.face.font(style.size)),
             color,
             extra_letter_spacing: style.tracking,
             ..Default::default()
@@ -460,6 +588,73 @@ pub fn paint_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapped_sizes_land_on_whole_physical_pixels() {
+        for ppp in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            for size in [10.0_f32, 11.0, 11.5, 12.0, 13.0, 16.0, 24.0] {
+                let snapped = snapped_size(ppp, size);
+                let pixels = snapped * ppp;
+                assert!(
+                    (pixels - pixels.round()).abs() < 1e-4,
+                    "{size} pt at {ppp} gave {pixels} px"
+                );
+                assert!(
+                    (snapped - size).abs() <= 0.5 / ppp + 1e-4,
+                    "{size} pt at {ppp} moved to {snapped}"
+                );
+            }
+        }
+        // 11 pt at 125% and 150% became 13.75 px and 16.5 px before snapping.
+        assert!((snapped_size(1.25, 11.0) * 1.25 - 14.0).abs() < 1e-4);
+        assert!((snapped_size(1.5, 11.0) * 1.5 - 17.0).abs() < 1e-4);
+        assert_eq!(snapped_size(1.0, 11.0), 11.0);
+        assert_eq!(snapped_size(f32::NAN, 11.0), 11.0);
+        assert_eq!(snapped_size(1.0, 0.0), 1.0);
+    }
+
+    #[test]
+    fn snapped_fonts_keep_the_family() {
+        let font = Face::Code.font(11.0);
+        let snapped = snap_font(1.5, font.clone());
+        assert_eq!(snapped.family, font.family);
+        assert!((snapped.size * 1.5 - (snapped.size * 1.5).round()).abs() < 1e-4);
+        let role = TypeRole::Caption.font_at(1.25);
+        assert_eq!(role.family, Face::Ui.family());
+        assert!((role.size * 1.25 - 14.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn long_paths_truncate_from_the_front() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
+        let full = "examples/export/grove_tree_game.glb";
+        assert_eq!(
+            truncate_start_to_width(&ctx, full, TypeRole::Code, 2000.0),
+            full,
+            "text that fits is unchanged"
+        );
+        let width = 96.0;
+        let cut = truncate_start_to_width(&ctx, full, TypeRole::Code, width);
+        assert!(cut.starts_with('…'), "leading ellipsis: {cut}");
+        assert!(
+            cut.ends_with("game.glb") || cut.ends_with("glb"),
+            "keeps the end: {cut}"
+        );
+        assert!(
+            measure(&ctx, &cut, TypeRole::Code) <= width + 0.05,
+            "{cut} is wider than {width}"
+        );
+        assert!(
+            truncate_start_to_width(&ctx, full, TypeRole::Code, 1.0)
+                .chars()
+                .count()
+                <= 1,
+            "a tiny box still keeps a single ellipsis"
+        );
+    }
 
     #[test]
     fn the_scale_is_tight_and_ordered() {

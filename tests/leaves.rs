@@ -70,13 +70,26 @@ fn every_shape_writes_a_closed_solid_mesh() {
         );
         let edges = edge_counts(&mesh);
         assert!(!edges.is_empty(), "{} wrote no edges", kind.label());
-        for (edge, count) in edges {
-            assert_eq!(
-                count,
-                2,
-                "{} edge {edge:?} is used {count} times, so the solid is not closed",
-                kind.label()
-            );
+        if spec.is_frond() {
+            // A compound frond is a fan of folded pinnae around a midrib, not a
+            // solid outline: each pinna edge is shared by its two halves or
+            // lies on the pinna boundary, never used more than twice.
+            for (edge, count) in edges {
+                assert!(
+                    count <= 2,
+                    "{} edge {edge:?} is used {count} times",
+                    kind.label()
+                );
+            }
+        } else {
+            for (edge, count) in edges {
+                assert_eq!(
+                    count,
+                    2,
+                    "{} edge {edge:?} is used {count} times, so the solid is not closed",
+                    kind.label()
+                );
+            }
         }
         let min_x = mesh
             .positions
@@ -692,4 +705,148 @@ fn lit_leaf_render_with_the_normal_map_differs_from_flat() {
         changed > 20,
         "the normal map changed only {changed} of {leaf_pixels} leaf pixels"
     );
+}
+
+#[test]
+fn tropical_leaf_shapes_build_real_meshes() {
+    use grove::tree::leaf::{FROND_PAIRS, LeafSpec};
+    let area = |points: &[[f32; 2]]| {
+        let mut sum = 0.0f32;
+        for index in 0..points.len() {
+            let next = (index + 1) % points.len();
+            sum += points[index][0] * points[next][1] - points[next][0] * points[index][1];
+        }
+        sum * 0.5
+    };
+    for kind in LeafShapeKind::ALL {
+        let points = outline(kind);
+        assert!(
+            points.len() >= 8,
+            "{kind:?}: outline has {} points",
+            points.len()
+        );
+        let spec = solid(kind);
+        let mesh = leaf_mesh(&spec);
+        assert_eq!(
+            mesh.triangle_count(),
+            spec.triangles(),
+            "{kind:?}: triangle count does not match the mesh"
+        );
+        assert_eq!(
+            mesh.positions.len(),
+            spec.vertices(),
+            "{kind:?}: vertex count does not match the mesh"
+        );
+        assert!(
+            mesh.positions
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite()),
+            "{kind:?}: non-finite vertex"
+        );
+        let bounds = Bounds::from_meshes(&[&mesh]);
+        assert!(
+            bounds.size().x > 0.01 && bounds.size().y > 0.09,
+            "{kind:?}: flat leaf mesh {:?}",
+            bounds.size()
+        );
+        assert!(area(&points).abs() > 0.05, "{kind:?}: tiny outline");
+    }
+    // The split monstera outline is concave: it has notches cut toward the
+    // midrib, so its area is well below the convex hull of the same points.
+    let split = outline(LeafShapeKind::Split);
+    let mut reflex = 0usize;
+    for index in 0..split.len() {
+        let a = split[(index + split.len() - 1) % split.len()];
+        let b = split[index];
+        let c = split[(index + 1) % split.len()];
+        let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if cross < -1e-6 {
+            reflex += 1;
+        }
+    }
+    assert!(reflex >= 4, "the split leaf has only {reflex} notches");
+    let hull = convex_hull_area(&split);
+    assert!(
+        area(&split).abs() < hull * 0.72,
+        "the split notches cut too little: {} of hull {hull}",
+        area(&split).abs()
+    );
+    // The compound frond is its own mesh: a midrib, paired pinnae and a tip.
+    let frond = LeafSpec {
+        kind: LeafShapeKind::Frond,
+        form: LeafForm::Folded,
+        length: 0.6,
+        width: 0.26,
+        fold_degrees: 10.0,
+        thickness: 0.0,
+        stem: 0.0,
+        custom: None,
+    };
+    assert!(frond.is_frond());
+    let mesh = leaf_mesh(&frond);
+    assert_eq!(mesh.triangle_count(), FROND_PAIRS * 2 * 4 + 16 + 4);
+    assert_eq!(mesh.triangle_count(), frond.triangles());
+    assert_eq!(mesh.positions.len(), frond.vertices());
+    let bounds = Bounds::from_meshes(&[&mesh]);
+    assert!(bounds.size().y > 0.55, "frond length {:?}", bounds.size());
+    assert!(
+        bounds.size().x > 0.1,
+        "frond pinnae spread {:?}",
+        bounds.size()
+    );
+    // A whole crown of fronds keeps the mesh count exact.
+    let mut params = TreeParams {
+        leaf_shape_kind: LeafShapeKind::Frond,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_mesh: true,
+        leaf_size: 0.5,
+        leaf_aspect: 0.42,
+        leaf_density: 0.7,
+        levels: 2,
+        ..TreeParams::default()
+    };
+    params.leaf_count_per_meter = 10.0;
+    let tree = generate(&params);
+    assert!(tree.leaves.triangle_count() > 0);
+    assert_eq!(
+        tree.leaves.triangle_count() % mesh.triangle_count(),
+        0,
+        "every crown leaf is one whole frond mesh"
+    );
+}
+
+fn convex_hull_area(points: &[[f32; 2]]) -> f32 {
+    let mut sorted = points.to_vec();
+    sorted.sort_by(|a, b| {
+        a[0].partial_cmp(&b[0])
+            .unwrap()
+            .then(a[1].partial_cmp(&b[1]).unwrap())
+    });
+    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let mut lower: Vec<[f32; 2]> = Vec::new();
+    for &p in &sorted {
+        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 0.0 {
+            lower.pop();
+        }
+        lower.push(p);
+    }
+    let mut upper: Vec<[f32; 2]> = Vec::new();
+    for &p in sorted.iter().rev() {
+        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 0.0 {
+            upper.pop();
+        }
+        upper.push(p);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    let mut area = 0.0f32;
+    for index in 0..lower.len() {
+        let next = (index + 1) % lower.len();
+        area += lower[index][0] * lower[next][1] - lower[next][0] * lower[index][1];
+    }
+    (area * 0.5).abs()
 }

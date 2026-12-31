@@ -4,7 +4,7 @@
 //! `egui::Context`, is tessellated, and is drawn by `egui_wgpu::Renderer` into
 //! an offscreen texture. The texture is copied back to an image.
 
-use crate::app::{AppState, UiOptions};
+use crate::app::{AppState, Panel, UiOptions};
 use crate::gpu;
 use crate::renderer::DisplayMode;
 use crate::theme::{self, Theme, ThemeMode};
@@ -206,6 +206,11 @@ pub struct RenderOptions {
     pub individuals_window: bool,
     /// Load an ecosystem preset by name before the image is drawn.
     pub ecosystem_preset: Option<String>,
+    /// Density override (plants per 100 square metres) applied after an
+    /// ecosystem preset loads.
+    pub ecosystem_density: Option<f32>,
+    /// Width and depth in metres applied after an ecosystem preset loads.
+    pub ecosystem_size: Option<[f32; 2]>,
     /// Open the Live growth window.
     pub live_growth_window: bool,
     /// Apply a live age preview after the first layout pass, so the image
@@ -302,6 +307,13 @@ pub struct RenderOptions {
     /// from the farther view, so trees whose screen fraction crossed a LOD
     /// switch on the move are caught inside the crossfade band.
     pub camera_zooms_from: Option<f32>,
+    /// Lighting and look applied before the image is drawn.
+    pub look: Option<crate::tree::look::Look>,
+    /// Open the Lighting section of the Generation panel.
+    pub lighting_open: bool,
+    /// Extra display scale factor (the Windows 100% / 125% / 150% setting):
+    /// the physical image stays width x height and the interface scales up.
+    pub pixels_per_point: Option<f32>,
     /// Start the Roots and Environment area of the Generation panel scrolled
     /// by this many pixels.
     pub generation_scroll: Option<f32>,
@@ -311,6 +323,14 @@ pub struct RenderOptions {
     pub forest_controls_scroll: Option<f32>,
     /// Start the Output panel scrolled by this many pixels.
     pub output_scroll: Option<f32>,
+    /// Show only the Output panel in the right column (no Materials panel).
+    pub output_only: bool,
+    /// Width of the right column, in pixels.
+    pub right_width: Option<f32>,
+    /// Close the Timeline panel, so the viewport is taller.
+    pub hide_timeline: bool,
+    /// Show or hide the viewport ground grid.
+    pub grid: Option<bool>,
     /// Turn the glTF wind bake row on in the Output panel.
     pub export_wind_bake: bool,
     /// Wind clip seconds shown in the Output panel.
@@ -425,6 +445,8 @@ impl Default for RenderOptions {
             growth_window: false,
             individuals_window: false,
             ecosystem_preset: None,
+            ecosystem_density: None,
+            ecosystem_size: None,
             live_growth_window: false,
             live_edit_age: None,
             forest_select: Vec::new(),
@@ -468,10 +490,17 @@ impl Default for RenderOptions {
             camera_pitch: None,
             camera_distance: None,
             camera_zooms_from: None,
+            look: None,
+            lighting_open: false,
+            pixels_per_point: None,
             generation_scroll: None,
             generation_height: None,
             forest_controls_scroll: None,
             output_scroll: None,
+            output_only: false,
+            right_width: None,
+            hide_timeline: false,
+            grid: None,
             export_wind_bake: false,
             export_wind_seconds: None,
             export_wind_fps: None,
@@ -737,6 +766,9 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     if let Some(name) = &options.ecosystem_preset {
         state.refresh_ecosystem_presets();
         state.load_ecosystem_preset(name)?;
+        if let Some(density) = options.ecosystem_density {
+            state.set_forest_area(options.ecosystem_size, density);
+        }
     }
     state.live_growth_window = options.live_growth_window;
     if let Some(env) = options.environment.clone() {
@@ -883,6 +915,19 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     state.timeline.time = options.wind_time.max(0.0);
     state.output_scroll = options.output_scroll;
+    if options.output_only {
+        state.layout.set_visible(Panel::Materials, false);
+        state.layout.set_visible(Panel::Output, true);
+    }
+    if let Some(width) = options.right_width {
+        state.layout.right_width = width.clamp(260.0, 900.0);
+    }
+    if options.hide_timeline {
+        state.layout.set_visible(Panel::Timeline, false);
+    }
+    if let Some(grid) = options.grid {
+        state.show.grid = grid;
+    }
     state.export_wind_bake = options.export_wind_bake;
     if let Some(seconds) = options.export_wind_seconds {
         state.export_wind_seconds = seconds;
@@ -1034,6 +1079,10 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     if let Some(snow) = options.snow {
         state.set_snow_load(snow.on, snow.load);
     }
+    if let Some(look) = &options.look {
+        state.look = look.clamped();
+    }
+    state.lighting_open = options.lighting_open;
     state.season_window = options.season_window;
     if let Some(stage) = options.stage {
         state.set_stage(stage);
@@ -1128,7 +1177,8 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
 
     // Scale the whole interface by the type scale: the physical image stays
     // width x height, the logical screen shrinks to width/zoom x height/zoom.
-    let zoom = options.type_scale.unwrap_or(1.0).clamp(0.5, 3.0);
+    let zoom = (options.type_scale.unwrap_or(1.0) * options.pixels_per_point.unwrap_or(1.0))
+        .clamp(0.5, 4.5);
     if (zoom - 1.0).abs() > f32::EPSILON {
         ctx.set_zoom_factor(zoom);
     }

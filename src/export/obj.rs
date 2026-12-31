@@ -157,9 +157,11 @@ pub fn obj_text_scene_with_snow_load(
     // Write vertex colours for every mesh in the file when any mesh carries a
     // tint. OBJ readers that keep `v x y z r g b` expect the same count of
     // colour values as position values across the whole file.
-    let with_colors = [&mesh.bark, &mesh.roots, &mesh.leaves]
-        .iter()
-        .any(|data| mesh_has_tint(data));
+    let snow_on = snow.is_finite() && snow > 0.0;
+    let with_colors = snow_on
+        || [&mesh.bark, &mesh.roots, &mesh.leaves]
+            .iter()
+            .any(|data| mesh_has_tint(data));
     for (object, material, data) in [
         ("Bark", "Bark", &mesh.bark),
         ("Roots", "Bark", &mesh.roots),
@@ -168,8 +170,28 @@ pub fn obj_text_scene_with_snow_load(
         if data.is_empty() {
             continue;
         }
-        write_mesh(&mut out, object, material, data, offset, snow, with_colors);
+        write_mesh(&mut out, object, material, data, offset, 0.0, with_colors);
         offset += data.vertex_count() as u32;
+    }
+    // Snow crust: its own geometry with real thickness on top of branches and
+    // leaf clusters, written under the Snow material with vertex colours
+    // (bright top, blue flanks).
+    if snow_on {
+        let thickness = (mesh.bounds.size().y * 0.011).clamp(0.02, 0.09);
+        for (object, data, seed) in [
+            ("SnowBark", &mesh.bark, 11u64),
+            ("SnowLeaves", &mesh.leaves, 23u64),
+        ] {
+            if data.is_empty() {
+                continue;
+            }
+            let crust = crate::export::snow::build_snow_crust(data, snow, thickness, seed);
+            if crust.is_empty() {
+                continue;
+            }
+            write_snow_mesh(&mut out, object, &crust, offset, with_colors);
+            offset += crust.vertex_count() as u32;
+        }
     }
     if let Some(props) = props {
         for (object, data) in [("GroundGrass", &props.grass), ("GroundRocks", &props.rocks)] {
@@ -181,6 +203,44 @@ pub fn obj_text_scene_with_snow_load(
         }
     }
     out
+}
+
+/// Write the snow crust as its own OBJ object under the Snow material. The
+/// crust carries its own vertex colours: white on the top, blue on the flanks.
+fn write_snow_mesh(
+    out: &mut String,
+    object: &str,
+    data: &MeshData,
+    offset: u32,
+    with_colors: bool,
+) {
+    let _ = writeln!(out, "o {object}");
+    for (index, p) in data.positions.iter().enumerate() {
+        if with_colors {
+            let c = data.colors.get(index).copied().unwrap_or([1.0, 1.0, 1.0]);
+            let _ = writeln!(
+                out,
+                "v {:.6} {:.6} {:.6} {:.6} {:.6} {:.6}",
+                p[0], p[1], p[2], c[0], c[1], c[2]
+            );
+        } else {
+            let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
+        }
+    }
+    for uv in &data.uvs {
+        let _ = writeln!(out, "vt {:.6} {:.6}", uv[0], 1.0 - uv[1]);
+    }
+    for n in &data.normals {
+        let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", n[0], n[1], n[2]);
+    }
+    let _ = writeln!(out, "usemtl Snow");
+    let _ = writeln!(out, "s 1");
+    for tri in data.indices.chunks_exact(3) {
+        let a = tri[0] + offset + 1;
+        let b = tri[1] + offset + 1;
+        let c = tri[2] + offset + 1;
+        let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
+    }
 }
 
 /// Write one prop object. Positions carry the sRGB vertex colour (`v x y z r

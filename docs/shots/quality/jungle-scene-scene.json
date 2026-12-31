@@ -1,0 +1,32 @@
+{
+  "camera": {
+    "distance_m": 12.5,
+    "pitch": 0.2,
+    "yaw": 0.9
+  },
+  "closeups": [],
+  "density": 9.0,
+  "ecosystem_preset": "Tropical jungle",
+  "files": [
+    "jungle-scene-light-1440x900.png",
+    "jungle-scene-dark-1440x900.png",
+    "jungle-scene-light-1280x800.png",
+    "jungle-scene-dark-1280x800.png"
+  ],
+  "look": {
+    "sky_preset": "jungle"
+  },
+  "notes": "The full tropical jungle scene built inside Grove from the reference photo: the Tropical jungle ecosystem preset (banana and areca canopy over tree ferns, monstera, calathea, red ti, hibiscus, ferns, clover and grass on a hill with rocks), seen through the Jungle sky look. No external assets: every plant, the ground, the rocks and the light are Grove's own.",
+  "size_m": [
+    24.0,
+    24.0
+  ],
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

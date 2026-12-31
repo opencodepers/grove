@@ -6,8 +6,8 @@ use crate::model::{Materials, SCENE_VERSION, TreeParams, Wind};
 use crate::species::{SeedMode, Variation};
 use crate::tree::forest::{ForestParams, ForestVariation, SceneMode};
 use crate::tree::season::{
-    Season, SeasonLook, default_amount, default_blend_seconds, seasonal_leaf_density,
-    seasonal_materials, seasonal_params, seasonal_snow,
+    Season, SeasonLook, default_amount, default_blend_seconds, seasonal_leaf_density_for,
+    seasonal_materials_for, seasonal_params, seasonal_snow,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -103,6 +103,10 @@ pub struct SceneFile {
     /// Species display name the plant came from, when known.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub species_name: String,
+    /// Lighting and look: sun, sky, ambient fill, grade, shadow and fog. Old
+    /// scenes load the default look.
+    #[serde(default, skip_serializing_if = "crate::tree::look::Look::is_default")]
+    pub look: crate::tree::look::Look,
 }
 
 fn default_lod_count() -> u32 {
@@ -150,6 +154,7 @@ impl SceneFile {
             variation_preset: None,
             species_id: None,
             species_name: String::new(),
+            look: crate::tree::look::Look::default(),
         }
     }
 
@@ -190,8 +195,13 @@ impl SceneFile {
     pub fn seasonal_params(&self) -> TreeParams {
         let params = self.individual_params();
         let mut seasonal = params.clone();
-        seasonal.leaf_density =
-            seasonal_leaf_density(params.leaf_density, self.season, self.season_amount);
+        // Evergreen plants keep their dark needles through winter.
+        seasonal.leaf_density = seasonal_leaf_density_for(
+            params.leaf_density,
+            self.season,
+            self.season_amount,
+            params.evergreen,
+        );
         seasonal.snow_weight = params.snow.weight(self.season, self.season_amount);
         seasonal
     }
@@ -270,7 +280,12 @@ impl SceneFile {
                 .variation
                 .apply_leaf_colour(base.leaf_color, self.variation_index);
         }
-        let mut tinted = seasonal_materials(&base, self.season, self.season_amount);
+        let mut tinted = seasonal_materials_for(
+            &base,
+            self.params.evergreen,
+            self.season,
+            self.season_amount,
+        );
         tinted.snow_weight = self.snow_weight();
         tinted
     }
@@ -280,8 +295,12 @@ impl SceneFile {
     /// and atlases all show the same plant as the app.
     pub fn season_applied(&self) -> SceneFile {
         let mut scene = self.clone();
-        scene.params.leaf_density =
-            seasonal_leaf_density(self.params.leaf_density, self.season, self.season_amount);
+        scene.params.leaf_density = seasonal_leaf_density_for(
+            self.params.leaf_density,
+            self.season,
+            self.season_amount,
+            self.params.evergreen,
+        );
         scene.params.snow_weight = self.snow_weight();
         scene.materials = self.seasonal_materials();
         scene
@@ -414,6 +433,7 @@ impl SceneFile {
             ao: scene.ao,
             studio: scene.studio,
             ground_props: scene.ground_props.clamped(),
+            look: scene.look.clamped(),
             mode: scene.mode,
             forest: scene.forest.clamped(),
             variation: scene.variation.clamped(),

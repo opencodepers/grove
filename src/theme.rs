@@ -492,17 +492,21 @@ pub use crate::ui::typography::{Face, TypeRole};
 
 /// A role of the type scale as a font.
 pub fn role(role: TypeRole) -> egui::FontId {
-    role.font()
+    role.font_at(crate::ui::typography::current_ppp())
+}
+
+fn snapped(font: egui::FontId) -> egui::FontId {
+    crate::ui::typography::snap_font(crate::ui::typography::current_ppp(), font)
 }
 
 /// Source Sans 3 Regular: interface text.
 pub fn regular(size: f32) -> egui::FontId {
-    Face::Ui.font(size)
+    snapped(Face::Ui.font(size))
 }
 
 /// Medium emphasis. No separate Medium cut is bundled, so this is SemiBold.
 pub fn medium(size: f32) -> egui::FontId {
-    Face::UiStrong.font(size)
+    snapped(Face::UiStrong.font(size))
 }
 
 /// The semibold family, for callers that build their own `FontId`.
@@ -511,26 +515,26 @@ pub fn semibold() -> egui::FontFamily {
 }
 
 pub fn semibold_at(size: f32) -> egui::FontId {
-    Face::UiStrong.font(size)
+    snapped(Face::UiStrong.font(size))
 }
 
 pub fn bold(size: f32) -> egui::FontId {
-    Face::UiStrong.font(size)
+    snapped(Face::UiStrong.font(size))
 }
 
 /// Inter Regular with tabular numerals: numbers, readouts and data tables.
 pub fn data(size: f32) -> egui::FontId {
-    Face::Data.font(size)
+    snapped(Face::Data.font(size))
 }
 
 /// Inter SemiBold with tabular numerals: numeric emphasis.
 pub fn data_strong(size: f32) -> egui::FontId {
-    Face::DataStrong.font(size)
+    snapped(Face::DataStrong.font(size))
 }
 
 /// Source Code Pro: paths and raw code.
 pub fn mono(size: f32) -> egui::FontId {
-    Face::Code.font(size)
+    snapped(Face::Code.font(size))
 }
 
 /// Micro-UI: Inter Medium 10 with open tracking. Badges, caps labels, token
@@ -618,6 +622,9 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
     let c = &t.components;
     let d = t.density_scale();
     let (surface, ink, border, status) = (s.surface, s.ink, s.border, s.status);
+    // Outside all_styles_mut: pixels_per_point reads the context, and the
+    // style closure holds its write lock.
+    crate::ui::typography::sync_scale(ctx);
     ctx.all_styles_mut(|style| {
         style.visuals.override_text_color = Some(ink.primary);
         style.visuals.weak_text_color = Some(ink.muted);

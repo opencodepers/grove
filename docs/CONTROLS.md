@@ -243,3 +243,19 @@ Totals: 229 controls work, 0 is disabled.
 A control is drawn disabled only when the feature is not in the build, and it
 says why on hover. After the ambient occlusion pass was added, no control is
 disabled.
+
+## Lighting section (0.17.0)
+
+At the top of the Generation panel in both builds: **Time of day** slider, **Sky**
+preset, **Backdrop**, **Sun colour**, **Sun elevation**, **Sun azimuth**,
+**Sun intensity**, **Sun softness**, **Sky colour**, **Horizon colour**,
+**Sky brightness**, **Ambient intensity**, **Ambient colour**, **Ground bounce**,
+**Exposure**, **Contrast**, **Gamma**, **Saturation**, **Shadow strength**,
+**Shadow softness**, **Fog density** and **Fog colour**. Every control previews
+live and saves with the plant or scene. See `docs/LIGHTING.md`.
+
+## Ground material controls (0.17.0)
+
+The Generation panel's ground props group (single-tree mode) has **Grass
+density**, **Rock scatter** and **Ground colour** beside the existing grass,
+rock and placement controls. See `docs/GROUND.md`.

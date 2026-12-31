@@ -78,7 +78,24 @@ pub enum MaterialSlot {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct CameraUniform {
     view_proj: [[f32; 4]; 4],
+    /// xyz sun direction, w light on/off.
     light_dir: [f32; 4],
+    /// rgb sun colour times intensity, w sun softness.
+    sun: [f32; 4],
+    /// rgb ambient colour times intensity, w sky brightness.
+    ambient: [f32; 4],
+    /// rgb ground bounce colour, w shadow strength.
+    bounce: [f32; 4],
+    /// rgb fog colour, w fog density.
+    fog: [f32; 4],
+    /// x exposure multiplier, y contrast, z gamma, w saturation.
+    tone: [f32; 4],
+    /// rgb sky zenith, w backdrop code.
+    sky_top: [f32; 4],
+    /// rgb sky horizon, w shadow softness.
+    sky_horizon: [f32; 4],
+    /// xyz camera position, w unused.
+    camera_pos: [f32; 4],
 }
 
 /// The one full-screen pass that darkens the crevices. `texel` is one pixel
@@ -445,6 +462,8 @@ pub struct SceneRenderer {
     wind_uniform: ForestWindUniform,
     /// The season blend last written into the wind uniform.
     season_blend: crate::tree::season::SeasonBlend,
+    /// The lighting and look written into the camera uniform each frame.
+    look: crate::tree::look::Look,
     /// The wind clock last written to the instanced shader, in seconds.
     wind_time: Cell<f32>,
     camera_bind_group: wgpu::BindGroup,
@@ -524,7 +543,9 @@ impl SceneRenderer {
             device,
             "material layout",
             &[
-                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                // The vertex shader also reads the material: snow grows the
+                // mesh along its normals before the vertex is placed.
+                uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -1087,6 +1108,7 @@ impl SceneRenderer {
                 s_blend: [1.0, 0.0, 0.0, 0.0],
             },
             season_blend: crate::tree::season::SeasonBlend::off(),
+            look: crate::tree::look::Look::default(),
             wind_time: Cell::new(0.0),
             camera_bind_group,
             material_layout,
@@ -1746,6 +1768,18 @@ impl SceneRenderer {
         &self.season_blend
     }
 
+    /// Set the lighting and look the next frames draw with: sun, sky, ambient
+    /// fill, image grade, shadow and fog. Clamped, so a bad value never
+    /// reaches the shader as NaN.
+    pub fn set_look(&mut self, look: &crate::tree::look::Look) {
+        self.look = look.clamped();
+    }
+
+    /// The lighting and look last set.
+    pub fn look(&self) -> &crate::tree::look::Look {
+        &self.look
+    }
+
     /// The wind clock last written to the instanced shader, in seconds.
     pub fn wind_time(&self) -> f32 {
         self.wind_time.get()
@@ -1874,10 +1908,32 @@ impl SceneRenderer {
         // The texture size, when the ambient occlusion pass should run.
         ao: Option<[u32; 2]>,
     ) {
+        let look = self.look.gpu();
+        // The eye sits at the translation of the inverse view-projection; the
+        // projection may carry a scale, so divide by the homogeneous w.
+        let raw_eye = view_proj.inverse().w_axis;
+        let eye = if raw_eye.w.abs() > 1e-6 {
+            raw_eye / raw_eye.w
+        } else {
+            raw_eye
+        };
         let uniform = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
             // w is the light switch: 1 is lit, 0 is ambient only.
-            light_dir: [0.45, 0.82, 0.36, if light_on { 1.0 } else { 0.0 }],
+            light_dir: [
+                look.light_dir[0],
+                look.light_dir[1],
+                look.light_dir[2],
+                if light_on { 1.0 } else { 0.0 },
+            ],
+            sun: look.sun,
+            ambient: look.ambient,
+            bounce: look.bounce,
+            fog: look.fog,
+            tone: look.tone,
+            sky_top: look.sky_top,
+            sky_horizon: look.sky_horizon,
+            camera_pos: [eye.x, eye.y, eye.z, 0.0],
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
 
@@ -2019,19 +2075,28 @@ impl SceneRenderer {
             // A soft ground shadow under the crown: a triangle fan with an
             // alpha falloff to zero at the rim, shifted a little away from the
             // light. It is not a shadow map, but it reads as dappled shade.
-            if let Some([x, z, radius]) = shadow {
+            let shadow_alpha = self.look.shadow_alpha();
+            if let Some([x, z, radius]) = shadow
+                && shadow_alpha > 0.001
+            {
                 let radius = radius.max(0.05);
-                // The sun sits toward +x/+z, so the shadow falls back from it.
-                let cx = x - radius * 0.22;
-                let cz = z - radius * 0.16;
+                // The shadow falls away from the sun, so turning the sun
+                // moves the ground shadow with it.
+                let sun = self.look.sun_dir();
+                let cx = x - radius * 0.30 * sun[0];
+                let cz = z - radius * 0.30 * sun[2];
+                // Softer shadows fade out earlier and reach a little less.
+                let soft = self.look.shadow_softness.clamp(0.0, 1.0);
+                let reach = 0.80 + 0.30 * soft;
+                let ga = |base: f32| base * shadow_alpha;
                 // Ring radius as a fraction of the shadow reach and its alpha.
                 let rings: [(f32, f32); 6] = [
-                    (0.0, 0.52),
-                    (0.24, 0.50),
-                    (0.48, 0.44),
-                    (0.70, 0.33),
-                    (0.88, 0.17),
-                    (1.06, 0.0),
+                    (0.0, ga(0.56)),
+                    (0.24 * reach, ga(0.52)),
+                    (0.48 * reach, ga(0.44)),
+                    (0.70 * reach, ga(0.30)),
+                    (0.88 * reach, ga(0.15)),
+                    (1.06 * reach, 0.0),
                 ];
                 // An ellipse a little wider across than along the light.
                 let squash = 0.88;
@@ -2384,6 +2449,16 @@ impl Viewport {
     /// The wind clock last given to the instanced shader, in seconds.
     pub fn wind_time(&self) -> f32 {
         self.renderer.wind_time()
+    }
+
+    /// Set the lighting and look the next viewport frames draw with.
+    pub fn set_look(&mut self, look: &crate::tree::look::Look) {
+        self.renderer.set_look(look);
+    }
+
+    /// The lighting and look last set on the viewport.
+    pub fn look(&self) -> &crate::tree::look::Look {
+        self.renderer.look()
     }
 
     /// The season blend last written into the wind uniform.
@@ -3419,7 +3494,24 @@ fn grid_vertices(half_extent: i32, step: f32) -> Vec<GridVertex> {
 pub const SHADER: &str = r#"
 struct Camera {
     view_proj: mat4x4<f32>,
+    // xyz sun direction, w light on/off.
     light_dir: vec4<f32>,
+    // rgb sun colour times intensity, w sun softness.
+    sun: vec4<f32>,
+    // rgb ambient colour times intensity, w sky brightness.
+    ambient: vec4<f32>,
+    // rgb ground bounce colour, w shadow strength.
+    bounce: vec4<f32>,
+    // rgb fog colour, w fog density.
+    fog: vec4<f32>,
+    // x exposure multiplier, y contrast, z gamma, w saturation.
+    tone: vec4<f32>,
+    // rgb sky zenith, w backdrop code (0 sky gradient, 1 studio, 2 dark).
+    sky_top: vec4<f32>,
+    // rgb sky horizon, w shadow softness.
+    sky_horizon: vec4<f32>,
+    // xyz camera position.
+    camera_pos: vec4<f32>,
 };
 
 struct Material {
@@ -3629,13 +3721,14 @@ struct InstancedIn {
 
 @vertex
 fn mesh_vs(in: MeshIn) -> MeshOut {
+    let lifted = in.position + normalize(in.normal) * snow_thickness(in.normal, in.position, vertex_snow());
     var out: MeshOut;
-    out.clip_position = camera.view_proj * vec4<f32>(in.position, 1.0);
+    out.clip_position = camera.view_proj * vec4<f32>(lifted, 1.0);
     out.normal = in.normal;
     out.uv = in.uv;
     out.height = in.position.y;
     out.color = in.color;
-    out.world = in.position;
+    out.world = lifted;
     out.shade = in.shade;
     out.fade = 1.0;
     return out;
@@ -3754,7 +3847,13 @@ fn instanced_pose(in: InstancedIn) -> InstancedPose {
 @vertex
 fn mesh_instanced_vs(in: InstancedIn) -> MeshOut {
     let pose = instanced_pose(in);
-    let world = pose.world_rest + pose.offset;
+    // Snow thickens the mesh on its upward faces before the wind offset, so
+    // the crust moves with the branch.
+    let snow = vertex_snow();
+    let snow_dir = normalize(pose.normal);
+    let world = pose.world_rest
+        + snow_dir * snow_thickness(pose.normal, pose.world_rest, snow)
+        + pose.offset;
     var out: MeshOut;
     out.clip_position = camera.view_proj * vec4<f32>(world, 1.0);
     out.normal = pose.normal;
@@ -3814,12 +3913,54 @@ fn shade(base: vec3<f32>, normal: vec3<f32>, front: bool) -> vec3<f32> {
     let light = normalize(camera.light_dir.xyz);
     let diffuse = max(dot(n, light), 0.0) * camera.light_dir.w;
     let sky = 0.55 + 0.35 * clamp(n.y, -1.0, 1.0);
-    return base * (diffuse * 0.85 + sky * 0.45);
+    return base * (camera.sun.rgb * diffuse * 0.85 + camera.ambient.rgb * sky * 0.45);
 }
 
-// Snow or frost settles on upward-facing surfaces. The threshold and the
-// colour match `season::snow_cover` and the OBJ/glTF snow material.
-fn snow_layer(base: vec3<f32>, normal: vec3<f32>, face_up: bool, snow: f32) -> vec3<f32> {
+// Apply the look grade to lit linear light and encode it for the sRGB target:
+// exposure, contrast around mid grey, saturation, aerial fog by distance and
+// gamma. The same steps as `PreviewLight::finish` in src/tree/look.rs.
+fn finish(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    var c = max(color, vec3<f32>(0.0)) * camera.tone.x;
+    c = max((c - vec3<f32>(0.18)) * camera.tone.y + vec3<f32>(0.18), vec3<f32>(0.0));
+    let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    c = max(mix(vec3<f32>(luma), c, camera.tone.w), vec3<f32>(0.0));
+    if (camera.fog.w > 0.0) {
+        let d = length(world - camera.camera_pos.xyz);
+        let f = clamp(1.0 - exp(-d * camera.fog.w), 0.0, 0.85);
+        c = mix(c, camera.fog.rgb, f);
+    }
+    return pow(c, vec3<f32>(1.0 / (2.2 * max(camera.tone.z, 0.1))));
+}
+
+// Snow crust cover on one face: a white layer that grows on flat and
+// windward faces with soft, noisy edges. The threshold follows
+// `season::snow_cover`; the noise makes the crust edge wander in world space
+// so snow reads as a solid mass with thickness rather than white leaves.
+fn snow_cover_at(n: vec3<f32>, world: vec3<f32>, snow: f32) -> f32 {
+    if (snow <= 0.0) {
+        return 0.0;
+    }
+    let up = clamp(n.y, 0.0, 1.0);
+    let t = clamp((up - 0.18) / (0.85 - 0.18), 0.0, 1.0);
+    let curve = t * t * (3.0 - 2.0 * t);
+    // Flat faces and faces toward the wind hold more snow.
+    let wind = 0.72 + 0.28 * clamp(dot(n, normalize(vec3<f32>(0.66, 0.42, 0.62))), 0.0, 1.0);
+    let lumps = surface_fbm(world * 2.6 + vec3<f32>(1.3, 4.1, 2.7));
+    let fine = surface_noise(world * 9.0);
+    let crust = curve * clamp(snow, 0.0, 1.0) * wind * (0.72 + 0.42 * lumps);
+    return clamp(smoothstep(0.08, 0.34, crust + (fine - 0.5) * 0.16), 0.0, 1.0);
+}
+
+// The snow layer on a surface: a bright white top, blue shade where the face
+// turns away from the sky or sits in the canopy shadow, and a soft noisy edge.
+fn snow_layer(
+    base: vec3<f32>,
+    normal: vec3<f32>,
+    face_up: bool,
+    snow: f32,
+    world: vec3<f32>,
+    shade: f32,
+) -> vec3<f32> {
     if (snow <= 0.0) {
         return base;
     }
@@ -3827,13 +3968,43 @@ fn snow_layer(base: vec3<f32>, normal: vec3<f32>, face_up: bool, snow: f32) -> v
     if (!face_up) {
         n = -n;
     }
+    let cover = clamp(snow_cover_at(n, world, snow) * material.snow_tint.w, 0.0, 1.0);
+    if (cover <= 0.0) {
+        return base;
+    }
+    let top = clamp(n.y, 0.0, 1.0);
+    let white = material.snow_tint.rgb;
+    let blue = vec3<f32>(0.52, 0.66, 0.94);
+    // The top of the crust catches the sky and sun; its flanks and underside
+    // fall into blue shade, like real snow.
+    let deep = mix(blue, white, clamp(top * 0.80 + shade * 0.30, 0.0, 1.0));
+    let snow_albedo = mix(white, deep, 0.55);
+    return mix(base, snow_albedo, cover);
+}
+
+// The thickness snow adds to a vertex along its normal, in metres. Only
+// upward-facing vertices grow; flat and windward faces grow most, and the
+// depth wanders with the same world noise as the crust edge.
+fn snow_thickness(normal: vec3<f32>, world: vec3<f32>, snow: f32) -> f32 {
+    if (snow <= 0.0) {
+        return 0.0;
+    }
+    let n = normalize(normal);
     let up = clamp(n.y, 0.0, 1.0);
-    let t = clamp((up - 0.20) / (0.85 - 0.20), 0.0, 1.0);
+    let t = clamp((up - 0.18) / (0.85 - 0.18), 0.0, 1.0);
     let curve = t * t * (3.0 - 2.0 * t);
-    let cover = clamp(curve * clamp(snow, 0.0, 1.0) * 0.88, 0.0, 1.0);
-    let snow_color = material.snow_tint.rgb;
-    let amount = clamp(cover * material.snow_tint.w, 0.0, 1.0);
-    return mix(base, snow_color, amount);
+    let wind = 0.72 + 0.28 * clamp(dot(n, normalize(vec3<f32>(0.66, 0.42, 0.62))), 0.0, 1.0);
+    let lumps = surface_fbm(world * 2.6 + vec3<f32>(1.3, 4.1, 2.7));
+    return curve * clamp(snow, 0.0, 1.0) * wind * (0.50 + 0.60 * lumps) * 0.06 * material.snow_tint.w;
+}
+
+// The snow amount the vertex shader sees: the material's own snow, or the
+// season blend from the wind uniform on tree parts.
+fn vertex_snow() -> f32 {
+    if (material.detail.z > 0.5 && season_active()) {
+        return season_snow();
+    }
+    return material.maps.z;
 }
 
 // A small value noise and the node shader preview. A graph compiles to a
@@ -4000,13 +4171,15 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (season_tree) {
         snow_amount = season_snow();
     }
-    let base = snow_layer(raw, in.normal, front, snow_amount);
+    let base = snow_layer(raw, in.normal, front, snow_amount, in.world, in.shade);
     if (mode > 0.5 && mode < 1.5) {
         if (!visible) { discard; }
         return vec4<f32>(encode(base), 1.0);
     }
     // Soft daylight: direct sun and sky fill, reduced under the canopy by the
-    // baked shade so the crown shadows the trunk and lower limbs.
+    // baked shade so the crown shadows the trunk and lower limbs. Sun colour
+    // and strength, ambient fill, ground bounce and the grade all come from
+    // the look uniform.
     let gloss = material.params.w;
     let light = normalize(camera.light_dir.xyz);
     var n = normalize(in.normal);
@@ -4018,12 +4191,16 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         n = normalize(n + tangent * (ridge - 0.5) * (0.55 + material.maps.x * 0.9));
     }
     let shade_factor = clamp(in.shade, 0.0, 1.0);
-    let diffuse = max(dot(n, light), 0.0) * camera.light_dir.w;
+    let soft = camera.sun.w;
+    let wrap = clamp((dot(n, light) + soft * 0.30) / (1.0 + soft * 0.30), 0.0, 1.0);
+    let diffuse = wrap * camera.light_dir.w;
     let sky = 0.55 + 0.35 * clamp(n.y, -1.0, 1.0);
+    let bounce = max(-n.y, 0.0);
     var lit = base
         * (
-            diffuse * 0.95 * mix(0.38, 1.0, shade_factor)
-                + sky * 0.46 * mix(0.58, 1.0, shade_factor)
+            camera.sun.rgb * diffuse * 0.95 * mix(0.38, 1.0, shade_factor)
+                + camera.ambient.rgb * sky * 0.46 * mix(0.58, 1.0, shade_factor)
+                + camera.bounce.rgb * bounce * 0.42 * mix(0.50, 1.0, shade_factor)
         )
         * (1.0 + gloss * 0.25);
     // Roughness varies across the bark: the furrows are matte and the plates a
@@ -4040,7 +4217,7 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
             * 0.55
             * camera.light_dir.w
             * mix(0.3, 1.0, shade_factor);
-        lit = lit + vec3<f32>(1.0, 0.93, 0.82) * spec;
+        lit = lit + camera.sun.rgb * spec;
     }
     // Bark bump adds a ridge pattern that catches the light.
     let bump = material.maps.x;
@@ -4057,7 +4234,7 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         lit = lit * (1.0 + (1.0 - material.shader_b.x) * 0.25);
     }
     if (!visible) { discard; }
-    return vec4<f32>(encode(lit), 1.0);
+    return vec4<f32>(finish(lit, in.world), 1.0);
 }
 
 // Map a leaf UV into the 2x2 leaf atlas. Baked card UVs already sit inside
@@ -4169,7 +4346,7 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (material.detail.z > 0.5 && season_active()) {
         leaf_snow = season_snow();
     }
-    base = snow_layer(raw, in.normal, face, leaf_snow);
+    base = snow_layer(raw, in.normal, face, leaf_snow, in.world, in.shade);
     if (mode > 0.5 && mode < 1.5) {
         if (!visible) { discard; }
         return vec4<f32>(encode(base), 1.0);
@@ -4177,7 +4354,7 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     // A baked billboard card already holds its light, so it keeps the texel.
     if (material.extra.w > 0.5) {
         if (!visible) { discard; }
-        return vec4<f32>(encode(base), 1.0);
+        return vec4<f32>(finish(base, in.world), 1.0);
     }
     // The leaf normal and roughness maps shape the Lit leaf. Without a map
     // the vertex normal and a smooth leaf are used, which keeps the common
@@ -4203,15 +4380,16 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     // Wrap lighting: a leaf keeps colour a little past the terminator, so the
     // crown reads soft instead of faceted.
     let ndl = dot(n, light);
-    let wrap = clamp((ndl + 0.42) / 1.42, 0.0, 1.0);
+    let sun_soft = camera.sun.w;
+    let wrap = clamp((ndl + 0.42 + sun_soft * 0.25) / (1.42 + sun_soft * 0.25), 0.0, 1.0);
     let soft = wrap * wrap * (3.0 - 2.0 * wrap);
     let sun = soft * light_on * mix(0.22, 1.0, canopy) * 1.3;
     let sky = 0.50 + 0.30 * clamp(n.y, -1.0, 1.0);
     let ambient = sky * 0.46 * mix(0.46, 1.0, canopy);
-    // Cool light from the sky above and a little warm bounce from below.
-    let fill = vec3<f32>(0.90, 0.96, 1.0) * ambient
-        + vec3<f32>(0.30, 0.27, 0.15) * max(-n.y, 0.0) * 0.16;
-    let sunlight = vec3<f32>(1.04, 0.98, 0.80);
+    // Cool light from the sky above and a warm bounce from below.
+    let fill = camera.ambient.rgb * ambient
+        + camera.bounce.rgb * max(-n.y, 0.0) * 0.20 * mix(0.50, 1.0, canopy);
+    let sunlight = camera.sun.rgb;
     var lit = base * (fill + sunlight * sun);
     // Subsurface scatter and translucency: soft light keeps the shaded side of
     // a leaf green instead of black, and thin back-lit leaves glow warm.
@@ -4220,16 +4398,22 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let back_light = max(-ndl, 0.0);
     let glow = through * (0.26 + 0.92 * back_light) + subsurface * (0.16 + 0.34 * max(ndl, 0.0));
     let warmth = vec3<f32>(1.0 + through * 0.22, 1.0 + through * 0.28, 1.0 - through * 0.16);
-    lit = lit + base * glow * warmth * mix(0.55, 1.0, canopy) * light_on * 0.62;
+    lit = lit + base * glow * warmth * sunlight * mix(0.55, 1.0, canopy) * light_on * 0.62;
+    // Rim light: the thin edge of a leaf catches the sun where the view runs
+    // along the blade, strongest on back-lit, translucent leaves.
+    let view = normalize(camera.camera_pos.xyz - in.world);
+    let rim = pow(1.0 - clamp(abs(dot(n, view)), 0.0, 1.0), 3.0);
+    let rim_light = rim * (0.06 + 0.32 * back_light) * light_on * mix(0.35, 1.0, canopy);
+    lit = lit + sunlight * rim_light * (0.35 + through * 0.55) * (0.35 + base * 0.65);
     // A soft waxy sheen on leaves that face the sun.
     let graph_rough = select(material.maps.y, material.maps.y * (1.0 - material.shader_b.x) * 1.6, material.shader_a.x > 0.5);
     let gloss = (1.0 - rough) * graph_rough;
     let sheen = pow(clamp(ndl * 0.5 + 0.5, 0.0, 1.0), 5.0) * gloss * 0.20 * light_on * canopy;
-    lit = lit + vec3<f32>(0.95, 0.98, 0.80) * sheen;
+    lit = lit + sunlight * sheen;
     // The Height slot lifts the upper leaves a little.
     lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);
     if (!visible) { discard; }
-    return vec4<f32>(encode(lit), 1.0);
+    return vec4<f32>(finish(lit, in.world), 1.0);
 }
 
 @fragment
@@ -4334,9 +4518,28 @@ fn sky_vs(@builtin(vertex_index) index: u32) -> SkyOut {
 
 @fragment
 fn sky_fs(in: SkyOut) -> @location(0) vec4<f32> {
-    let bottom = vec3<f32>(0.15, 0.16, 0.17);
-    let top = vec3<f32>(0.045, 0.06, 0.08);
-    return vec4<f32>(mix(bottom, top, clamp(in.uv.y, 0.0, 1.0)), 1.0);
+    let t = clamp(in.uv.y, 0.0, 1.0);
+    let mode = camera.sky_top.w;
+    if (mode > 1.5) {
+        // Dark viewport: the old cool gradient.
+        let bottom = vec3<f32>(0.15, 0.16, 0.17);
+        let top = vec3<f32>(0.045, 0.06, 0.08);
+        return vec4<f32>(mix(bottom, top, t), 1.0);
+    }
+    if (mode > 0.5) {
+        // Studio neutral: a calm grey sweep lit by the sky brightness.
+        let bottom = vec3<f32>(0.42, 0.43, 0.45);
+        let top = vec3<f32>(0.25, 0.26, 0.28);
+        let c = mix(bottom, top, t) * camera.ambient.w;
+        return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    }
+    // Sky gradient: horizon colour at the bottom, zenith at the top, with a
+    // soft warm glow low in the sky from the sun colour.
+    let horizon = camera.sky_horizon.rgb;
+    let zenith = camera.sky_top.rgb;
+    let glow = pow(1.0 - t, 3.0) * 0.12 * clamp(camera.sun.x, 0.0, 1.5);
+    let c = (mix(horizon, zenith, pow(t, 0.85)) + horizon * glow) * camera.ambient.w * camera.tone.x;
+    return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 
 // The multiply pass needs a return of 1 so it leaves the colour untouched.

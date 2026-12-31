@@ -1,6 +1,6 @@
 [package]
 name = "grove"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -321,4 +321,9 @@ required-features = ["desktop"]
 [[bin]]
 name = "render_batch12"
 path = "tools/render_batch12.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "render_quality"
+path = "tools/render_quality.rs"
 required-features = ["desktop"]

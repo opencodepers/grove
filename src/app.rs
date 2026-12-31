@@ -861,6 +861,11 @@ pub struct AppState {
     /// Ground props of the single-tree scene: grass tufts around the base,
     /// plus rocks and stones. Saved in the scene file.
     pub ground_props: crate::tree::props::GroundProps,
+    /// Lighting and look: sun, sky, ambient fill, image grade, shadow and fog.
+    /// Saved in the scene file and written to the viewport uniform every frame.
+    pub look: crate::tree::look::Look,
+    /// Whether the Lighting controls are open in the Generation panel.
+    pub lighting_open: bool,
     /// Whether the Ground props settings rows are open in the panel.
     pub props_open: bool,
     /// The built ground prop meshes the viewport draws.
@@ -1363,6 +1368,8 @@ impl AppState {
             built_lod_preview: false,
             built_single_lods: vec![(0, 1.0)],
             ground_props: crate::tree::props::GroundProps::default(),
+            look: crate::tree::look::Look::default(),
+            lighting_open: false,
             props_open: false,
             ground_props_mesh: crate::tree::props::GroundPropsMesh::default(),
             built_ground_props: None,
@@ -3708,6 +3715,28 @@ impl AppState {
         self.status.ok(self.ecosystem_status.clone());
         self.log(LogLevel::Info, self.ecosystem_status.clone());
         Ok(())
+    }
+
+    /// Change the forest density (plants per 100 square metres) after an
+    /// ecosystem preset loads, and rebuild the stand.
+    pub(crate) fn set_forest_density(&mut self, density: f32) {
+        self.set_forest_area(None, density);
+    }
+
+    /// Change the forest size (width and depth in metres, when given) and
+    /// density (plants per 100 square metres) after an ecosystem preset loads,
+    /// and rebuild the stand.
+    pub(crate) fn set_forest_area(&mut self, size: Option<[f32; 2]>, density: f32) {
+        let forest = self.forest_mut();
+        forest.placement = crate::tree::forest::ScatterMode::Density;
+        forest.density = density;
+        if let Some([width, depth]) = size {
+            forest.width = width;
+            forest.depth = depth;
+        }
+        *forest = forest.clamped();
+        self.force_full_rebuild = true;
+        self.rebuild_if_changed();
     }
 
     /// Save the current forest as an editable ecosystem preset. On the desktop
@@ -6146,6 +6175,7 @@ Variation seed {} · base seed {} · shape seed {}",
         scene.seed_mode = self.seed_mode;
         scene.variation_index = self.variation_index;
         scene.ground_props = self.ground_props.clamped();
+        scene.look = self.look.clamped();
         self.studio.store_active(&base_materials);
         scene.studio = self.studio.clone();
         scene
@@ -6225,8 +6255,10 @@ Variation seed {} · base seed {} · shape seed {}",
             scene.variation = self.variation;
             scene.seed_mode = self.seed_mode;
             scene.variation_index = self.variation_index;
+            scene.look = self.look.clone();
         }
         self.params = scene.params;
+        self.look = scene.look.clamped();
         self.branch_pick = None;
         self.branch_ui_dragging = false;
         self.wind = scene.wind;
@@ -7945,13 +7977,15 @@ impl AppState {
     }
 
     /// Write the season layer into the live materials and leaf density.
+    /// Evergreen plants keep their dark needles through winter.
     pub fn apply_season_layer(&mut self) {
-        let (leaf, bark) = crate::tree::season::season_colours(
+        let (leaf, bark) = crate::tree::season::season_colours_for(
             self.season_base_leaf,
             self.season_base_bark,
             &self.materials.season_colors,
             self.season,
             self.season_amount,
+            self.params.evergreen,
         );
         self.materials.leaf_color = leaf;
         self.materials.bark_color = bark;
@@ -7964,7 +7998,11 @@ impl AppState {
         self.materials.snow_weight = snow_weight;
         self.season_applied_leaf = leaf;
         self.season_applied_bark = bark;
-        let look = self.season.look_at(self.season_amount);
+        let look = if self.params.evergreen {
+            self.season.look_evergreen_at(self.season_amount)
+        } else {
+            self.season.look_at(self.season_amount)
+        };
         self.season_factor = look.leaf_density;
         let density = (self.season_density * self.season_factor).clamp(0.0, 1.0);
         if (self.params.leaf_density - density).abs() > 1e-6 {

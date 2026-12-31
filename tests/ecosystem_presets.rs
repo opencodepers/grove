@@ -52,7 +52,7 @@ fn small_preset() -> EcosystemPreset {
 }
 
 #[test]
-fn five_builtin_presets_build_complete_layered_ecosystems() {
+fn six_builtin_presets_build_complete_layered_ecosystems() {
     let presets = ecosystem_preset::builtin_presets();
     let names: Vec<&str> = presets.iter().map(|preset| preset.name.as_str()).collect();
     for expected in [
@@ -61,6 +61,7 @@ fn five_builtin_presets_build_complete_layered_ecosystems() {
         "Birch stand",
         "Meadow edge",
         "Conifer slope",
+        "Tropical jungle",
     ] {
         assert!(names.contains(&expected), "missing {expected}: {names:?}");
         let preset = presets
@@ -218,7 +219,7 @@ fn saved_preset_round_trips_and_captures_forest_settings() {
     let found = ecosystem_preset::find_preset("My oak edge", dir.path()).expect("find by name");
     assert_eq!(found, preset.clamped());
     let listed = ecosystem_preset::all_presets(dir.path());
-    assert_eq!(listed.len(), 6);
+    assert_eq!(listed.len(), 7);
     assert!(
         listed
             .iter()
@@ -362,6 +363,7 @@ fn cli_ecosystem_list_save_and_build() {
         "Birch stand",
         "Meadow edge",
         "Conifer slope",
+        "Tropical jungle",
     ] {
         assert!(list_text.contains(expected), "list: {list_text}");
     }
@@ -520,6 +522,7 @@ fn mcp_lists_saves_and_builds_ecosystems() {
         "Birch stand",
         "Meadow edge",
         "Conifer slope",
+        "Tropical jungle",
     ] {
         assert!(listed.contains(expected), "mcp list: {listed}");
     }
@@ -559,4 +562,31 @@ fn mcp_lists_saves_and_builds_ecosystems() {
     assert_eq!(loaded.forest.species.len(), 7);
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[test]
+fn tropical_jungle_preset_uses_the_new_understory_species() {
+    let preset = ecosystem_preset::builtin("Tropical jungle").expect("Tropical jungle");
+    let ids: Vec<&str> = preset.mix.iter().map(|m| m.species.as_str()).collect();
+    for expected in [
+        "banana",
+        "areca_palm",
+        "tree_fern",
+        "monstera",
+        "calathea",
+        "red_ti",
+        "hibiscus",
+        "clover",
+    ] {
+        assert!(ids.contains(&expected), "jungle misses {expected}: {ids:?}");
+    }
+    let forest = preset.build(None).expect("build jungle");
+    let instances = forest::instances(&forest);
+    assert!(
+        instances.len() > 40,
+        "jungle stand is too sparse: {}",
+        instances.len()
+    );
+    let seen: std::collections::BTreeSet<u32> = instances.iter().map(|i| i.species).collect();
+    assert!(seen.len() >= 5, "jungle uses only {} species", seen.len());
 }

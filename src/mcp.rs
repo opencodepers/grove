@@ -1016,6 +1016,10 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         bark_wetness: None,
         material_variation: None,
         material_seed: None,
+        look: None,
+        ground_material_colour: None,
+        grass_density: None,
+        rock_scatter: None,
         shader_graph: None,
         shader_target: None,
         shader_preset: None,
@@ -1094,6 +1098,95 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
     if options.material_seed.is_none() {
         options.material_seed =
             optional_u64(args, "materialSeed").map_err(|e| format!("{e} (materialSeed)"))?;
+    }
+    // Lighting and look: the same values as the CLI flags, snake_case or
+    // camelCase. Time of day and sky presets apply first, then the values.
+    {
+        let mut look = crate::tree::look::Look::default();
+        let mut look_set = false;
+        if let Some(value) = optional_f32(args, "time_of_day")?.or(optional_f32(args, "timeOfDay")?)
+        {
+            look.time_of_day = value;
+            look.apply_time_of_day();
+            look_set = true;
+        }
+        if let Some(value) = optional_str(args, "sky_preset")
+            .or_else(|| optional_str(args, "skyPreset"))
+            .or_else(|| optional_str(args, "sky-preset"))
+        {
+            look.apply_sky_preset(crate::tree::look::SkyPreset::parse(&value).ok_or_else(
+                || {
+                    format!(
+                        "Unknown sky_preset '{value}'. Use clear, golden_hour, overcast, jungle, studio or night."
+                    )
+                },
+            )?);
+            look_set = true;
+        }
+        if let Some(value) = optional_str(args, "backdrop") {
+            look.backdrop = crate::tree::look::LookBackdrop::parse(&value).ok_or_else(|| {
+                format!(
+                    "Unknown backdrop '{value}'. Use sky_gradient, studio_neutral or dark_viewport."
+                )
+            })?;
+            look_set = true;
+        }
+        macro_rules! look_num {
+            ($field:ident, $snake:literal, $camel:literal) => {
+                if let Some(value) = optional_f32(args, $snake)?.or(optional_f32(args, $camel)?) {
+                    look.$field = value;
+                    look_set = true;
+                }
+            };
+        }
+        look_num!(sun_elevation, "sun_elevation", "sunElevation");
+        look_num!(sun_azimuth, "sun_azimuth", "sunAzimuth");
+        look_num!(sun_intensity, "sun_intensity", "sunIntensity");
+        look_num!(sun_softness, "sun_softness", "sunSoftness");
+        look_num!(sky_brightness, "sky_brightness", "skyBrightness");
+        look_num!(ambient_intensity, "ambient_intensity", "ambientIntensity");
+        look_num!(exposure, "exposure", "exposure");
+        look_num!(contrast, "contrast", "contrast");
+        look_num!(gamma, "gamma", "gamma");
+        look_num!(saturation, "saturation", "saturation");
+        look_num!(shadow_strength, "shadow_strength", "shadowStrength");
+        look_num!(shadow_softness, "shadow_softness", "shadowSoftness");
+        look_num!(fog_density, "fog_density", "fogDensity");
+        macro_rules! look_colour {
+            ($field:ident, $snake:literal, $camel:literal) => {
+                for key in [$snake, $camel] {
+                    if let Some(colour) = optional_shader_colour(args, key)? {
+                        look.$field = colour;
+                        look_set = true;
+                    }
+                }
+            };
+        }
+        look_colour!(sun_colour, "sun_colour", "sunColour");
+        look_colour!(sun_colour, "sun_color", "sunColor");
+        look_colour!(sky_colour, "sky_colour", "skyColour");
+        look_colour!(sky_colour, "sky_color", "skyColor");
+        look_colour!(horizon_colour, "horizon_colour", "horizonColour");
+        look_colour!(horizon_colour, "horizon_color", "horizonColor");
+        look_colour!(ambient_colour, "ambient_colour", "ambientColour");
+        look_colour!(ambient_colour, "ambient_color", "ambientColor");
+        look_colour!(ground_bounce, "ground_bounce", "groundBounce");
+        look_colour!(fog_colour, "fog_colour", "fogColour");
+        look_colour!(fog_colour, "fog_color", "fogColor");
+        if look_set {
+            options.look = Some(look);
+        }
+        if let Some(colour) = optional_shader_colour(args, "ground_material_colour")?
+            .or(optional_shader_colour(args, "groundMaterialColour")?)
+            .or(optional_shader_colour(args, "ground_material_color")?)
+            .or(optional_shader_colour(args, "groundMaterialColor")?)
+        {
+            options.ground_material_colour = Some(colour);
+        }
+        options.grass_density =
+            optional_f32(args, "grass_density")?.or(optional_f32(args, "grassDensity")?);
+        options.rock_scatter =
+            optional_f32(args, "rock_scatter")?.or(optional_f32(args, "rockScatter")?);
     }
     // Node shader graph options: a preset, a graph file, a target material and
     // value tweaks, the same names as the CLI flags in snake_case or camelCase.
@@ -1908,6 +2001,31 @@ fn tool_list() -> Vec<Value> {
                     "ground_patches": { "type": "number", "description": "Ground patches from 0 to 1." },
                     "ground_clearings": { "type": "number", "description": "Ground clearings from 0 to 1." },
                     "leaf_translucency": { "type": "number", "description": "Leaf translucency from 0 to 1." },
+                    "time_of_day": { "type": "number", "description": "Time of day in hours (0 to 24); drives sun, sky and ambient together." },
+                    "sun_elevation": { "type": "number", "description": "Sun elevation above the horizon, in degrees (-10 to 90)." },
+                    "sun_azimuth": { "type": "number", "description": "Sun azimuth around the plant, in degrees (0 to 360)." },
+                    "sun_intensity": { "type": "number", "description": "Sun strength multiplier (0 to 4)." },
+                    "sun_colour": { "type": "string", "description": "Sun light colour: R,G,B from 0 to 1, or #rrggbb." },
+                    "sun_softness": { "type": "number", "description": "Sun softness from 0 to 1." },
+                    "sky_preset": { "type": "string", "description": "Sky preset: clear, golden_hour, overcast, jungle, studio or night." },
+                    "sky_colour": { "type": "string", "description": "Sky zenith colour: R,G,B or #rrggbb." },
+                    "horizon_colour": { "type": "string", "description": "Sky horizon colour: R,G,B or #rrggbb." },
+                    "sky_brightness": { "type": "number", "description": "Sky brightness multiplier (0.2 to 2)." },
+                    "backdrop": { "type": "string", "description": "Backdrop: sky_gradient, studio_neutral or dark_viewport." },
+                    "ambient_intensity": { "type": "number", "description": "Ambient and fill light strength (0 to 2)." },
+                    "ambient_colour": { "type": "string", "description": "Ambient and fill light colour: R,G,B or #rrggbb." },
+                    "ground_bounce": { "type": "string", "description": "Ground bounce light colour: R,G,B or #rrggbb." },
+                    "exposure": { "type": "number", "description": "Exposure in stops (-3 to 3)." },
+                    "contrast": { "type": "number", "description": "Contrast around mid grey (0.5 to 1.8)." },
+                    "gamma": { "type": "number", "description": "Display gamma (0.6 to 1.6)." },
+                    "saturation": { "type": "number", "description": "Saturation (0 to 2)." },
+                    "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
+                    "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
+                    "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
+                    "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
+                    "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
+                    "rock_scatter": { "type": "number", "description": "Ground prop rock scatter multiplier, 0 to 1." },
                     "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
                     "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
@@ -2086,6 +2204,31 @@ fn tool_list() -> Vec<Value> {
                     "ground_patches": { "type": "number", "description": "Ground patches of one kind, from 0 to 1." },
                     "ground_clearings": { "type": "number", "description": "Bare clearings in the ground layer, from 0 to 1." },
                     "leaf_translucency": { "type": "number", "description": "Leaf translucency from 0 to 1." },
+                    "time_of_day": { "type": "number", "description": "Time of day in hours (0 to 24); drives sun, sky and ambient together." },
+                    "sun_elevation": { "type": "number", "description": "Sun elevation above the horizon, in degrees (-10 to 90)." },
+                    "sun_azimuth": { "type": "number", "description": "Sun azimuth around the plant, in degrees (0 to 360)." },
+                    "sun_intensity": { "type": "number", "description": "Sun strength multiplier (0 to 4)." },
+                    "sun_colour": { "type": "string", "description": "Sun light colour: R,G,B from 0 to 1, or #rrggbb." },
+                    "sun_softness": { "type": "number", "description": "Sun softness from 0 to 1." },
+                    "sky_preset": { "type": "string", "description": "Sky preset: clear, golden_hour, overcast, jungle, studio or night." },
+                    "sky_colour": { "type": "string", "description": "Sky zenith colour: R,G,B or #rrggbb." },
+                    "horizon_colour": { "type": "string", "description": "Sky horizon colour: R,G,B or #rrggbb." },
+                    "sky_brightness": { "type": "number", "description": "Sky brightness multiplier (0.2 to 2)." },
+                    "backdrop": { "type": "string", "description": "Backdrop: sky_gradient, studio_neutral or dark_viewport." },
+                    "ambient_intensity": { "type": "number", "description": "Ambient and fill light strength (0 to 2)." },
+                    "ambient_colour": { "type": "string", "description": "Ambient and fill light colour: R,G,B or #rrggbb." },
+                    "ground_bounce": { "type": "string", "description": "Ground bounce light colour: R,G,B or #rrggbb." },
+                    "exposure": { "type": "number", "description": "Exposure in stops (-3 to 3)." },
+                    "contrast": { "type": "number", "description": "Contrast around mid grey (0.5 to 1.8)." },
+                    "gamma": { "type": "number", "description": "Display gamma (0.6 to 1.6)." },
+                    "saturation": { "type": "number", "description": "Saturation (0 to 2)." },
+                    "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
+                    "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
+                    "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
+                    "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
+                    "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
+                    "rock_scatter": { "type": "number", "description": "Ground prop rock scatter multiplier, 0 to 1." },
                     "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
                     "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
@@ -2249,6 +2392,31 @@ fn tool_list() -> Vec<Value> {
                     "ground_patches": { "type": "number", "description": "Ground patches of one kind, from 0 to 1." },
                     "ground_clearings": { "type": "number", "description": "Bare clearings in the ground layer, from 0 to 1." },
                     "leaf_translucency": { "type": "number", "description": "Leaf translucency from 0 to 1." },
+                    "time_of_day": { "type": "number", "description": "Time of day in hours (0 to 24); drives sun, sky and ambient together." },
+                    "sun_elevation": { "type": "number", "description": "Sun elevation above the horizon, in degrees (-10 to 90)." },
+                    "sun_azimuth": { "type": "number", "description": "Sun azimuth around the plant, in degrees (0 to 360)." },
+                    "sun_intensity": { "type": "number", "description": "Sun strength multiplier (0 to 4)." },
+                    "sun_colour": { "type": "string", "description": "Sun light colour: R,G,B from 0 to 1, or #rrggbb." },
+                    "sun_softness": { "type": "number", "description": "Sun softness from 0 to 1." },
+                    "sky_preset": { "type": "string", "description": "Sky preset: clear, golden_hour, overcast, jungle, studio or night." },
+                    "sky_colour": { "type": "string", "description": "Sky zenith colour: R,G,B or #rrggbb." },
+                    "horizon_colour": { "type": "string", "description": "Sky horizon colour: R,G,B or #rrggbb." },
+                    "sky_brightness": { "type": "number", "description": "Sky brightness multiplier (0.2 to 2)." },
+                    "backdrop": { "type": "string", "description": "Backdrop: sky_gradient, studio_neutral or dark_viewport." },
+                    "ambient_intensity": { "type": "number", "description": "Ambient and fill light strength (0 to 2)." },
+                    "ambient_colour": { "type": "string", "description": "Ambient and fill light colour: R,G,B or #rrggbb." },
+                    "ground_bounce": { "type": "string", "description": "Ground bounce light colour: R,G,B or #rrggbb." },
+                    "exposure": { "type": "number", "description": "Exposure in stops (-3 to 3)." },
+                    "contrast": { "type": "number", "description": "Contrast around mid grey (0.5 to 1.8)." },
+                    "gamma": { "type": "number", "description": "Display gamma (0.6 to 1.6)." },
+                    "saturation": { "type": "number", "description": "Saturation (0 to 2)." },
+                    "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
+                    "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
+                    "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
+                    "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
+                    "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
+                    "rock_scatter": { "type": "number", "description": "Ground prop rock scatter multiplier, 0 to 1." },
                     "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
                     "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },
@@ -2388,6 +2556,31 @@ fn tool_list() -> Vec<Value> {
                     "ground_patches": { "type": "number", "description": "Ground patches of one kind, from 0 to 1." },
                     "ground_clearings": { "type": "number", "description": "Bare clearings in the ground layer, from 0 to 1." },
                     "leaf_translucency": { "type": "number", "description": "Leaf translucency from 0 to 1." },
+                    "time_of_day": { "type": "number", "description": "Time of day in hours (0 to 24); drives sun, sky and ambient together." },
+                    "sun_elevation": { "type": "number", "description": "Sun elevation above the horizon, in degrees (-10 to 90)." },
+                    "sun_azimuth": { "type": "number", "description": "Sun azimuth around the plant, in degrees (0 to 360)." },
+                    "sun_intensity": { "type": "number", "description": "Sun strength multiplier (0 to 4)." },
+                    "sun_colour": { "type": "string", "description": "Sun light colour: R,G,B from 0 to 1, or #rrggbb." },
+                    "sun_softness": { "type": "number", "description": "Sun softness from 0 to 1." },
+                    "sky_preset": { "type": "string", "description": "Sky preset: clear, golden_hour, overcast, jungle, studio or night." },
+                    "sky_colour": { "type": "string", "description": "Sky zenith colour: R,G,B or #rrggbb." },
+                    "horizon_colour": { "type": "string", "description": "Sky horizon colour: R,G,B or #rrggbb." },
+                    "sky_brightness": { "type": "number", "description": "Sky brightness multiplier (0.2 to 2)." },
+                    "backdrop": { "type": "string", "description": "Backdrop: sky_gradient, studio_neutral or dark_viewport." },
+                    "ambient_intensity": { "type": "number", "description": "Ambient and fill light strength (0 to 2)." },
+                    "ambient_colour": { "type": "string", "description": "Ambient and fill light colour: R,G,B or #rrggbb." },
+                    "ground_bounce": { "type": "string", "description": "Ground bounce light colour: R,G,B or #rrggbb." },
+                    "exposure": { "type": "number", "description": "Exposure in stops (-3 to 3)." },
+                    "contrast": { "type": "number", "description": "Contrast around mid grey (0.5 to 1.8)." },
+                    "gamma": { "type": "number", "description": "Display gamma (0.6 to 1.6)." },
+                    "saturation": { "type": "number", "description": "Saturation (0 to 2)." },
+                    "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
+                    "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
+                    "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
+                    "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
+                    "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
+                    "rock_scatter": { "type": "number", "description": "Ground prop rock scatter multiplier, 0 to 1." },
                     "subsurface": { "type": "number", "description": "Leaf subsurface look from 0 to 1." },
                     "bark_bump": { "type": "number", "description": "Bark bump strength from 0 to 1." },
                     "bark_wetness": { "type": "number", "description": "Bark wetness from 0 to 1." },

@@ -36,6 +36,8 @@ pub fn run() -> Result<(), JsValue> {
 
     wasm_bindgen_futures::spawn_local(async move {
         let mut options = eframe::WebOptions::default();
+        // No dithering: the 1-LSB noise smeared small UI text.
+        options.dithering = false;
         // Use wgpu's WebGL2 backend in the browser. Leave WebGPU out so the
         // build runs on every WebGL2 browser.
         if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup
@@ -291,6 +293,51 @@ pub fn run() -> Result<(), JsValue> {
                             if let Some(value) = query_number("season-blend") {
                                 app.state.set_season_blend(value);
                             }
+                            // Lighting and look: ?time-of-day=15.5&sky-preset=jungle.
+                            if let Some(value) = query_number("time-of-day") {
+                                app.state.look.time_of_day = value as f32;
+                                app.state.look.apply_time_of_day();
+                            }
+                            if let Some(value) = param("sky-preset")
+                                && let Some(preset) =
+                                    crate::tree::look::SkyPreset::parse(value.trim())
+                            {
+                                app.state.look.apply_sky_preset(preset);
+                            }
+                            if let Some(value) = param("backdrop")
+                                && let Some(backdrop) =
+                                    crate::tree::look::LookBackdrop::parse(value.trim())
+                            {
+                                app.state.look.backdrop = backdrop;
+                            }
+                            if let Some(value) = query_number("exposure") {
+                                app.state.look.exposure = value as f32;
+                            }
+                            if let Some(value) = query_number("sun-intensity") {
+                                app.state.look.sun_intensity = value as f32;
+                            }
+                            if let Some(value) = query_number("sun-elevation") {
+                                app.state.look.sun_elevation = value as f32;
+                            }
+                            if let Some(value) = query_number("sun-azimuth") {
+                                app.state.look.sun_azimuth = value as f32;
+                            }
+                            if let Some(value) = query_number("ambient-intensity") {
+                                app.state.look.ambient_intensity = value as f32;
+                            }
+                            if let Some(value) = query_number("fog-density") {
+                                app.state.look.fog_density = value as f32;
+                            }
+                            if let Some(value) = query_number("shadow-strength") {
+                                app.state.look.shadow_strength = value as f32;
+                            }
+                            if let Some(value) = query_number("saturation") {
+                                app.state.look.saturation = value as f32;
+                            }
+                            if let Some(value) = query_number("contrast") {
+                                app.state.look.contrast = value as f32;
+                            }
+                            app.state.look = app.state.look.clamped();
                             // Output panel review state: the glTF wind and growth
                             // bakes and the scroll offset, e.g.
                             // ?wind-bake=1&wind-seconds=2&growth-bake=1&growth-seconds=3.
@@ -515,6 +562,93 @@ pub fn run() -> Result<(), JsValue> {
                             if app.state.params.habit != before_habit {
                                 app.state.params.habit = app.state.params.habit.clamped();
                                 app.state.params_changed();
+                            }
+                            // Batch 13: lighting panel, ground material, tropical
+                            // ecosystem and close-up camera, e.g.
+                            // ?lighting-open=1&time-of-day=18&sky-preset=golden_hour&theme=light.
+                            if let Some(value) = query_number("generation-scroll") {
+                                app.state.generation_scroll = Some(value);
+                            }
+                            if let Some(value) = param("lighting-open") {
+                                app.state.lighting_open = !matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "0" | "off" | "false" | "closed" | "no"
+                                );
+                            }
+                            if let Some(value) = query_number("camera-distance") {
+                                app.state.camera.distance = value;
+                            }
+                            if let Some(value) = query_number("camera-yaw") {
+                                app.state.camera.yaw = value;
+                            }
+                            if let Some(value) = query_number("camera-pitch") {
+                                app.state.camera.pitch = value;
+                            }
+                            if let Some(value) = query_number("grass-density") {
+                                let mut props = app.state.ground_props.clone();
+                                props.grass_density = value.clamp(0.0, 1.0);
+                                app.state.set_ground_props(props);
+                            }
+                            if let Some(value) = query_number("rock-scatter") {
+                                let mut props = app.state.ground_props.clone();
+                                props.rock_scatter = value.clamp(0.0, 1.0);
+                                app.state.set_ground_props(props);
+                            }
+                            if let Some(value) = param("ecosystem-preset") {
+                                let _ = app.state.load_ecosystem_preset(&value);
+                            }
+                            let mut eco_size = None;
+                            if let Some(value) = query_number("ecosystem-width") {
+                                let mut size = eco_size
+                                    .unwrap_or([app.state.forest.width, app.state.forest.depth]);
+                                size[0] = value;
+                                eco_size = Some(size);
+                            }
+                            if let Some(value) = query_number("ecosystem-depth") {
+                                let mut size = eco_size
+                                    .unwrap_or([app.state.forest.width, app.state.forest.depth]);
+                                size[1] = value;
+                                eco_size = Some(size);
+                            }
+                            if let Some(value) = query_number("ecosystem-density") {
+                                app.state.set_forest_area(eco_size, value);
+                            } else if let Some(size) = eco_size {
+                                app.state
+                                    .set_forest_area(Some(size), app.state.forest.density);
+                            }
+                            if let Some(value) = param("camera-target") {
+                                let mut parts = value
+                                    .split(',')
+                                    .filter_map(|part| part.trim().parse::<f32>().ok());
+                                if let (Some(x), Some(y), Some(z)) =
+                                    (parts.next(), parts.next(), parts.next())
+                                {
+                                    app.state.camera.target = glam::Vec3::new(x, y, z);
+                                }
+                            }
+                            if let Some(value) = param("grid") {
+                                app.state.show.grid = !matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "0" | "off" | "false" | "closed" | "no"
+                                );
+                            }
+                            if let Some(value) = param("export-path") {
+                                app.state.export_path = value;
+                            }
+                            if let Some(value) = param("output-only") {
+                                let only = !matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "0" | "off" | "false" | "closed" | "no"
+                                );
+                                app.state
+                                    .layout
+                                    .set_visible(crate::app::Panel::Materials, !only);
+                                app.state
+                                    .layout
+                                    .set_visible(crate::app::Panel::Output, true);
+                            }
+                            if let Some(value) = query_number("right-width") {
+                                app.state.layout.right_width = value.clamp(260.0, 900.0);
                             }
                             if param("theme").as_deref() == Some("light") {
                                 app.state
@@ -991,6 +1125,13 @@ pub fn soil_smoke_test() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_snow_smoke_test")]
 pub fn snow_smoke_test() -> String {
     crate::tree::snow::smoke_report()
+}
+
+/// Browser smoke check for the lighting and look controls: the browser test
+/// calls `grove_look_smoke_test()`.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_look_smoke_test")]
+pub fn look_smoke_test() -> String {
+    crate::tree::look::smoke_report()
 }
 
 /// Browser smoke check for ground-cover painting: the same brush adds and

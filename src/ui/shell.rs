@@ -1379,6 +1379,8 @@ fn viewport(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
     state.refresh_ground_props();
     let started = crate::time::Instant::now();
     let effective_materials = state.effective_materials();
+    // The lighting and look reach the viewport uniform before each frame.
+    state.viewport.set_look(&state.look);
     let texture = state.viewport.render(
         &state.render_state,
         pixels,
@@ -2008,7 +2010,7 @@ fn object_outline(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
         area.min + vec2(6.0, 4.0),
         Align2::LEFT_TOP,
         label,
-        FontId::proportional(11.0),
+        crate::ui::typography::caption(ui.painter().ctx()),
         theme.palette.accent_default,
     );
 }
@@ -2079,7 +2081,7 @@ fn polygon_box(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
             pos2(box_rect.left() + 22.0, y),
             Align2::LEFT_TOP,
             label,
-            FontId::proportional(11.0),
+            crate::ui::typography::caption(painter.ctx()),
             theme.palette.text_secondary,
         );
         painter.text(
@@ -2175,7 +2177,7 @@ fn forest_polygon_box(
             pos2(box_rect.left() + 22.0, y),
             Align2::LEFT_TOP,
             format!("LOD {level}"),
-            FontId::proportional(11.0),
+            crate::ui::typography::caption(painter.ctx()),
             theme.palette.text_secondary,
         );
         painter.text(
@@ -2191,7 +2193,7 @@ fn forest_polygon_box(
         pos2(box_rect.left() + 22.0, y),
         Align2::LEFT_TOP,
         "Billboards",
-        FontId::proportional(11.0),
+        crate::ui::typography::caption(painter.ctx()),
         theme.palette.text_secondary,
     );
     painter.text(
@@ -2278,7 +2280,7 @@ fn axis_gizmo(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
             end + project(axis).normalized() * 7.0,
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(11.0),
+            crate::ui::typography::caption(painter.ctx()),
             color,
         );
     }
@@ -2335,7 +2337,7 @@ fn crop_marks(ui: &mut egui::Ui, state: &AppState, rect: Rect) {
             pos2(x + 14.0, y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(11.0),
+            crate::ui::typography::caption(painter.ctx()),
             ink,
         );
     }
@@ -2454,7 +2456,7 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
                     pos,
                     Align2::CENTER_CENTER,
                     *name,
-                    FontId::proportional(11.0),
+                    crate::ui::typography::caption(ui.painter().ctx()),
                     if selected {
                         theme.palette.accent_default
                     } else {
@@ -4809,7 +4811,10 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
                     pos2(node_rect.left() + 8.0 * zoom, header_rect.center().y),
                     Align2::LEFT_CENTER,
                     node_snapshot.kind.label(),
-                    FontId::proportional((11.5 * zoom).max(8.0)),
+                    crate::ui::typography::snapped(
+                        painter.ctx(),
+                        FontId::proportional((11.5 * zoom).max(8.0)),
+                    ),
                     theme.palette.text_primary,
                 );
                 for (index, socket) in node_snapshot.kind.inputs().iter().enumerate() {
@@ -4827,7 +4832,10 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
                         pos2(p.x + 9.0 * zoom, p.y),
                         Align2::LEFT_CENTER,
                         socket.name,
-                        FontId::proportional((10.0 * zoom).max(8.0)),
+                        crate::ui::typography::snapped(
+                            painter.ctx(),
+                            FontId::proportional((10.0 * zoom).max(8.0)),
+                        ),
                         theme.palette.text_secondary,
                     );
                     if socket_resp.drag_stopped()
@@ -4862,7 +4870,10 @@ fn shader_window(ui: &mut egui::Ui, state: &mut AppState) {
                         pos2(p.x - 9.0 * zoom, p.y),
                         Align2::RIGHT_CENTER,
                         socket.name,
-                        FontId::proportional((10.0 * zoom).max(8.0)),
+                        crate::ui::typography::snapped(
+                            painter.ctx(),
+                            FontId::proportional((10.0 * zoom).max(8.0)),
+                        ),
                         theme.palette.text_secondary,
                     );
                     if socket_resp.drag_started() {

@@ -1,0 +1,19 @@
+{
+  "backdrop": "studio_neutral",
+  "files": [
+    "lighting-studio-light-1440x900.png",
+    "lighting-studio-dark-1440x900.png",
+    "lighting-studio-light-1280x800.png",
+    "lighting-studio-dark-1280x800.png"
+  ],
+  "notes": "Studio neutral backdrop with the Lighting section open: a calm light backdrop for inspecting a plant, with exposure and contrast raised slightly.",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "sky_preset": "studio",
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

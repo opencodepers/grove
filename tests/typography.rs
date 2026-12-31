@@ -355,3 +355,51 @@ fn egui_text_styles_follow_the_scale() {
         assert_eq!(data.as_deref(), Some("grove-data"));
     });
 }
+
+#[test]
+fn role_fonts_snap_to_whole_physical_pixels_at_windows_scales() {
+    let ctx = context();
+    // (scale factor, caption pixels, title pixels)
+    for (ppp, caption_px, title_px) in [
+        (1.0_f32, 11.0_f32, 13.0_f32),
+        (1.25, 14.0, 16.0),
+        (1.5, 17.0, 20.0),
+    ] {
+        ctx.set_zoom_factor(ppp);
+        pass(&ctx, |_| {});
+        assert!((ctx.pixels_per_point() - ppp).abs() < 1e-4);
+        typography::sync_scale(&ctx);
+        pass(&ctx, |ui| {
+            let _ = ui.label("scale");
+            let caption = theme::caption();
+            let title = theme::title();
+            let body = theme::body();
+            assert!(
+                (caption.size * ppp - caption_px).abs() < 1e-4,
+                "caption at {ppp} is {} px, expected {caption_px}",
+                caption.size * ppp
+            );
+            assert!(
+                (title.size * ppp - title_px).abs() < 1e-4,
+                "title at {ppp} is {} px, expected {title_px}",
+                title.size * ppp
+            );
+            assert!(
+                (body.size * ppp - (body.size * ppp).round()).abs() < 1e-4,
+                "body at {ppp} is not whole-pixel"
+            );
+            for role in TypeRole::ALL {
+                let font = role.font_at(ppp);
+                assert!(
+                    (font.size * ppp - (font.size * ppp).round()).abs() < 1e-4,
+                    "{} at {ppp} is not whole-pixel",
+                    role.name()
+                );
+            }
+        });
+    }
+    // Back to 1.0 so the thread's remembered scale does not leak.
+    ctx.set_zoom_factor(1.0);
+    pass(&ctx, |_| {});
+    typography::sync_scale(&ctx);
+}

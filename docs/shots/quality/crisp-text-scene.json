@@ -1,0 +1,23 @@
+{
+  "files": [
+    "crisp-text-light-1440x900.png",
+    "crisp-text-dark-1440x900.png",
+    "crisp-text-light-1280x800.png",
+    "crisp-text-dark-1280x800.png"
+  ],
+  "long_path": "C:/Users/skyray/Documents/Grove/exports/tropical-jungle-collection/renders/final/jungle-canopy-tree-export.glb",
+  "notes": "The Output panel at 100% scale with a long export path: labels and small text sit on whole physical pixels with no dithering, and the path field stays inside the panel showing the leading-ellipsis end of the path. At 125% and 150% the text stays sharp (crisp-text-*-125-1440x900.png and crisp-text-*-150-1440x900.png).",
+  "page": "Output",
+  "scale_shots": [
+    "125",
+    "150"
+  ],
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

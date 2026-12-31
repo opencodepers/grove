@@ -1,0 +1,24 @@
+{
+  "evergreen": true,
+  "files": [
+    "snow-evergreen-light-1440x900.png",
+    "snow-evergreen-dark-1440x900.png",
+    "snow-evergreen-light-1280x800.png",
+    "snow-evergreen-dark-1280x800.png"
+  ],
+  "notes": "Scots Pine (evergreen) in winter with the snow load on: dark needles stay on the tree and hold the snow crust on top instead of dropping to bare twigs.",
+  "season": "winter",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "snow_load": {
+    "load": 0.9,
+    "on": true
+  },
+  "species": "scots_pine",
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

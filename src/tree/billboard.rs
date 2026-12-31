@@ -493,10 +493,18 @@ fn render_view(
                             ];
                         }
                     }
-                    let cover = crate::tree::season::snow_cover(normal.y, snow_amount);
+                    // Snow crust cover with soft noisy edges, bright top and
+                    // blue flanks: the same rule as the viewport and preview.
+                    let cover = crate::export::snow::snow_cover_cpu(
+                        normal.to_array(),
+                        turned[0].to_array(),
+                        snow_amount,
+                    );
                     if cover > 0.0 {
+                        let albedo = crate::export::snow::snow_albedo_cpu(normal.to_array(), shade);
                         for channel in 0..3 {
-                            rgb[channel] += (snow_colour[channel] - rgb[channel]) * cover;
+                            let snow_c = snow_colour[channel] * albedo[channel];
+                            rgb[channel] += (snow_c - rgb[channel]) * cover;
                         }
                     }
                     depth[slot] = z;

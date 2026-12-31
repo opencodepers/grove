@@ -1,0 +1,23 @@
+{
+  "files": [
+    "snow-winter-light-1440x900.png",
+    "snow-winter-dark-1440x900.png",
+    "snow-winter-light-1280x800.png",
+    "snow-winter-dark-1280x800.png"
+  ],
+  "notes": "Winter oak with the snow load on at 0.9: real snow crust geometry (thickness on top of branches and twigs with noisy edges, bright sunlit tops and blue shaded flanks), bare twigs where the leaves dropped, and shading that follows the sun and the shadow.",
+  "preset": "oak",
+  "season": "winter",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "snow_load": {
+    "load": 0.9,
+    "on": true
+  },
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

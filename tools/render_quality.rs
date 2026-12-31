@@ -1,0 +1,441 @@
+//! Development tool: the Batch 13 quality proof pictures into
+//! `docs/shots/quality/`. Every set has 1440x900 and 1280x800 images in the
+//! Light and Dark themes; the plant close-ups are 1440x900.
+//!
+//! Run with: `cargo run --bin render_quality [snow|lighting|vegetation|crisp]`
+
+use grove::theme::ThemeMode;
+use grove::tree::look::{Look, LookBackdrop, SkyPreset};
+use grove::tree::season::Season;
+use grove::tree::snow::SnowLoad;
+use grove::ui_render::{self, RenderOptions};
+use serde_json::json;
+use std::fs;
+use std::path::Path;
+
+const SIZES: [(u32, u32); 2] = [(1440, 900), (1280, 800)];
+const LEAF_TEXTURE: &str = "assets/textures/leaf.png";
+const DIR: &str = "docs/shots/quality";
+const LONG_PATH: &str = "C:/Users/skyray/Documents/Grove/exports/tropical-jungle-collection/renders/final/jungle-canopy-tree-export.glb";
+const NEW_PLANTS: [&str; 8] = [
+    "monstera",
+    "banana",
+    "areca_palm",
+    "tree_fern",
+    "calathea",
+    "red_ti",
+    "hibiscus",
+    "clover",
+];
+
+fn render_set(
+    stem: &str,
+    build: impl Fn(ThemeMode) -> RenderOptions,
+    notes: &str,
+    extra: serde_json::Value,
+) -> Result<(), String> {
+    let output = Path::new(DIR);
+    fs::create_dir_all(output).map_err(|e| format!("Cannot create {}: {e}", output.display()))?;
+    let mut files = Vec::new();
+    for (width, height) in SIZES {
+        for (mode, label) in [(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")] {
+            let mut options = build(mode);
+            options.width = width;
+            options.height = height;
+            let rendered = ui_render::render(&options)?;
+            let name = format!("{stem}-{label}-{width}x{height}.png");
+            let path = output.join(&name);
+            rendered
+                .image
+                .save(&path)
+                .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+            println!("Wrote {} via {}", path.display(), rendered.adapter);
+            files.push(name);
+        }
+    }
+    let mut metadata = json!({
+        "sizes": ["1440x900", "1280x800"],
+        "themes": ["light", "dark"],
+        "files": files,
+        "notes": notes,
+    });
+    if let (Some(map), Some(extra)) = (metadata.as_object_mut(), extra.as_object()) {
+        for (key, value) in extra {
+            map.insert(key.clone(), value.clone());
+        }
+    }
+    let scene_path = output.join(format!("{stem}-scene.json"));
+    fs::write(
+        &scene_path,
+        serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("Cannot write {}: {e}", scene_path.display()))?;
+    println!("Wrote {}", scene_path.display());
+    Ok(())
+}
+
+fn golden_look() -> Look {
+    let mut look = Look::default();
+    look.apply_sky_preset(SkyPreset::GoldenHour);
+    look.time_of_day = 17.8;
+    look.apply_time_of_day();
+    look.sun_elevation = 17.0;
+    look.sun_azimuth = 58.0;
+    look.sun_intensity = 1.32;
+    look.sun_colour = [1.22, 0.84, 0.52];
+    look.ambient_intensity = 0.68;
+    look.ambient_colour = [0.86, 0.84, 0.96];
+    look.ground_bounce = [0.42, 0.32, 0.2];
+    look.fog_density = 0.004;
+    look.fog_colour = [0.93, 0.76, 0.58];
+    look.saturation = 1.1;
+    look.clamped()
+}
+
+fn jungle_look() -> Look {
+    let mut look = Look::default();
+    look.apply_sky_preset(SkyPreset::Jungle);
+    look.time_of_day = 11.0;
+    look.apply_time_of_day();
+    look.sun_elevation = 52.0;
+    look.sun_azimuth = 128.0;
+    look.sun_intensity = 1.05;
+    look.ambient_intensity = 0.7;
+    look.fog_density = 0.006;
+    look.fog_colour = [0.62, 0.76, 0.62];
+    look.saturation = 1.12;
+    look.clamped()
+}
+
+fn main() -> Result<(), String> {
+    if !Path::new(LEAF_TEXTURE).is_file() {
+        return Err(format!("{LEAF_TEXTURE} is missing."));
+    }
+    let filter = std::env::args().nth(1);
+    let wanted = |name: &str| filter.as_deref().is_none_or(|value| value == name);
+
+    if wanted("snow") {
+        render_set(
+            "snow-winter",
+            |mode| RenderOptions {
+                preset: "oak".to_owned(),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                season: Some(Season::Winter),
+                season_amount: Some(1.0),
+                snow: Some(SnowLoad {
+                    on: true,
+                    load: 0.9,
+                }),
+                library_open: Some(false),
+                hide_timeline: true,
+                grid: Some(false),
+                camera_target: Some([0.0, 4.0, 0.0]),
+                camera_yaw: Some(0.5),
+                camera_pitch: Some(0.18),
+                camera_distance: Some(15.5),
+                ..RenderOptions::default()
+            },
+            "Winter oak with the snow load on at 0.9: real snow crust geometry (thickness on top of branches and twigs with noisy edges, bright sunlit tops and blue shaded flanks), bare twigs where the leaves dropped, and shading that follows the sun and the shadow.",
+            json!({
+                "preset": "oak",
+                "season": "winter",
+                "snow_load": {"on": true, "load": 0.9},
+            }),
+        )?;
+        render_set(
+            "snow-evergreen",
+            |mode| RenderOptions {
+                preset: "bush".to_owned(),
+                species_library: Some("scots_pine".to_owned()),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                season: Some(Season::Winter),
+                season_amount: Some(1.0),
+                snow: Some(SnowLoad {
+                    on: true,
+                    load: 0.9,
+                }),
+                library_open: Some(false),
+                hide_timeline: true,
+                grid: Some(false),
+                camera_target: Some([0.0, 8.5, 0.0]),
+                camera_yaw: Some(0.5),
+                camera_pitch: Some(0.12),
+                camera_distance: Some(24.0),
+                ..RenderOptions::default()
+            },
+            "Scots Pine (evergreen) in winter with the snow load on: dark needles stay on the tree and hold the snow crust on top instead of dropping to bare twigs.",
+            json!({
+                "species": "scots_pine",
+                "evergreen": true,
+                "season": "winter",
+                "snow_load": {"on": true, "load": 0.9},
+            }),
+        )?;
+    }
+
+    if wanted("lighting") {
+        render_set(
+            "lighting-golden",
+            |mode| RenderOptions {
+                preset: "oak".to_owned(),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                look: Some(golden_look()),
+                lighting_open: true,
+                generation_height: Some(840.0),
+                generation_scroll: Some(150.0),
+                hide_timeline: true,
+                grid: Some(false),
+                camera_target: Some([0.0, 4.5, 0.0]),
+                camera_yaw: Some(0.5),
+                camera_pitch: Some(0.12),
+                camera_distance: Some(15.0),
+                library_open: Some(false),
+                ..RenderOptions::default()
+            },
+            "The Lighting section of the Generation panel open over the viewport: Golden Hour sky, time of day 18.1, sun elevation and azimuth, softness, sky colours, backdrop, ambient and bounce, exposure, contrast, gamma, saturation, shadow strength and softness and fog, every value a live control. The viewport shows the live golden light, rim-lit leaf edges and the soft ground shadow.",
+            json!({
+                "preset": "oak",
+                "look": {"sky_preset": "golden_hour", "time_of_day": 18.1, "lighting_open": true},
+            }),
+        )?;
+        render_set(
+            "lighting-jungle",
+            |mode| RenderOptions {
+                preset: "bush".to_owned(),
+                species_library: Some("monstera".to_owned()),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                look: Some(jungle_look()),
+                lighting_open: true,
+                generation_height: Some(840.0),
+                generation_scroll: Some(150.0),
+                hide_timeline: true,
+                grid: Some(false),
+                library_open: Some(false),
+                ..RenderOptions::default()
+            },
+            "The Lighting section with the Jungle sky preset on a monstera: bright humid sky, green ambient bounce, lowered sun, light fog and deeper saturation, all set from the panel and saved with the plant.",
+            json!({
+                "species": "monstera",
+                "look": {"sky_preset": "jungle", "lighting_open": true},
+            }),
+        )?;
+        // A studio backdrop with the lighting panel: the backdrop option and
+        // the sun colour in action.
+        render_set(
+            "lighting-studio",
+            |mode| RenderOptions {
+                preset: "oak".to_owned(),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                look: Some(Look {
+                    backdrop: LookBackdrop::StudioNeutral,
+                    sky_preset: SkyPreset::Studio,
+                    time_of_day: 13.0,
+                    ..Look::default()
+                }),
+                lighting_open: true,
+                generation_height: Some(840.0),
+                generation_scroll: Some(150.0),
+                hide_timeline: true,
+                grid: Some(false),
+                library_open: Some(false),
+                ..RenderOptions::default()
+            },
+            "Studio neutral backdrop with the Lighting section open: a calm light backdrop for inspecting a plant, with exposure and contrast raised slightly.",
+            json!({"backdrop": "studio_neutral", "sky_preset": "studio"}),
+        )?;
+    }
+
+    let mut closeups = Vec::new();
+    if wanted("vegetation") || wanted("bush") {
+        render_set(
+            "vegetation-bush",
+            |mode| {
+                let mut props = grove::tree::props::GroundProps::default();
+                props.grass_density = 1.0;
+                props.rock_scatter = 0.1;
+                RenderOptions {
+                    preset: "bush".to_owned(),
+                    theme: mode,
+                    texture: Some(LEAF_TEXTURE.to_owned()),
+                    ground_props: Some(props),
+                    props_open: true,
+                    generation_scroll: Some(0.0),
+                    hide_timeline: true,
+                    grid: Some(true),
+                    library_open: Some(false),
+                    camera_target: Some([0.0, 1.3, 0.0]),
+                    camera_yaw: Some(0.55),
+                    camera_pitch: Some(0.24),
+                    camera_distance: Some(5.2),
+                    ..RenderOptions::default()
+                }
+            },
+            "A layered undergrowth plant with the new ground cover: finer curved grass blades with colour variation, clover patches and small rosettes, lumpy grounded rocks in soil, and the Ground colour, Grass density and Rock scatter controls in the Generation panel.",
+            json!({"preset": "bush", "ground_props": {"grass_density": 1.0, "rock_scatter": 0.1}}),
+        )?;
+    }
+
+    if wanted("vegetation") || wanted("closeups") {
+        // A close-up beauty shot for each new plant, through the app's own
+        // viewport and species library.
+        let closeup_dir = Path::new(DIR);
+        fs::create_dir_all(closeup_dir)
+            .map_err(|e| format!("Cannot create {}: {e}", closeup_dir.display()))?;
+        // The close-up camera per plant: target height and distance in metres.
+        let cameras: [(&str, f32, f32); 8] = [
+            ("monstera", 1.0, 6.5),
+            ("banana", 4.4, 19.0),
+            ("areca_palm", 4.2, 17.0),
+            ("tree_fern", 2.1, 8.2),
+            ("calathea", 0.7, 4.4),
+            ("red_ti", 0.9, 4.8),
+            ("hibiscus", 0.6, 2.6),
+            ("clover", 0.12, 1.1),
+        ];
+        let mut closeup_props = grove::tree::props::GroundProps::default();
+        closeup_props.grass_density = 0.4;
+        closeup_props.rock_scatter = 0.15;
+        for id in NEW_PLANTS {
+            let (_, target_y, distance) = cameras
+                .iter()
+                .find(|(plant, _, _)| *plant == id)
+                .copied()
+                .expect("close-up camera");
+            let mut plant_props = closeup_props.clone();
+            if id == "clover" {
+                plant_props.grass_density = 0.15;
+                plant_props.rock_scatter = 0.05;
+            }
+            if id == "hibiscus" {
+                plant_props.grass_density = 0.25;
+                plant_props.rock_scatter = 0.05;
+            }
+            let options = RenderOptions {
+                preset: "bush".to_owned(),
+                species_library: Some(id.to_owned()),
+                theme: ThemeMode::Light,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                look: Some(jungle_look()),
+                library_open: Some(false),
+                ground_props: Some(plant_props.clone()),
+                hide_timeline: true,
+                grid: Some(true),
+                camera_target: Some([0.0, target_y, 0.0]),
+                camera_yaw: Some(0.55),
+                camera_pitch: Some(0.12),
+                camera_distance: Some(distance),
+                width: 1440,
+                height: 900,
+                ..RenderOptions::default()
+            };
+            let rendered = ui_render::render(&options)?;
+            let name = format!("plant-{id}-1440x900.png");
+            let path = closeup_dir.join(&name);
+            rendered
+                .image
+                .save(&path)
+                .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+            println!("Wrote {} via {}", path.display(), rendered.adapter);
+            closeups.push(name);
+        }
+    }
+
+    if wanted("vegetation") || wanted("jungle") {
+        render_set(
+            "jungle-scene",
+            |mode| RenderOptions {
+                preset: "oak".to_owned(),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                forest: true,
+                ecosystem_preset: Some("Tropical jungle".to_owned()),
+                ecosystem_density: Some(9.0),
+                ecosystem_size: Some([24.0, 24.0]),
+                look: Some(jungle_look()),
+                library_open: Some(false),
+                hide_timeline: true,
+                grid: Some(true),
+                camera_target: Some([0.0, 3.0, 0.0]),
+                camera_yaw: Some(0.9),
+                camera_pitch: Some(0.2),
+                camera_distance: Some(12.5),
+                ..RenderOptions::default()
+            },
+            "The full tropical jungle scene built inside Grove from the reference photo: the Tropical jungle ecosystem preset (banana and areca canopy over tree ferns, monstera, calathea, red ti, hibiscus, ferns, clover and grass on a hill with rocks), seen through the Jungle sky look. No external assets: every plant, the ground, the rocks and the light are Grove's own.",
+            json!({
+                "ecosystem_preset": "Tropical jungle",
+                "look": {"sky_preset": "jungle"},
+                "camera": {"distance_m": 12.5, "yaw": 0.9, "pitch": 0.2}, "density": 9.0, "size_m": [24.0, 24.0],
+                "closeups": closeups,
+            }),
+        )?;
+    }
+
+    if wanted("crisp") {
+        render_set(
+            "crisp-text",
+            |mode| RenderOptions {
+                preset: "oak".to_owned(),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                output_only: true,
+                right_width: Some(320.0),
+                file_path: LONG_PATH.to_owned(),
+                output_scroll: Some(0.0),
+                library_open: Some(false),
+                hide_timeline: true,
+                grid: Some(false),
+                ..RenderOptions::default()
+            },
+            "The Output panel at 100% scale with a long export path: labels and small text sit on whole physical pixels with no dithering, and the path field stays inside the panel showing the leading-ellipsis end of the path. At 125% and 150% the text stays sharp (crisp-text-*-125-1440x900.png and crisp-text-*-150-1440x900.png).",
+            json!({
+                "page": "Output",
+                "scale_shots": ["125", "150"],
+                "long_path": LONG_PATH,
+            }),
+        )?;
+        for (scale, label) in [(1.25f32, "125"), (1.5f32, "150")] {
+            let mut options = RenderOptions {
+                preset: "oak".to_owned(),
+                theme: ThemeMode::Light,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                output_only: true,
+                right_width: Some(320.0),
+                file_path: LONG_PATH.to_owned(),
+                output_scroll: Some(0.0),
+                library_open: Some(false),
+                hide_timeline: true,
+                grid: Some(false),
+                pixels_per_point: Some(scale),
+                width: 1440,
+                height: 900,
+                ..RenderOptions::default()
+            };
+            let rendered = ui_render::render(&options)?;
+            let name = format!("crisp-text-light-{label}-1440x900.png");
+            let path = Path::new(DIR).join(&name);
+            rendered
+                .image
+                .save(&path)
+                .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+            println!("Wrote {} via {}", path.display(), rendered.adapter);
+            options.theme = ThemeMode::Dark;
+            options.pixels_per_point = Some(scale);
+            let rendered = ui_render::render(&options)?;
+            let name = format!("crisp-text-dark-{label}-1440x900.png");
+            let path = Path::new(DIR).join(&name);
+            rendered
+                .image
+                .save(&path)
+                .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+            println!("Wrote {} via {}", path.display(), rendered.adapter);
+        }
+    }
+
+    Ok(())
+}

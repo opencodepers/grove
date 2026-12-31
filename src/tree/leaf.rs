@@ -152,6 +152,9 @@ impl LeafSpec {
     /// Triangles one leaf mesh writes. The generator and the panel both use
     /// this, so the counts always match the mesh.
     pub fn triangles(&self) -> usize {
+        if self.is_frond() {
+            return frond_counts().0;
+        }
         let points = self.outline_points().len();
         let solid = self.thickness > 1e-5;
         let mut count = points.saturating_sub(2);
@@ -167,6 +170,9 @@ impl LeafSpec {
 
     /// Vertices one leaf mesh writes.
     pub fn vertices(&self) -> usize {
+        if self.is_frond() {
+            return frond_counts().1;
+        }
         let points = self.outline_points().len();
         let solid = self.thickness > 1e-5;
         let mut count = points;
@@ -177,6 +183,12 @@ impl LeafSpec {
             count += 8;
         }
         count
+    }
+
+    /// True when the leaf is the compound fern frond mesh: the Frond shape
+    /// with no drawn outline replacing it.
+    pub fn is_frond(&self) -> bool {
+        self.kind == LeafShapeKind::Frond && !self.has_custom_shape()
     }
 }
 
@@ -313,6 +325,68 @@ pub fn outline(kind: LeafShapeKind) -> Vec<[f32; 2]> {
             [0.10, 0.36],
             [0.0, 0.5],
         ],
+        // A broad tropical blade: wide belly, wavy edge and a drawn-out tip.
+        // Banana, calathea and elephant ear leaves use it.
+        LeafShapeKind::Broad => vec![
+            [0.0, -0.5],
+            [0.12, -0.44],
+            [0.30, -0.40],
+            [0.42, -0.33],
+            [0.48, -0.24],
+            [0.44, -0.14],
+            [0.50, -0.05],
+            [0.46, 0.06],
+            [0.48, 0.16],
+            [0.38, 0.25],
+            [0.26, 0.32],
+            [0.12, 0.41],
+            [0.0, 0.5],
+        ],
+        // A split monstera blade: deep notches cut from both edges toward the
+        // midrib, so the outline zigzags in and out on the way to the tip.
+        LeafShapeKind::Split => vec![
+            [0.0, -0.5],
+            [0.20, -0.46],
+            [0.44, -0.42],
+            [0.20, -0.32],
+            [0.50, -0.24],
+            [0.18, -0.13],
+            [0.50, -0.04],
+            [0.17, 0.08],
+            [0.46, 0.18],
+            [0.16, 0.26],
+            [0.34, 0.36],
+            [0.12, 0.35],
+            [0.0, 0.5],
+        ],
+        // A long palm blade: parallel sides, strong midrib line and a split,
+        // notched tip.
+        LeafShapeKind::Palm => vec![
+            [0.0, -0.5],
+            [0.16, -0.47],
+            [0.34, -0.42],
+            [0.42, -0.32],
+            [0.40, -0.14],
+            [0.40, 0.06],
+            [0.36, 0.24],
+            [0.26, 0.38],
+            [0.16, 0.34],
+            [0.12, 0.46],
+            [0.0, 0.5],
+        ],
+        // The frond is built as its own compound mesh in `leaf_mesh`; this
+        // outline is only used when a drawn outline replaces it.
+        LeafShapeKind::Frond => vec![
+            [0.0, -0.5],
+            [0.10, -0.38],
+            [0.30, -0.24],
+            [0.46, -0.08],
+            [0.34, 0.06],
+            [0.42, 0.22],
+            [0.22, 0.30],
+            [0.10, 0.44],
+            [0.0, 0.5],
+        ],
     };
     let mut points = right.clone();
     for point in right
@@ -329,6 +403,9 @@ pub fn outline(kind: LeafShapeKind) -> Vec<[f32; 2]> {
 /// One leaf mesh in local space: x is width, y is length and z is the normal.
 /// The mesh is centred on the leaf, with the stem below the base.
 pub fn leaf_mesh(spec: &LeafSpec) -> MeshData {
+    if spec.is_frond() {
+        return frond_mesh(spec);
+    }
     let points = spec.outline_points();
     let triangles = triangulate(&points);
     let solid = spec.thickness > 1e-5;
@@ -400,6 +477,104 @@ pub fn leaf_mesh(spec: &LeafSpec) -> MeshData {
     mesh
 }
 
+/// Pinna pairs along one fern frond, on each side of the midrib.
+pub const FROND_PAIRS: usize = 10;
+/// Segments along the frond midrib strip.
+const FROND_RACHIS_SEGMENTS: usize = 8;
+
+/// Triangles and vertices one fern frond mesh writes: a rachis strip, two
+/// folded pinnae per pair and one terminal leaflet.
+const fn frond_counts() -> (usize, usize) {
+    let triangles = FROND_RACHIS_SEGMENTS * 2 + FROND_PAIRS * 2 * 4 + 4;
+    let vertices = (FROND_RACHIS_SEGMENTS + 1) * 2 + FROND_PAIRS * 2 * 5 + 5;
+    (triangles, vertices)
+}
+
+/// The compound fern frond mesh: a tapered midrib strip with paired pinnae
+/// leaflets swept toward the tip, each a small folded kite raised along its
+/// ridge. Unit length, `spec.width` wide.
+fn frond_mesh(spec: &LeafSpec) -> MeshData {
+    let mut mesh = MeshData::default();
+    let width = spec.width.max(1e-4);
+    let half_width = width * 0.5;
+    // The midrib strip, slightly raised so it reads as a rounded rib.
+    let mut spine = Vec::with_capacity((FROND_RACHIS_SEGMENTS + 1) * 2);
+    for step in 0..=FROND_RACHIS_SEGMENTS {
+        let t = step as f32 / FROND_RACHIS_SEGMENTS as f32;
+        let y = -0.5 + t;
+        let rib = width * 0.035 * (1.0 - 0.6 * t) + width * 0.01;
+        let z = width * 0.04 * (1.0 - t);
+        spine.push(push_raw(&mut mesh, Vec3::new(-rib, y, z), [0.45, t]));
+        spine.push(push_raw(&mut mesh, Vec3::new(rib, y, z), [0.55, t]));
+    }
+    for step in 0..FROND_RACHIS_SEGMENTS {
+        let a = spine[step * 2];
+        let b = spine[step * 2 + 1];
+        let c = spine[(step + 1) * 2];
+        let d = spine[(step + 1) * 2 + 1];
+        mesh.indices.extend_from_slice(&[a, b, d, a, d, c]);
+    }
+    // Paired pinnae: widest in the middle of the frond, shorter toward the
+    // tip, swept forward and folded into a shallow V along their own ridge.
+    for pair in 0..FROND_PAIRS {
+        let t = 0.10 + 0.78 * pair as f32 / (FROND_PAIRS - 1) as f32;
+        let y = -0.5 + t;
+        let reach = half_width * (0.35 + 0.65 * (std::f32::consts::PI * t).sin().powf(0.7));
+        let sweep = reach * 0.55;
+        let blade = reach * 0.30;
+        for side in [-1.0f32, 1.0] {
+            let base = push_raw(
+                &mut mesh,
+                Vec3::new(side * half_width * 0.04, y, width * 0.02),
+                [0.5 + side * 0.04, t],
+            );
+            let lead = push_raw(
+                &mut mesh,
+                Vec3::new(side * reach * 0.42, y + sweep * 0.45 + blade, width * 0.01),
+                [0.5 + side * 0.20, (t + 0.06).min(1.0)],
+            );
+            let tip = push_raw(
+                &mut mesh,
+                Vec3::new(side * reach, y + sweep, 0.0),
+                [0.5 + side * 0.45, (t + 0.10).min(1.0)],
+            );
+            let trail = push_raw(
+                &mut mesh,
+                Vec3::new(side * reach * 0.42, y + sweep * 0.45 - blade, width * 0.01),
+                [0.5 + side * 0.20, (t + 0.02).max(0.0)],
+            );
+            let ridge = push_raw(
+                &mut mesh,
+                Vec3::new(side * reach * 0.46, y + sweep * 0.48, width * 0.09),
+                [0.5 + side * 0.24, (t + 0.04).clamp(0.0, 1.0)],
+            );
+            mesh.indices.extend_from_slice(&[
+                base, lead, ridge, lead, tip, ridge, tip, trail, ridge, trail, base, ridge,
+            ]);
+        }
+    }
+    // The terminal leaflet closes the frond at the tip.
+    let t_base = push_raw(&mut mesh, Vec3::new(0.0, 0.455, width * 0.02), [0.5, 0.955]);
+    let t_lead = push_raw(
+        &mut mesh,
+        Vec3::new(width * 0.22, 0.475, 0.0),
+        [0.60, 0.975],
+    );
+    let t_tip = push_raw(&mut mesh, Vec3::new(0.0, 0.5, 0.0), [0.5, 1.0]);
+    let t_trail = push_raw(
+        &mut mesh,
+        Vec3::new(-width * 0.22, 0.475, 0.0),
+        [0.40, 0.975],
+    );
+    let t_ridge = push_raw(&mut mesh, Vec3::new(0.0, 0.478, width * 0.06), [0.5, 0.978]);
+    mesh.indices.extend_from_slice(&[
+        t_base, t_lead, t_ridge, t_lead, t_tip, t_ridge, t_tip, t_trail, t_ridge, t_trail, t_base,
+        t_ridge,
+    ]);
+    compute_normals(&mut mesh);
+    mesh
+}
+
 /// Append one leaf to `target`, with its basis, tint and wind values.
 #[allow(clippy::too_many_arguments)]
 pub fn append_leaf(
@@ -417,8 +592,18 @@ pub fn append_leaf(
     let local = unit_leaf_mesh(spec);
     let scale = spec.length.max(0.0);
     let base = target.positions.len() as u32;
+    // A per-leaf bend and cup, from the leaf's own wind phase so the same
+    // leaf always bends the same way. The tip droops along the normal and
+    // the blade cups a little across its width, so close leaves are not
+    // flat frozen cut-outs.
+    let curl = (phase * 1.7).sin() * 0.6 + (phase * 2.9 + 0.6).sin() * 0.4;
+    let cup = (phase * 0.9 + 1.3).sin();
+    let length = spec.length.max(1e-5);
     for index in 0..local.positions.len() {
-        let point = Vec3::from_array(local.positions[index]) * scale;
+        let mut point = Vec3::from_array(local.positions[index]) * scale;
+        let yn = (point.y / length + 0.5).clamp(0.0, 1.0);
+        let xn = (point.x / length).clamp(-1.0, 1.0);
+        point.z += spec.length * (curl * 0.15 * yn * yn + cup * 0.09 * xn * xn);
         let position = center + short * point.x + long * point.y + normal * point.z;
         let local_normal = Vec3::from_array(local.normals[index]);
         let world_normal = short * local_normal.x + long * local_normal.y + normal * local_normal.z;

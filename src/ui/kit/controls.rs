@@ -325,6 +325,11 @@ pub struct TextInputOptions<'a> {
     pub error: bool,
     pub enabled: bool,
     pub code: bool,
+    /// Show a leading-ellipsis summary of the value while the field is not
+    /// being edited (for long paths), then the editable text while it has
+    /// focus. Keeps the shown text inside the field instead of cutting a
+    /// glyph at the frame edge.
+    pub idle_ellipsis: bool,
 }
 
 impl<'a> TextInputOptions<'a> {
@@ -336,6 +341,7 @@ impl<'a> TextInputOptions<'a> {
             error: false,
             enabled: true,
             code: false,
+            idle_ellipsis: false,
         }
     }
     pub fn hint(mut self, hint: &'a str) -> Self {
@@ -356,6 +362,10 @@ impl<'a> TextInputOptions<'a> {
     }
     pub fn code(mut self, code: bool) -> Self {
         self.code = code;
+        self
+    }
+    pub fn idle_ellipsis(mut self, on: bool) -> Self {
+        self.idle_ellipsis = on;
         self
     }
 }
@@ -395,15 +405,60 @@ pub fn text_input(
         pos2(rect.left() + c.pad_x, rect.top() + 1.0),
         pos2(rect.right() - c.pad_x, rect.bottom() - 1.0),
     );
-    let font = if options.code {
+    let base_font = if options.code {
         TypeRole::Code.font()
     } else {
         TypeRole::Body.font()
     };
+    // Whole-pixel font size, so the editable text is as crisp as the rest of
+    // the interface at 125% and 150% scaling.
+    let font = typography::snap_font(ui.ctx().pixels_per_point(), base_font);
     let fg = if enabled { c.fg } else { c.fg_disabled };
     let selection = c.selection;
     let focus_color = c.border_focus;
     let hint = options.hint;
+    // Idle summary for long paths: while the field has no focus, draw the
+    // value with a leading ellipsis fitted to the field and keep a click
+    // target that focuses the real editor. The editable TextEdit is added
+    // only on the frame after focus is requested, so both never share the
+    // same frame.
+    if options.idle_ellipsis && enabled && !ui.memory(|m| m.has_focus(id)) {
+        let role = if options.code {
+            TypeRole::Code
+        } else {
+            TypeRole::Body
+        };
+        let (shown, colour) = if value.is_empty() {
+            (hint.to_owned(), c.placeholder)
+        } else {
+            (
+                typography::truncate_start_to_width(ui.ctx(), value, role, inner.width()),
+                fg,
+            )
+        };
+        let painter = ui.painter().with_clip_rect(inner);
+        let snapped = typography::snap_font(ui.ctx().pixels_per_point(), role.font());
+        painter.text(
+            inner.left_center(),
+            Align2::LEFT_CENTER,
+            shown.as_str(),
+            snapped,
+            colour,
+        );
+        let mut response = ui.interact(rect, id, Sense::click());
+        if response.clicked() {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        if response.hovered() {
+            response = response.on_hover_cursor(CursorIcon::Text);
+        }
+        if !options.label.is_empty() {
+            let label = options.label.to_owned();
+            ui.ctx()
+                .accesskit_node_builder(response.id, |builder| builder.set_label(label));
+        }
+        return response;
+    }
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(inner)

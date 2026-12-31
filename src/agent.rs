@@ -2085,6 +2085,14 @@ pub struct SceneOptions {
     pub material_variation: Option<f32>,
     /// Seed of the per-plant material variation.
     pub material_seed: Option<u64>,
+    /// Lighting and look. When set, the scene carries it.
+    pub look: Option<crate::tree::look::Look>,
+    /// Ground material colour of the single-tree props (sRGB).
+    pub ground_material_colour: Option<[f32; 3]>,
+    /// Grass density multiplier of the single-tree ground props, 0 to 1.
+    pub grass_density: Option<f32>,
+    /// Rock scatter multiplier of the single-tree ground props, 0 to 1.
+    pub rock_scatter: Option<f32>,
     /// A shader graph JSON file loaded for the target material.
     pub shader_graph: Option<String>,
     /// The material the shader flags change: bark, leaf or snow.
@@ -2441,6 +2449,107 @@ impl SceneOptions {
         }
         if let Some(value) = parsed.option("material-seed") {
             options.material_seed = Some(parse_u64(value, "material-seed")?);
+        }
+        // Lighting and look. Time of day and sky presets apply first, then the
+        // individual values override them.
+        if let Some(value) = parsed.option("time-of-day") {
+            let look = options
+                .look
+                .get_or_insert_with(crate::tree::look::Look::default);
+            look.time_of_day = parse_f32(value, "time-of-day")?;
+            look.apply_time_of_day();
+        }
+        if let Some(value) = parsed.option("sky-preset") {
+            let preset = crate::tree::look::SkyPreset::parse(value).ok_or_else(|| {
+                format!(
+                    "Cannot read --sky-preset '{value}'. Use clear, golden_hour, overcast, jungle, studio or night."
+                )
+            })?;
+            let look = options
+                .look
+                .get_or_insert_with(crate::tree::look::Look::default);
+            look.apply_sky_preset(preset);
+        }
+        let mut look_number = |parsed: &Parsed,
+                               key: &str,
+                               apply: &mut dyn FnMut(&mut crate::tree::look::Look, f32)|
+         -> Result<(), String> {
+            if let Some(value) = parsed.option(key) {
+                let number = parse_f32(value, key)?;
+                let look = options
+                    .look
+                    .get_or_insert_with(crate::tree::look::Look::default);
+                apply(look, number);
+            }
+            Ok(())
+        };
+        look_number(&parsed, "sun-elevation", &mut |l, v| l.sun_elevation = v)?;
+        look_number(&parsed, "sun-azimuth", &mut |l, v| l.sun_azimuth = v)?;
+        look_number(&parsed, "sun-intensity", &mut |l, v| l.sun_intensity = v)?;
+        look_number(&parsed, "sun-softness", &mut |l, v| l.sun_softness = v)?;
+        look_number(&parsed, "sky-brightness", &mut |l, v| l.sky_brightness = v)?;
+        look_number(&parsed, "ambient-intensity", &mut |l, v| {
+            l.ambient_intensity = v
+        })?;
+        look_number(&parsed, "exposure", &mut |l, v| l.exposure = v)?;
+        look_number(&parsed, "contrast", &mut |l, v| l.contrast = v)?;
+        look_number(&parsed, "gamma", &mut |l, v| l.gamma = v)?;
+        look_number(&parsed, "saturation", &mut |l, v| l.saturation = v)?;
+        look_number(&parsed, "shadow-strength", &mut |l, v| {
+            l.shadow_strength = v
+        })?;
+        look_number(&parsed, "shadow-softness", &mut |l, v| {
+            l.shadow_softness = v
+        })?;
+        look_number(&parsed, "fog-density", &mut |l, v| l.fog_density = v)?;
+        for (key, apply) in [
+            ("sun-colour", 0usize),
+            ("sky-colour", 1),
+            ("horizon-colour", 2),
+            ("ambient-colour", 3),
+            ("ground-bounce", 4),
+            ("fog-colour", 5),
+        ] {
+            let value = parsed
+                .option(key)
+                .or_else(|| parsed.option(&key.replace("colour", "color")));
+            if let Some(value) = value {
+                let colour = parse_shader_colour(value)?;
+                let look = options
+                    .look
+                    .get_or_insert_with(crate::tree::look::Look::default);
+                match apply {
+                    0 => look.sun_colour = colour,
+                    1 => look.sky_colour = colour,
+                    2 => look.horizon_colour = colour,
+                    3 => look.ambient_colour = colour,
+                    4 => look.ground_bounce = colour,
+                    _ => look.fog_colour = colour,
+                }
+            }
+        }
+        if let Some(value) = parsed.option("backdrop") {
+            let backdrop = crate::tree::look::LookBackdrop::parse(value).ok_or_else(|| {
+                format!(
+                    "Cannot read --backdrop '{value}'. Use sky_gradient, studio_neutral or dark_viewport."
+                )
+            })?;
+            let look = options
+                .look
+                .get_or_insert_with(crate::tree::look::Look::default);
+            look.backdrop = backdrop;
+        }
+        if let Some(value) = parsed
+            .option("ground-material-colour")
+            .or_else(|| parsed.option("ground-material-color"))
+        {
+            options.ground_material_colour = Some(parse_shader_colour(value)?);
+        }
+        if let Some(value) = parsed.option("grass-density") {
+            options.grass_density = Some(parse_f32(value, "grass-density")?);
+        }
+        if let Some(value) = parsed.option("rock-scatter") {
+            options.rock_scatter = Some(parse_f32(value, "rock-scatter")?);
         }
         options.shader_graph = parsed.option("shader-graph").map(str::to_owned);
         if let Some(value) = parsed.option("shader-target") {
@@ -3134,6 +3243,18 @@ pub fn apply_scene_options(scene: &mut SceneFile, options: &SceneOptions) -> Res
         scene.mode = SceneMode::Forest;
         scene.forest.ground_layer.on = true;
     }
+    if let Some(look) = &options.look {
+        scene.look = look.clamped();
+    }
+    if let Some(colour) = options.ground_material_colour {
+        scene.ground_props.ground_color = colour.map(|c| c.clamp(0.0, 2.0));
+    }
+    if let Some(value) = options.grass_density {
+        scene.ground_props.grass_density = value.clamp(0.0, 1.0);
+    }
+    if let Some(value) = options.rock_scatter {
+        scene.ground_props.rock_scatter = value.clamp(0.0, 1.0);
+    }
     if let Some(value) = options.leaf_translucency {
         scene.materials.leaf_translucency = value.clamp(0.0, 1.0);
     }
@@ -3587,6 +3708,37 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "bark-wetness",
         "material-variation",
         "material-seed",
+        "time-of-day",
+        "sun-elevation",
+        "sun-azimuth",
+        "sun-intensity",
+        "sun-colour",
+        "sun-color",
+        "sun-softness",
+        "sky-preset",
+        "sky-colour",
+        "sky-color",
+        "horizon-colour",
+        "horizon-color",
+        "sky-brightness",
+        "backdrop",
+        "ambient-intensity",
+        "ambient-colour",
+        "ambient-color",
+        "ground-bounce",
+        "exposure",
+        "contrast",
+        "gamma",
+        "saturation",
+        "shadow-strength",
+        "shadow-softness",
+        "fog-density",
+        "fog-colour",
+        "fog-color",
+        "ground-material-colour",
+        "ground-material-color",
+        "grass-density",
+        "rock-scatter",
         "shader-graph",
         "shader-target",
         "shader-preset",
@@ -3755,6 +3907,37 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "bark-wetness",
         "material-variation",
         "material-seed",
+        "time-of-day",
+        "sun-elevation",
+        "sun-azimuth",
+        "sun-intensity",
+        "sun-colour",
+        "sun-color",
+        "sun-softness",
+        "sky-preset",
+        "sky-colour",
+        "sky-color",
+        "horizon-colour",
+        "horizon-color",
+        "sky-brightness",
+        "backdrop",
+        "ambient-intensity",
+        "ambient-colour",
+        "ambient-color",
+        "ground-bounce",
+        "exposure",
+        "contrast",
+        "gamma",
+        "saturation",
+        "shadow-strength",
+        "shadow-softness",
+        "fog-density",
+        "fog-colour",
+        "fog-color",
+        "ground-material-colour",
+        "ground-material-color",
+        "grass-density",
+        "rock-scatter",
         "shader-graph",
         "shader-target",
         "shader-preset",
@@ -3978,6 +4161,37 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "bark-wetness",
         "material-variation",
         "material-seed",
+        "time-of-day",
+        "sun-elevation",
+        "sun-azimuth",
+        "sun-intensity",
+        "sun-colour",
+        "sun-color",
+        "sun-softness",
+        "sky-preset",
+        "sky-colour",
+        "sky-color",
+        "horizon-colour",
+        "horizon-color",
+        "sky-brightness",
+        "backdrop",
+        "ambient-intensity",
+        "ambient-colour",
+        "ambient-color",
+        "ground-bounce",
+        "exposure",
+        "contrast",
+        "gamma",
+        "saturation",
+        "shadow-strength",
+        "shadow-softness",
+        "fog-density",
+        "fog-colour",
+        "fog-color",
+        "ground-material-colour",
+        "ground-material-color",
+        "grass-density",
+        "rock-scatter",
         "shader-graph",
         "shader-target",
         "shader-preset",
@@ -4100,6 +4314,37 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "bark-wetness",
         "material-variation",
         "material-seed",
+        "time-of-day",
+        "sun-elevation",
+        "sun-azimuth",
+        "sun-intensity",
+        "sun-colour",
+        "sun-color",
+        "sun-softness",
+        "sky-preset",
+        "sky-colour",
+        "sky-color",
+        "horizon-colour",
+        "horizon-color",
+        "sky-brightness",
+        "backdrop",
+        "ambient-intensity",
+        "ambient-colour",
+        "ambient-color",
+        "ground-bounce",
+        "exposure",
+        "contrast",
+        "gamma",
+        "saturation",
+        "shadow-strength",
+        "shadow-softness",
+        "fog-density",
+        "fog-colour",
+        "fog-color",
+        "ground-material-colour",
+        "ground-material-color",
+        "grass-density",
+        "rock-scatter",
         "shader-graph",
         "shader-target",
         "shader-preset",
@@ -4496,11 +4741,15 @@ pub fn set_param(params: &mut TreeParams, key: &str, value: &str) -> Result<Stri
                 "needle" => LeafShapeKind::Needle,
                 "fan" => LeafShapeKind::Fan,
                 "oak" => LeafShapeKind::Oak,
-                "lance" => LeafShapeKind::Lance,
                 "sawtooth" | "toothed" => LeafShapeKind::Sawtooth,
+                "lance" | "willow" => LeafShapeKind::Lance,
+                "broad" | "banana" => LeafShapeKind::Broad,
+                "split" | "monstera" => LeafShapeKind::Split,
+                "frond" | "fern" => LeafShapeKind::Frond,
+                "palm" | "palmette" => LeafShapeKind::Palm,
                 _ => {
                     return Err(format!(
-                        "Cannot set {key}: use oval, heart, maple, needle, fan or oak."
+                        "Cannot set {key}: use oval, heart, maple, needle, fan, oak, lance, sawtooth, broad, split, frond or palm."
                     ));
                 }
             };
@@ -5103,10 +5352,11 @@ pub fn render_scene(
     }
     let materials = scene.seasonal_materials();
     let props = crate::tree::props::scene_props(&scene.ground_props, &scene.params, &tree);
-    let image = preview::render_scene_materials(
+    let image = preview::render_scene_materials_look(
         &tree,
         props.as_ref(),
         &materials,
+        &scene.look,
         width as usize,
         height as usize,
         tree.bounds,
