@@ -86,7 +86,24 @@ fn push_leaf(
         pivot,
         parent,
         keep_key: keep_key(params.seed, index),
-        tint: tint_of(params.seed, index, tint_amount),
+        tint: {
+            let mut tint = tint_of(params.seed, index, tint_amount);
+            // A few leaves carry an accent: bronze-red new growth and warm
+            // yellow leaves, so one plant is not one flat green. A splitmix
+            // hash spreads the accents evenly over the leaf indices.
+            let mut hash = (params.seed ^ 0x5EED_1234)
+                .wrapping_add((index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            hash ^= hash >> 33;
+            hash = hash.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+            hash ^= hash >> 33;
+            let accent = (hash >> 40) as f32 / (1u64 << 24) as f32;
+            if accent < 0.035 {
+                tint = [tint[0] * 6.0, tint[1] * 0.55, tint[2] * 0.55];
+            } else if accent < 0.085 {
+                tint = [tint[0] * 4.6, tint[1] * 1.10, tint[2] * 0.50];
+            }
+            tint
+        },
         cell: index as u32 % 4,
     });
 }
@@ -291,20 +308,24 @@ fn build_banana(
     *main_tubes = 1;
 
     let crown = spine[segments];
-    let leaves = (9.0 + params.leaf_density.clamp(0.0, 1.0) * 5.0)
+    // A banana carries many fronds at once: a full crown in two ranks, the
+    // inner ones upright and the outer ones arching out.
+    let leaves = (14.0 + params.leaf_density.clamp(0.0, 1.0) * 8.0)
         .round()
-        .clamp(7.0, 15.0) as usize;
+        .clamp(12.0, 22.0) as usize;
     let mut card_index = 0usize;
     for f in 0..leaves {
         let az = TAU * f as f32 / leaves as f32 + rng.range(-0.22, 0.22);
         let outward = Vec3::new(az.cos(), 0.0, az.sin());
         let side = Vec3::new(-az.sin(), 0.0, az.cos());
-        // Young inner leaves stand up; old outer leaves arch out and hang.
-        let age = f as f32 / (leaves - 1) as f32;
-        let start_angle = (16.0 + age * 40.0 + spread * 14.0 + rng.range(-5.0, 5.0))
-            .clamp(4.0, 78.0)
+        // Young inner leaves stand up; old outer leaves arch out and hang,
+        // with a second, fuller rank a little shorter between them.
+        let rank = if f % 2 == 0 { 0.0 } else { 0.35 };
+        let age = (f as f32 / (leaves - 1) as f32 + rank * 0.25).min(1.0);
+        let start_angle = (16.0 + age * 38.0 + spread * 14.0 + rng.range(-5.0, 5.0))
+            .clamp(4.0, 74.0)
             .to_radians();
-        let arch = (0.42 + age * 0.55 + droop * 0.35 + rng.range(-0.06, 0.08)).clamp(0.2, 1.4);
+        let arch = (0.42 + age * 0.42 + droop * 0.28 + rng.range(-0.06, 0.08)).clamp(0.2, 1.1);
         let petiole_length = height * (0.11 + 0.05 * age) * rng.range(0.90, 1.10);
         let root = crown + outward * (base_radius * 0.14) + Vec3::Y * 0.02;
         let petiole_segments = 4usize;
@@ -347,7 +368,7 @@ fn build_banana(
         );
         // The huge blade continues from the petiole tip: its midrib leaves at
         // the petiole angle plus the arch and can hang past vertical.
-        let blade_angle = start_angle + arch * 0.62;
+        let blade_angle = start_angle + arch * 0.46;
         let long_dir = safe_normalize(
             outward * blade_angle.sin() + Vec3::Y * blade_angle.cos() + side * rng.range(-0.1, 0.1),
             outward,
@@ -754,7 +775,14 @@ fn build_hibiscus(
             safe_normalize(normal.cross(Vec3::X), Vec3::Z)
         };
         let other = normal.cross(axis);
-        let tint = params.flower_tint;
+        // The bloom shares the leaf material, whose colour is a deep green, so
+        // the flower tint is scaled up into the red and amber the petal
+        // picture needs; cell 2 of the atlas is the red-boosted variant.
+        let tint = [
+            params.flower_tint[0] * 46.0,
+            params.flower_tint[1] * 0.72,
+            params.flower_tint[2] * 30.0,
+        ];
         for petal in 0..5 {
             let ang = TAU * petal as f32 / 5.0 + rng.range(-0.12, 0.12);
             let out = safe_normalize(axis * ang.cos() + other * ang.sin(), Vec3::X);
@@ -766,7 +794,7 @@ fn build_hibiscus(
                 center: center + out * (size * 0.38) + normal * (size * 0.06),
                 normal: petal_normal,
                 length: size * scale,
-                width_ratio: 0.9,
+                width_ratio: 1.0,
                 long_hint: petal_long,
                 angle: rng.range(-0.15, 0.15),
                 roll: rng.range(-0.25, 0.25),
@@ -781,7 +809,7 @@ fn build_hibiscus(
                     tint[1] * rng.range(0.9, 1.08),
                     tint[2] * rng.range(0.9, 1.08),
                 ],
-                cell: (6 + (*card_index % 2) as u32 * 3) % 16,
+                cell: 2,
             });
         }
         // Pale yellow stamen column in the middle of the bloom.
@@ -800,8 +828,8 @@ fn build_hibiscus(
             pivot: center,
             parent,
             keep_key: keep_key(params.seed, 950 + *card_index),
-            tint: [4.4, 3.4, 0.8],
-            cell: (8 + (*card_index % 2) as u32 * 4) % 16,
+            tint: [160.0, 5.5, 43.0],
+            cell: 2,
         });
     };
 
@@ -933,27 +961,31 @@ fn build_hibiscus(
                     0.16,
                 );
             }
-            let bloom_size = leaf_size * rng.range(0.95, 1.25);
-            bloom(
-                rng,
-                cards,
-                &mut card_index,
-                tip + Vec3::Y * (bloom_size * 0.12),
-                safe_normalize(shoot_out * 0.55 + Vec3::Y * 0.8, Vec3::Y),
-                bloom_size,
-                shoot_tube,
-                0.62,
-            );
+            // One bloom per stem on the first shoot only: a flowering shrub
+            // shows a handful of clear blooms, not a wall of petals.
+            if k == 0 {
+                let bloom_size = leaf_size * rng.range(0.50, 0.64);
+                bloom(
+                    rng,
+                    cards,
+                    &mut card_index,
+                    tip + shoot_out * (bloom_size * 0.20) + Vec3::Y * (bloom_size * 0.16),
+                    safe_normalize(shoot_out * 0.55 + Vec3::Y * 0.8, Vec3::Y),
+                    bloom_size,
+                    shoot_tube,
+                    0.62,
+                );
+            }
         }
         // A crown bloom at the stem tip.
         let tip = spine[segments];
-        let bloom_size = leaf_size * rng.range(1.0, 1.3);
+        let bloom_size = leaf_size * rng.range(0.55, 0.70);
         bloom(
             rng,
             cards,
             &mut card_index,
-            tip + Vec3::Y * (bloom_size * 0.12),
-            safe_normalize(outward * 0.45 + Vec3::Y * 0.85, Vec3::Y),
+            tip + outward * (bloom_size * 0.25) + Vec3::Y * (bloom_size * 0.20),
+            safe_normalize(outward * 0.55 + Vec3::Y * 0.80, Vec3::Y),
             bloom_size,
             stem,
             0.56,
