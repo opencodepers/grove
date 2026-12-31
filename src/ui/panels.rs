@@ -3885,7 +3885,7 @@ fn ground_props_controls(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState)
 /// current time of day and sky and the switch that opens the full Lighting
 /// controls.
 fn lighting_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
-    ui.add_space(2.0);
+    ui.add_space(1.0);
     ui.horizontal(|ui| {
         ui.add_space(9.0);
         ui.spacing_mut().item_spacing.x = 5.0;
@@ -3908,7 +3908,7 @@ fn lighting_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
                 "Show or hide the Lighting controls: time of day, sun, sky, ambient and fill, exposure and grade, shadows and fog. Every value is saved with the scene and drives the viewport and the preview.",
             );
     });
-    ui.add_space(2.0);
+    ui.add_space(1.0);
 }
 
 /// The Lighting controls: every look value as a real control with live
@@ -4185,9 +4185,10 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
                 && !props_open
                 && !state.lighting_open
             {
-                // Every section is at rest: draw no section rows here, so the
-                // node graph below keeps its room. (The Lighting row above
-                // took the place the collapsed Roots row used to hold.)
+                // Every section is at rest: keep the layout as it was so the
+                // node graph below keeps its room.
+                roots_section(ui, &theme, state);
+                ui.add_space(2.0);
             } else {
                 // Roots, Environment, Lighting and the Ground props together
                 // are taller than the panel on a laptop screen, so they scroll
@@ -4240,7 +4241,7 @@ pub(super) fn generation_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
         super::zones_panel::zones_strip(ui, &theme, state);
 
         // Control row.
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
         let mut x = row.left() + 10.0;
         let add = Rect::from_min_size(
             pos2(x, row.center().y - 13.0),

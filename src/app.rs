@@ -128,7 +128,7 @@ impl Default for Layout {
         Self {
             left_width: 300.0,
             right_width: 420.0,
-            generation_height: 535.0,
+            generation_height: 575.0,
             materials_height: 590.0,
             timeline_height: 210.0,
             visible: [true; 5],
