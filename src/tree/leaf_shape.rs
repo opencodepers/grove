@@ -588,67 +588,43 @@ fn banana_picture(u: f32, t: f32) -> ([f32; 3], f32) {
     (colour, alpha)
 }
 
-/// Areca palm: one frond of paired narrow pinnae sweeping toward the tip.
+/// Areca palm: one long, smooth-edged pinna of a frond, with a pale midrib
+/// and fine parallel veins. The palm builder places pinnae in pairs along each
+/// arching rachis.
 fn areca_picture(u: f32, t: f32) -> ([f32; 3], f32) {
-    let rach = 0.030 * (1.0 - 0.62 * t) + 0.010;
-    let mut alpha = leaf_sm(rach + 0.010, rach * 0.6, u) * leaf_sm(-0.005, 0.008, t) * leaf_sm(1.0, 0.985, t);
-    let mut blade = 0.0f32;
-    let mut vein = 0.0f32;
-    let pairs = 17;
-    for i in 0..pairs {
-        let ti = 0.05 + 0.86 * i as f32 / (pairs as f32 - 1.0);
-        let span = (leaf_pi() * (0.08 + 0.84 * ti)).sin().max(0.0).powf(0.75);
-        let len = 0.10 + 0.86 * span;
-        if u >= len {
-            continue;
-        }
-        let sweep = 0.10 + 0.17 * len;
-        let line = ti + sweep * (u / len);
-        let taper = (1.0 - (u / len).powf(1.7)).max(0.0).sqrt();
-        let hw = (0.030 + 0.014 * (1.0 - ti)) * taper + 0.003;
-        let d = (t - line).abs() / hw;
-        let mask = leaf_sm(1.12, 0.80, d);
-        if mask > 0.0 {
-            blade = blade.max(mask);
-            vein = vein.max(mask * leaf_sm(0.22, 0.02, d * 0.5));
-        }
+    let w = 0.90 * (leaf_pi() * t.powf(0.84)).sin().max(0.0).powf(0.62);
+    if w <= 0.004 {
+        return ([0.0; 3], 0.0);
     }
-    alpha = alpha.max(blade * leaf_sm(1.0, 0.985, t));
-    let colour = leaf_mix([54.0, 124.0, 40.0], [142.0, 198.0, 86.0], vein * 0.7);
-    let colour = leaf_mix(colour, [190.0, 190.0, 112.0], leaf_sm(rach + 0.006, rach * 0.5, u) * 0.85);
+    let alpha = leaf_sm(w + 0.030, w - 0.045, u);
+    let ratio = u / w.max(0.01);
+    let mut colour = leaf_mix([52.0, 122.0, 42.0], [150.0, 204.0, 92.0], leaf_sm(1.0, 0.05, ratio));
+    let phase = (t - 0.16 * u) * 34.0;
+    let vein = (phase - phase.round()).abs();
+    let vein = leaf_sm(0.16, 0.02, vein) * leaf_sm(0.02, 0.06, ratio * 0.05 + 0.02) * 0.42;
+    colour = leaf_mix(colour, [196.0, 224.0, 140.0], vein);
+    let rib = 0.075 * (1.0 - 0.5 * t);
+    colour = leaf_mix(colour, [210.0, 232.0, 154.0], leaf_sm(rib + 0.03, rib * 0.5, u) * 0.90);
     (colour, alpha)
 }
 
-/// Tree fern: a feathery compound frond with many toothed pinnae on a
-/// brown-green rachis.
+/// Tree fern: one serrated pinna with a brown-green midrib, placed in pairs
+/// along each arching frond by the tree fern builder.
 fn fern_picture(u: f32, t: f32) -> ([f32; 3], f32) {
-    let rach = 0.024 * (1.0 - 0.6 * t) + 0.008;
-    let mut alpha = leaf_sm(rach + 0.010, rach * 0.6, u) * leaf_sm(-0.005, 0.008, t) * leaf_sm(1.0, 0.985, t);
-    let mut blade = 0.0f32;
-    let mut vein = 0.0f32;
-    let pairs = 22;
-    for i in 0..pairs {
-        let ti = 0.04 + 0.88 * i as f32 / (pairs as f32 - 1.0);
-        let span = (leaf_pi() * (0.10 + 0.82 * ti)).sin().max(0.0).powf(0.80);
-        let len = 0.07 + 0.88 * span;
-        if u >= len {
-            continue;
-        }
-        let sweep = 0.06 + 0.13 * len;
-        let line = ti + sweep * (u / len);
-        let taper = (1.0 - (u / len).powf(1.4)).max(0.0).sqrt();
-        let teeth = 0.82 + 0.18 * (u * 96.0).sin();
-        let hw = 0.023 * taper * teeth + 0.002;
-        let d = (t - line).abs() / hw;
-        let mask = leaf_sm(1.15, 0.82, d);
-        if mask > 0.0 {
-            blade = blade.max(mask);
-            vein = vein.max(mask * leaf_sm(0.24, 0.02, d * 0.5));
-        }
+    let teeth = 0.84 + 0.16 * (t * 64.0).sin();
+    let w = 0.92 * (leaf_pi() * t.powf(0.86)).sin().max(0.0).powf(0.56) * teeth;
+    if w <= 0.004 {
+        return ([0.0; 3], 0.0);
     }
-    alpha = alpha.max(blade * leaf_sm(1.0, 0.985, t));
-    let colour = leaf_mix([92.0, 156.0, 64.0], [176.0, 214.0, 112.0], vein * 0.65);
-    let colour = leaf_mix(colour, [164.0, 150.0, 92.0], leaf_sm(rach + 0.006, rach * 0.5, u) * 0.85);
+    let alpha = leaf_sm(w + 0.030, w - 0.045, u);
+    let ratio = u / w.max(0.01);
+    let mut colour = leaf_mix([88.0, 152.0, 62.0], [172.0, 214.0, 110.0], leaf_sm(1.0, 0.05, ratio));
+    let phase = (t - 0.14 * u) * 30.0;
+    let vein = (phase - phase.round()).abs();
+    let vein = leaf_sm(0.16, 0.02, vein) * 0.38;
+    colour = leaf_mix(colour, [206.0, 232.0, 150.0], vein);
+    let rib = 0.070 * (1.0 - 0.5 * t);
+    colour = leaf_mix(colour, [176.0, 160.0, 96.0], leaf_sm(rib + 0.028, rib * 0.5, u) * 0.85);
     (colour, alpha)
 }
 

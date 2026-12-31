@@ -11,6 +11,7 @@ use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 
 mod forms_extra;
+mod species_builder;
 
 /// Leaf densities for LOD 0 to LOD 3. Every LOD keeps a subset of the same
 /// leaves, so the shape stays the same while the count falls.
@@ -180,7 +181,8 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
     let mut ribbons = Vec::new();
     let mut cards = Vec::new();
     let mut main_tubes = 0usize;
-    match params.form {
+    if !species_builder::build_named(params, rng, &mut tubes, &mut cards, &mut main_tubes) {
+        match params.form {
         PlantForm::Tree => {}
         PlantForm::Grass => {
             build_grass(params, rng, &mut tubes, &mut ribbons, &mut main_tubes);
@@ -219,6 +221,7 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
         }
         PlantForm::Climber => {
             forms_extra::build_climber(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+        }
         }
     }
     let mut structure = FormStructure {

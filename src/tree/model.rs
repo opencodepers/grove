@@ -596,6 +596,11 @@ pub struct TreeParams {
     /// The plant form this generator builds. Defaults to a tree.
     #[serde(default)]
     pub form: PlantForm,
+    /// A named plant builder that replaces the generic form: `monstera`,
+    /// `calathea`, `banana`, `areca_palm`, `tree_fern`, `red_ti`, `hibiscus`
+    /// or `clover`. Empty keeps the form's own builder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub species_builder: String,
     /// Seed for the random shape variation. The same seed makes the same tree.
     pub seed: u64,
     /// Height of the trunk, in meters.
@@ -923,6 +928,7 @@ impl Default for TreeParams {
     fn default() -> Self {
         Self {
             form: PlantForm::Tree,
+            species_builder: String::new(),
             leaf_kind: LeafKind::Cards,
             leaf_cards: 1,
             leaf_fold_degrees: 0.0,

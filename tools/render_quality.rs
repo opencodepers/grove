@@ -292,18 +292,18 @@ fn main() -> Result<(), String> {
             .map_err(|e| format!("Cannot create {}: {e}", closeup_dir.display()))?;
         // The close-up camera per plant: target height and distance in metres.
         let cameras: [(&str, f32, f32); 8] = [
-            ("monstera", 1.0, 6.5),
-            ("banana", 4.4, 19.0),
-            ("areca_palm", 4.2, 17.0),
-            ("tree_fern", 2.1, 8.2),
-            ("calathea", 0.7, 4.4),
-            ("red_ti", 0.9, 4.8),
-            ("hibiscus", 0.6, 2.6),
-            ("clover", 0.12, 1.1),
+            ("monstera", 0.85, 4.6),
+            ("banana", 2.3, 8.6),
+            ("areca_palm", 3.1, 11.5),
+            ("tree_fern", 1.9, 6.6),
+            ("calathea", 0.42, 2.7),
+            ("red_ti", 0.8, 3.6),
+            ("hibiscus", 0.62, 2.8),
+            ("clover", 0.07, 0.85),
         ];
         let mut closeup_props = grove::tree::props::GroundProps::default();
-        closeup_props.grass_density = 0.4;
-        closeup_props.rock_scatter = 0.15;
+        closeup_props.grass_density = 0.3;
+        closeup_props.rock_scatter = 0.0;
         for id in NEW_PLANTS {
             if let Some(only) = plant_filter
                 && only != id
@@ -317,12 +317,12 @@ fn main() -> Result<(), String> {
                 .expect("close-up camera");
             let mut plant_props = closeup_props.clone();
             if id == "clover" {
-                plant_props.grass_density = 0.15;
-                plant_props.rock_scatter = 0.05;
+                plant_props.grass_density = 0.08;
+                plant_props.rock_scatter = 0.0;
             }
             if id == "hibiscus" {
-                plant_props.grass_density = 0.25;
-                plant_props.rock_scatter = 0.05;
+                plant_props.grass_density = 0.18;
+                plant_props.rock_scatter = 0.0;
             }
             let options = RenderOptions {
                 preset: "bush".to_owned(),
@@ -333,10 +333,10 @@ fn main() -> Result<(), String> {
                 library_open: Some(false),
                 ground_props: Some(plant_props.clone()),
                 hide_timeline: true,
-                grid: Some(true),
+                grid: Some(false),
                 camera_target: Some([0.0, target_y, 0.0]),
                 camera_yaw: Some(0.55),
-                camera_pitch: Some(0.12),
+                camera_pitch: Some(0.30),
                 camera_distance: Some(distance),
                 width: 1440,
                 height: 900,
