@@ -94,8 +94,11 @@ struct CameraUniform {
     sky_top: [f32; 4],
     /// rgb sky horizon, w shadow softness.
     sky_horizon: [f32; 4],
-    /// xyz camera position, w unused.
+    /// xyz camera position, w light shafts strength (0..1).
     camera_pos: [f32; 4],
+    /// The view ray for screen ndc (0, 0), the ray step per unit ndc.x and the
+    /// ray step per unit ndc.y, so the sky gradient follows the real horizon.
+    sky_ray: [[f32; 4]; 3],
 }
 
 /// The one full-screen pass that darkens the crevices. `texel` is one pixel
@@ -1980,6 +1983,22 @@ impl SceneRenderer {
         } else {
             raw_eye
         };
+        // The ray of the screen centre and the ray steps along ndc x and y,
+        // from the inverse projection. The sky uses them to find the true
+        // horizon above the ground line.
+        let inverse = view_proj.inverse();
+        let far = |x: f32, y: f32| -> glam::Vec3 {
+            let p = inverse * glam::Vec4::new(x, y, 1.0, 1.0);
+            if p.w.abs() < 1e-9 {
+                glam::Vec3::ZERO
+            } else {
+                glam::Vec3::new(p.x / p.w, p.y / p.w, p.z / p.w) - eye.truncate()
+            }
+        };
+        let centre = far(0.0, 0.0);
+        let step_x = (far(1.0, 0.0) - far(-1.0, 0.0)) * 0.5;
+        let step_y = (far(0.0, 1.0) - far(0.0, -1.0)) * 0.5;
+        let ray = |v: glam::Vec3| [v.x, v.y, v.z, 0.0];
         let uniform = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
             // w is the light switch: 1 is lit, 0 is ambient only.
@@ -1996,7 +2015,16 @@ impl SceneRenderer {
             tone: look.tone,
             sky_top: look.sky_top,
             sky_horizon: look.sky_horizon,
-            camera_pos: [eye.x, eye.y, eye.z, 0.0],
+            camera_pos: [eye.x, eye.y, eye.z, self.look.light_shafts.clamp(0.0, 1.0)],
+            sky_ray: [
+                ray(step_x),
+                ray(step_y),
+                if centre.is_finite() && centre.length_squared() > 1e-12 {
+                    ray(centre)
+                } else {
+                    [0.0, 0.0, -1.0, 0.0]
+                },
+            ],
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
 
@@ -3601,8 +3629,11 @@ struct Camera {
     sky_top: vec4<f32>,
     // rgb sky horizon, w shadow softness.
     sky_horizon: vec4<f32>,
-    // xyz camera position.
+    // xyz camera position, w light shafts strength.
     camera_pos: vec4<f32>,
+    // The view ray of screen ndc (0, 0), then the ray steps along ndc.x and
+    // ndc.y: the sky uses them to follow the real horizon.
+    sky_ray: array<vec4<f32>, 3>,
 };
 
 struct Material {
@@ -4010,8 +4041,41 @@ fn shade(base: vec3<f32>, normal: vec3<f32>, front: bool) -> vec3<f32> {
 // Apply the look grade to lit linear light and encode it for the sRGB target:
 // exposure, contrast around mid grey, saturation, aerial fog by distance and
 // gamma. The same steps as `PreviewLight::finish` in src/tree/look.rs.
+// Sun shafts through the canopy: warm bands of direct sun laid across the
+// world along the light direction. The pattern lives on a plane across the
+// light, so every surface (ground, bark, leaf) picks up the same slanted
+// beams; the sky pass adds a matching warm glow near the sun.
+fn shaft_light(world: vec3<f32>) -> f32 {
+    let strength = camera.camera_pos.w;
+    if (strength <= 0.001 || camera.light_dir.w <= 0.5) {
+        return 0.0;
+    }
+    let sun = normalize(camera.light_dir.xyz);
+    var across = cross(sun, vec3<f32>(0.0, 0.0, 1.0));
+    let len = length(across);
+    if (len < 1e-4) {
+        return 0.0;
+    }
+    across = across / len;
+    let along = cross(sun, across);
+    let p = vec3<f32>(dot(world, across) * 1.35, dot(world, along) * 0.42, 5.1);
+    let wobble = surface_noise(p * 1.9) * 0.9;
+    let n = surface_fbm(p + vec3<f32>(wobble, wobble * 0.5, 0.0));
+    let band = smoothstep(0.50, 0.66, n);
+    // A beam fades out right at the lens so it does not wash the foreground.
+    let d = length(world - camera.camera_pos.xyz);
+    let near = smoothstep(0.0, 2.0, d) * 0.75 + 0.25;
+    return band * strength * near;
+}
+
 fn finish(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     var c = max(color, vec3<f32>(0.0)) * camera.tone.x;
+    let shaft = shaft_light(world);
+    if (shaft > 0.001) {
+        // A beam lifts what it touches: it scales the lit colour and adds a
+        // little warm light, so dark leaves turn golden instead of grey.
+        c = c * (1.0 + shaft * 0.55) + camera.sun.rgb * shaft * 0.018;
+    }
     c = max((c - vec3<f32>(0.18)) * camera.tone.y + vec3<f32>(0.18), vec3<f32>(0.0));
     let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
     c = max(mix(vec3<f32>(luma), c, camera.tone.w), vec3<f32>(0.0));
@@ -4504,13 +4568,16 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     // A soft waxy sheen on leaves that face the sun.
     let graph_rough = select(material.maps.y, material.maps.y * (1.0 - material.shader_b.x) * 1.25, material.shader_a.x > 0.5);
     let gloss = min((1.0 - rough) * graph_rough, 1.0);
-    let sheen = pow(clamp(ndl * 0.5 + 0.5, 0.0, 1.0), 5.0) * gloss * 0.20 * light_on * canopy;
+    // Specular fades with the albedo: a dark leaf keeps its green under a
+    // highlight instead of washing out pale, and small glints stay small.
+    let albedo = clamp(dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)) * 9.0, 0.08, 1.0);
+    let sheen = pow(clamp(ndl * 0.5 + 0.5, 0.0, 1.0), 5.0) * gloss * 0.16 * albedo * light_on * canopy;
     lit = lit + sunlight * sheen;
     // A view-dependent glossy highlight: waxy leaves catch a bright gleam
     // where the half vector lines up with the tilted, bump-mapped normal.
     let half_dir = normalize(light + view);
     let shininess = mix(56.0, 7.0, clamp(rough, 0.0, 1.0));
-    let gleam = pow(max(dot(n, half_dir), 0.0), shininess) * gloss * 0.38
+    let gleam = pow(max(dot(n, half_dir), 0.0), shininess) * gloss * 0.30 * albedo
         * light_on * mix(0.30, 1.0, canopy);
     lit = lit + sunlight * gleam;
     // The Height slot lifts the upper leaves a little.
@@ -4691,12 +4758,40 @@ fn sky_fs(in: SkyOut) -> @location(0) vec4<f32> {
         let c = mix(bottom, top, t) * camera.ambient.w;
         return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
     }
-    // Sky gradient: horizon colour at the bottom, zenith at the top, with a
-    // soft warm glow low in the sky from the sun colour.
+    // Sky gradient: the ray direction of this pixel gives the real elevation,
+    // so the horizon colour sits at the horizon above the ground line and the
+    // zenith colour fills the top of the sky. A warm glow gathers low in the
+    // sky, strongest on the sun side, and the sun shafts add a soft sun glow.
+    let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, in.uv.y * 2.0 - 1.0);
+    var ray = camera.sky_ray[2].xyz + camera.sky_ray[0].xyz * ndc.x + camera.sky_ray[1].xyz * ndc.y;
+    if (length(ray) < 1e-6) {
+        ray = vec3<f32>(0.0, ndc.y, -1.0);
+    }
+    let dir = normalize(ray);
     let horizon = camera.sky_horizon.rgb;
     let zenith = camera.sky_top.rgb;
-    let glow = pow(1.0 - t, 3.0) * 0.12 * clamp(camera.sun.x, 0.0, 1.5);
-    let c = (mix(horizon, zenith, pow(t, 0.85)) + horizon * glow) * camera.ambient.w * camera.tone.x;
+    let up = clamp(dir.y, 0.0, 1.0);
+    let sun = normalize(camera.light_dir.xyz);
+    let sun_hue = clamp(
+        camera.sun.rgb / max(max(camera.sun.x, max(camera.sun.y, camera.sun.z)), 0.001),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
+    let dir_h = normalize(vec2<f32>(dir.x, dir.z) + vec2<f32>(1e-5, 0.0));
+    let sun_h = normalize(vec2<f32>(sun.x, sun.z) + vec2<f32>(1e-5, 0.0));
+    let side = clamp(dot(dir_h, sun_h) * 0.5 + 0.5, 0.0, 1.0);
+    let shafts = camera.camera_pos.w * camera.light_dir.w;
+    let low = pow(1.0 - up, 5.0);
+    let warm = mix(horizon, sun_hue, 0.45 + 0.35 * side);
+    // The zenith colour takes over quickly above the horizon, so the warm
+    // band stays a low glow and the sky above it is the sky colour.
+    let rise = 1.0 - exp(-up * 7.0);
+    var c = mix(horizon, zenith, rise);
+    c = c + warm * low * (0.12 + 0.30 * side * side) * (0.50 + 0.50 * shafts);
+    // A soft sun glow, strongest with the light shafts on.
+    let toward = max(dot(dir, sun), 0.0);
+    c = c + sun_hue * pow(toward, 24.0) * (0.06 + 0.34 * shafts);
+    c = c * camera.ambient.w * camera.tone.x;
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 

@@ -2502,6 +2502,7 @@ impl SceneOptions {
             l.shadow_softness = v
         })?;
         look_number(&parsed, "fog-density", &mut |l, v| l.fog_density = v)?;
+        look_number(&parsed, "light-shafts", &mut |l, v| l.light_shafts = v)?;
         for (key, apply) in [
             ("sun-colour", 0usize),
             ("sky-colour", 1),
@@ -3733,6 +3734,7 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "shadow-strength",
         "shadow-softness",
         "fog-density",
+        "light-shafts",
         "fog-colour",
         "fog-color",
         "ground-material-colour",
@@ -3932,6 +3934,7 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "shadow-strength",
         "shadow-softness",
         "fog-density",
+        "light-shafts",
         "fog-colour",
         "fog-color",
         "ground-material-colour",
@@ -4186,6 +4189,7 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "shadow-strength",
         "shadow-softness",
         "fog-density",
+        "light-shafts",
         "fog-colour",
         "fog-color",
         "ground-material-colour",
@@ -4339,6 +4343,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "shadow-strength",
         "shadow-softness",
         "fog-density",
+        "light-shafts",
         "fog-colour",
         "fog-color",
         "ground-material-colour",

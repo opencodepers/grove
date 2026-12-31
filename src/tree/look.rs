@@ -174,6 +174,10 @@ pub struct Look {
     pub fog_density: f32,
     /// Fog colour.
     pub fog_colour: [f32; 3],
+    /// Light shafts through the canopy (0..1): warm bands of sun across the
+    /// leaves and the ground and a warm glow near the sun in the sky. Off by
+    /// default; the Jungle sky preset turns them on.
+    pub light_shafts: f32,
 }
 
 impl Default for Look {
@@ -201,6 +205,7 @@ impl Default for Look {
             shadow_softness: 0.55,
             fog_density: 0.002,
             fog_colour: [0.72, 0.80, 0.88],
+            light_shafts: 0.0,
         }
     }
 }
@@ -250,6 +255,7 @@ impl Look {
             shadow_softness: finite(self.shadow_softness, d.shadow_softness).clamp(0.0, 1.0),
             fog_density: finite(self.fog_density, d.fog_density).clamp(0.0, 0.15),
             fog_colour: colour(self.fog_colour, d.fog_colour),
+            light_shafts: finite(self.light_shafts, d.light_shafts).clamp(0.0, 1.0),
         }
     }
 
@@ -298,6 +304,7 @@ impl Look {
                 self.ground_bounce = [0.34, 0.30, 0.20];
                 self.fog_density = 0.002;
                 self.fog_colour = [0.72, 0.80, 0.88];
+                self.light_shafts = 0.0;
                 self.backdrop = LookBackdrop::SkyGradient;
             }
             SkyPreset::GoldenHour => {
@@ -309,6 +316,7 @@ impl Look {
                 self.ground_bounce = [0.42, 0.28, 0.16];
                 self.fog_density = 0.004;
                 self.fog_colour = [0.92, 0.72, 0.52];
+                self.light_shafts = 0.0;
                 self.backdrop = LookBackdrop::SkyGradient;
             }
             SkyPreset::Overcast => {
@@ -320,17 +328,20 @@ impl Look {
                 self.ground_bounce = [0.30, 0.30, 0.28];
                 self.fog_density = 0.006;
                 self.fog_colour = [0.80, 0.83, 0.86];
+                self.light_shafts = 0.0;
                 self.backdrop = LookBackdrop::SkyGradient;
             }
             SkyPreset::Jungle => {
-                self.sky_colour = [0.42, 0.62, 0.80];
-                self.horizon_colour = [0.80, 0.90, 0.82];
+                self.sky_colour = [0.30, 0.52, 0.80];
+                self.horizon_colour = [0.72, 0.85, 0.86];
                 self.sky_brightness = 1.06;
                 self.ambient_intensity = 0.76;
                 self.ambient_colour = [0.86, 0.98, 0.88];
                 self.ground_bounce = [0.24, 0.36, 0.16];
                 self.fog_density = 0.008;
                 self.fog_colour = [0.70, 0.84, 0.76];
+                // The jungle look carries sun shafts through the canopy.
+                self.light_shafts = 1.0;
                 self.backdrop = LookBackdrop::SkyGradient;
             }
             SkyPreset::Studio => {
@@ -341,6 +352,7 @@ impl Look {
                 self.ambient_colour = [0.96, 0.96, 0.98];
                 self.ground_bounce = [0.32, 0.32, 0.32];
                 self.fog_density = 0.0;
+                self.light_shafts = 0.0;
                 self.backdrop = LookBackdrop::StudioNeutral;
             }
             SkyPreset::Night => {
@@ -352,6 +364,7 @@ impl Look {
                 self.ground_bounce = [0.10, 0.12, 0.18];
                 self.fog_density = 0.008;
                 self.fog_colour = [0.08, 0.11, 0.18];
+                self.light_shafts = 0.0;
                 self.backdrop = LookBackdrop::DarkViewport;
             }
         }

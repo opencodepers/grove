@@ -26,6 +26,7 @@ already a finished, readable daylight scene without touching a control.
 | Sky colour | RGB | clear blue zenith | Sky zenith colour |
 | Horizon colour | RGB | pale horizon | Sky horizon colour |
 | Sky brightness | 0.2 to 2 | 1.0 | Sky and backdrop brightness |
+| Light shafts | 0 to 1 | 0 (1 in the Jungle preset) | Sun shafts through the canopy: warm beams across the leaves and the ground, and a warm glow near the sun in the sky |
 | Ambient intensity | 0 to 2.5 | 0.66 | Sky fill light strength |
 | Ambient colour | RGB | cool sky tint | Sky fill light colour |
 | Ground bounce | RGB | warm earth | Light bounced up from the ground |
@@ -53,7 +54,8 @@ The look reaches the viewport through the camera uniform (`Camera` in
 - `tone`: x exposure multiplier, y contrast, z gamma, w saturation.
 - `sky_top`: rgb zenith colour, w backdrop code (0 sky gradient, 1 studio neutral, 2 dark viewport).
 - `sky_horizon`: rgb horizon colour, w shadow softness.
-- `camera_pos`: xyz camera position, used for rim light and fog distance.
+- `camera_pos`: xyz camera position for rim light and fog distance; w is the light shafts strength (0 to 1).
+- `sky_ray`: the view ray of screen ndc (0, 0), then the ray steps along ndc.x and ndc.y. `sky_fs` uses them to find the real horizon above the ground line, so the horizon colour sits at the horizon and the zenith colour fills the top of the sky. A warm glow gathers low in the sky, strongest on the sun side, from the horizon colour blended toward the sun hue.
 
 Leaves are wrapped-lit, keep their green on the shaded side from subsurface
 scatter and translucency, glow warm when back-lit, catch a rim light where the
@@ -61,6 +63,17 @@ view runs along the blade, and get a waxy sheen on sun-facing leaves. Trees cast
 a soft contact shadow blob under the crown whose strength and softness follow
 the look. The sky and backdrop follow the sky colours, brightness and backdrop
 option.
+
+**Light shafts.** `shaft_light` in the fragment shader (`src/renderer.rs`) lays
+warm sun bands along the light direction: a smooth noise field on a plane
+across the sun, so the ground, bark and leaves all pick up the same slanted
+beams, fading near the lens. `finish` adds `sun colour × band × strength × 0.16`
+before the grade. `sky_fs` adds a soft sun glow that grows with the shaft
+strength. The control is `Look.light_shafts` (0 to 1): off by default, set to 1
+by the **Jungle** sky preset and to 0 by the other presets. It works in the
+desktop viewport and the browser build: the shafts need no depth texture, so
+both draw the same beams. The small software preview and exports keep the
+plain look.
 
 ## Software preview
 
@@ -81,8 +94,8 @@ preview with the same values, and the preview background follows the backdrop
   `sun_intensity`, `sun_colour`, `sun_softness`, `sky_colour`, `horizon_colour`,
   `sky_brightness`, `ambient_intensity`, `ambient_colour`, `ground_bounce`,
   `exposure`, `contrast`, `gamma`, `saturation`, `shadow_strength`,
-  `shadow_softness`, `fog_density`, `fog_colour`).
-- Browser review URL: every look value, so `?time-of-day=18&sky-preset=golden_hour&backdrop=studio_neutral&sun-elevation=17&sun-azimuth=58&sun-intensity=1.32&sun-softness=0.6&sun-colour=1.22,0.84,0.52&sky-colour=0.3,0.42,0.68&horizon-colour=0.98,0.62,0.36&sky-brightness=1.1&ambient-intensity=0.68&ambient-colour=0.86,0.84,0.96&ground-bounce=0.42,0.32,0.2&exposure=0.15&contrast=1.05&gamma=1.0&saturation=1.1&shadow-strength=0.55&shadow-softness=0.5&fog-density=0.004&fog-colour=0.93,0.76,0.58&lighting-open=1`. Colours are `r,g,b` triples; a value is clamped into its range like the panel sliders.
+  `shadow_softness`, `fog_density`, `fog_colour`, `light_shafts`).
+- Browser review URL: every look value, so `?time-of-day=18&sky-preset=golden_hour&backdrop=studio_neutral&sun-elevation=17&sun-azimuth=58&sun-intensity=1.32&sun-softness=0.6&sun-colour=1.22,0.84,0.52&sky-colour=0.3,0.42,0.68&horizon-colour=0.98,0.62,0.36&sky-brightness=1.1&light-shafts=0.8&ambient-intensity=0.68&ambient-colour=0.86,0.84,0.96&ground-bounce=0.42,0.32,0.2&exposure=0.15&contrast=1.05&gamma=1.0&saturation=1.1&shadow-strength=0.55&shadow-softness=0.5&fog-density=0.004&fog-colour=0.93,0.76,0.58&lighting-open=1`. Colours are `r,g,b` triples; a value is clamped into its range like the panel sliders.
 
 ## Proof and shots
 

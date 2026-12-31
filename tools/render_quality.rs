@@ -124,7 +124,7 @@ fn jungle_look() -> Look {
     look.ambient_intensity = 0.56;
     look.ambient_colour = [0.72, 0.82, 0.90];
     look.ground_bounce = [0.30, 0.34, 0.18];
-    look.fog_density = 0.010;
+    look.fog_density = 0.007;
     look.fog_colour = [0.50, 0.62, 0.50];
     look.contrast = 1.12;
     look.saturation = 1.16;
@@ -228,28 +228,39 @@ fn main() -> Result<(), String> {
         )?;
         render_set(
             "lighting-jungle",
-            |mode| RenderOptions {
-                preset: "bush".to_owned(),
-                species_library: Some("monstera".to_owned()),
-                theme: mode,
-                texture: Some(LEAF_TEXTURE.to_owned()),
-                look: Some(jungle_look()),
-                lighting_open: true,
-                generation_height: Some(840.0),
-                generation_scroll: Some(150.0),
-                hide_timeline: true,
-                grid: Some(false),
-                library_open: Some(false),
-                camera_target: Some([0.0, 0.8, 0.0]),
-                camera_yaw: Some(0.55),
-                camera_pitch: Some(0.3),
-                camera_distance: Some(4.4),
-                ..RenderOptions::default()
+            |mode| {
+                // No ground rocks in this shot: the pale boulder that sat a
+                // hand's width from the lens read as a washed-out, blurry
+                // foreground. Grass stays, thinner, and the camera stands on
+                // the sun side so the leaves are front lit.
+                let mut props = grove::tree::props::GroundProps::default();
+                props.grass_density = 0.35;
+                props.rock_scatter = 0.0;
+                RenderOptions {
+                    preset: "bush".to_owned(),
+                    species_library: Some("monstera".to_owned()),
+                    theme: mode,
+                    texture: Some(LEAF_TEXTURE.to_owned()),
+                    look: Some(jungle_look()),
+                    ground_props: Some(props),
+                    lighting_open: true,
+                    generation_height: Some(840.0),
+                    generation_scroll: Some(150.0),
+                    hide_timeline: true,
+                    grid: Some(false),
+                    library_open: Some(false),
+                    camera_target: Some([0.0, 0.85, 0.0]),
+                    camera_yaw: Some(1.55),
+                    camera_pitch: Some(0.22),
+                    camera_distance: Some(3.1),
+                    ..RenderOptions::default()
+                }
             },
-            "The Lighting section with the Jungle sky preset on a monstera: bright humid sky, green ambient bounce, lowered sun, light fog and deeper saturation, all set from the panel and saved with the plant.",
+            "The Lighting section with the Jungle sky preset on a monstera: the ray-based sky gradient with a warm horizon glow, the Light shafts control on, front-lit glossy leaves, green ambient bounce, lowered sun and deeper saturation, all set from the panel and saved with the plant. Ground rocks are off for this shot and the camera stands on the sun side, so the foreground is clean.",
             json!({
                 "species": "monstera",
-                "look": {"sky_preset": "jungle", "lighting_open": true},
+                "look": {"sky_preset": "jungle", "lighting_open": true, "light_shafts": 1.0},
+                "ground_props": {"grass_density": 0.35, "rock_scatter": 0.0},
             }),
         )?;
         // A studio backdrop with the lighting panel: the backdrop option and

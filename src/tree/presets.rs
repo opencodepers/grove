@@ -314,12 +314,15 @@ fn bush() -> Preset {
             leaf_density: 0.9,
             leaf_size: 0.1,
             leaf_aspect: 0.7,
+            // Real leaf meshes cut from the leaf picture: shaded, with a
+            // midrib and veins, instead of plain card quads.
+            leaf_placement: crate::model::LeafPlacement::Mesh,
             radial_segments: 6,
             segments_per_branch: 5,
             ..TreeParams::default()
         },
         [0.30, 0.24, 0.18],
-        [0.30, 0.52, 0.20],
+        [0.18, 0.40, 0.15],
         40.0,
         1.3,
     )

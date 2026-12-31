@@ -1,15 +1,17 @@
 {
   "files": [
-    "lighting-jungle-light-1440x900.png",
-    "lighting-jungle-dark-1440x900.png",
-    "lighting-jungle-light-1280x800.png",
-    "lighting-jungle-dark-1280x800.png"
+    "lighting-jungle-light-1440x900.png"
   ],
+  "ground_props": {
+    "grass_density": 0.35,
+    "rock_scatter": 0.0
+  },
   "look": {
+    "light_shafts": 1.0,
     "lighting_open": true,
     "sky_preset": "jungle"
   },
-  "notes": "The Lighting section with the Jungle sky preset on a monstera: bright humid sky, green ambient bounce, lowered sun, light fog and deeper saturation, all set from the panel and saved with the plant.",
+  "notes": "The Lighting section with the Jungle sky preset on a monstera: the ray-based sky gradient with a warm horizon glow, the Light shafts control on, front-lit glossy leaves, green ambient bounce, lowered sun and deeper saturation, all set from the panel and saved with the plant. Ground rocks are off for this shot and the camera stands on the sun side, so the foreground is clean.",
   "sizes": [
     "1440x900",
     "1280x800"

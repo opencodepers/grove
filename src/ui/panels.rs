@@ -4035,6 +4035,13 @@ fn lighting_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         "Brightness multiplier of the sky and backdrop.",
     );
     row(
+        "Light shafts",
+        &mut look.light_shafts,
+        0.0..=1.0,
+        2,
+        "Sun shafts through the canopy: warm beams across the leaves and the ground and a glow near the sun. Off by default; the Jungle sky preset turns them on.",
+    );
+    row(
         "Ambient",
         &mut look.ambient_intensity,
         0.0..=2.0,

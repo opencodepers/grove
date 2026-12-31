@@ -367,6 +367,9 @@ pub fn run() -> Result<(), JsValue> {
                             if let Some(value) = query_number("sky-brightness") {
                                 app.state.look.sky_brightness = value as f32;
                             }
+                            if let Some(value) = query_number("light-shafts") {
+                                app.state.look.light_shafts = value as f32;
+                            }
                             if let Some(value) = query_colour("ambient-colour") {
                                 app.state.look.ambient_colour = value;
                             }

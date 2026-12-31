@@ -1152,6 +1152,7 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         look_num!(shadow_strength, "shadow_strength", "shadowStrength");
         look_num!(shadow_softness, "shadow_softness", "shadowSoftness");
         look_num!(fog_density, "fog_density", "fogDensity");
+        look_num!(light_shafts, "light_shafts", "lightShafts");
         macro_rules! look_colour {
             ($field:ident, $snake:literal, $camel:literal) => {
                 for key in [$snake, $camel] {
@@ -2022,6 +2023,7 @@ fn tool_list() -> Vec<Value> {
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
                     "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "light_shafts": { "type": "number", "description": "Sun shafts through the canopy (0 to 1). Off by default; the Jungle sky preset turns them on." },
                     "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
                     "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
                     "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
@@ -2225,6 +2227,7 @@ fn tool_list() -> Vec<Value> {
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
                     "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "light_shafts": { "type": "number", "description": "Sun shafts through the canopy (0 to 1). Off by default; the Jungle sky preset turns them on." },
                     "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
                     "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
                     "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
@@ -2413,6 +2416,7 @@ fn tool_list() -> Vec<Value> {
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
                     "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "light_shafts": { "type": "number", "description": "Sun shafts through the canopy (0 to 1). Off by default; the Jungle sky preset turns them on." },
                     "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
                     "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
                     "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
@@ -2577,6 +2581,7 @@ fn tool_list() -> Vec<Value> {
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
                     "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "light_shafts": { "type": "number", "description": "Sun shafts through the canopy (0 to 1). Off by default; the Jungle sky preset turns them on." },
                     "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
                     "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
                     "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
