@@ -283,13 +283,16 @@ fn normal_map(image: &RgbaImage, columns: u32, rows: u32, cell: u32) -> RgbaImag
         }
         let pixel = image.get_pixel(origin_x + x, origin_y + y);
         if pixel[3] == 0 {
-            return 0.0;
+            // Cut-out texels read as a mid tone, not black: the splits and the
+            // leaf edge then get a gentle slope instead of a cliff that would
+            // tilt the shading normal backwards near every hole.
+            return 0.45;
         }
         let l =
             (0.299 * pixel[0] as f32 + 0.587 * pixel[1] as f32 + 0.114 * pixel[2] as f32) / 255.0;
         l
     };
-    let strength = 2.4f32;
+    let strength = 1.4f32;
     for row in 0..rows {
         for column in 0..columns {
             let origin_x = column * cell;

@@ -592,12 +592,15 @@ pub fn append_leaf(
     let local = unit_leaf_mesh(spec);
     let scale = spec.length.max(0.0);
     let base = target.positions.len() as u32;
-    // A per-leaf bend and cup, from the leaf's own wind phase so the same
-    // leaf always bends the same way. The tip droops along the normal and
-    // the blade cups a little across its width, so close leaves are not
-    // flat frozen cut-outs.
-    let curl = (phase * 1.7).sin() * 0.6 + (phase * 2.9 + 0.6).sin() * 0.4;
-    let cup = (phase * 0.9 + 1.3).sin();
+    // A per-leaf bend, curl, cup and twist, from the leaf's own wind phase so
+    // the same leaf always bends the same way. The midrib droops and the tip
+    // curls further down along the normal, the blade cups across its width,
+    // and the whole blade rolls about its midrib toward the tip, so no leaf
+    // is a flat plane and a leaf seen edge on shows a curved rim.
+    let droop = 0.10 + 0.05 * (phase * 1.3 + 0.4).sin();
+    let curl = 0.16 + 0.09 * (phase * 1.7 + 2.1).sin();
+    let cup = 0.10 * (0.55 + 0.45 * (phase * 0.9 + 1.3).sin());
+    let twist = 0.24 * (phase * 2.1 + 0.7).sin();
     // A per-leaf normal tilt drawn from the leaf's own phase, so two leaves at
     // the same angle still catch the sun and the gloss highlight differently.
     let tilt_short = (phase * 2.3 + 0.4).sin() * 0.12;
@@ -607,15 +610,26 @@ pub fn append_leaf(
     let tilt_len = (1.0 + tilt_short * tilt_short + tilt_long * tilt_long).sqrt();
     let length = spec.length.max(1e-5);
     for index in 0..local.positions.len() {
-        let mut point = Vec3::from_array(local.positions[index]) * scale;
+        let point = Vec3::from_array(local.positions[index]) * scale;
         let yn = (point.y / length + 0.5).clamp(0.0, 1.0);
         let xn = (point.x / length).clamp(-1.0, 1.0);
-        point.z += spec.length * (curl * 0.15 * yn * yn + cup * 0.09 * xn * xn);
-        let position = center + short * point.x + long * point.y + normal * point.z;
+        // Droop and tip curl pull the midrib down along the leaf normal; the
+        // cup lifts the two halves of the blade toward the normal.
+        let drop = length * (droop * yn * yn + curl * yn * yn * yn);
+        let lift = point.z - drop + length * cup * xn * xn;
+        let (sin_a, cos_a) = (twist * yn).sin_cos();
+        let lateral = point.x * cos_a - lift * sin_a;
+        let lift = point.x * sin_a + lift * cos_a;
+        let position = center + short * lateral + long * point.y + normal * lift;
         let local_normal = Vec3::from_array(local.normals[index]);
-        let world_normal = short * (local_normal.x + tilt_short * local_normal.z)
-            + long * (local_normal.y + tilt_long * local_normal.z)
-            + normal * (local_normal.z * tilt_len);
+        // The normal turns with the twist, and tilts along the leaf by the
+        // slope of the droop at this point of the midrib.
+        let n_lateral = local_normal.x * cos_a - local_normal.z * sin_a;
+        let n_lift = local_normal.x * sin_a + local_normal.z * cos_a;
+        let slope = 2.0 * droop * yn + 3.0 * curl * yn * yn;
+        let world_normal = short * (n_lateral + tilt_short * n_lift)
+            + long * (local_normal.y + slope * n_lift + tilt_long * n_lift)
+            + normal * (n_lift * tilt_len);
         target.positions.push(position.to_array());
         target
             .normals

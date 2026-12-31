@@ -320,16 +320,17 @@ fn main() -> Result<(), String> {
         let closeup_dir = Path::new(DIR);
         fs::create_dir_all(closeup_dir)
             .map_err(|e| format!("Cannot create {}: {e}", closeup_dir.display()))?;
-        // The close-up camera per plant: target height and distance in metres.
-        let cameras: [(&str, f32, f32); 8] = [
-            ("monstera", 0.85, 4.6),
-            ("banana", 2.3, 8.6),
-            ("areca_palm", 3.1, 11.5),
-            ("tree_fern", 1.9, 6.6),
-            ("calathea", 0.42, 2.7),
-            ("red_ti", 0.8, 3.6),
-            ("hibiscus", 0.62, 2.8),
-            ("clover", 0.07, 0.85),
+        // The close-up camera per plant: target height, distance and pitch,
+        // framed so the leaves fill the viewport.
+        let cameras: [(&str, f32, f32, f32); 8] = [
+            ("monstera", 0.85, 3.1, 0.22),
+            ("banana", 3.15, 6.0, 0.03),
+            ("areca_palm", 3.1, 11.5, 0.12),
+            ("tree_fern", 1.9, 6.6, 0.20),
+            ("calathea", 0.42, 2.5, 0.34),
+            ("red_ti", 0.8, 3.2, 0.24),
+            ("hibiscus", 0.62, 2.6, 0.28),
+            ("clover", 0.06, 0.75, 0.42),
         ];
         let mut closeup_props = grove::tree::props::GroundProps::default();
         closeup_props.grass_density = 0.3;
@@ -340,9 +341,9 @@ fn main() -> Result<(), String> {
             {
                 continue;
             }
-            let (_, target_y, distance) = cameras
+            let (_, target_y, distance, pitch) = cameras
                 .iter()
-                .find(|(plant, _, _)| *plant == id)
+                .find(|(plant, _, _, _)| *plant == id)
                 .copied()
                 .expect("close-up camera");
             let mut plant_props = closeup_props.clone();
@@ -365,8 +366,10 @@ fn main() -> Result<(), String> {
                 hide_timeline: true,
                 grid: Some(false),
                 camera_target: Some([0.0, target_y, 0.0]),
-                camera_yaw: Some(0.55),
-                camera_pitch: Some(0.30),
+                // The sun sits at azimuth 122 degrees in the jungle look: the
+                // camera stands near it, so the leaf faces are front lit.
+                camera_yaw: Some(1.55),
+                camera_pitch: Some(pitch),
                 camera_distance: Some(distance),
                 width: 1440,
                 height: 900,

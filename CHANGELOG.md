@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Leaves at close range.** Every species leaf picture is now 512x512 and drawn without the per-pixel hash grain, so the pale speckle is gone. Each picture has its own outline: monstera keeps its heart shape with pointed basal lobes, deeper splits that stay joined along the midrib and four fenestrations; broadleaf (hibiscus, elephant ear) gets a basal fold, a saw-toothed edge and a drawn-out drip tip; banana gets a wide paddle with a drawn tip, heavier cross veins and wind tears; areca pinnae and tree-fern pinnae are drawn-out lanceolate blades with lobed edges; calathea keeps its feather bands, red ti its crimson blade, clover its heart and chevron. Every blade carries a pale tapering midrib with a dark groove beside it and side veins drawn into the picture (curved veins for broadleaf, veinlets for calathea, red ti and clover, parallel veins for banana, areca and tree fern, a vein into every monstera split), plus smooth colour drift inside one leaf, darker margins, rare yellow flecks and bronze and yellow leaf accents per plant. The leaf atlas normal map builds vein relief from the picture brightness with a gentler slope and a mid-tone cut-out so the splits do not tilt normals backwards; the leaf shader darkens back faces, and the translucency glow, sheen and gloss highlight are reduced so faces no longer read pale or white. Every leaf now bends and twists along its length: the midrib droops, the tip curls, the blade cups and rolls toward the tip, and the normal turns with the twist and the droop slope. Species-builder leaves are solid blades with real thickness, so a leaf seen edge on shows a rolled green rim. Close-ups are framed so the leaves fill the viewport (per-plant target height, distance and pitch; front-lit from the sun side). Shots: `docs/shots/quality/plant-*-1440x900.png`, `docs/shots/quality/vegetation-bush-*.png`.
+
 ## [0.17.0] - 2026-12-30
 
 ### Added

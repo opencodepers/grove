@@ -231,7 +231,15 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
         cards,
         main_tubes,
         roots: crate::tree::roots::build(params),
-        leaf_spec: params.leaf_spec(),
+        leaf_spec: {
+            let mut spec = params.leaf_spec();
+            // Species-builder leaves are solid blades with real thickness, so
+            // a leaf seen edge on shows a rolled green rim instead of a line.
+            if !params.species_builder.is_empty() && spec.thickness <= 1e-5 {
+                spec.thickness = (spec.length * 0.006).clamp(0.0025, 0.012);
+            }
+            spec
+        },
         mesh_leaves: params.leaf_placement == crate::model::LeafPlacement::Mesh
             || params
                 .custom_leaf

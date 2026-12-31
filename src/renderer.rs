@@ -4416,6 +4416,11 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (!front && material.back.w > 0.5) {
         base = material.back.rgb * texel.rgb * in.color;
     }
+    // The back of a leaf is a matte, slightly cooler green, never a flat pale
+    // or white card, so a folded leaf still reads as a leaf from behind.
+    if (!front) {
+        base = base * vec3<f32>(0.82, 0.88, 0.84);
+    }
     // Alpha Cutout keeps only the solid part of the card; Lit keeps the soft
     // edge, so the two modes give different pixels.
     // The threshold comes from the Opacity map slot and the leaf mask. The
@@ -4487,9 +4492,9 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let through = material.maps.w;
     let subsurface = material.extra.x;
     let back_light = max(-ndl, 0.0);
-    let glow = through * (0.26 + 0.92 * back_light) + subsurface * (0.16 + 0.34 * max(ndl, 0.0));
+    let glow = through * (0.20 + 0.62 * back_light) + subsurface * (0.14 + 0.28 * max(ndl, 0.0));
     let warmth = vec3<f32>(1.0 + through * 0.22, 1.0 + through * 0.28, 1.0 - through * 0.16);
-    lit = lit + base * glow * warmth * sunlight * mix(0.55, 1.0, canopy) * light_on * 0.62;
+    lit = lit + base * glow * warmth * sunlight * mix(0.55, 1.0, canopy) * light_on * 0.48;
     // Rim light: the thin edge of a leaf catches the sun where the view runs
     // along the blade, strongest on back-lit, translucent leaves.
     let view = normalize(camera.camera_pos.xyz - in.world);
@@ -4497,15 +4502,15 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let rim_light = rim * (0.06 + 0.32 * back_light) * light_on * mix(0.35, 1.0, canopy);
     lit = lit + sunlight * rim_light * (0.35 + through * 0.55) * (0.35 + base * 0.65);
     // A soft waxy sheen on leaves that face the sun.
-    let graph_rough = select(material.maps.y, material.maps.y * (1.0 - material.shader_b.x) * 1.6, material.shader_a.x > 0.5);
-    let gloss = (1.0 - rough) * graph_rough;
+    let graph_rough = select(material.maps.y, material.maps.y * (1.0 - material.shader_b.x) * 1.25, material.shader_a.x > 0.5);
+    let gloss = min((1.0 - rough) * graph_rough, 1.0);
     let sheen = pow(clamp(ndl * 0.5 + 0.5, 0.0, 1.0), 5.0) * gloss * 0.20 * light_on * canopy;
     lit = lit + sunlight * sheen;
     // A view-dependent glossy highlight: waxy leaves catch a bright gleam
     // where the half vector lines up with the tilted, bump-mapped normal.
     let half_dir = normalize(light + view);
     let shininess = mix(56.0, 7.0, clamp(rough, 0.0, 1.0));
-    let gleam = pow(max(dot(n, half_dir), 0.0), shininess) * gloss * 0.60
+    let gleam = pow(max(dot(n, half_dir), 0.0), shininess) * gloss * 0.38
         * light_on * mix(0.30, 1.0, canopy);
     lit = lit + sunlight * gleam;
     // The Height slot lifts the upper leaves a little.

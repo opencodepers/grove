@@ -324,6 +324,11 @@ fn materials(
 /// the previews and the exports cut the leaf silhouette from the texture.
 fn leaf_tex(mut materials: Materials, path: &str) -> Materials {
     materials.leaf_texture = path.to_owned();
+    // Vein relief: the atlas normal map is built from the picture brightness,
+    // so the pale midrib and side veins rise out of the blade at close range.
+    if materials.leaf_normal <= 0.0 {
+        materials.leaf_normal = 0.0;
+    }
     materials
 }
 
@@ -2515,12 +2520,12 @@ fn monstera() -> SpeciesFile {
         leaf_tex(
             materials(
                 [0.22, 0.30, 0.15],
-                [0.13, 0.36, 0.14],
+                [0.20, 0.46, 0.18],
                 palette(
-                    Some([0.18, 0.42, 0.16]),
-                    Some([0.13, 0.36, 0.14]),
-                    [0.20, 0.38, 0.15],
-                    Some([0.14, 0.35, 0.15]),
+                    Some([0.26, 0.52, 0.20]),
+                    Some([0.20, 0.46, 0.18]),
+                    [0.26, 0.46, 0.16],
+                    Some([0.20, 0.44, 0.18]),
                 ),
                 0.55,
                 0.5,
@@ -2550,7 +2555,7 @@ fn banana() -> SpeciesFile {
         branch_droop: 0.55,
         leaf_density: 0.75,
         leaf_size: 1.95,
-        leaf_aspect: 0.36,
+        leaf_aspect: 0.48,
         leaf_shape_kind: LeafShapeKind::Broad,
         leaf_fold_degrees: 20.0,
         leaf_stem: 0.0,
