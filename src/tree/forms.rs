@@ -1226,6 +1226,31 @@ impl FormStructure {
             leaves.fill_trunk_weights(&bounds);
         }
 
+        // Canopy shade for form-built plants: a leaf low on the plant sits in
+        // the shade of the crown above it, and a leaf at the top catches the
+        // full sun. The leaf shader reads this as the canopy depth (darker,
+        // deeper leaves at the foot, younger lighter ones at the tips). Petals
+        // keep their negative petal flag.
+        if leaves.shade.len() == leaves.positions.len() {
+            let mut lo = f32::INFINITY;
+            let mut hi = f32::NEG_INFINITY;
+            for (index, shade) in leaves.shade.iter().enumerate() {
+                if *shade >= 0.0 {
+                    let y = leaves.positions[index][1];
+                    lo = lo.min(y);
+                    hi = hi.max(y);
+                }
+            }
+            let span = (hi - lo).max(0.05);
+            for index in 0..leaves.positions.len() {
+                if leaves.shade[index] < 0.0 {
+                    continue;
+                }
+                let f = ((leaves.positions[index][1] - lo) / span).clamp(0.0, 1.0);
+                leaves.shade[index] = 0.50 + 0.50 * f.sqrt();
+            }
+        }
+
         let stats = MeshStats {
             branch_tris: bark.triangle_count(),
             cap_tris: 0,

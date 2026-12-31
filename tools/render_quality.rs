@@ -125,7 +125,7 @@ fn jungle_look() -> Look {
     look.ambient_colour = [0.72, 0.82, 0.90];
     look.ground_bounce = [0.30, 0.34, 0.18];
     look.fog_density = 0.007;
-    look.fog_colour = [0.50, 0.62, 0.50];
+    look.fog_colour = [0.40, 0.56, 0.48];
     look.contrast = 1.12;
     look.saturation = 1.16;
     look.shadow_strength = 0.72;
@@ -398,6 +398,39 @@ fn main() -> Result<(), String> {
                 closeups.push(name);
             }
         }
+    }
+
+    // A close single tree: the trunk fills the frame beside the lower crown,
+    // so the bark plates, furrows, cracks and knots and the veined leaves
+    // with their lighter edge rims read at once.
+    if wanted("vegetation") || wanted("closeups") || wanted("tree") {
+        let mut tree_props = grove::tree::props::GroundProps::default();
+        tree_props.grass_density = 0.55;
+        render_set(
+            "tree-closeup",
+            |mode| RenderOptions {
+                preset: "oak".to_owned(),
+                species_library: Some("magnolia".to_owned()),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                look: Some(jungle_look()),
+                ground_props: Some(tree_props.clone()),
+                library_open: Some(false),
+                hide_timeline: true,
+                grid: Some(false),
+                camera_target: Some([0.0, 2.6, 0.0]),
+                camera_yaw: Some(1.55),
+                camera_pitch: Some(0.10),
+                camera_distance: Some(5.6),
+                ..RenderOptions::default()
+            },
+            "One magnolia tree in the Jungle look, close enough to read the trunk and lower crown together: bark plates, furrows, hairline and cross cracks, knots with a dark eye and a raised collar, lichen flecks and moss at the foot, veined leaves with lighter edge rims, leaf-to-stem shadow and a soft contact shadow on the soil under the crown.",
+            json!({
+                "species": "magnolia",
+                "look": {"sky_preset": "jungle"},
+                "camera": {"distance_m": 5.6, "yaw": 1.55, "pitch": 0.10, "target_y": 2.6},
+            }),
+        )?;
     }
 
     if wanted("vegetation") || wanted("jungle") {

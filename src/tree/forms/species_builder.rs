@@ -214,6 +214,10 @@ fn build_petiole_rosette(
     let spread = params.spread.clamp(0.0, 1.0);
     let droop = params.branch_droop.clamp(0.0, 1.0);
     let sides = params.radial_segments.clamp(4, 8);
+    // Per-plant variation: each plant leans, spreads and droops a little
+    // differently from its own seed, so neighbours never look like copies.
+    let spread = (spread + rng.range(-0.09, 0.09)).clamp(0.0, 1.0);
+    let droop = (droop + rng.range(-0.10, 0.10)).clamp(0.0, 1.0);
     let segments = 7usize;
     let mut card_index = 0usize;
     *main_tubes = petioles;
@@ -318,6 +322,9 @@ fn build_banana(
     let spread = params.spread.clamp(0.0, 1.0);
     let droop = params.branch_droop.clamp(0.0, 1.0);
     let sides = params.radial_segments.clamp(8, 14);
+    // Per-plant variation from the plant's own seed: spread, droop and lean.
+    let spread = (spread + rng.range(-0.09, 0.09)).clamp(0.0, 1.0);
+    let droop = (droop + rng.range(-0.10, 0.10)).clamp(0.0, 1.0);
     let segments = 10usize;
     let lean = params.lean_degrees.to_radians();
     let seed_sway = (params.seed as f32 % 97.0) / 97.0 - 0.5;
@@ -503,16 +510,20 @@ fn build_frond_crown(
     let taper = params.taper.clamp(0.05, 1.0);
     let sides = params.radial_segments.clamp(6, 14);
     let segments = params.segments_per_branch.clamp(8, 16) as usize;
-    let lean = params.lean_degrees.to_radians();
+    // Per-plant variation from the plant's own seed: a wider taper range and
+    // a small lean and curve shift, so no two neighbouring trunks match.
+    let taper = (taper * rng.range(0.82, 1.18)).clamp(0.05, 1.0);
+    let curve = params.curve * rng.range(0.80, 1.20);
+    let lean = (params.lean_degrees + rng.range(-3.0, 3.0)).to_radians();
     let seed_sway = (params.seed as f32 % 97.0) / 97.0 - 0.5;
     let mut spine = Vec::with_capacity(segments + 1);
     let mut radii = Vec::with_capacity(segments + 1);
     for step in 0..=segments {
         let t = step as f32 / segments as f32;
-        let x = params.curve * height * 0.13 * t * t
+        let x = curve * height * 0.13 * t * t
             + lean.tan() * height * t * 0.5
             + seed_sway * height * 0.018 * (t * PI).sin();
-        let z = params.curve * height * 0.05 * t * t - lean.tan() * height * t * 0.18
+        let z = curve * height * 0.05 * t * t - lean.tan() * height * t * 0.18
             + seed_sway * height * 0.012 * (t * PI * 1.3).sin();
         spine.push(Vec3::new(x, t * height, z));
         let flare = 1.0 + 0.22 * (1.0 - t).powi(3);
@@ -592,6 +603,14 @@ fn build_frond_crown(
     let aspect = params.leaf_aspect.clamp(0.06, 1.0);
     let spread = params.spread.clamp(0.0, 1.0);
     let droop = params.branch_droop.clamp(0.0, 1.0);
+    // Per-plant variation from the plant's own seed: frond count, spread,
+    // droop and leaf size all move a little, so crowns never repeat.
+    let fronds = (fronds as f32 + rng.range(-0.49, 0.49))
+        .round()
+        .clamp(6.0, 20.0) as usize;
+    let spread = (spread + rng.range(-0.10, 0.10)).clamp(0.0, 1.0);
+    let droop = (droop + rng.range(-0.10, 0.10)).clamp(0.0, 1.0);
+    let leaf_size = leaf_size * rng.range(0.86, 1.14);
     let mut card_index = 0usize;
     for f in 0..fronds {
         let az = TAU * f as f32 / fronds as f32 + rng.range(-0.22, 0.22);
@@ -717,15 +736,18 @@ fn build_cane(
     let sides = params.radial_segments.clamp(5, 8);
     let mut card_index = 0usize;
     *main_tubes = canes;
-    // Red ti's own bloom: a small five-petal pale pink flower with a deeper
-    // rose throat and a short yellow stamen, about a third of a leaf long.
+    // Red ti's own bloom: a small five-petal pale pink flower with a warm
+    // yellow throat and a short yellow stamen, about a third of a leaf long.
+    // The leaf shader multiplies the bloom colour by the leaf colour, which is
+    // linear ([0.162, 0.0116, 0.0241] for the species library leaf), so these
+    // tints are the linear petal colour divided by that leaf colour.
     let bloom_style = BloomStyle {
-        petal_tint: [3.6, 24.0, 13.0],
-        throat_tint: [1.1, 2.2, 2.4],
+        petal_tint: [5.5, 14.6, 6.1],
+        throat_tint: [6.17, 55.0, 2.6],
         cell: 0,
         petals: 5,
         stamen: 0.40,
-        stamen_tint: [3.6, 30.0, 3.0],
+        stamen_tint: [6.17, 64.7, 1.95],
         cup: 0.45,
         reflex: -0.22,
         swirl: 0.50,
@@ -878,25 +900,31 @@ fn build_hibiscus(
     let mut card_index = 0usize;
     *main_tubes = stems;
 
-    // The hibiscus bloom: five broad red-orange petals with a darker crimson
-    // throat and a long yellow stamen column. The petal and throat tints are
-    // vertex-colour multipliers on the leaf atlas (cell 2 is the red-boosted
-    // variant), scaled up out of the leaf's deep green.
+    // The hibiscus bloom: five broad warm red-orange petals with a yellow
+    // centre and a long yellow stamen column. The leaf shader multiplies the
+    // bloom colour by the leaf colour, which is linear ([0.0269, 0.162,
+    // 0.0241] for the species library leaf), so these tints are the linear
+    // petal colour divided by that leaf colour: the petal reads as an actual
+    // red-orange and never clips.
     let bloom_style = BloomStyle {
         petal_tint: [
-            params.flower_tint[0] * 46.0,
-            params.flower_tint[1] * 0.72,
-            params.flower_tint[2] * 30.0,
+            params.flower_tint[0] * 10.9,
+            params.flower_tint[1] * 1.58,
+            params.flower_tint[2] * 1.40,
         ],
         throat_tint: [
-            params.flower_tint[0] * 3.0,
-            params.flower_tint[1] * 0.16,
-            params.flower_tint[2] * 10.5,
+            params.flower_tint[0] * 10.9,
+            2.8 + params.flower_tint[1] * 2.2,
+            0.7 + params.flower_tint[2] * 1.34,
         ],
         cell: 2,
         petals: 5,
         stamen: 0.60,
-        stamen_tint: [20.0, 3.6, 7.5],
+        stamen_tint: [
+            params.flower_tint[0] * 10.9,
+            3.3 + params.flower_tint[1] * 2.56,
+            1.2 + params.flower_tint[2] * 1.74,
+        ],
         cup: 0.55,
         reflex: -0.16,
         swirl: 0.34,

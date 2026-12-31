@@ -1,0 +1,27 @@
+{
+  "camera": {
+    "distance_m": 5.6,
+    "pitch": 0.1,
+    "target_y": 2.6,
+    "yaw": 1.55
+  },
+  "files": [
+    "tree-closeup-light-1440x900.png",
+    "tree-closeup-dark-1440x900.png",
+    "tree-closeup-light-1280x800.png",
+    "tree-closeup-dark-1280x800.png"
+  ],
+  "look": {
+    "sky_preset": "jungle"
+  },
+  "notes": "One magnolia tree in the Jungle look, close enough to read the trunk and lower crown together: bark plates, furrows, hairline and cross cracks, knots with a dark eye and a raised collar, lichen flecks and moss at the foot, veined leaves with lighter edge rims, leaf-to-stem shadow and a soft contact shadow on the soil under the crown.",
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "species": "magnolia",
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

@@ -346,14 +346,16 @@ impl Look {
                 self.backdrop = LookBackdrop::SkyGradient;
             }
             SkyPreset::Jungle => {
-                self.sky_colour = [0.30, 0.52, 0.80];
-                self.horizon_colour = [0.72, 0.85, 0.86];
+                self.sky_colour = [0.20, 0.44, 0.76];
+                // A hazy green-teal horizon, darker than the sky above it, so
+                // the far ground melts into the horizon without a pale band.
+                self.horizon_colour = [0.36, 0.54, 0.56];
                 self.sky_brightness = 1.06;
                 self.ambient_intensity = 0.76;
                 self.ambient_colour = [0.86, 0.98, 0.88];
                 self.ground_bounce = [0.24, 0.36, 0.16];
                 self.fog_density = 0.008;
-                self.fog_colour = [0.70, 0.84, 0.76];
+                self.fog_colour = [0.40, 0.56, 0.48];
                 // The jungle look carries sun shafts through the canopy.
                 self.light_shafts = 1.0;
                 self.backdrop = LookBackdrop::SkyGradient;

@@ -64,29 +64,50 @@ The look reaches the viewport through the camera uniform (`Camera` in
 
 Leaves are wrapped-lit, keep their green on the shaded side from subsurface
 scatter and translucency, glow warm when back-lit, catch a rim light where the
-view runs along the blade, and get a waxy sheen on sun-facing leaves. Trees cast
-a soft contact shadow blob under the crown whose strength and softness follow
-the look. The sky and backdrop follow the sky colours, brightness and backdrop
-option.
+view runs along the blade, and get a waxy sheen on sun-facing leaves. Leaves
+low on a form-built plant carry a baked canopy shade (0.50 at the foot to 1.0 at
+the top): lower leaves sit in deeper shade and crown-tip leaves get a lighter,
+slightly yellower young-leaf tint, and a sky fill floor keeps every leaf a
+readable green in shadow. The sky and backdrop follow the sky colours,
+brightness and backdrop option.
+
+**Sun shadows.** A shadow pass before the scene draws the visible casters (the
+instanced forest and single-tree bark and leaf groups, plus roots, cards, rocks
+and grass) into a 2048 x 2048 `Rgba8Unorm` target where the red and green
+channels store 16-bit light-space depth (`pack_shadow_depth`,
+`unpack_shadow_depth`). The colour target works on the desktop `wgpu` build and
+on the browser WebGL2 build, which cannot sample depth textures, so one path
+serves both. `sun_shadow_matrix` fits an orthographic light box around the
+visible frustum (ray samples at 0.6 to 26 m with a margin), and `sun_shadow`
+reads the map with nine PCF taps: **Shadow softness** spaces the taps and
+**Shadow strength** sets how far the shadow darkens. Leaf, bark and ground
+fragments call it, so leaf shadows fall across the trunk and the crown shadows
+and soft contact shadows sit on the soil under every plant. The pass is skipped
+in Wireframe, Transparent and Studio and when Shadow strength is 0.
 
 **Light shafts.** The shafts are a true volumetric pass. `shaft_fs` in
 `src/renderer.rs` is a full-screen additive pass drawn after the scene and
 before the ambient occlusion pass, with no depth attachment. Each pixel
 reconstructs its world view ray from `sky_ray`, then marches 16 samples along
 the ray up to the beam length (`shaft.y`) or the ground plane, whichever comes
-first, with more samples near the lens. `beam_field` is the sunlit air in world
-space: a soft noise field on the plane across the sun (`across`, `along` and
-the drift along the sun direction), scaled by the beam width (`shaft.z`), so
-the beams are slanted columns through the canopy that break into sunlit
-stretches and shade along the light. Each sample is weighted by a near-lens
-fade and an exponential distance fade, the sum is normalised by the step size,
-and the result is scaled by the shaft strength, a forward-scattering term
-toward the sun and the sun's strength, then tinted by `shaft_colour` and added
-over the frame. The step start is offset per pixel with interleaved gradient
-noise from the pixel position, so the march never bands. Because the pass
-reads no depth texture and uses the same camera uniform as the desktop
-viewport, the desktop `wgpu` viewport and the browser `WebGPU` build draw the
-same beams. `sky_fs` adds a soft sun glow that grows with the shaft strength.
+first, with more samples near the lens. Every sample is tested against the
+shadow map with `sun_ray_open`: air glows only where nothing stands between
+that point and the sun, so the beams come out of canopy gaps and thin under a
+closed crown. The beam pattern is a fan of narrow wedges around the sun
+direction (`theta` from the view ray in the plane across the sun, with a slow
+world-space bend and a slow drift along the sun), so the shafts are separate
+columns of warm air with clear dark gaps instead of one even haze. Each sample
+is weighted by a near-lens fade and an exponential distance fade, the sum is
+normalised by the step size, and the result is scaled by the shaft strength, a
+forward-scattering term toward the sun and the sun's strength, then tinted by
+`shaft_colour`; the densest columns lift toward a warm pale core. The step start
+is offset per pixel with interleaved gradient noise from the pixel position, so
+the march never bands. Because the pass reads no depth texture and uses the
+same camera uniform as the desktop viewport, the desktop `wgpu` viewport and
+the browser WebGL2 build draw the same beams. `sky_fs` adds a soft sun glow
+that grows with the shaft strength. The ground haze mixes fully into
+`sky_gradient`, and the fog colour is converted from the look's sRGB value to
+linear light before the grade, so the horizon keeps its colour.
 The controls are `Look.light_shafts` (0 to 1, off by default, set to 1 by the
 **Jungle** sky preset and to 0 by the other presets), `light_shaft_length`,
 `light_shaft_width` and `light_shaft_colour`. The small software preview and

@@ -72,7 +72,10 @@ fn push_vertex(
     mesh.trunk.push(0.0);
     mesh.sway_response.push(1.0);
     mesh.flutter_response.push(1.0);
-    mesh.shade.push(1.0);
+    // A negative canopy shade marks a bloom petal in the leaf shader: the
+    // tint in the vertex colour is then the petal's own colour (red-orange
+    // to a yellow throat) instead of a multiplier on the green leaf base.
+    mesh.shade.push(-1.0);
     mesh.ao.push(1.0);
 }
 

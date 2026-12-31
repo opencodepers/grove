@@ -5,24 +5,7 @@
     "target_y": 2.2,
     "yaw": 5.2
   },
-  "closeups": [
-    "plant-monstera-1440x900.png",
-    "plant-monstera-1280x800.png",
-    "plant-banana-1440x900.png",
-    "plant-banana-1280x800.png",
-    "plant-areca_palm-1440x900.png",
-    "plant-areca_palm-1280x800.png",
-    "plant-tree_fern-1440x900.png",
-    "plant-tree_fern-1280x800.png",
-    "plant-calathea-1440x900.png",
-    "plant-calathea-1280x800.png",
-    "plant-red_ti-1440x900.png",
-    "plant-red_ti-1280x800.png",
-    "plant-hibiscus-1440x900.png",
-    "plant-hibiscus-1280x800.png",
-    "plant-clover-1440x900.png",
-    "plant-clover-1280x800.png"
-  ],
+  "closeups": [],
   "density": 28.0,
   "ecosystem_preset": "Tropical jungle",
   "files": [

@@ -104,7 +104,18 @@ struct CameraUniform {
     shaft: [f32; 4],
     /// rgb light shaft beam colour, w unused.
     shaft_colour: [f32; 4],
+    /// World space to the sun's shadow clip space (an orthographic box fitted
+    /// around the visible part of the scene).
+    light_view_proj: [[f32; 4]; 4],
+    /// x shadow strength (0..1), y shadow softness (0..1), z one shadow map
+    /// texel in UV, w 1 when the shadow map holds this frame's casters.
+    shadow: [f32; 4],
 }
+
+/// Side of the square sun shadow map, in texels. The map stores linear light
+/// depth in the red and green channels of an 8-bit colour target, so the same
+/// pass works on the desktop Vulkan build and the browser WebGL2 build.
+const SHADOW_SIZE: u32 = 2048;
 
 /// The one full-screen pass that darkens the crevices. `texel` is one pixel
 /// in UV space, so the shader can reach its neighbours in pixels.
@@ -163,7 +174,8 @@ struct GpuVertex {
     /// 1 for a leaf card or billboard card, 0 for bark and roots.
     leaf: f32,
     /// Sun and sky reaching this vertex, 0 to 1. 1 is fully lit; lower values
-    /// sit inside the crown shade.
+    /// sit inside the crown shade. A negative value marks a bloom petal (the
+    /// leaf shader then uses the vertex colour as the petal colour directly).
     shade: f32,
 }
 
@@ -461,6 +473,14 @@ pub struct SceneRenderer {
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     shaft_pipeline: wgpu::RenderPipeline,
+    /// The sun's shadow map pass: depth-only casters written as linear light
+    /// depth into a colour target, so desktop and browser can both sample it.
+    shadow_bark_pipeline: wgpu::RenderPipeline,
+    shadow_bark_instanced_pipeline: wgpu::RenderPipeline,
+    shadow_leaf_pipeline: wgpu::RenderPipeline,
+    shadow_leaf_instanced_pipeline: wgpu::RenderPipeline,
+    shadow_view: wgpu::TextureView,
+    shadow_depth_view: wgpu::TextureView,
     /// The depth-based ambient occlusion pass, and its uniform buffer.
     ao_pipeline: wgpu::RenderPipeline,
     ao_layout: wgpu::BindGroupLayout,
@@ -478,6 +498,10 @@ pub struct SceneRenderer {
     /// The wind clock last written to the instanced shader, in seconds.
     wind_time: Cell<f32>,
     camera_bind_group: wgpu::BindGroup,
+    /// The camera and wind bindings without the shadow map. The shadow pass
+    /// binds this one, because the shadow map is its render target and cannot
+    /// also be sampled in the same pass.
+    shadow_bind_group: wgpu::BindGroup,
     material_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
 
@@ -551,6 +575,19 @@ impl SceneRenderer {
                 // shader sways the trees, the fragment shader mixes leaf
                 // colour, leaf drop and snow from the same uniform.
                 uniform_entry(1, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                // The sun shadow map, read with textureLoad in the mesh, leaf,
+                // ground and shaft shaders. A plain float texture works on the
+                // browser WebGL2 backend, where depth textures cannot be read.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         );
         let material_layout = layout(
@@ -641,6 +678,62 @@ impl SceneRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // The sun shadow map: a colour target holding packed linear light
+        // depth, with its own depth attachment so the casters sort correctly.
+        let shadow_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sun shadow map"),
+            size: wgpu::Extent3d {
+                width: SHADOW_SIZE,
+                height: SHADOW_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let shadow_view = shadow_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let shadow_depth_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sun shadow depth"),
+            size: wgpu::Extent3d {
+                width: SHADOW_SIZE,
+                height: SHADOW_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let shadow_depth_view =
+            shadow_depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // The shadow pass binds the same camera layout with a tiny stand-in
+        // texture at binding 2: the real shadow map is that pass's render
+        // target and cannot be bound as a sampled texture at the same time.
+        let (shadow_stand_in, shadow_stand_in_view) = white_texture(device, queue);
+        let shadow_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow pass bind group"),
+            layout: &camera_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: forest_wind.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&shadow_stand_in_view),
+                },
+            ],
+        });
+        let _ = &shadow_stand_in;
         let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("camera bind group"),
             layout: &camera_layout,
@@ -652,6 +745,10 @@ impl SceneRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: forest_wind.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
                 },
             ],
         });
@@ -1057,6 +1154,71 @@ impl SceneRenderer {
             cache: None,
         });
 
+        // The sun shadow map pipelines: the same vertex shaders (instanced and
+        // single) driven by the light matrix, with a fragment shader that packs
+        // the light-space depth. No material bind group, so they share the
+        // camera layout.
+        let shadow_mesh_pipeline = |cull: Option<wgpu::Face>, label: &str, instanced: bool| {
+            let buffers = if instanced {
+                vec![Some(vertex_layout.clone()), Some(instance_layout.clone())]
+            } else {
+                vec![Some(vertex_layout.clone())]
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&camera_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(if instanced {
+                        "shadow_instanced_vs"
+                    } else {
+                        "shadow_vs"
+                    }),
+                    compilation_options: Default::default(),
+                    buffers: &buffers,
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("shadow_fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: cull,
+                    front_face: wgpu::FrontFace::Ccw,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: wgpu::StencilState::default(),
+                    // A small bias keeps the lit faces out of their own
+                    // shadow at grazing sun angles.
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let shadow_bark_pipeline =
+            shadow_mesh_pipeline(Some(wgpu::Face::Back), "sun shadow bark", false);
+        let shadow_bark_instanced_pipeline =
+            shadow_mesh_pipeline(Some(wgpu::Face::Back), "sun shadow bark instanced", true);
+        let shadow_leaf_pipeline = shadow_mesh_pipeline(None, "sun shadow leaf", false);
+        let shadow_leaf_instanced_pipeline =
+            shadow_mesh_pipeline(None, "sun shadow leaf instanced", true);
+
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("soft shadow pipeline"),
             layout: Some(&camera_pipeline_layout),
@@ -1209,6 +1371,12 @@ impl SceneRenderer {
             shadow_pipeline,
             sky_pipeline,
             shaft_pipeline,
+            shadow_bark_pipeline,
+            shadow_bark_instanced_pipeline,
+            shadow_leaf_pipeline,
+            shadow_leaf_instanced_pipeline,
+            shadow_view,
+            shadow_depth_view,
             ao_pipeline,
             ao_layout,
             ao_uniform,
@@ -1228,6 +1396,7 @@ impl SceneRenderer {
             look: crate::tree::look::Look::default(),
             wind_time: Cell::new(0.0),
             camera_bind_group,
+            shadow_bind_group,
             material_layout,
             sampler,
             bark,
@@ -2050,6 +2219,15 @@ impl SceneRenderer {
         let step_x = (far(1.0, 0.0) - far(-1.0, 0.0)) * 0.5;
         let step_y = (far(0.0, 1.0) - far(0.0, -1.0)) * 0.5;
         let ray = |v: glam::Vec3| [v.x, v.y, v.z, 0.0];
+        // The sun's shadow box, fitted around the part of the scene the camera
+        // can see. Casters between the sun and that box are included too.
+        let sun = glam::Vec3::from_array(self.look.sun_dir());
+        let cast_shadow = light_on
+            && !matches!(mode, DisplayMode::Wireframe)
+            && backdrop != Backdrop::Transparent
+            && self.look.backdrop != crate::tree::look::LookBackdrop::StudioNeutral
+            && self.look.shadow_strength > 0.001;
+        let light_matrix = sun_shadow_matrix(view_proj, sun);
         let uniform = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
             // w is the light switch: 1 is lit, 0 is ambient only.
@@ -2078,6 +2256,13 @@ impl SceneRenderer {
             ],
             shaft: look.shaft,
             shaft_colour: look.shaft_colour,
+            light_view_proj: light_matrix.to_cols_array_2d(),
+            shadow: [
+                self.look.shadow_strength.clamp(0.0, 1.0),
+                self.look.shadow_softness.clamp(0.0, 1.0),
+                1.0 / SHADOW_SIZE as f32,
+                if cast_shadow { 1.0 } else { 0.0 },
+            ],
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
 
@@ -2168,6 +2353,85 @@ impl SceneRenderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grove scene"),
         });
+        // The sun shadow pass: the casters from the light's point of view, in
+        // the same instanced or single-tree order as the scene pass below.
+        if cast_shadow && tree_visible {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("grove sun shadow pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.shadow_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        // Packed depth 1.0: nothing between this texel and the sun.
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 1.0,
+                            g: 1.0,
+                            b: 0.0,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+            let single = self.forest_groups.is_empty() && self.single_group.is_some();
+            if !self.forest_groups.is_empty() || single {
+                let groups: Vec<&GpuForestGroup> = if single {
+                    self.single_group
+                        .iter()
+                        .chain(self.single_fade_group.iter())
+                        .collect()
+                } else {
+                    self.forest_groups.iter().collect()
+                };
+                for group in &groups {
+                    if let Some(mesh) = &group.bark_mesh {
+                        pass.set_pipeline(&self.shadow_bark_instanced_pipeline);
+                        mesh.draw_instanced(
+                            &mut pass,
+                            &group.instance_buffer,
+                            group.instance_count,
+                        );
+                    }
+                    if let Some(mesh) = &group.leaf_mesh {
+                        pass.set_pipeline(&self.shadow_leaf_instanced_pipeline);
+                        mesh.draw_instanced(
+                            &mut pass,
+                            &group.instance_buffer,
+                            group.instance_count,
+                        );
+                    }
+                }
+            } else {
+                for mesh in [&self.bark_mesh, &self.root_mesh].into_iter().flatten() {
+                    pass.set_pipeline(&self.shadow_bark_pipeline);
+                    mesh.draw(&mut pass);
+                }
+                for mesh in [&self.leaf_mesh, &self.card_mesh].into_iter().flatten() {
+                    pass.set_pipeline(&self.shadow_leaf_pipeline);
+                    mesh.draw(&mut pass);
+                }
+                for mesh in [&self.prop_rock_mesh, &self.prop_grass_mesh]
+                    .into_iter()
+                    .flatten()
+                {
+                    pass.set_pipeline(&self.shadow_bark_pipeline);
+                    mesh.draw(&mut pass);
+                }
+            }
+        }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("grove scene pass"),
@@ -3321,6 +3585,101 @@ fn cards_uniform(mode: DisplayMode) -> MaterialUniform {
     }
 }
 
+/// The sun's shadow view-projection: an orthographic light box fitted around
+/// the part of the scene the camera can see. Sample points sit along the
+/// camera's view rays at a few depths, so a close-up plant and a wide forest
+/// both fill the map; the box reaches back toward the sun so casters above
+/// the frame still throw their shadow into it.
+fn sun_shadow_matrix(view_proj: Mat4, sun: glam::Vec3) -> Mat4 {
+    let sun = if sun.length_squared() > 1e-8 {
+        sun.normalize()
+    } else {
+        glam::Vec3::Y
+    };
+    let inverse = view_proj.inverse();
+    if !inverse.is_finite() {
+        return Mat4::IDENTITY;
+    }
+    let raw_eye = inverse.w_axis;
+    let eye = if raw_eye.w.abs() > 1e-6 {
+        raw_eye / raw_eye.w
+    } else {
+        raw_eye
+    };
+    let eye3 = eye.truncate();
+    let ray_at = |x: f32, y: f32| -> glam::Vec3 {
+        let p = inverse * glam::Vec4::new(x, y, 1.0, 1.0);
+        if p.w.abs() < 1e-9 {
+            glam::Vec3::ZERO
+        } else {
+            glam::Vec3::new(p.x / p.w, p.y / p.w, p.z / p.w) - eye3
+        }
+    };
+    let forward = {
+        let f = ray_at(0.0, 0.0);
+        if f.length_squared() > 1e-8 {
+            f.normalize()
+        } else {
+            glam::Vec3::NEG_Z
+        }
+    };
+    // The light view looks down the sun ray toward the scene, from an eye
+    // far back along the sun so every scene point sits in front of it.
+    let up = if sun.y.abs() > 0.95 {
+        glam::Vec3::Z
+    } else {
+        glam::Vec3::Y
+    };
+    let view = Mat4::look_to_rh(sun * 500.0, -sun, up);
+    let mut lo = glam::Vec3::splat(f32::INFINITY);
+    let mut hi = glam::Vec3::splat(f32::NEG_INFINITY);
+    let mut add = |p: glam::Vec3, lo: &mut glam::Vec3, hi: &mut glam::Vec3| {
+        let l = (view * p.extend(1.0)).truncate();
+        *lo = lo.min(l);
+        *hi = hi.max(l);
+    };
+    let depths = [0.6f32, 1.8, 4.0, 8.0, 15.0, 26.0];
+    let corners = [
+        (0.0f32, 0.0f32),
+        (1.0, 1.0),
+        (-1.0, 1.0),
+        (1.0, -1.0),
+        (-1.0, -1.0),
+    ];
+    for d in depths {
+        for &(x, y) in &corners {
+            let r = if x == 0.0 && y == 0.0 {
+                forward
+            } else {
+                let raw = ray_at(x, y);
+                if raw.length_squared() > 1e-8 && raw.dot(forward) > 0.0 {
+                    raw.normalize()
+                } else {
+                    continue;
+                }
+            };
+            add(eye3 + r * d, &mut lo, &mut hi);
+        }
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        return Mat4::IDENTITY;
+    }
+    let margin = 1.0;
+    // Light view z is negative in front of the light, so the nearest depth is
+    // -hi.z; reach 24 m back toward the sun for casters above the view.
+    let near = (0.05f32).max(-hi.z - 24.0);
+    let far = (-lo.z + 2.0).max(near + 4.0);
+    let ortho = Mat4::orthographic_rh(
+        lo.x - margin,
+        hi.x + margin,
+        lo.y - margin,
+        hi.y + margin,
+        near,
+        far,
+    );
+    ortho * view
+}
+
 fn layout(
     device: &wgpu::Device,
     label: &str,
@@ -3721,6 +4080,11 @@ struct Camera {
     shaft: vec4<f32>,
     // rgb light shaft beam colour.
     shaft_colour: vec4<f32>,
+    // World space to the sun shadow clip space.
+    light_view_proj: mat4x4<f32>,
+    // x shadow strength, y shadow softness, z one shadow texel, w 1 when the
+    // shadow map holds this frame's casters.
+    shadow: vec4<f32>,
 };
 
 struct Material {
@@ -3770,6 +4134,81 @@ struct ForestWind {
 @group(1) @binding(2) var material_sampler: sampler;
 @group(1) @binding(3) var normal_map: texture_2d<f32>;
 @group(1) @binding(4) var roughness_map: texture_2d<f32>;
+@group(0) @binding(2) var shadow_map: texture_2d<f32>;
+
+// The sun shadow map stores linear light depth packed into the red and green
+// channels of an 8-bit colour target (16 bits over the light box), so the same
+// map works on the desktop build and on the browser WebGL2 build, which
+// cannot read depth textures.
+fn pack_shadow_depth(depth: f32) -> vec4<f32> {
+    let v = clamp(depth, 0.0, 1.0) * 65535.0;
+    let hi = floor(v / 256.0);
+    let lo = v - hi * 256.0;
+    return vec4<f32>(hi / 255.0, lo / 255.0, 0.0, 1.0);
+}
+
+fn unpack_shadow_depth(texel: vec2<f32>) -> f32 {
+    return (texel.x * 255.0 * 256.0 + texel.y * 255.0) / 65535.0;
+}
+
+// How much sun reaches a world point: 1 in full sun and less inside the
+// shadow of any caster. The normal lifts the sample off its own surface and
+// the softness control spaces the nine filter taps further apart.
+fn sun_shadow(world: vec3<f32>, normal: vec3<f32>, offset: f32) -> f32 {
+    if (camera.shadow.w < 0.5 || camera.light_dir.w < 0.5) {
+        return 1.0;
+    }
+    let n = normalize(normal);
+    let sun = normalize(camera.light_dir.xyz);
+    let p = world + n * offset + sun * 0.015;
+    let clip = camera.light_view_proj * vec4<f32>(p, 1.0);
+    if (clip.w <= 1e-6) {
+        return 1.0;
+    }
+    let ndc = clip.xyz / clip.w;
+    let uv = ndc.xy * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z <= 0.0 || ndc.z >= 1.0) {
+        return 1.0;
+    }
+    let dims = vec2<i32>(textureDimensions(shadow_map));
+    let limit = dims - vec2<i32>(1);
+    let centre = vec2<i32>(uv * vec2<f32>(dims));
+    let step = 1 + i32(camera.shadow.y * 2.5);
+    let grazing = 1.0 - clamp(dot(n, sun), 0.0, 1.0);
+    let bias = 0.0014 + 0.005 * grazing * grazing;
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+            let at = clamp(centre + vec2<i32>(x, y) * step, vec2<i32>(0), limit);
+            let stored = unpack_shadow_depth(textureLoad(shadow_map, at, 0).rg);
+            if (ndc.z <= stored + bias) {
+                lit = lit + 1.0;
+            }
+        }
+    }
+    return mix(1.0, lit / 9.0, camera.shadow.x);
+}
+
+// One tap of the shadow map, for each step of the light shaft march: the air
+// sample is lit only where nothing stands between it and the sun.
+fn sun_ray_open(world: vec3<f32>) -> f32 {
+    if (camera.shadow.w < 0.5) {
+        return 1.0;
+    }
+    let clip = camera.light_view_proj * vec4<f32>(world, 1.0);
+    if (clip.w <= 1e-6) {
+        return 1.0;
+    }
+    let ndc = clip.xyz / clip.w;
+    let uv = ndc.xy * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z <= 0.0 || ndc.z >= 1.0) {
+        return 1.0;
+    }
+    let dims = vec2<i32>(textureDimensions(shadow_map));
+    let at = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
+    let stored = unpack_shadow_depth(textureLoad(shadow_map, at, 0).rg);
+    return select(0.0, 1.0, ndc.z <= stored + 0.006);
+}
 
 struct MeshIn {
     @location(0) position: vec3<f32>,
@@ -4075,6 +4514,38 @@ fn mesh_instanced_vs(in: InstancedIn) -> MeshOut {
     return out;
 }
 
+// The sun shadow pass: the same vertex positions as the scene pass, written
+// as packed light-space depth. Leaf cards cast their blade outline, so a
+// split monstera leaf throws a split shadow.
+struct ShadowOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) depth: f32,
+};
+
+@vertex
+fn shadow_vs(in: MeshIn) -> ShadowOut {
+    let clip = camera.light_view_proj * vec4<f32>(in.position, 1.0);
+    var out: ShadowOut;
+    out.clip_position = clip;
+    out.depth = clip.z / clip.w;
+    return out;
+}
+
+@vertex
+fn shadow_instanced_vs(in: InstancedIn) -> ShadowOut {
+    let pose = instanced_pose(in);
+    let clip = camera.light_view_proj * vec4<f32>(pose.world_rest + pose.offset, 1.0);
+    var out: ShadowOut;
+    out.clip_position = clip;
+    out.depth = clip.z / clip.w;
+    return out;
+}
+
+@fragment
+fn shadow_fs(in: ShadowOut) -> @location(0) vec4<f32> {
+    return pack_shadow_depth(in.depth);
+}
+
 // One pixel per mesh vertex: x is the vertex index inside a 4096 wide row,
 // y is the row plus 64 rows per instance. The tests read this target back to
 // hold the instanced shader's world position for every vertex to the CPU
@@ -4136,7 +4607,11 @@ fn finish(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     if (camera.fog.w > 0.0) {
         let d = length(world - camera.camera_pos.xyz);
         let f = clamp(1.0 - exp(-d * camera.fog.w), 0.0, 0.85);
-        c = mix(c, camera.fog.rgb, f);
+        // The fog colour is a look colour (sRGB), so it enters the linear
+        // grade as linear light: the far haze keeps the colour the user picked
+        // instead of washing out to a pale sheet.
+        let fog_linear = pow(clamp(camera.fog.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
+        c = mix(c, fog_linear, f);
     }
     return pow(c, vec3<f32>(1.0 / (2.2 * max(camera.tone.z, 0.1))));
 }
@@ -4300,14 +4775,79 @@ fn surface_fbm(p: vec3<f32>) -> f32 {
         + 0.15 * surface_noise(p * 4.11 + vec3<f32>(8.1, 2.2, 5.4));
 }
 
-// Bark furrows: the ridges run along the tube, so the grain follows uv.x
-// around the bark and the world height up the trunk.
-fn bark_ridge(world: vec3<f32>, around: f32) -> f32 {
-    let cx = cos(around) * 2.4 + world.x * 0.5;
-    let cz = sin(around) * 2.4 + world.z * 0.5;
-    let coarse = surface_fbm(vec3<f32>(cx * 1.7, world.y * 1.05 + cz * 0.3, cz * 1.7 + 3.1));
-    let fine = surface_noise(vec3<f32>(cx * 6.0, world.y * 2.2, cz * 6.0));
-    return smoothstep(0.34, 0.66, coarse * 0.82 + fine * 0.18);
+// One bark sample: vertical plates split by deep furrows and hairline cracks,
+// round knots with a dark eye and a raised collar, broad dark and light
+// patches, pale lichen flecks and moss that gathers in irregular patches,
+// densest near the foot of the plant. The pattern follows the tube's own
+// around coordinate and the world height, so it works on every trunk and
+// branch of every plant.
+struct BarkSample {
+    gain: vec3<f32>,
+    ridge: f32,
+    moss: f32,
+    knot: f32,
+}
+
+fn bark_at(uv: vec2<f32>, height: f32) -> BarkSample {
+    let around = uv.x * 6.2831853;
+    let cr = cos(around);
+    let sr = sin(around);
+    // A slow warp bends the ridges so they wander instead of running straight.
+    let warp = surface_fbm(vec3<f32>(cr * 1.3, height * 0.45, sr * 1.3) + vec3<f32>(2.0, 1.0, 7.0));
+    let cx = cr * 5.4 + warp * 2.4;
+    let cz = sr * 5.4 + warp * 2.4;
+    // Coarse plates and fine grain: tall and narrow, so they read as ridges
+    // running up the trunk.
+    let coarse = surface_fbm(vec3<f32>(cx, height * 0.70, cz));
+    let fine = surface_noise(vec3<f32>(cx * 2.6, height * 2.0, cz * 2.6));
+    let ridge = smoothstep(0.36, 0.62, coarse * 0.78 + fine * 0.22);
+    // Hairline cracks split a plate along the grain, and short cross cracks
+    // break it across.
+    let hair = smoothstep(0.70, 0.88, surface_noise(vec3<f32>(cx * 2.9 + 4.0, height * 0.85, cz * 2.9)))
+        * smoothstep(0.40, 0.62, ridge);
+    let band = smoothstep(0.68, 0.86, surface_noise(vec3<f32>(cx * 1.2 + 7.0, height * 2.4, cz * 1.2)))
+        * smoothstep(0.30, 0.55, fine);
+    // Knots: sparse cells hold a round eye with a dark centre and a raised
+    // collar, like the scars where a branch was lost.
+    let kq = vec3<f32>(cr * 1.5 + 10.0, height * 0.62, sr * 1.5 + 5.0);
+    let kc = floor(kq);
+    let jitter = vec3<f32>(
+        surface_hash(kc) - 0.5,
+        surface_hash(kc + vec3<f32>(3.7, 1.1, 5.3)) - 0.5,
+        surface_hash(kc + vec3<f32>(9.1, 4.3, 2.7)) - 0.5,
+    ) * 0.36;
+    let kf = fract(kq) - vec3<f32>(0.5) - jitter;
+    let kd = length(kf * vec3<f32>(1.0, 1.35, 1.0));
+    let kn = step(0.84, surface_hash(kc + vec3<f32>(17.0, 3.0, 11.0)));
+    let eye = 1.0 - smoothstep(0.045, 0.15, kd);
+    let collar = smoothstep(0.10, 0.20, kd) * (1.0 - smoothstep(0.22, 0.38, kd));
+    let knot = kn * clamp(eye + collar * 0.6, 0.0, 1.0);
+    // Dark and light patches across the whole trunk.
+    let blotch = surface_fbm(vec3<f32>(cr * 1.1, height * 0.32, sr * 1.1) + vec3<f32>(5.0, 2.0, 1.0));
+    var gain = mix(vec3<f32>(0.46, 0.44, 0.42), vec3<f32>(1.18, 1.10, 0.98), ridge);
+    gain *= mix(vec3<f32>(0.76, 0.74, 0.72), vec3<f32>(1.16, 1.10, 1.00), smoothstep(0.30, 0.72, blotch));
+    gain *= 1.0 - 0.50 * hair;
+    gain *= 1.0 - 0.34 * band;
+    gain *= 1.0 - 0.72 * kn * eye;
+    gain *= 1.0 + 0.26 * kn * collar;
+    // Pale lichen flecks sit on the plates between the furrows.
+    let fleck = smoothstep(0.76, 0.90, surface_noise(vec3<f32>(cr * 3.8 + 2.0, height * 2.3, sr * 3.8))) * ridge;
+    gain = mix(gain, vec3<f32>(0.80, 0.84, 0.72), fleck * 0.32);
+    // Moss gathers in irregular patches, densest near the damp foot.
+    let moss_field = surface_fbm(vec3<f32>(cr * 2.6 + 4.0, height * 2.1, sr * 2.6) + vec3<f32>(7.0, 3.0, 1.0));
+    let foot = clamp(1.0 - height / 2.3, 0.0, 1.0);
+    let moss_lo = 0.58 - 0.16 * foot;
+    let moss_hi = 0.78 - 0.14 * foot;
+    let moss = smoothstep(moss_lo, moss_hi, moss_field) * (0.16 + 0.84 * foot) * (0.50 + 0.50 * (1.0 - ridge));
+    // Furrows and cracks never go black: a thin stem whose UVs compress the
+    // furrows keeps a readable bark brown instead of a black twig.
+    gain = max(gain, vec3<f32>(0.55, 0.52, 0.50));
+    var result: BarkSample;
+    result.gain = gain;
+    result.ridge = ridge;
+    result.moss = moss;
+    result.knot = knot;
+    return result;
 }
 
 @fragment
@@ -4344,6 +4884,8 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let stone = material.detail.y;
     let around = in.uv.x * 6.28318;
     var ridge = 0.5;
+    var knot = 0.0;
+    var moss = 0.0;
     if (stone > 0.0) {
         // Ground rocks: mottled stone plates with a fine grain, so a boulder
         // reads as stone and not as bark.
@@ -4352,29 +4894,14 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         ridge = smoothstep(0.30, 0.70, mottle * 0.72 + grain * 0.28);
         raw = raw * mix(vec3<f32>(0.70, 0.70, 0.72), vec3<f32>(1.08, 1.06, 1.02), ridge);
     } else if (detail > 0.0) {
-        ridge = bark_ridge(in.world, around);
-        let mottle = surface_fbm(in.world * 0.9 + vec3<f32>(2.3, 0.7, 5.1));
-        let streak = surface_fbm(
-            vec3<f32>(cos(around) * 3.4, in.world.y * 1.9, sin(around) * 3.4) + in.world * 0.25
-        );
-        var tint = mix(vec3<f32>(0.58, 0.56, 0.54), vec3<f32>(1.18, 1.10, 1.00), ridge);
-        tint *= mix(
-            vec3<f32>(0.84, 0.82, 0.80),
-            vec3<f32>(1.14, 1.08, 0.98),
-            clamp(mottle * 0.65 + streak * 0.35, 0.0, 1.0),
-        );
-        raw = raw * tint;
-        // Small pale lichen flecks, mostly on the plates between furrows.
-        let fleck = smoothstep(0.74, 0.90, surface_noise(in.world * 5.5 + vec3<f32>(4.0, 1.0, 7.0)));
-        raw = mix(raw, vec3<f32>(0.40, 0.44, 0.35), fleck * ridge * 0.30);
-        // Soft green moss creeping up from the damp foot of the trunk.
-        let foot = clamp(1.0 - in.height / 2.2, 0.0, 1.0);
-        let moss = foot * foot * smoothstep(
-            0.2,
-            0.7,
-            surface_fbm(in.world * 1.9 + vec3<f32>(7.0, 3.0, 1.0)),
-        );
-        raw = mix(raw, raw * vec3<f32>(0.66, 1.06, 0.36) + vec3<f32>(0.015, 0.045, 0.0), moss * 0.75);
+        let bark = bark_at(in.uv, in.height);
+        ridge = bark.ridge;
+        knot = bark.knot;
+        moss = bark.moss;
+        raw = raw * bark.gain;
+        // Moss is its own matte green cloth over the bark, not a green tint of
+        // the furrows: it keeps the plate relief but loses the warm sheen.
+        raw = mix(raw, raw * vec3<f32>(0.44, 0.66, 0.28) + vec3<f32>(0.006, 0.018, 0.0), moss * 0.72);
     }
     var snow_amount = material.maps.z;
     if (season_tree) {
@@ -4402,7 +4929,10 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let shade_factor = clamp(in.shade, 0.0, 1.0);
     let soft = camera.sun.w;
     let wrap = clamp((dot(n, light) + soft * 0.30) / (1.0 + soft * 0.30), 0.0, 1.0);
-    let diffuse = wrap * camera.light_dir.w;
+    // Sun shadows: leaf shadows and the plant's own contact shadow fall on
+    // the bark; the moss cap stays matte.
+    let shadow = sun_shadow(in.world, n, 0.04);
+    let diffuse = wrap * camera.light_dir.w * shadow;
     let sky = 0.55 + 0.35 * clamp(n.y, -1.0, 1.0);
     let bounce = max(-n.y, 0.0);
     var lit = base
@@ -4418,14 +4948,18 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         lit = lit * mix(0.88, 1.08, ridge);
     }
     if (detail > 0.0) {
-        lit = lit * mix(0.86, 1.10, ridge);
-        let rough = clamp(0.62 + 0.26 * (1.0 - ridge) - gloss * 0.30, 0.08, 0.95);
+        // Plates catch the light and the deep furrows stay dark; a knot eye
+        // sinks below the surface and its collar stands proud.
+        lit = lit * mix(0.82, 1.12, ridge) * (1.0 - 0.22 * knot) * (1.0 - 0.18 * moss);
+        let rough = clamp(0.62 + 0.26 * (1.0 - ridge) - gloss * 0.30 + 0.25 * moss, 0.08, 0.97);
         let half_dir = normalize(light + vec3<f32>(0.0, 0.25, 0.55));
         let spec = pow(max(dot(n, half_dir), 0.0), 14.0)
             * (1.0 - rough)
             * 0.55
             * camera.light_dir.w
-            * mix(0.3, 1.0, shade_factor);
+            * shadow
+            * mix(0.3, 1.0, shade_factor)
+            * (1.0 - 0.8 * moss);
         lit = lit + camera.sun.rgb * spec;
     }
     // Bark bump adds a ridge pattern that catches the light.
@@ -4530,16 +5064,38 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (material.detail.z > 0.5 && season_active()) {
         leaf_colour = season_leaf_colour();
     }
+    // A bloom petal carries a negative canopy shade (see GpuVertex::shade): its
+    // vertex tint is then
+    // the petal's own colour, already divided by the leaf colour, so a bloom
+    // reads as warm red-orange with a yellow throat and keeps its colour in
+    // exports. The leaf picture only adds a gentle vein tonal shift.
+    let petal = in.shade < -0.5;
     var base = leaf_colour * texel.rgb * in.color;
     if (!front && material.back.w > 0.5) {
         base = material.back.rgb * texel.rgb * in.color;
     }
     // The back of a leaf is a matte, slightly cooler green, never a flat pale
-    // or white card, so a folded leaf still reads as a leaf from behind.
-    // The back of a leaf is darker and matte: a deep green underside, never a
-    // pale or white card, so a leaf that turns over still reads as a leaf.
-    if (!front) {
-        base = base * vec3<f32>(0.72, 0.80, 0.72);
+    // or white card, so a folded leaf still reads as a leaf from behind. It is
+    // a little darker than the front but never dark enough to read black.
+    if (petal) {
+        let vein = dot(texel.rgb, vec3<f32>(0.299, 0.587, 0.114));
+        base = leaf_colour * in.color * 0.80 * (0.72 + 0.55 * vein);
+        // Petals are lit from the front and the back: the back stays bright
+        // and only slightly warmer, never the dark leaf underside.
+        if (!front) {
+            base = base * vec3<f32>(0.94, 0.90, 0.84);
+        }
+    } else {
+        if (!front) {
+            base = base * vec3<f32>(0.88, 0.94, 0.86);
+        }
+        // Leaf albedo gain: the leaf pictures are painted dark, so a gain lifts
+        // every leaf to a fresh readable green.
+        base = base * 1.55 + vec3<f32>(0.005, 0.010, 0.003);
+        // Young leaves at the crown tips are lighter and a touch yellower than
+        // the older, deeper leaves low on the plant.
+        let age = smoothstep(0.70, 1.0, clamp(in.shade, 0.0, 1.0));
+        base = mix(base, base * vec3<f32>(1.10, 1.08, 0.84) + vec3<f32>(0.008, 0.011, 0.002), age * 0.32);
     }
     // Alpha Cutout keeps only the solid part of the card; Lit keeps the soft
     // edge, so the two modes give different pixels.
@@ -4594,19 +5150,23 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     }
     // Soft self-shadowing baked per leaf: inner and lower leaves sit in the
     // shade of the leaves above them, and the crown edge catches the sun.
-    let canopy = clamp(in.shade, 0.0, 1.0);
+    // A bloom petal sits in the open at the shoot tip, so it keeps full light.
+    let canopy = select(clamp(in.shade, 0.0, 1.0), 1.0, petal);
+    // Sun shadows from the shadow map: leaf shadows fall across other leaves
+    // and the trunk, and the canopy floor stays in deep shade.
+    let shadow = sun_shadow(in.world, n, 0.05);
     // Wrap lighting: a leaf keeps colour a little past the terminator, so the
     // crown reads soft instead of faceted.
     let ndl = dot(n, light);
     let sun_soft = camera.sun.w;
     let wrap = clamp((ndl + 0.42 + sun_soft * 0.25) / (1.42 + sun_soft * 0.25), 0.0, 1.0);
     let soft = wrap * wrap * (3.0 - 2.0 * wrap);
-    let sun = soft * light_on * mix(0.22, 1.0, canopy) * 1.3;
-    let sky = 0.50 + 0.30 * clamp(n.y, -1.0, 1.0);
-    let ambient = sky * 0.46 * mix(0.46, 1.0, canopy);
+    let sun = soft * light_on * mix(0.36, 1.0, canopy) * 1.24 * shadow;
+    let sky = 0.62 + 0.30 * clamp(n.y, -1.0, 1.0);
+    let ambient = sky * 1.02 * mix(0.62, 1.0, canopy);
     // Cool light from the sky above and a warm bounce from below.
     let fill = camera.ambient.rgb * ambient
-        + camera.bounce.rgb * max(-n.y, 0.0) * 0.20 * mix(0.50, 1.0, canopy);
+        + camera.bounce.rgb * max(-n.y, 0.0) * 0.22 * mix(0.55, 1.0, canopy);
     let sunlight = camera.sun.rgb;
     var lit = base * (fill + sunlight * sun);
     // Subsurface scatter and translucency: soft light keeps the shaded side of
@@ -4614,22 +5174,40 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let through = material.maps.w;
     let subsurface = material.extra.x;
     let back_light = max(-ndl, 0.0);
-    let glow = through * (0.20 + 0.62 * back_light) + subsurface * (0.14 + 0.28 * max(ndl, 0.0));
-    let warmth = vec3<f32>(1.0 + through * 0.22, 1.0 + through * 0.28, 1.0 - through * 0.16);
+    let glow = through * (0.24 + 0.70 * back_light) + subsurface * (0.16 + 0.30 * max(ndl, 0.0));
+    let warmth = vec3<f32>(1.0 + through * 0.30, 1.0 + through * 0.34, 1.0 - through * 0.20);
     // An underside seen from the back is lit by the light that passes through
     // the blade, so a back-lit leaf stays a deep green instead of going black;
-    // it is still matte and darker than the sunlit front.
-    let through_gain = select(1.9, 1.0, front);
-    lit = lit + base * glow * warmth * sunlight * mix(0.55, 1.0, canopy) * light_on * 0.48 * through_gain;
+    // it is still matte and darker than the sunlit front. A leaf in shadow
+    // still glows a little with the light scattered through the crown.
+    let through_gain = select(1.7, 1.0, front);
+    let glow_shadow = mix(0.45, 1.0, shadow);
+    lit = lit + base * glow * warmth * sunlight * mix(0.60, 1.0, canopy) * light_on * 0.55 * through_gain * glow_shadow;
     // Rim light: the thin edge of a leaf catches the sun where the view runs
     // along the blade, strongest on back-lit, translucent leaves.
     let view = normalize(camera.camera_pos.xyz - in.world);
     let rim = pow(1.0 - clamp(abs(dot(n, view)), 0.0, 1.0), 3.0);
-    // A gentle bright rim where light passes through the blade edge: back-lit,
-    // thin and edge-on blades catch the warmest light.
-    let rim_light = rim * (0.08 + 0.38 * back_light) * light_on * mix(0.35, 1.0, canopy)
+    let rim_light = rim * (0.10 + 0.44 * back_light) * light_on * mix(0.35, 1.0, canopy)
         * select(0.55, 1.0, front);
-    lit = lit + sunlight * rim_light * (0.30 + through * 0.62) * (0.30 + base * 0.70);
+    lit = lit + sunlight * rim_light * (0.34 + through * 0.62) * (0.35 + base * 0.65) * mix(0.4, 1.0, shadow);
+    // A lighter edge rim along the blade margin: the picture's alpha fades at
+    // the margin, so a neighbour sample finds the edge and lifts it toward a
+    // fresh yellow-green that catches the light from either side.
+    let edge = 1.0 - min(
+        min(textureSample(material_texture, material_sampler, uv + vec2<f32>(0.016, 0.0)).a,
+            textureSample(material_texture, material_sampler, uv - vec2<f32>(0.016, 0.0)).a),
+        min(textureSample(material_texture, material_sampler, uv + vec2<f32>(0.0, 0.016)).a,
+            textureSample(material_texture, material_sampler, uv - vec2<f32>(0.0, 0.016)).a),
+    );
+    let edge_tone = base * 1.40 + vec3<f32>(0.015, 0.045, 0.010);
+    let edge_lit = edge * (0.45 + 0.55 * clamp(0.5 + 0.5 * ndl, 0.0, 1.0))
+        * (camera.ambient.rgb * 0.80 + sunlight * 0.35 * light_on * mix(0.35, 1.0, shadow));
+    lit = lit + edge_tone * edge_lit * 0.55;
+    // No leaf goes black: the sky fill alone keeps every leaf a readable
+    // green, so the shaded crown depth stays coloured. Petals keep a warm
+    // sky fill on both faces so no bloom is dark or clipped.
+    let sky_floor = camera.ambient.rgb * 0.80 + vec3<f32>(0.10, 0.12, 0.09);
+    lit = max(lit, base * sky_floor * select(0.85, 1.0, petal));
     // A soft waxy sheen on leaves that face the sun.
     let graph_rough = select(material.maps.y, material.maps.y * (1.0 - material.shader_b.x) * 1.25, material.shader_a.x > 0.5);
     let gloss = min((1.0 - rough) * graph_rough, 1.0);
@@ -4638,15 +5216,21 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let albedo = clamp(dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)) * 9.0, 0.08, 1.0);
     // Back faces stay matte: a small share of the sheen and the gleam.
     let matte = select(0.15, 1.0, front);
-    let sheen = pow(clamp(ndl * 0.5 + 0.5, 0.0, 1.0), 5.0) * gloss * 0.16 * albedo * light_on * canopy * matte;
+    let sheen = pow(clamp(ndl * 0.5 + 0.5, 0.0, 1.0), 5.0) * gloss * 0.16 * albedo * light_on * canopy * matte * shadow;
     lit = lit + sunlight * sheen;
     // A view-dependent glossy highlight: waxy leaves catch a bright gleam
     // where the half vector lines up with the tilted, bump-mapped normal.
     let half_dir = normalize(light + view);
     let shininess = mix(56.0, 7.0, clamp(rough, 0.0, 1.0));
     let gleam = pow(max(dot(n, half_dir), 0.0), shininess) * gloss * 0.30 * albedo
-        * light_on * mix(0.30, 1.0, canopy) * matte;
+        * light_on * mix(0.30, 1.0, canopy) * matte * shadow;
     lit = lit + sunlight * gleam;
+    // Leaf-to-stem ambient occlusion: the blade root sits in the shade of the
+    // petiole and the leaves above it, so the first part of every blade is
+    // darker than its tip. UV y runs 0 at the stem end to 1 at the tip.
+    let blade_y = fract(in.uv.y);
+    let base_ao = select(0.50 + 0.50 * smoothstep(0.0, 0.26, blade_y), 1.0, petal);
+    lit = lit * base_ao;
     // The Height slot lifts the upper leaves a little.
     lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);
     if (!visible) { discard; }
@@ -4694,45 +5278,108 @@ fn ground_vs(in: GridIn) -> GroundOut {
     return out;
 }
 
-// Forest floor: dark loam with broad damp and dry patches, rusty leaf litter,
-// velvet moss patches, a fine grit and scattered pale pebbles, lit by the
-// scene sun and sky and graded like the trees.
+// One curled fallen leaf in a cell of the litter layer: rgb is its colour and
+// a is its coverage. Cells hold at most one flake, so the litter reads as
+// separate leaves on the soil instead of one brown stain.
+fn leaf_flakes(p: vec2<f32>, scale: f32, seed: f32) -> vec4<f32> {
+    let q = p / scale + vec2<f32>(seed, seed * 1.7);
+    let cell = floor(q);
+    let f = fract(q) - 0.5;
+    let h = surface_hash(vec3<f32>(cell.x, cell.y, seed));
+    if (h < 0.42) {
+        return vec4<f32>(0.0);
+    }
+    let h2 = surface_hash(vec3<f32>(cell.y, cell.x, seed + 3.1));
+    let ang = h * 6.2831853;
+    let c = cos(ang);
+    let s = sin(ang);
+    let r = vec2<f32>(f.x * c - f.y * s, f.x * s + f.y * c);
+    let half_len = 0.20 + 0.20 * h2;
+    let half_wid = 0.07 + 0.09 * h2;
+    let d = length(r / vec2<f32>(half_len, half_wid));
+    let inside = 1.0 - smoothstep(0.80, 1.0, d);
+    if (inside <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    // A paler midrib down the leaf, a darker curled rim and a dry to rusty tone.
+    let rib = 1.0 - smoothstep(0.0, 0.16, abs(r.y));
+    let hue = surface_hash(vec3<f32>(cell.x + 7.0, cell.y + 1.0, seed + 9.7));
+    var colour = mix(vec3<f32>(0.155, 0.062, 0.022), vec3<f32>(0.290, 0.150, 0.045), h2);
+    colour = mix(colour, vec3<f32>(0.095, 0.070, 0.032), smoothstep(0.55, 0.95, hue) * 0.7);
+    colour = colour * (0.72 + 0.45 * rib) * (0.85 + 0.30 * (0.5 - r.x));
+    return vec4<f32>(colour, inside);
+}
+
+// One small stone in a cell: rgb is its colour, a its coverage. A sparse set
+// of cells holds a rounded pebble with a lit dome and a dark contact edge.
+fn small_stones(p: vec2<f32>, scale: f32, seed: f32) -> vec4<f32> {
+    let q = p / scale + vec2<f32>(seed, seed * 0.7);
+    let cell = floor(q);
+    let f = fract(q) - 0.5;
+    let h = surface_hash(vec3<f32>(cell.x, cell.y, seed));
+    if (h < 0.86) {
+        return vec4<f32>(0.0);
+    }
+    let h2 = surface_hash(vec3<f32>(cell.y + 1.3, cell.x + 4.7, seed));
+    let h3 = surface_hash(vec3<f32>(cell.x + 8.1, cell.y + 2.9, seed + 5.0));
+    let off = (vec2<f32>(h2, h3) - 0.5) * 0.36;
+    let d = length((f - off) / vec2<f32>(0.20, 0.14));
+    let inside = 1.0 - smoothstep(0.72, 1.0, d);
+    if (inside <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let dome = sqrt(max(1.0 - d * d, 0.0));
+    let base = mix(vec3<f32>(0.060, 0.056, 0.050), vec3<f32>(0.140, 0.122, 0.094), h2);
+    let speck = 0.82 + 0.36 * surface_noise(vec3<f32>(f.x * 21.0 + cell.x, seed, f.y * 21.0 + cell.y));
+    // The dome catches the light and the rim falls into the soil shadow.
+    let rim = smoothstep(1.0, 0.55, d);
+    return vec4<f32>(base * speck * (0.62 + 0.55 * dome) * (0.55 + 0.45 * rim), inside);
+}
+
+// Forest floor: dark loam with broad damp and dry patches, fine soil grain,
+// small rounded stones, curled leaf litter and velvet moss patches, lit by the
+// scene sun and sky and dropped into the shade of every plant.
 @fragment
 fn ground_fs(in: GroundOut) -> @location(0) vec4<f32> {
     let p = in.world.xz;
     let broad = surface_fbm(vec3<f32>(p.x * 0.22, 3.7, p.y * 0.22));
     let mid = surface_fbm(vec3<f32>(p.x * 0.85, 9.1, p.y * 0.85));
-    // Soft clods 20 to 40 cm across: the finest soil structure. It is a soft
-    // grain, never a white speckle.
+    // Soft clods 20 to 40 cm across, never a pale speckle.
     let clod = surface_fbm(vec3<f32>(p.x * 3.1, 11.0, p.y * 3.1));
     var albedo = mix(
-        vec3<f32>(0.072, 0.046, 0.025),
-        vec3<f32>(0.150, 0.100, 0.055),
+        vec3<f32>(0.062, 0.040, 0.022),
+        vec3<f32>(0.132, 0.090, 0.050),
         smoothstep(0.32, 0.72, broad),
     );
-    albedo = mix(albedo, vec3<f32>(0.052, 0.030, 0.017), smoothstep(0.55, 0.80, mid) * 0.60);
-    let litter = smoothstep(
-        0.58,
-        0.78,
-        surface_fbm(vec3<f32>(p.x * 1.9 + 5.0, 2.3, p.y * 1.9)),
-    );
-    albedo = mix(albedo, vec3<f32>(0.185, 0.075, 0.026), litter * 0.50);
-    let moss = smoothstep(
-        0.50,
-        0.74,
-        surface_fbm(vec3<f32>(p.x * 0.55 + 11.0, 6.1, p.y * 0.55 + 3.0)),
-    );
-    albedo = mix(albedo, vec3<f32>(0.034, 0.072, 0.018), moss * 0.62);
-    // Clods turn the soil from damp hollows to dry crumbs, none of them pale.
-    albedo = albedo * mix(0.86, 1.13, clod);
-    // A few dark root crumbs and small stones, well spaced and soft-edged.
-    let stone_field = surface_fbm(vec3<f32>(p.x * 1.7 + 3.0, 37.0, p.y * 1.7));
-    let crumb = smoothstep(0.80, 0.94, surface_noise(vec3<f32>(p.x * 2.6, 29.0, p.y * 2.6)))
-        * smoothstep(0.50, 0.72, stone_field);
-    albedo = mix(albedo, vec3<f32>(0.105, 0.090, 0.070) * mix(0.8, 1.15, clod), crumb * 0.55);
+    albedo = mix(albedo, vec3<f32>(0.046, 0.028, 0.016), smoothstep(0.55, 0.80, mid) * 0.55);
+    // Velvet moss patches with a fine cushion grain.
+    let moss_field = surface_fbm(vec3<f32>(p.x * 0.50 + 11.0, 6.1, p.y * 0.50 + 3.0));
+    let moss = smoothstep(0.54, 0.72, moss_field);
+    let cushion = 0.72 + 0.55 * surface_fbm(vec3<f32>(p.x * 9.0, 21.0, p.y * 9.0));
+    albedo = mix(albedo, vec3<f32>(0.026, 0.068, 0.014) * cushion, moss * 0.82);
+    // Loam clods turn damp hollows into dry crumbs.
+    albedo = albedo * mix(0.84, 1.15, clod);
+    // Fine grain at a centimetre scale: a soft warm and cool texture.
+    let grain = surface_noise(vec3<f32>(p.x * 24.0, 15.0, p.y * 24.0)) - 0.5;
+    albedo = albedo * (1.0 + grain * 0.26);
+    // Curled leaf litter: many small flakes, denser away from the moss.
+    let litter_mask = clamp(1.0 - moss * 0.70, 0.0, 1.0) * smoothstep(0.22, 0.50, surface_fbm(vec3<f32>(p.x * 0.9 + 5.0, 2.3, p.y * 0.9 + 1.0)));
+    let litter_small = leaf_flakes(p, 0.13, 2.0);
+    let litter_big = leaf_flakes(p, 0.23, 7.0);
+    albedo = mix(albedo, litter_small.rgb * 0.72, litter_small.a * 0.80 * litter_mask);
+    albedo = mix(albedo, litter_big.rgb * 0.72, litter_big.a * 0.80 * litter_mask);
+    // Small stones: a fine layer of gravel pebbles and a few larger ones.
+    let grit_stone = small_stones(p, 0.22, 3.0);
+    let big_stone = small_stones(p + vec2<f32>(13.0, 7.0), 0.58, 11.0);
+    albedo = mix(albedo, grit_stone.rgb, grit_stone.a * 0.80);
+    albedo = mix(albedo, big_stone.rgb, big_stone.a * 0.72);
     let bump = surface_fbm(vec3<f32>(p.x * 2.2, 41.0, p.y * 2.2)) - 0.5;
-    let n = normalize(vec3<f32>(bump * 0.6, 1.0, bump * 0.45));
-    let lit = shade(albedo, n, true);
+    let grit = surface_noise(vec3<f32>(p.x * 17.0, 31.0, p.y * 17.0)) - 0.5;
+    let n = normalize(vec3<f32>(bump * 0.65 + grit * 0.40, 1.0, bump * 0.48 + grit * 0.28));
+    // Sun shadows on the floor: the canopy throws dappled patches and every
+    // plant gets its soft contact shadow.
+    let ground_shadow = sun_shadow(in.world, vec3<f32>(0.0, 1.0, 0.0), 0.02);
+    let lit = shade(albedo, n, true) * mix(1.0, ground_shadow, 0.86);
     let c = finish(lit, in.world);
     // Distance haze: the ground fades into the sky colour in this view
     // direction instead of ending in a hard line at the horizon. The haze
@@ -4740,9 +5387,13 @@ fn ground_fs(in: GroundOut) -> @location(0) vec4<f32> {
     let to_pixel = in.world - camera.camera_pos.xyz;
     let d = length(to_pixel);
     let dir = to_pixel / max(d, 1e-4);
-    let haze = clamp(1.0 - exp(-d * (0.006 + camera.fog.w * 0.6)), 0.0, 0.94);
+    let haze = clamp(1.0 - exp(-d * (0.010 + camera.fog.w * 0.9)), 0.0, 1.0);
     let dark = mix(vec3<f32>(0.15, 0.16, 0.17), vec3<f32>(0.045, 0.06, 0.08), clamp(dir.y * 2.0 + 0.5, 0.0, 1.0));
-    let haze_colour = select(sky_gradient(dir), dark, camera.sky_top.w > 1.5);
+    // The haze colour is the sky just above the horizon, not the palest band
+    // on the horizon line itself, so the far ground dissolves into the sky's
+    // mid tone instead of ending in a pale flat strip.
+    let haze_dir = normalize(vec3<f32>(dir.x, max(dir.y, 0.0) + 0.07, dir.z));
+    let haze_colour = select(sky_gradient(haze_dir), dark, camera.sky_top.w > 1.5);
     return vec4<f32>(mix(c, haze_colour, haze), 1.0);
 }
 
@@ -4858,21 +5509,17 @@ fn beam_field(world: vec3<f32>) -> f32 {
     across = across / len;
     let along = cross(sun, across);
     let w = max(camera.shaft.z, 0.05);
-    // Slanted columns running along the light: across and along span the
-    // plane across the sun, and the slow drift along the column breaks one
-    // beam into sunlit gaps and shade.
-    let q = vec3<f32>(
-        dot(world, across) / w,
-        dot(world, along) / (w * 3.0),
-        dot(world, sun) * 0.09,
-    );
-    // Wide, soft bands: a slow wobble bends each band, one fine octave
-    // feathers its edge, and the drift along the sun breaks one column into
-    // sunlit stretches and shade.
-    let wobble = surface_noise(q * 0.9 + vec3<f32>(4.1, 2.7, 0.3)) * 0.55;
-    let n = surface_noise(q + vec3<f32>(wobble, wobble * 0.4, wobble * 0.2)) * 0.74
-        + surface_noise(q * 2.1 + vec3<f32>(1.3, 7.7, 2.1)) * 0.26;
-    return smoothstep(0.54, 0.68, n);
+    // Beams are slabs that run along the light: a band pattern across the sun,
+    // a slow wobble along the column that bends each beam, and a slow drift
+    // along the sun that breaks one beam into sunlit stretches and shade.
+    let v = dot(world, along);
+    let s = dot(world, sun);
+    let wobble = surface_noise(vec3<f32>(v * 0.07, s * 0.035, 3.0)) * 0.9;
+    let u = dot(world, across) / w + wobble;
+    let band = 0.5 + 0.5 * sin(u * 6.2831853);
+    let core = pow(band, 5.0);
+    let stretch = 0.45 + 0.55 * surface_noise(vec3<f32>(v * 0.06 + 1.7, s * 0.05, 9.0));
+    return core * stretch * core;
 }
 
 @fragment
@@ -4897,6 +5544,14 @@ fn shaft_fs(in: SkyOut) -> @location(0) vec4<f32> {
     let sun = normalize(camera.light_dir.xyz);
     let toward = max(dot(dir, sun), 0.0);
     let phase = 0.35 + 0.65 * toward * toward;
+    // The beams fan out from the sun's place in the sky: a screen ray gets an
+    // angle around the sun direction, and the air along it is bright only in
+    // the thin wedges where the noise on that angle peaks. The wedges bend and
+    // break along the ray, so the beams are separate shafts of warm air with
+    // clear dark gaps between them, not one even sheet of haze.
+    let across = normalize(cross(sun, vec3<f32>(0.0, 0.0, 1.0)) + vec3<f32>(1e-5));
+    let up2 = cross(sun, across);
+    let theta = atan2(dot(dir, up2), dot(dir, across));
     // Interleaved gradient noise: a per-pixel start for the march, so the
     // steps never band.
     let px = in.clip_position.xy;
@@ -4908,18 +5563,29 @@ fn shaft_fs(in: SkyOut) -> @location(0) vec4<f32> {
         // More samples near the lens, where the beams are thickest.
         let t = f * f * reach;
         let world = eye + dir * t;
-        let fade = smoothstep(0.30, 1.8, t) * exp(-t * 0.085);
-        acc += beam_field(world) * fade * 2.0 * f;
+        let fade = smoothstep(0.10, 1.0, t) * exp(-t * 0.045);
+        // Only sunlit air glows: the shadow map cuts each column where a leaf
+        // or a trunk stands between that point and the sun, so the beams come
+        // out of the canopy gaps and thin where the crown is closed.
+        let bend = surface_noise(vec3<f32>(world.x * 0.12, world.z * 0.12, world.y * 0.05));
+        let band = 0.5 + 0.5 * sin(theta * 11.0 + bend * 2.4 + dot(world, sun) * 0.05);
+        let core = pow(band, 8.0);
+        let field = core * 3.2 * sun_ray_open(world);
+        acc += field * fade * 2.0 * f;
     }
+
     // dt = 2 f reach df, so the step sum times reach / steps is the integral.
     let integral = acc * reach / steps;
     let sun_gain = clamp((camera.sun.x + camera.sun.y + camera.sun.z) / 3.0, 0.0, 1.5);
-    let amount = clamp(integral * 0.050 * strength * phase, 0.0, 0.45);
-    // The beam colour is the shaft colour lifted toward bright warm air; the
-    // amount is the alpha, so the beam veils what lies behind it instead of
-    // adding on top and blowing out the sky.
-    let c = camera.shaft_colour.rgb * (0.74 + 0.30 * sun_gain);
-    return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), amount);
+    let amount = clamp(integral * 0.28 * strength * phase, 0.0, 0.40);
+    // The beam is the shaft colour with a warm core: the denser the column,
+    // the closer the colour lifts toward pale warm sunlit air. The amount is
+    // the alpha, so the beam veils what lies behind it instead of adding on
+    // top and blowing out the sky.
+    let hot = clamp(integral * 0.55 * strength * phase, 0.0, 1.0);
+    let warm_core = camera.shaft_colour.rgb * 0.90 + vec3<f32>(0.12, 0.07, 0.02);
+    let c = mix(camera.shaft_colour.rgb * 0.94, warm_core * 1.06, hot);
+    return vec4<f32>(clamp(c * (0.78 + 0.28 * sun_gain), vec3<f32>(0.0), vec3<f32>(1.0)), amount);
 }
 
 // The sky gradient for a world view direction: the ray gives the real
@@ -4947,16 +5613,25 @@ fn sky_gradient(dir_in: vec3<f32>) -> vec3<f32> {
     // The glows follow the sun's strength, so a dim or night sun leaves a
     // dark sky instead of a white haze.
     let sun_power = clamp(max(camera.sun.x, max(camera.sun.y, camera.sun.z)), 0.0, 1.2);
-    let low = pow(1.0 - up, 5.0);
+    let low = pow(1.0 - up, 6.0);
     let warm = mix(horizon, sun_hue, 0.45 + 0.35 * side);
-    // The zenith colour takes over above the horizon, so the warm band stays
-    // a low glow and the sky above it is the sky colour.
-    let rise = 1.0 - exp(-up * 6.0);
-    var c = mix(horizon, zenith, rise);
-    c = c + warm * low * (0.08 + 0.22 * side * side) * (0.50 + 0.28 * shafts) * sun_power;
+    // The zenith colour comes down fast: the pale horizon colour stays a low
+    // band and the sky above is deep blue with a mid-sky tone between them,
+    // instead of one flat pale sheet. A soft warm band sits only near the
+    // horizon on the sun side.
+    let rise = 1.0 - exp(-up * 5.0);
+    let mid = mix(horizon, zenith, 0.55);
+    var c = mix(horizon, mid, smoothstep(0.0, 0.16, up));
+    c = mix(c, zenith, smoothstep(0.08, 0.82, up) * (0.30 + 0.70 * rise));
+    // A soft broad cloud shelf high in the sky breaks the gradient into
+    // layers without drawing stripes.
+    let layer = surface_noise(vec3<f32>(dir_h.x * 1.1 + 3.0, up * 2.6 + 1.3, dir_h.y * 1.1));
+    let shelf = smoothstep(0.50, 0.85, layer) * smoothstep(0.12, 0.38, up) * (1.0 - smoothstep(0.55, 0.95, up));
+    c = mix(c, mix(c, horizon, 0.55), shelf * 0.22);
+    c = c + warm * low * (0.07 + 0.22 * side * side) * (0.50 + 0.28 * shafts) * sun_power;
     // A soft sun glow, strongest with the light shafts on.
     let toward = max(dot(dir, sun), 0.0);
-    c = c + sun_hue * pow(toward, 24.0) * (0.04 + 0.26 * shafts) * sun_power;
+    c = c + sun_hue * pow(toward, 28.0) * (0.08 + 0.30 * shafts) * sun_power;
     c = c * camera.ambient.w * camera.tone.x;
     return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
 }
