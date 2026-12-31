@@ -240,6 +240,10 @@ fn main() -> Result<(), String> {
                 hide_timeline: true,
                 grid: Some(false),
                 library_open: Some(false),
+                camera_target: Some([0.0, 0.8, 0.0]),
+                camera_yaw: Some(0.55),
+                camera_pitch: Some(0.3),
+                camera_distance: Some(4.4),
                 ..RenderOptions::default()
             },
             "The Lighting section with the Jungle sky preset on a monstera: bright humid sky, green ambient bounce, lowered sun, light fog and deeper saturation, all set from the panel and saved with the plant.",
@@ -282,11 +286,9 @@ fn main() -> Result<(), String> {
             |mode| {
                 let mut props = grove::tree::props::GroundProps::default();
                 props.grass_density = 1.0;
-                // A few small stones at the edge of the patch, never a boulder
-                // in front of the bush.
-                props.rock_scatter = 0.12;
-                props.rock_size = 0.30;
-                props.rock_radius = 4.2;
+                // No stones in this shot: a boulder in the foreground used to
+                // crowd the bush. Stones stay in every other scene.
+                props.rock_scatter = 0.0;
                 RenderOptions {
                     preset: "bush".to_owned(),
                     theme: mode,
@@ -298,22 +300,20 @@ fn main() -> Result<(), String> {
                     hide_timeline: true,
                     grid: Some(false),
                     library_open: Some(false),
-                    camera_target: Some([0.0, 1.2, 0.0]),
+                    camera_target: Some([0.0, 0.85, 0.0]),
                     camera_yaw: Some(0.55),
-                    camera_pitch: Some(0.26),
-                    camera_distance: Some(4.8),
+                    camera_pitch: Some(0.32),
+                    camera_distance: Some(3.6),
                     ..RenderOptions::default()
                 }
             },
-            "A layered undergrowth bush with the ground cover: fuller curved grass blades with colour variation, clover patches and small rosettes on a soil floor, and small grounded stones at the rim so nothing crowds the bush. The Generation panel shows the Ground colour, Grass density and Rock scatter controls.",
-            json!({"preset": "bush", "ground_props": {"grass_density": 1.0, "rock_scatter": 0.12, "rock_size": 0.30, "rock_radius": 4.2}}),
+            "A layered undergrowth bush with the ground cover: fuller curved grass blades with colour variation, clover patches and small rosettes on a soil floor, with no boulder in front of the bush (Rock scatter 0 for this shot). The Generation panel shows the Ground colour, Grass density and Rock scatter controls.",
+            json!({"preset": "bush", "ground_props": {"grass_density": 1.0, "rock_scatter": 0.0}}),
         )?;
     }
 
     // A single plant id as the filter renders just that close-up.
-    let plant_filter = filter
-        .as_deref()
-        .filter(|value| NEW_PLANTS.contains(value));
+    let plant_filter = filter.as_deref().filter(|value| NEW_PLANTS.contains(value));
     if wanted("vegetation") || wanted("closeups") || plant_filter.is_some() {
         // A close-up beauty shot for each new plant, through the app's own
         // viewport and species library.

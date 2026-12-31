@@ -2126,7 +2126,10 @@ impl SceneRenderer {
                     .terrain_lines
                     .iter()
                     .all(|line| line.position[1].abs() < 0.02);
-            if backdrop == Backdrop::Viewport && flat_ground {
+            if backdrop == Backdrop::Viewport
+                && flat_ground
+                && self.look.backdrop != crate::tree::look::LookBackdrop::StudioNeutral
+            {
                 pass.set_pipeline(&self.ground_pipeline);
                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
                 pass.set_vertex_buffer(0, self.ground.slice(..));

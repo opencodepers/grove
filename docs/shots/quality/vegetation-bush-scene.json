@@ -7,9 +7,9 @@
   ],
   "ground_props": {
     "grass_density": 1.0,
-    "rock_scatter": 0.1
+    "rock_scatter": 0.0
   },
-  "notes": "A layered undergrowth plant with the new ground cover: finer curved grass blades with colour variation, clover patches and small rosettes, lumpy grounded rocks in soil, and the Ground colour, Grass density and Rock scatter controls in the Generation panel.",
+  "notes": "A layered undergrowth bush with the ground cover: fuller curved grass blades with colour variation, clover patches and small rosettes on a soil floor, with no boulder in front of the bush (Rock scatter 0 for this shot). The Generation panel shows the Ground colour, Grass density and Rock scatter controls.",
   "preset": "bush",
   "sizes": [
     "1440x900",

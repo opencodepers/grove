@@ -161,3 +161,21 @@ Eight new species join the library (44 total, seven groups):
   `?ecosystem-preset=Tropical+jungle&ecosystem-density=9&ecosystem-width=24&ecosystem-depth=24`.
 - Close-up beauty shots: `docs/shots/quality/plant-{monstera,banana,areca_palm,tree_fern,calathea,red_ti,hibiscus,clover}-1440x900.png`;
   jungle scene: `docs/shots/quality/jungle-scene-*.png`.
+
+## New in 0.18.0
+
+- **Own builders for the tropical species.** `TreeParams.species_builder`
+  (scene JSON `species_builder`, omitted when empty) selects a dedicated
+  builder in `src/tree/forms/species_builder.rs` for `monstera`, `calathea`,
+  `banana`, `areca_palm`, `tree_fern`, `red_ti`, `hibiscus` and `clover`
+  instead of the generic form. See `tests/forms.rs`, `tests/species.rs` and
+  `tests/library.rs`.
+- **Leaf pictures.** Each of the eight species names a built-in procedural
+  leaf image in `materials.leaf_texture`: `builtin:leaf_monstera`,
+  `builtin:leaf_banana`, `builtin:leaf_areca`, `builtin:leaf_fern`,
+  `builtin:leaf_calathea`, `builtin:leaf_red_ti`, `builtin:leaf_broadleaf`
+  (hibiscus) and `builtin:leaf_clover`, drawn in `src/tree/leaf_shape.rs` as
+  256 x 256 pictures with an alpha silhouette, midrib, veins and colour
+  variation, so the viewport, previews and exports cut the leaf shape from the
+  texture. The areca and tree fern pictures are single pinnae; their builders
+  place the pinnae in pairs along each frond.

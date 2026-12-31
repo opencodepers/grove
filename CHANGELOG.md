@@ -14,7 +14,7 @@
 
 - **Crisp UI text at every scale.** Every font size is snapped to whole physical pixels for the current pixels-per-point (`typography::snapped_size`, `snap_font`, `snapped`; the theme roles and the hardcoded 10.0, 11.0 and 11.5 sizes in `src/ui/shell.rs`, `src/ui/panels.rs`, `src/ui/studio.rs` and `src/ui/widgets.rs` now use it), and the 1-LSB dithering that smeared small text is off in both the desktop app (`dithering: false`) and the browser build. The Output panel's long **Path** field stays inside the panel and shows the leading-ellipsis end of the path when unfocused (`TextInputOptions::idle_ellipsis`), and the field width now subtracts the item spacing. Proof in `tests/typography.rs` (whole-pixel sizes at 100%, 125% and 150%) and `tests/shell.rs` (the Output path field fits inside the panel with a long path); shots in `docs/shots/quality/crisp-text-*.png` (100%, 125% and 150%).
 
-## [Unreleased]
+## [0.18.0] - 2026-12-31
 
 ### Added
 

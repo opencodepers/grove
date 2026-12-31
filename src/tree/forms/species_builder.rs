@@ -19,8 +19,12 @@ pub(super) fn build_named(
     main_tubes: &mut usize,
 ) -> bool {
     match params.species_builder.as_str() {
-        "monstera" => build_petiole_rosette(params, rng, tubes, cards, main_tubes, 8, 14.0, 54.0, 1.0, 0.30),
-        "calathea" => build_petiole_rosette(params, rng, tubes, cards, main_tubes, 17, 6.0, 40.0, 0.55, 0.16),
+        "monstera" => build_petiole_rosette(
+            params, rng, tubes, cards, main_tubes, 8, 14.0, 54.0, 1.0, 0.30,
+        ),
+        "calathea" => build_petiole_rosette(
+            params, rng, tubes, cards, main_tubes, 17, 6.0, 40.0, 0.55, 0.16,
+        ),
         "banana" => build_banana(params, rng, tubes, cards, main_tubes),
         "areca_palm" => build_frond_crown(
             params, rng, tubes, cards, main_tubes, 11.0, 6.0, 15.0, 7.0, 0.42, 30.0, 0.55, true,
@@ -490,17 +494,19 @@ fn build_frond_crown(
         let outward = Vec3::new(az.cos(), 0.0, az.sin());
         let side = Vec3::new(-az.sin(), 0.0, az.cos());
         // Alternate upright young fronds with arching old ones.
-        let age = if f % 3 == 0 { 0.15 } else { (f as f32 / fronds as f32) * 0.85 + 0.15 };
-        let start_angle = (start_angle_degrees * (0.55 + 0.6 * age)
-            + spread * 22.0
-            + rng.range(-6.0, 8.0))
-            .clamp(8.0, 82.0)
-            .to_radians();
-        let arch = (arch_factor * (0.45 + 0.75 * age) * 55.0
-            * (0.55 + droop * 0.75)
+        let age = if f % 3 == 0 {
+            0.15
+        } else {
+            (f as f32 / fronds as f32) * 0.85 + 0.15
+        };
+        let start_angle =
+            (start_angle_degrees * (0.55 + 0.6 * age) + spread * 22.0 + rng.range(-6.0, 8.0))
+                .clamp(8.0, 82.0)
+                .to_radians();
+        let arch = (arch_factor * (0.45 + 0.75 * age) * 55.0 * (0.55 + droop * 0.75)
             + rng.range(-8.0, 10.0))
-            .max(14.0)
-            .to_radians();
+        .max(14.0)
+        .to_radians();
         let length = height * frond_length_factor * rng.range(0.86, 1.12) * (0.92 + 0.16 * age);
         let root = crown + outward * (base_radius * 0.12) + Vec3::Y * 0.02;
         let mut frond_spine = Vec::with_capacity(frond_segments + 1);
@@ -510,7 +516,9 @@ fn build_frond_crown(
             let t = (step as f32 - 0.5) / frond_segments as f32;
             let angle = start_angle + arch * t.powf(1.3);
             let dir = safe_normalize(
-                outward * angle.sin() + Vec3::Y * angle.cos() + side * (params.gnarl * 0.06 * (t * 3.0 + f as f32).sin()),
+                outward * angle.sin()
+                    + Vec3::Y * angle.cos()
+                    + side * (params.gnarl * 0.06 * (t * 3.0 + f as f32).sin()),
                 Vec3::Y,
             );
             point += dir * (length / frond_segments as f32);
@@ -657,7 +665,8 @@ fn build_cane(
             let leaf_out = Vec3::new(leaf_az.cos(), 0.0, leaf_az.sin());
             let leaf_length = leaf_size * rng.range(0.82, 1.20) * (1.04 - 0.30 * t);
             let lift = 0.62 - 0.42 * t;
-            let long_dir = safe_normalize(leaf_out * 0.82 + Vec3::Y * lift + tangent * 0.25, leaf_out);
+            let long_dir =
+                safe_normalize(leaf_out * 0.82 + Vec3::Y * lift + tangent * 0.25, leaf_out);
             let normal = blade_normal(long_dir, leaf_out, tangent.cross(leaf_out), rng, 0.42);
             let center = position + leaf_out * (cane_radius + leaf_length * 0.40) + Vec3::Y * 0.008;
             card_index += 1;
@@ -847,7 +856,10 @@ fn build_hibiscus(
             let leaf_az = TAU * (n as f32 * 0.381_966) + s as f32 * 1.1 + rng.range(-0.25, 0.25);
             let leaf_out = Vec3::new(leaf_az.cos(), 0.0, leaf_az.sin());
             let leaf_length = leaf_size * rng.range(0.84, 1.20) * (1.04 - 0.22 * t);
-            let long_dir = safe_normalize(leaf_out * 0.85 + Vec3::Y * (0.30 - 0.25 * t) + tangent * 0.2, leaf_out);
+            let long_dir = safe_normalize(
+                leaf_out * 0.85 + Vec3::Y * (0.30 - 0.25 * t) + tangent * 0.2,
+                leaf_out,
+            );
             let normal = blade_normal(long_dir, leaf_out, tangent.cross(leaf_out), rng, 0.40);
             let center = position + leaf_out * (leaf_length * 0.42) + Vec3::Y * 0.01;
             card_index += 1;
@@ -1005,7 +1017,10 @@ fn build_clover(
             let leaf_az = base_az + TAU * k as f32 / 3.0 + rng.range(-0.16, 0.16);
             let leaf_out = Vec3::new(leaf_az.cos(), 0.0, leaf_az.sin());
             let leaf_length = leaf_size * rng.range(0.85, 1.15);
-            let long_dir = safe_normalize(leaf_out * 0.92 + Vec3::Y * (0.22 + rng.range(-0.08, 0.10)), leaf_out);
+            let long_dir = safe_normalize(
+                leaf_out * 0.92 + Vec3::Y * (0.22 + rng.range(-0.08, 0.10)),
+                leaf_out,
+            );
             let normal = safe_normalize(Vec3::Y * 0.92 + leaf_out * 0.22 + side * 0.05, Vec3::Y);
             let center = top + leaf_out * (leaf_length * 0.36) + Vec3::Y * 0.004;
             card_index += 1;

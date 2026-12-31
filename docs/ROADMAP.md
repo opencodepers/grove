@@ -64,6 +64,8 @@ Grove aims to be a powerful, free and open-source procedural vegetation creation
 
 ## Next
 
+Shipped in v0.18.0 as the beauty pass: procedural leaf pictures with alpha silhouettes for the tropical species, 2x viewport supersampling, per-leaf normal tilt and view-dependent leaf gloss, dedicated builders for monstera, calathea, banana, areca palm, tree fern, red ti, hibiscus and clover, a procedural soil forest floor under flat ground, fuller grass tufts, an understory-heavy flat-ground `Tropical jungle` preset with the `jungle-scene` shots rendered grid-off, the golden-hour lighting fix and a browser review URL that exposes every look value. The style limits are listed in the README under "What is in 0.18.0".
+
 The next batches work down the unchecked items under **Later**, in file order, three to five items at a time. Each item is done only when it has a proof test, desktop and browser support, updated docs and screenshots at 1440x900 and 1280x800 in light and dark.
 
 ## Later

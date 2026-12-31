@@ -183,45 +183,45 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
     let mut main_tubes = 0usize;
     if !species_builder::build_named(params, rng, &mut tubes, &mut cards, &mut main_tubes) {
         match params.form {
-        PlantForm::Tree => {}
-        PlantForm::Grass => {
-            build_grass(params, rng, &mut tubes, &mut ribbons, &mut main_tubes);
-        }
-        PlantForm::Fern => {
-            build_fern(params, rng, &mut tubes, &mut cards, &mut main_tubes);
-        }
-        PlantForm::Bush => {
-            build_bush(params, rng, &mut tubes, &mut cards, &mut main_tubes);
-        }
-        PlantForm::Palm => {
-            build_palm(params, rng, &mut tubes, &mut cards, &mut main_tubes);
-        }
-        PlantForm::Shrub => {
-            forms_extra::build_shrub(params, rng, &mut tubes, &mut cards, &mut main_tubes);
-        }
-        PlantForm::Ground => {
-            forms_extra::build_ground(
-                params,
-                rng,
-                &mut tubes,
-                &mut ribbons,
-                &mut cards,
-                &mut main_tubes,
-            );
-        }
-        PlantForm::Flower => {
-            forms_extra::build_flower(
-                params,
-                rng,
-                &mut tubes,
-                &mut ribbons,
-                &mut cards,
-                &mut main_tubes,
-            );
-        }
-        PlantForm::Climber => {
-            forms_extra::build_climber(params, rng, &mut tubes, &mut cards, &mut main_tubes);
-        }
+            PlantForm::Tree => {}
+            PlantForm::Grass => {
+                build_grass(params, rng, &mut tubes, &mut ribbons, &mut main_tubes);
+            }
+            PlantForm::Fern => {
+                build_fern(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+            }
+            PlantForm::Bush => {
+                build_bush(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+            }
+            PlantForm::Palm => {
+                build_palm(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+            }
+            PlantForm::Shrub => {
+                forms_extra::build_shrub(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+            }
+            PlantForm::Ground => {
+                forms_extra::build_ground(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut main_tubes,
+                );
+            }
+            PlantForm::Flower => {
+                forms_extra::build_flower(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut main_tubes,
+                );
+            }
+            PlantForm::Climber => {
+                forms_extra::build_climber(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+            }
         }
     }
     let mut structure = FormStructure {
