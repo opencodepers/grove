@@ -82,7 +82,7 @@ preview with the same values, and the preview background follows the backdrop
   `sky_brightness`, `ambient_intensity`, `ambient_colour`, `ground_bounce`,
   `exposure`, `contrast`, `gamma`, `saturation`, `shadow_strength`,
   `shadow_softness`, `fog_density`, `fog_colour`).
-- Browser review URL: `?time-of-day=18&sky-preset=golden_hour&backdrop=studio_neutral&sun-elevation=17&sun-azimuth=58&sun-intensity=1.32&ambient-intensity=0.68&exposure=0.15&contrast=1.05&saturation=1.1&shadow-strength=0.55&fog-density=0.004&lighting-open=1`.
+- Browser review URL: every look value, so `?time-of-day=18&sky-preset=golden_hour&backdrop=studio_neutral&sun-elevation=17&sun-azimuth=58&sun-intensity=1.32&sun-softness=0.6&sun-colour=1.22,0.84,0.52&sky-colour=0.3,0.42,0.68&horizon-colour=0.98,0.62,0.36&sky-brightness=1.1&ambient-intensity=0.68&ambient-colour=0.86,0.84,0.96&ground-bounce=0.42,0.32,0.2&exposure=0.15&contrast=1.05&gamma=1.0&saturation=1.1&shadow-strength=0.55&shadow-softness=0.5&fog-density=0.004&fog-colour=0.93,0.76,0.58&lighting-open=1`. Colours are `r,g,b` triples; a value is clamped into its range like the panel sliders.
 
 ## Proof and shots
 

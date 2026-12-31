@@ -782,7 +782,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "meadow_grass",
             Ground,
-            0.06,
+            0.03,
             [0.6, 1.0],
             [0.45, 1.0],
             [0.0, 34.0],
@@ -1160,7 +1160,8 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
     jungle.width = 64.0;
     jungle.depth = 64.0;
     jungle.density = 2.2;
-    jungle.hill_height = 1.6;
+    // Flat ground: a forest floor, not a hillside.
+    jungle.hill_height = 0.0;
     jungle.hill_scale = 30.0;
     jungle.slope_max = 26.0;
     jungle.cluster_strength = 0.45;
@@ -1178,7 +1179,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "banana",
             Canopy,
-            0.14,
+            0.10,
             [0.8, 1.15],
             [0.1, 1.0],
             [0.0, 90.0],
@@ -1187,7 +1188,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "areca_palm",
             Canopy,
-            0.12,
+            0.07,
             [0.8, 1.2],
             [0.1, 1.0],
             [0.0, 90.0],
@@ -1196,7 +1197,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "coconut_palm",
             Canopy,
-            0.10,
+            0.05,
             [0.75, 1.1],
             [0.1, 1.0],
             [0.0, 90.0],
@@ -1205,7 +1206,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "tree_fern",
             Understory,
-            0.16,
+            0.15,
             [0.7, 1.1],
             [0.1, 1.0],
             [0.0, 90.0],
@@ -1214,7 +1215,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "monstera",
             Shrub,
-            0.14,
+            0.20,
             [0.7, 1.1],
             [0.1, 1.0],
             [0.0, 90.0],
@@ -1223,7 +1224,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "calathea",
             Shrub,
-            0.10,
+            0.13,
             [0.65, 1.05],
             [0.1, 1.0],
             [0.0, 90.0],
@@ -1232,7 +1233,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "red_ti",
             Shrub,
-            0.08,
+            0.11,
             [0.65, 1.05],
             [0.1, 1.0],
             [0.0, 90.0],
@@ -1241,7 +1242,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "hibiscus",
             Shrub,
-            0.04,
+            0.06,
             [0.65, 1.0],
             [0.1, 1.0],
             [0.0, 90.0],
@@ -1259,7 +1260,7 @@ pub fn builtin_presets() -> Vec<EcosystemPreset> {
         mix(
             "clover",
             Ground,
-            0.05,
+            0.04,
             [0.7, 1.1],
             [0.1, 1.0],
             [0.0, 90.0],

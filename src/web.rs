@@ -86,6 +86,17 @@ pub fn run() -> Result<(), JsValue> {
                             let query_number = |key: &str| -> Option<f32> {
                                 param(key).and_then(|value| value.trim().parse::<f32>().ok())
                             };
+                            // A look colour in the query: ?sun-colour=1.1,0.72,0.42.
+                            let query_colour = |key: &str| -> Option<[f32; 3]> {
+                                let value = param(key)?;
+                                let parts: Vec<f32> = value
+                                    .trim()
+                                    .split(|c: char| c == ',' || c.is_whitespace())
+                                    .filter(|part| !part.is_empty())
+                                    .filter_map(|part| part.parse::<f32>().ok())
+                                    .collect();
+                                (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
+                            };
                             let forest_mode = param("mode").as_deref() == Some("forest")
                                 || param("forest").as_deref() == Some("1")
                                 || param("competition").is_some()
@@ -336,6 +347,40 @@ pub fn run() -> Result<(), JsValue> {
                             }
                             if let Some(value) = query_number("contrast") {
                                 app.state.look.contrast = value as f32;
+                            }
+                            // Every remaining look value: sun softness and
+                            // colour, sky colours and brightness, ambient
+                            // colour, ground bounce, gamma, shadow softness and
+                            // fog colour, so a review URL can set the whole look.
+                            if let Some(value) = query_number("sun-softness") {
+                                app.state.look.sun_softness = value as f32;
+                            }
+                            if let Some(value) = query_colour("sun-colour") {
+                                app.state.look.sun_colour = value;
+                            }
+                            if let Some(value) = query_colour("sky-colour") {
+                                app.state.look.sky_colour = value;
+                            }
+                            if let Some(value) = query_colour("horizon-colour") {
+                                app.state.look.horizon_colour = value;
+                            }
+                            if let Some(value) = query_number("sky-brightness") {
+                                app.state.look.sky_brightness = value as f32;
+                            }
+                            if let Some(value) = query_colour("ambient-colour") {
+                                app.state.look.ambient_colour = value;
+                            }
+                            if let Some(value) = query_colour("ground-bounce") {
+                                app.state.look.ground_bounce = value;
+                            }
+                            if let Some(value) = query_number("gamma") {
+                                app.state.look.gamma = value as f32;
+                            }
+                            if let Some(value) = query_number("shadow-softness") {
+                                app.state.look.shadow_softness = value as f32;
+                            }
+                            if let Some(value) = query_colour("fog-colour") {
+                                app.state.look.fog_colour = value;
                             }
                             app.state.look = app.state.look.clamped();
                             // Output panel review state: the glTF wind and growth

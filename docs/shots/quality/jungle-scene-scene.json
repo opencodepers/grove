@@ -8,10 +8,7 @@
   "density": 9.0,
   "ecosystem_preset": "Tropical jungle",
   "files": [
-    "jungle-scene-light-1440x900.png",
-    "jungle-scene-dark-1440x900.png",
-    "jungle-scene-light-1280x800.png",
-    "jungle-scene-dark-1280x800.png"
+    "jungle-scene-light-1440x900.png"
   ],
   "look": {
     "sky_preset": "jungle"

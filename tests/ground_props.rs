@@ -649,7 +649,7 @@ fn ground_material_controls_colour_density_and_scatter() {
     .clamped();
     assert_eq!(wild.grass_density, 1.0);
     assert_eq!(wild.rock_scatter, 1.0);
-    assert_eq!(wild.ground_color, [0.26, 0.20, 0.14]);
+    assert_eq!(wild.ground_color, [0.20, 0.15, 0.10]);
     assert_eq!(wild.clover_count, grove::tree::props::MAX_CLOVER);
     assert_eq!(wild.rosette_count, grove::tree::props::MAX_ROSETTES);
 

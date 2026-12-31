@@ -34,11 +34,23 @@ fn render_set(
     notes: &str,
     extra: serde_json::Value,
 ) -> Result<(), String> {
-    let output = Path::new(DIR);
+    // GROVE_OUT writes the shots to another folder: useful for trying a
+    // camera or a light without touching the docs shots.
+    let output_override = std::env::var_os("GROVE_OUT").map(std::path::PathBuf::from);
+    let output = output_override.as_deref().unwrap_or(Path::new(DIR));
     fs::create_dir_all(output).map_err(|e| format!("Cannot create {}: {e}", output.display()))?;
     let mut files = Vec::new();
-    for (width, height) in SIZES {
-        for (mode, label) in [(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")] {
+    // GROVE_ONE=1 renders only the 1440x900 light shot, for a quick look
+    // while tuning a scene.
+    let one = std::env::var("GROVE_ONE").is_ok();
+    let sizes: &[(u32, u32)] = if one { &SIZES[..1] } else { &SIZES[..] };
+    let themes: &[(ThemeMode, &str)] = if one {
+        &[(ThemeMode::Light, "light")]
+    } else {
+        &[(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")]
+    };
+    for &(width, height) in sizes {
+        for &(mode, label) in themes {
             let mut options = build(mode);
             options.width = width;
             options.height = height;
@@ -74,11 +86,19 @@ fn render_set(
     Ok(())
 }
 
+/// A float environment override for camera trials in `render_quality`.
+fn env_f32(name: &str, fallback: f32) -> f32 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .unwrap_or(fallback)
+}
+
 fn golden_look() -> Look {
     let mut look = Look::default();
-    look.apply_sky_preset(SkyPreset::GoldenHour);
     look.time_of_day = 17.8;
     look.apply_time_of_day();
+    look.apply_sky_preset(SkyPreset::GoldenHour);
     look.sun_elevation = 17.0;
     look.sun_azimuth = 58.0;
     look.sun_intensity = 1.32;
@@ -94,16 +114,21 @@ fn golden_look() -> Look {
 
 fn jungle_look() -> Look {
     let mut look = Look::default();
-    look.apply_sky_preset(SkyPreset::Jungle);
     look.time_of_day = 11.0;
     look.apply_time_of_day();
-    look.sun_elevation = 52.0;
-    look.sun_azimuth = 128.0;
-    look.sun_intensity = 1.05;
-    look.ambient_intensity = 0.7;
-    look.fog_density = 0.006;
-    look.fog_colour = [0.62, 0.76, 0.62];
-    look.saturation = 1.12;
+    look.apply_sky_preset(SkyPreset::Jungle);
+    look.sun_elevation = 58.0;
+    look.sun_azimuth = 122.0;
+    look.sun_intensity = 1.38;
+    look.sun_colour = [1.10, 0.99, 0.80];
+    look.ambient_intensity = 0.56;
+    look.ambient_colour = [0.72, 0.82, 0.90];
+    look.ground_bounce = [0.30, 0.34, 0.18];
+    look.fog_density = 0.010;
+    look.fog_colour = [0.50, 0.62, 0.50];
+    look.contrast = 1.12;
+    look.saturation = 1.16;
+    look.shadow_strength = 0.72;
     look.clamped()
 }
 
@@ -257,26 +282,31 @@ fn main() -> Result<(), String> {
             |mode| {
                 let mut props = grove::tree::props::GroundProps::default();
                 props.grass_density = 1.0;
-                props.rock_scatter = 0.1;
+                // A few small stones at the edge of the patch, never a boulder
+                // in front of the bush.
+                props.rock_scatter = 0.12;
+                props.rock_size = 0.30;
+                props.rock_radius = 4.2;
                 RenderOptions {
                     preset: "bush".to_owned(),
                     theme: mode,
                     texture: Some(LEAF_TEXTURE.to_owned()),
+                    look: Some(jungle_look()),
                     ground_props: Some(props),
                     props_open: true,
                     generation_scroll: Some(0.0),
                     hide_timeline: true,
-                    grid: Some(true),
+                    grid: Some(false),
                     library_open: Some(false),
-                    camera_target: Some([0.0, 1.3, 0.0]),
+                    camera_target: Some([0.0, 1.2, 0.0]),
                     camera_yaw: Some(0.55),
-                    camera_pitch: Some(0.24),
-                    camera_distance: Some(5.2),
+                    camera_pitch: Some(0.26),
+                    camera_distance: Some(4.8),
                     ..RenderOptions::default()
                 }
             },
-            "A layered undergrowth plant with the new ground cover: finer curved grass blades with colour variation, clover patches and small rosettes, lumpy grounded rocks in soil, and the Ground colour, Grass density and Rock scatter controls in the Generation panel.",
-            json!({"preset": "bush", "ground_props": {"grass_density": 1.0, "rock_scatter": 0.1}}),
+            "A layered undergrowth bush with the ground cover: fuller curved grass blades with colour variation, clover patches and small rosettes on a soil floor, and small grounded stones at the rim so nothing crowds the bush. The Generation panel shows the Ground colour, Grass density and Rock scatter controls.",
+            json!({"preset": "bush", "ground_props": {"grass_density": 1.0, "rock_scatter": 0.12, "rock_size": 0.30, "rock_radius": 4.2}}),
         )?;
     }
 
@@ -363,23 +393,28 @@ fn main() -> Result<(), String> {
                 texture: Some(LEAF_TEXTURE.to_owned()),
                 forest: true,
                 ecosystem_preset: Some("Tropical jungle".to_owned()),
-                ecosystem_density: Some(9.0),
+                ecosystem_density: Some(28.0),
                 ecosystem_size: Some([24.0, 24.0]),
                 look: Some(jungle_look()),
                 library_open: Some(false),
                 hide_timeline: true,
-                grid: Some(true),
-                camera_target: Some([0.0, 3.0, 0.0]),
-                camera_yaw: Some(0.9),
-                camera_pitch: Some(0.2),
-                camera_distance: Some(12.5),
+                grid: Some(false),
+                camera_target: Some([
+                    0.0,
+                    env_f32("GROVE_TARGET_Y", 2.2),
+                    env_f32("GROVE_TARGET_Z", 0.0),
+                ]),
+                camera_yaw: Some(env_f32("GROVE_YAW", 5.2)),
+                camera_pitch: Some(env_f32("GROVE_PITCH", 0.16)),
+                camera_distance: Some(env_f32("GROVE_DIST", 10.0)),
                 ..RenderOptions::default()
             },
-            "The full tropical jungle scene built inside Grove from the reference photo: the Tropical jungle ecosystem preset (banana and areca canopy over tree ferns, monstera, calathea, red ti, hibiscus, ferns, clover and grass on a hill with rocks), seen through the Jungle sky look. No external assets: every plant, the ground, the rocks and the light are Grove's own.",
+            "The full tropical jungle scene built inside Grove from the reference photo: the Tropical jungle ecosystem preset (banana and areca canopy over tree ferns, monstera, calathea, red ti, hibiscus, ferns, clover and grass) on a flat soil forest floor seen through the Jungle sky look with warm sun from above, glossy leaves, rich shade and red ti accents. No external assets and no visible grid: every plant, the ground and the light are Grove's own.",
             json!({
                 "ecosystem_preset": "Tropical jungle",
                 "look": {"sky_preset": "jungle"},
-                "camera": {"distance_m": 12.5, "yaw": 0.9, "pitch": 0.2}, "density": 9.0, "size_m": [24.0, 24.0],
+                "camera": {"distance_m": 10.0, "yaw": 5.2, "pitch": 0.16, "target_y": 2.2}, "density": 28.0, "size_m": [24.0, 24.0],
+                "notes": "no grid, soil floor, flat ground (hill_height 0)",
                 "closeups": closeups,
             }),
         )?;

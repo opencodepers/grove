@@ -95,10 +95,10 @@ impl GrassSpecies {
     /// Blades in one tuft.
     pub fn blades(self) -> u32 {
         match self {
-            GrassSpecies::Meadow => 11,
-            GrassSpecies::Fescue => 9,
-            GrassSpecies::Bent => 14,
-            GrassSpecies::Sedge => 7,
+            GrassSpecies::Meadow => 16,
+            GrassSpecies::Fescue => 12,
+            GrassSpecies::Bent => 22,
+            GrassSpecies::Sedge => 11,
         }
     }
 
@@ -115,10 +115,10 @@ impl GrassSpecies {
     /// Blade width in metres at the base of one tuft.
     pub fn blade_width(self) -> f32 {
         match self {
-            GrassSpecies::Meadow => 0.040,
-            GrassSpecies::Fescue => 0.050,
-            GrassSpecies::Bent => 0.024,
-            GrassSpecies::Sedge => 0.036,
+            GrassSpecies::Meadow => 0.050,
+            GrassSpecies::Fescue => 0.060,
+            GrassSpecies::Bent => 0.030,
+            GrassSpecies::Sedge => 0.046,
         }
     }
 }
@@ -238,7 +238,7 @@ pub struct GroundProps {
 }
 
 fn default_ground_color() -> [f32; 3] {
-    [0.26, 0.20, 0.14]
+    [0.20, 0.15, 0.10]
 }
 
 fn default_density() -> f32 {
@@ -269,7 +269,7 @@ impl Default for GroundProps {
             grass: GrassSpecies::Meadow,
             grass_count: 260,
             grass_radius: 5.6,
-            grass_height: 0.50,
+            grass_height: 0.42,
             rock: RockSpecies::Limestone,
             rock_count: 18,
             rock_radius: 5.8,

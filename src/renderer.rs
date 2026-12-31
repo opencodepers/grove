@@ -445,6 +445,8 @@ pub struct SceneRenderer {
     leaf_instanced_pipeline: wgpu::RenderPipeline,
     line_instanced_pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
+    ground_pipeline: wgpu::RenderPipeline,
+    ground: wgpu::Buffer,
     /// The soft ground shadow mesh. Written each frame when the shadow is on.
     shadow: wgpu::Buffer,
     /// Triangle pipeline for the soft shadow: alpha blended, no depth write.
@@ -937,6 +939,39 @@ impl SceneRenderer {
             cache: None,
         });
 
+        let ground_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ground pipeline"),
+            layout: Some(&camera_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("ground_vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(grid_layout.clone())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("ground_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                depth_write_enabled: Some(true),
+                ..depth_state.clone()
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sky pipeline"),
             layout: Some(&camera_pipeline_layout),
@@ -1069,6 +1104,29 @@ impl SceneRenderer {
             bytemuck::cast_slice(&grid_data),
             wgpu::BufferUsages::VERTEX,
         );
+        // The soil floor: one large quad a hair below the grid and shadow.
+        let floor_half = 600.0f32;
+        let floor_y = -0.02f32;
+        let floor_colour = [1.0, 1.0, 1.0, 1.0];
+        let floor_corner = |x: f32, z: f32| GridVertex {
+            position: [x, floor_y, z],
+            color: floor_colour,
+        };
+        let floor_data = [
+            floor_corner(-floor_half, -floor_half),
+            floor_corner(floor_half, -floor_half),
+            floor_corner(floor_half, floor_half),
+            floor_corner(-floor_half, -floor_half),
+            floor_corner(floor_half, floor_half),
+            floor_corner(-floor_half, floor_half),
+        ];
+        let ground = create_buffer(
+            device,
+            queue,
+            "ground floor",
+            bytemuck::cast_slice(&floor_data),
+            wgpu::BufferUsages::VERTEX,
+        );
         let terrain = create_buffer(
             device,
             queue,
@@ -1092,6 +1150,8 @@ impl SceneRenderer {
             leaf_instanced_pipeline,
             line_instanced_pipeline,
             grid_pipeline,
+            ground_pipeline,
+            ground,
             shadow,
             shadow_pipeline,
             sky_pipeline,
@@ -2056,6 +2116,21 @@ impl SceneRenderer {
                 pass.set_pipeline(&self.sky_pipeline);
                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
                 pass.draw(0..3, 0..1);
+            }
+
+            // The soil floor sits under flat ground: it gives the trees and
+            // props something to stand on instead of a bare sky gradient. A
+            // hill heightfield keeps its wire terrain instead.
+            let flat_ground = self.terrain_lines.is_empty()
+                || self
+                    .terrain_lines
+                    .iter()
+                    .all(|line| line.position[1].abs() < 0.02);
+            if backdrop == Backdrop::Viewport && flat_ground {
+                pass.set_pipeline(&self.ground_pipeline);
+                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                pass.set_vertex_buffer(0, self.ground.slice(..));
+                pass.draw(0..6, 0..1);
             }
 
             if backdrop == Backdrop::Viewport && grid_on {
@@ -4462,6 +4537,61 @@ fn grid_vs(in: GridIn) -> GridOut {
 @fragment
 fn grid_fs(in: GridOut) -> @location(0) vec4<f32> {
     return in.color;
+}
+
+struct GroundOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) world: vec3<f32>,
+};
+
+@vertex
+fn ground_vs(in: GridIn) -> GroundOut {
+    var out: GroundOut;
+    out.clip_position = camera.view_proj * vec4<f32>(in.position, 1.0);
+    out.world = in.position;
+    return out;
+}
+
+// Forest floor: dark loam with broad damp and dry patches, rusty leaf litter,
+// velvet moss patches, a fine grit and scattered pale pebbles, lit by the
+// scene sun and sky and graded like the trees.
+@fragment
+fn ground_fs(in: GroundOut) -> @location(0) vec4<f32> {
+    let p = in.world.xz;
+    let broad = surface_fbm(vec3<f32>(p.x * 0.22, 3.7, p.y * 0.22));
+    let mid = surface_fbm(vec3<f32>(p.x * 0.85, 9.1, p.y * 0.85));
+    let grain = surface_noise(vec3<f32>(p.x * 7.0, 17.0, p.y * 7.0));
+    let fine = surface_noise(vec3<f32>(p.x * 23.0, 23.0, p.y * 23.0));
+    var albedo = mix(
+        vec3<f32>(0.072, 0.046, 0.025),
+        vec3<f32>(0.150, 0.100, 0.055),
+        smoothstep(0.32, 0.72, broad),
+    );
+    albedo = mix(albedo, vec3<f32>(0.052, 0.030, 0.017), smoothstep(0.55, 0.80, mid) * 0.60);
+    let litter = smoothstep(
+        0.58,
+        0.78,
+        surface_fbm(vec3<f32>(p.x * 1.9 + 5.0, 2.3, p.y * 1.9)),
+    );
+    albedo = mix(albedo, vec3<f32>(0.185, 0.075, 0.026), litter * 0.50);
+    let moss = smoothstep(
+        0.50,
+        0.74,
+        surface_fbm(vec3<f32>(p.x * 0.55 + 11.0, 6.1, p.y * 0.55 + 3.0)),
+    );
+    albedo = mix(
+        albedo,
+        vec3<f32>(0.034, 0.072, 0.018) * (0.8 + 0.4 * grain),
+        moss * 0.62,
+    );
+    albedo = albedo * (0.72 + 0.56 * grain);
+    let pebble = smoothstep(0.80, 0.92, fine)
+        * smoothstep(0.45, 0.65, surface_noise(vec3<f32>(p.x * 3.1, 31.0, p.y * 3.1)));
+    albedo = mix(albedo, vec3<f32>(0.21, 0.19, 0.15), pebble * 0.7);
+    let bump = surface_fbm(vec3<f32>(p.x * 2.2, 41.0, p.y * 2.2)) - 0.5;
+    let n = normalize(vec3<f32>(bump * 0.6, 1.0, bump * 0.45));
+    let lit = shade(albedo, n, true);
+    return vec4<f32>(finish(lit, in.world), 1.0);
 }
 
 struct AoParams {
