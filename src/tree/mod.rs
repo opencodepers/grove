@@ -7,6 +7,7 @@ pub mod competition;
 pub mod ecosystem;
 pub mod ecosystem_preset;
 pub mod environment;
+pub mod flower;
 pub mod forest;
 pub mod forest_report;
 pub mod forms;

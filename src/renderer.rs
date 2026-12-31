@@ -99,6 +99,11 @@ struct CameraUniform {
     /// The view ray for screen ndc (0, 0), the ray step per unit ndc.x and the
     /// ray step per unit ndc.y, so the sky gradient follows the real horizon.
     sky_ray: [[f32; 4]; 3],
+    /// x light shaft strength (0..1), y beam length in metres, z beam width
+    /// in metres, w unused.
+    shaft: [f32; 4],
+    /// rgb light shaft beam colour, w unused.
+    shaft_colour: [f32; 4],
 }
 
 /// The one full-screen pass that darkens the crevices. `texel` is one pixel
@@ -455,6 +460,7 @@ pub struct SceneRenderer {
     /// Triangle pipeline for the soft shadow: alpha blended, no depth write.
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
+    shaft_pipeline: wgpu::RenderPipeline,
     /// The depth-based ambient occlusion pass, and its uniform buffer.
     ao_pipeline: wgpu::RenderPipeline,
     ao_layout: wgpu::BindGroupLayout,
@@ -1007,6 +1013,50 @@ impl SceneRenderer {
             cache: None,
         });
 
+        // The volumetric sun shafts: an additive full-screen pass with no
+        // depth attachment, so it works the same on desktop and in the
+        // browser (which has no depth texture for post passes).
+        // Standard alpha blend: a beam pixel mixes the warm beam colour over
+        // the scene, so the beam reads as bright air both against dark foliage
+        // and against the pale sky, and never blows the sky out.
+        let shaft_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
+        let shaft_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("light shaft pipeline"),
+            layout: Some(&camera_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("sky_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("shaft_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    blend: Some(shaft_blend),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("soft shadow pipeline"),
             layout: Some(&camera_pipeline_layout),
@@ -1158,6 +1208,7 @@ impl SceneRenderer {
             shadow,
             shadow_pipeline,
             sky_pipeline,
+            shaft_pipeline,
             ao_pipeline,
             ao_layout,
             ao_uniform,
@@ -2025,6 +2076,8 @@ impl SceneRenderer {
                     [0.0, 0.0, -1.0, 0.0]
                 },
             ],
+            shaft: look.shaft,
+            shaft_colour: look.shaft_colour,
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
 
@@ -2387,6 +2440,36 @@ impl SceneRenderer {
                     self.draw_calls.set(self.draw_calls.get() + extra);
                 }
             }
+        }
+
+        // Volumetric sun shafts: one additive full-screen pass that marches
+        // each view ray through the air in world space, so the beams sit in
+        // front of and between the plants. It reads no depth texture, so the
+        // desktop viewport and the browser build draw the same beams.
+        if self.look.light_shafts > 0.001
+            && light_on
+            && backdrop != Backdrop::Transparent
+            && self.look.backdrop != crate::tree::look::LookBackdrop::StudioNeutral
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("grove shaft pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.shaft_pipeline);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.draw(0..3, 0..1);
         }
 
         // Ambient occlusion: one extra full-screen pass over the depth the
@@ -3634,6 +3717,10 @@ struct Camera {
     // The view ray of screen ndc (0, 0), then the ray steps along ndc.x and
     // ndc.y: the sky uses them to follow the real horizon.
     sky_ray: array<vec4<f32>, 3>,
+    // x light shaft strength, y beam length in metres, z beam width in metres.
+    shaft: vec4<f32>,
+    // rgb light shaft beam colour.
+    shaft_colour: vec4<f32>,
 };
 
 struct Material {
@@ -4041,41 +4128,8 @@ fn shade(base: vec3<f32>, normal: vec3<f32>, front: bool) -> vec3<f32> {
 // Apply the look grade to lit linear light and encode it for the sRGB target:
 // exposure, contrast around mid grey, saturation, aerial fog by distance and
 // gamma. The same steps as `PreviewLight::finish` in src/tree/look.rs.
-// Sun shafts through the canopy: warm bands of direct sun laid across the
-// world along the light direction. The pattern lives on a plane across the
-// light, so every surface (ground, bark, leaf) picks up the same slanted
-// beams; the sky pass adds a matching warm glow near the sun.
-fn shaft_light(world: vec3<f32>) -> f32 {
-    let strength = camera.camera_pos.w;
-    if (strength <= 0.001 || camera.light_dir.w <= 0.5) {
-        return 0.0;
-    }
-    let sun = normalize(camera.light_dir.xyz);
-    var across = cross(sun, vec3<f32>(0.0, 0.0, 1.0));
-    let len = length(across);
-    if (len < 1e-4) {
-        return 0.0;
-    }
-    across = across / len;
-    let along = cross(sun, across);
-    let p = vec3<f32>(dot(world, across) * 1.35, dot(world, along) * 0.42, 5.1);
-    let wobble = surface_noise(p * 1.9) * 0.9;
-    let n = surface_fbm(p + vec3<f32>(wobble, wobble * 0.5, 0.0));
-    let band = smoothstep(0.50, 0.66, n);
-    // A beam fades out right at the lens so it does not wash the foreground.
-    let d = length(world - camera.camera_pos.xyz);
-    let near = smoothstep(0.0, 2.0, d) * 0.75 + 0.25;
-    return band * strength * near;
-}
-
 fn finish(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     var c = max(color, vec3<f32>(0.0)) * camera.tone.x;
-    let shaft = shaft_light(world);
-    if (shaft > 0.001) {
-        // A beam lifts what it touches: it scales the lit colour and adds a
-        // little warm light, so dark leaves turn golden instead of grey.
-        c = c * (1.0 + shaft * 0.55) + camera.sun.rgb * shaft * 0.018;
-    }
     c = max((c - vec3<f32>(0.18)) * camera.tone.y + vec3<f32>(0.18), vec3<f32>(0.0));
     let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
     c = max(mix(vec3<f32>(luma), c, camera.tone.w), vec3<f32>(0.0));
@@ -4482,8 +4536,10 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     }
     // The back of a leaf is a matte, slightly cooler green, never a flat pale
     // or white card, so a folded leaf still reads as a leaf from behind.
+    // The back of a leaf is darker and matte: a deep green underside, never a
+    // pale or white card, so a leaf that turns over still reads as a leaf.
     if (!front) {
-        base = base * vec3<f32>(0.82, 0.88, 0.84);
+        base = base * vec3<f32>(0.72, 0.80, 0.72);
     }
     // Alpha Cutout keeps only the solid part of the card; Lit keeps the soft
     // edge, so the two modes give different pixels.
@@ -4531,7 +4587,9 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let light = normalize(camera.light_dir.xyz);
     let light_on = camera.light_dir.w;
     var n = normalize(lit_normal);
-    if (!face) {
+    // A back face is lit by its own normal (the underside faces the viewer
+    // and the sky), not by the front normal pointing away.
+    if (!front) {
         n = -n;
     }
     // Soft self-shadowing baked per leaf: inner and lower leaves sit in the
@@ -4558,27 +4616,36 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let back_light = max(-ndl, 0.0);
     let glow = through * (0.20 + 0.62 * back_light) + subsurface * (0.14 + 0.28 * max(ndl, 0.0));
     let warmth = vec3<f32>(1.0 + through * 0.22, 1.0 + through * 0.28, 1.0 - through * 0.16);
-    lit = lit + base * glow * warmth * sunlight * mix(0.55, 1.0, canopy) * light_on * 0.48;
+    // An underside seen from the back is lit by the light that passes through
+    // the blade, so a back-lit leaf stays a deep green instead of going black;
+    // it is still matte and darker than the sunlit front.
+    let through_gain = select(1.9, 1.0, front);
+    lit = lit + base * glow * warmth * sunlight * mix(0.55, 1.0, canopy) * light_on * 0.48 * through_gain;
     // Rim light: the thin edge of a leaf catches the sun where the view runs
     // along the blade, strongest on back-lit, translucent leaves.
     let view = normalize(camera.camera_pos.xyz - in.world);
     let rim = pow(1.0 - clamp(abs(dot(n, view)), 0.0, 1.0), 3.0);
-    let rim_light = rim * (0.06 + 0.32 * back_light) * light_on * mix(0.35, 1.0, canopy);
-    lit = lit + sunlight * rim_light * (0.35 + through * 0.55) * (0.35 + base * 0.65);
+    // A gentle bright rim where light passes through the blade edge: back-lit,
+    // thin and edge-on blades catch the warmest light.
+    let rim_light = rim * (0.08 + 0.38 * back_light) * light_on * mix(0.35, 1.0, canopy)
+        * select(0.55, 1.0, front);
+    lit = lit + sunlight * rim_light * (0.30 + through * 0.62) * (0.30 + base * 0.70);
     // A soft waxy sheen on leaves that face the sun.
     let graph_rough = select(material.maps.y, material.maps.y * (1.0 - material.shader_b.x) * 1.25, material.shader_a.x > 0.5);
     let gloss = min((1.0 - rough) * graph_rough, 1.0);
     // Specular fades with the albedo: a dark leaf keeps its green under a
     // highlight instead of washing out pale, and small glints stay small.
     let albedo = clamp(dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)) * 9.0, 0.08, 1.0);
-    let sheen = pow(clamp(ndl * 0.5 + 0.5, 0.0, 1.0), 5.0) * gloss * 0.16 * albedo * light_on * canopy;
+    // Back faces stay matte: a small share of the sheen and the gleam.
+    let matte = select(0.15, 1.0, front);
+    let sheen = pow(clamp(ndl * 0.5 + 0.5, 0.0, 1.0), 5.0) * gloss * 0.16 * albedo * light_on * canopy * matte;
     lit = lit + sunlight * sheen;
     // A view-dependent glossy highlight: waxy leaves catch a bright gleam
     // where the half vector lines up with the tilted, bump-mapped normal.
     let half_dir = normalize(light + view);
     let shininess = mix(56.0, 7.0, clamp(rough, 0.0, 1.0));
     let gleam = pow(max(dot(n, half_dir), 0.0), shininess) * gloss * 0.30 * albedo
-        * light_on * mix(0.30, 1.0, canopy);
+        * light_on * mix(0.30, 1.0, canopy) * matte;
     lit = lit + sunlight * gleam;
     // The Height slot lifts the upper leaves a little.
     lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);
@@ -4635,8 +4702,9 @@ fn ground_fs(in: GroundOut) -> @location(0) vec4<f32> {
     let p = in.world.xz;
     let broad = surface_fbm(vec3<f32>(p.x * 0.22, 3.7, p.y * 0.22));
     let mid = surface_fbm(vec3<f32>(p.x * 0.85, 9.1, p.y * 0.85));
-    let grain = surface_noise(vec3<f32>(p.x * 7.0, 17.0, p.y * 7.0));
-    let fine = surface_noise(vec3<f32>(p.x * 23.0, 23.0, p.y * 23.0));
+    // Soft clods 20 to 40 cm across: the finest soil structure. It is a soft
+    // grain, never a white speckle.
+    let clod = surface_fbm(vec3<f32>(p.x * 3.1, 11.0, p.y * 3.1));
     var albedo = mix(
         vec3<f32>(0.072, 0.046, 0.025),
         vec3<f32>(0.150, 0.100, 0.055),
@@ -4654,19 +4722,28 @@ fn ground_fs(in: GroundOut) -> @location(0) vec4<f32> {
         0.74,
         surface_fbm(vec3<f32>(p.x * 0.55 + 11.0, 6.1, p.y * 0.55 + 3.0)),
     );
-    albedo = mix(
-        albedo,
-        vec3<f32>(0.034, 0.072, 0.018) * (0.8 + 0.4 * grain),
-        moss * 0.62,
-    );
-    albedo = albedo * (0.72 + 0.56 * grain);
-    let pebble = smoothstep(0.80, 0.92, fine)
-        * smoothstep(0.45, 0.65, surface_noise(vec3<f32>(p.x * 3.1, 31.0, p.y * 3.1)));
-    albedo = mix(albedo, vec3<f32>(0.21, 0.19, 0.15), pebble * 0.7);
+    albedo = mix(albedo, vec3<f32>(0.034, 0.072, 0.018), moss * 0.62);
+    // Clods turn the soil from damp hollows to dry crumbs, none of them pale.
+    albedo = albedo * mix(0.86, 1.13, clod);
+    // A few dark root crumbs and small stones, well spaced and soft-edged.
+    let stone_field = surface_fbm(vec3<f32>(p.x * 1.7 + 3.0, 37.0, p.y * 1.7));
+    let crumb = smoothstep(0.80, 0.94, surface_noise(vec3<f32>(p.x * 2.6, 29.0, p.y * 2.6)))
+        * smoothstep(0.50, 0.72, stone_field);
+    albedo = mix(albedo, vec3<f32>(0.105, 0.090, 0.070) * mix(0.8, 1.15, clod), crumb * 0.55);
     let bump = surface_fbm(vec3<f32>(p.x * 2.2, 41.0, p.y * 2.2)) - 0.5;
     let n = normalize(vec3<f32>(bump * 0.6, 1.0, bump * 0.45));
     let lit = shade(albedo, n, true);
-    return vec4<f32>(finish(lit, in.world), 1.0);
+    let c = finish(lit, in.world);
+    // Distance haze: the ground fades into the sky colour in this view
+    // direction instead of ending in a hard line at the horizon. The haze
+    // colour is the same sky gradient the sky pass draws.
+    let to_pixel = in.world - camera.camera_pos.xyz;
+    let d = length(to_pixel);
+    let dir = to_pixel / max(d, 1e-4);
+    let haze = clamp(1.0 - exp(-d * (0.006 + camera.fog.w * 0.6)), 0.0, 0.94);
+    let dark = mix(vec3<f32>(0.15, 0.16, 0.17), vec3<f32>(0.045, 0.06, 0.08), clamp(dir.y * 2.0 + 0.5, 0.0, 1.0));
+    let haze_colour = select(sky_gradient(dir), dark, camera.sky_top.w > 1.5);
+    return vec4<f32>(mix(c, haze_colour, haze), 1.0);
 }
 
 struct AoParams {
@@ -4758,16 +4835,102 @@ fn sky_fs(in: SkyOut) -> @location(0) vec4<f32> {
         let c = mix(bottom, top, t) * camera.ambient.w;
         return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
     }
-    // Sky gradient: the ray direction of this pixel gives the real elevation,
-    // so the horizon colour sits at the horizon above the ground line and the
-    // zenith colour fills the top of the sky. A warm glow gathers low in the
-    // sky, strongest on the sun side, and the sun shafts add a soft sun glow.
     let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, in.uv.y * 2.0 - 1.0);
     var ray = camera.sky_ray[2].xyz + camera.sky_ray[0].xyz * ndc.x + camera.sky_ray[1].xyz * ndc.y;
     if (length(ray) < 1e-6) {
         ray = vec3<f32>(0.0, ndc.y, -1.0);
     }
+    return vec4<f32>(sky_gradient(ray), 1.0);
+}
+
+// Volumetric sun shafts: real beams in the air. The full-screen pass marches
+// each view ray through the air in world space and sums a sunlit beam field,
+// so the beams sit in the air in front of and between the plants, with soft
+// edges that fade with distance. No depth texture is read, so the desktop
+// viewport and the browser build draw the same beams.
+fn beam_field(world: vec3<f32>) -> f32 {
+    let sun = normalize(camera.light_dir.xyz);
+    var across = cross(sun, vec3<f32>(0.0, 0.0, 1.0));
+    let len = length(across);
+    if (len < 1e-4) {
+        return 0.0;
+    }
+    across = across / len;
+    let along = cross(sun, across);
+    let w = max(camera.shaft.z, 0.05);
+    // Slanted columns running along the light: across and along span the
+    // plane across the sun, and the slow drift along the column breaks one
+    // beam into sunlit gaps and shade.
+    let q = vec3<f32>(
+        dot(world, across) / w,
+        dot(world, along) / (w * 3.0),
+        dot(world, sun) * 0.09,
+    );
+    // Wide, soft bands: a slow wobble bends each band, one fine octave
+    // feathers its edge, and the drift along the sun breaks one column into
+    // sunlit stretches and shade.
+    let wobble = surface_noise(q * 0.9 + vec3<f32>(4.1, 2.7, 0.3)) * 0.55;
+    let n = surface_noise(q + vec3<f32>(wobble, wobble * 0.4, wobble * 0.2)) * 0.74
+        + surface_noise(q * 2.1 + vec3<f32>(1.3, 7.7, 2.1)) * 0.26;
+    return smoothstep(0.54, 0.68, n);
+}
+
+@fragment
+fn shaft_fs(in: SkyOut) -> @location(0) vec4<f32> {
+    let strength = camera.shaft.x * camera.light_dir.w;
+    if (strength <= 0.001 || camera.sky_top.w > 0.5) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, in.uv.y * 2.0 - 1.0);
+    var ray = camera.sky_ray[2].xyz + camera.sky_ray[0].xyz * ndc.x + camera.sky_ray[1].xyz * ndc.y;
+    if (length(ray) < 1e-6) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
     let dir = normalize(ray);
+    let eye = camera.camera_pos.xyz;
+    // The beams end at the ground plane or at the beam length, whichever
+    // comes first.
+    var reach = max(camera.shaft.y, 1.0);
+    if (dir.y < -0.001) {
+        reach = min(reach, max(-eye.y / dir.y, 0.0));
+    }
+    let sun = normalize(camera.light_dir.xyz);
+    let toward = max(dot(dir, sun), 0.0);
+    let phase = 0.35 + 0.65 * toward * toward;
+    // Interleaved gradient noise: a per-pixel start for the march, so the
+    // steps never band.
+    let px = in.clip_position.xy;
+    let dither = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
+    let steps = 16.0;
+    var acc = 0.0;
+    for (var i = 0; i < 16; i = i + 1) {
+        let f = (f32(i) + dither) / steps;
+        // More samples near the lens, where the beams are thickest.
+        let t = f * f * reach;
+        let world = eye + dir * t;
+        let fade = smoothstep(0.30, 1.8, t) * exp(-t * 0.085);
+        acc += beam_field(world) * fade * 2.0 * f;
+    }
+    // dt = 2 f reach df, so the step sum times reach / steps is the integral.
+    let integral = acc * reach / steps;
+    let sun_gain = clamp((camera.sun.x + camera.sun.y + camera.sun.z) / 3.0, 0.0, 1.5);
+    let amount = clamp(integral * 0.050 * strength * phase, 0.0, 0.45);
+    // The beam colour is the shaft colour lifted toward bright warm air; the
+    // amount is the alpha, so the beam veils what lies behind it instead of
+    // adding on top and blowing out the sky.
+    let c = camera.shaft_colour.rgb * (0.74 + 0.30 * sun_gain);
+    return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), amount);
+}
+
+// The sky gradient for a world view direction: the ray gives the real
+// elevation, so the horizon colour sits at the horizon above the ground line
+// and the zenith colour fills the sky above it. A warm glow gathers low in
+// the sky, strongest on the sun side, the glow and sun disc follow the sun's
+// strength, and the light shaft strength adds a soft sun glow. Returns the
+// display colour the sky pass draws, so the ground haze can fade into the
+// same colour at the horizon.
+fn sky_gradient(dir_in: vec3<f32>) -> vec3<f32> {
+    let dir = normalize(dir_in);
     let horizon = camera.sky_horizon.rgb;
     let zenith = camera.sky_top.rgb;
     let up = clamp(dir.y, 0.0, 1.0);
@@ -4780,7 +4943,7 @@ fn sky_fs(in: SkyOut) -> @location(0) vec4<f32> {
     let dir_h = normalize(vec2<f32>(dir.x, dir.z) + vec2<f32>(1e-5, 0.0));
     let sun_h = normalize(vec2<f32>(sun.x, sun.z) + vec2<f32>(1e-5, 0.0));
     let side = clamp(dot(dir_h, sun_h) * 0.5 + 0.5, 0.0, 1.0);
-    let shafts = camera.camera_pos.w * camera.light_dir.w;
+    let shafts = camera.shaft.x * camera.light_dir.w;
     // The glows follow the sun's strength, so a dim or night sun leaves a
     // dark sky instead of a white haze.
     let sun_power = clamp(max(camera.sun.x, max(camera.sun.y, camera.sun.z)), 0.0, 1.2);
@@ -4790,12 +4953,12 @@ fn sky_fs(in: SkyOut) -> @location(0) vec4<f32> {
     // a low glow and the sky above it is the sky colour.
     let rise = 1.0 - exp(-up * 6.0);
     var c = mix(horizon, zenith, rise);
-    c = c + warm * low * (0.08 + 0.22 * side * side) * (0.50 + 0.50 * shafts) * sun_power;
+    c = c + warm * low * (0.08 + 0.22 * side * side) * (0.50 + 0.28 * shafts) * sun_power;
     // A soft sun glow, strongest with the light shafts on.
     let toward = max(dot(dir, sun), 0.0);
     c = c + sun_hue * pow(toward, 24.0) * (0.04 + 0.26 * shafts) * sun_power;
     c = c * camera.ambient.w * camera.tone.x;
-    return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 // The multiply pass needs a return of 1 so it leaves the colour untouched.

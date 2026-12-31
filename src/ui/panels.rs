@@ -4039,8 +4039,24 @@ fn lighting_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         &mut look.light_shafts,
         0.0..=1.0,
         2,
-        "Sun shafts through the canopy: warm beams across the leaves and the ground and a glow near the sun. Off by default; the Jungle sky preset turns them on.",
+        "Volumetric sun shafts through the canopy: real beams in the air with soft edges that fade with distance, and a glow near the sun. Off by default; the Jungle sky preset turns them on.",
     );
+    if look.light_shafts > 0.001 {
+        row(
+            "Shaft length",
+            &mut look.light_shaft_length,
+            2.0..=80.0,
+            0,
+            "How far from the lens the air beams reach into the scene, in metres.",
+        );
+        row(
+            "Shaft width",
+            &mut look.light_shaft_width,
+            0.2..=6.0,
+            2,
+            "How wide one beam band is, in metres.",
+        );
+    }
     row(
         "Ambient",
         &mut look.ambient_intensity,
@@ -4128,6 +4144,14 @@ fn lighting_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         &mut look.horizon_colour,
         "The sky colour at the horizon.",
     );
+    if look.light_shafts > 0.001 {
+        colour_row(
+            ui,
+            "Shaft colour",
+            &mut look.light_shaft_colour,
+            "The colour of the sun beams in the air.",
+        );
+    }
     colour_row(
         ui,
         "Ambient colour",

@@ -174,10 +174,17 @@ pub struct Look {
     pub fog_density: f32,
     /// Fog colour.
     pub fog_colour: [f32; 3],
-    /// Light shafts through the canopy (0..1): warm bands of sun across the
-    /// leaves and the ground and a warm glow near the sun in the sky. Off by
-    /// default; the Jungle sky preset turns them on.
+    /// Light shafts through the canopy (0..1): the strength of the sun beams
+    /// in the air and the glow near the sun in the sky. Off by default; the
+    /// Jungle sky preset turns them on.
     pub light_shafts: f32,
+    /// Light shaft beam length in metres (2..80): how far from the lens the
+    /// air beams reach into the scene.
+    pub light_shaft_length: f32,
+    /// Light shaft beam width in metres (0.2..6): the width of one beam band.
+    pub light_shaft_width: f32,
+    /// Light shaft beam colour: warm sunlit air by default.
+    pub light_shaft_colour: [f32; 3],
 }
 
 impl Default for Look {
@@ -206,6 +213,9 @@ impl Default for Look {
             fog_density: 0.002,
             fog_colour: [0.72, 0.80, 0.88],
             light_shafts: 0.0,
+            light_shaft_length: 24.0,
+            light_shaft_width: 1.4,
+            light_shaft_colour: [1.0, 0.84, 0.58],
         }
     }
 }
@@ -256,6 +266,10 @@ impl Look {
             fog_density: finite(self.fog_density, d.fog_density).clamp(0.0, 0.15),
             fog_colour: colour(self.fog_colour, d.fog_colour),
             light_shafts: finite(self.light_shafts, d.light_shafts).clamp(0.0, 1.0),
+            light_shaft_length: finite(self.light_shaft_length, d.light_shaft_length)
+                .clamp(2.0, 80.0),
+            light_shaft_width: finite(self.light_shaft_width, d.light_shaft_width).clamp(0.2, 6.0),
+            light_shaft_colour: colour(self.light_shaft_colour, d.light_shaft_colour),
         }
     }
 
@@ -473,6 +487,18 @@ impl Look {
                 self.horizon_colour[2],
                 self.shadow_softness,
             ],
+            shaft: [
+                self.light_shafts,
+                self.light_shaft_length,
+                self.light_shaft_width,
+                0.0,
+            ],
+            shaft_colour: [
+                self.light_shaft_colour[0],
+                self.light_shaft_colour[1],
+                self.light_shaft_colour[2],
+                0.0,
+            ],
         }
     }
 }
@@ -496,6 +522,10 @@ pub struct LookGpu {
     pub sky_top: [f32; 4],
     /// rgb sky horizon, w shadow softness.
     pub sky_horizon: [f32; 4],
+    /// x strength (0..1), y beam length in metres, z beam width in metres.
+    pub shaft: [f32; 4],
+    /// rgb beam colour, w unused.
+    pub shaft_colour: [f32; 4],
 }
 
 impl LookGpu {

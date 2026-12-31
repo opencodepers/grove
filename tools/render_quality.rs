@@ -366,35 +366,37 @@ fn main() -> Result<(), String> {
                 plant_props.grass_density = 0.18;
                 plant_props.rock_scatter = 0.0;
             }
-            let options = RenderOptions {
-                preset: "bush".to_owned(),
-                species_library: Some(id.to_owned()),
-                theme: ThemeMode::Light,
-                texture: Some(LEAF_TEXTURE.to_owned()),
-                look: Some(jungle_look()),
-                library_open: Some(false),
-                ground_props: Some(plant_props.clone()),
-                hide_timeline: true,
-                grid: Some(false),
-                camera_target: Some([0.0, target_y, 0.0]),
-                // The sun sits at azimuth 122 degrees in the jungle look: the
-                // camera stands near it, so the leaf faces are front lit.
-                camera_yaw: Some(1.55),
-                camera_pitch: Some(pitch),
-                camera_distance: Some(distance),
-                width: 1440,
-                height: 900,
-                ..RenderOptions::default()
-            };
-            let rendered = ui_render::render(&options)?;
-            let name = format!("plant-{id}-1440x900.png");
-            let path = closeup_dir.join(&name);
-            rendered
-                .image
-                .save(&path)
-                .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
-            println!("Wrote {} via {}", path.display(), rendered.adapter);
-            closeups.push(name);
+            for (width, height) in [(1440u32, 900u32), (1280, 800)] {
+                let options = RenderOptions {
+                    preset: "bush".to_owned(),
+                    species_library: Some(id.to_owned()),
+                    theme: ThemeMode::Light,
+                    texture: Some(LEAF_TEXTURE.to_owned()),
+                    look: Some(jungle_look()),
+                    library_open: Some(false),
+                    ground_props: Some(plant_props.clone()),
+                    hide_timeline: true,
+                    grid: Some(false),
+                    camera_target: Some([0.0, target_y, 0.0]),
+                    // The sun sits at azimuth 122 degrees in the jungle look:
+                    // the camera stands near it, so leaf faces are front lit.
+                    camera_yaw: Some(1.55),
+                    camera_pitch: Some(pitch),
+                    camera_distance: Some(distance),
+                    width,
+                    height,
+                    ..RenderOptions::default()
+                };
+                let rendered = ui_render::render(&options)?;
+                let name = format!("plant-{id}-{width}x{height}.png");
+                let path = closeup_dir.join(&name);
+                rendered
+                    .image
+                    .save(&path)
+                    .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+                println!("Wrote {} via {}", path.display(), rendered.adapter);
+                closeups.push(name);
+            }
         }
     }
 

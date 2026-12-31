@@ -2503,6 +2503,12 @@ impl SceneOptions {
         })?;
         look_number(&parsed, "fog-density", &mut |l, v| l.fog_density = v)?;
         look_number(&parsed, "light-shafts", &mut |l, v| l.light_shafts = v)?;
+        look_number(&parsed, "light-shaft-length", &mut |l, v| {
+            l.light_shaft_length = v
+        })?;
+        look_number(&parsed, "light-shaft-width", &mut |l, v| {
+            l.light_shaft_width = v
+        })?;
         for (key, apply) in [
             ("sun-colour", 0usize),
             ("sky-colour", 1),
@@ -2510,6 +2516,7 @@ impl SceneOptions {
             ("ambient-colour", 3),
             ("ground-bounce", 4),
             ("fog-colour", 5),
+            ("light-shaft-colour", 6),
         ] {
             let value = parsed
                 .option(key)
@@ -2525,7 +2532,8 @@ impl SceneOptions {
                     2 => look.horizon_colour = colour,
                     3 => look.ambient_colour = colour,
                     4 => look.ground_bounce = colour,
-                    _ => look.fog_colour = colour,
+                    5 => look.fog_colour = colour,
+                    _ => look.light_shaft_colour = colour,
                 }
             }
         }
@@ -3735,6 +3743,9 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "shadow-softness",
         "fog-density",
         "light-shafts",
+        "light-shaft-length",
+        "light-shaft-width",
+        "light-shaft-colour",
         "fog-colour",
         "fog-color",
         "ground-material-colour",
@@ -3935,6 +3946,9 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "shadow-softness",
         "fog-density",
         "light-shafts",
+        "light-shaft-length",
+        "light-shaft-width",
+        "light-shaft-colour",
         "fog-colour",
         "fog-color",
         "ground-material-colour",
@@ -4190,6 +4204,9 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "shadow-softness",
         "fog-density",
         "light-shafts",
+        "light-shaft-length",
+        "light-shaft-width",
+        "light-shaft-colour",
         "fog-colour",
         "fog-color",
         "ground-material-colour",
@@ -4344,6 +4361,9 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "shadow-softness",
         "fog-density",
         "light-shafts",
+        "light-shaft-length",
+        "light-shaft-width",
+        "light-shaft-colour",
         "fog-colour",
         "fog-color",
         "ground-material-colour",

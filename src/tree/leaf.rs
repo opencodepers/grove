@@ -30,6 +30,7 @@ enum LeafCacheKey {
         thickness: u32,
         stem: u32,
         aspect: u32,
+        detail: bool,
     },
     Custom {
         hash: u64,
@@ -38,6 +39,7 @@ enum LeafCacheKey {
         thickness: u32,
         stem: u32,
         aspect: u32,
+        detail: bool,
     },
 }
 
@@ -62,6 +64,9 @@ fn custom_outline_hash(custom: &CustomLeafShape) -> u64 {
 fn unit_leaf_mesh(spec: &LeafSpec) -> MeshData {
     let length = spec.length.max(1e-6);
     let aspect = (spec.width / length).clamp(0.01, 1.0);
+    // Only the big tropical blades get interior points: a small leaf reads
+    // its bend from the vertex normals, and a forest of them stays light.
+    let detail = spec.length >= 0.28;
     let key = match spec.custom.as_deref().filter(|custom| custom.is_usable()) {
         Some(custom) => LeafCacheKey::Custom {
             hash: custom_outline_hash(custom),
@@ -70,6 +75,7 @@ fn unit_leaf_mesh(spec: &LeafSpec) -> MeshData {
             thickness: spec.thickness.to_bits(),
             stem: spec.stem.to_bits(),
             aspect: aspect.to_bits(),
+            detail: detail,
         },
         None => LeafCacheKey::Builtin {
             kind: spec.kind as u8,
@@ -78,6 +84,7 @@ fn unit_leaf_mesh(spec: &LeafSpec) -> MeshData {
             thickness: spec.thickness.to_bits(),
             stem: spec.stem.to_bits(),
             aspect: aspect.to_bits(),
+            detail: detail,
         },
     };
     LEAF_MESH_CACHE.with(|cache| {
@@ -89,7 +96,7 @@ fn unit_leaf_mesh(spec: &LeafSpec) -> MeshData {
             width: aspect,
             ..spec.clone()
         };
-        let mesh = leaf_mesh(&unit);
+        let mesh = leaf_mesh_detail(&unit, detail);
         cache.borrow_mut().insert(key, mesh.clone());
         mesh
     })
@@ -400,14 +407,106 @@ pub fn outline(kind: LeafShapeKind) -> Vec<[f32; 2]> {
     points
 }
 
+/// Length of the edge between two blade vertices, in metres.
+fn blade_edge(verts: &[[f32; 2]], a: u32, b: u32, width: f32, length: f32) -> f32 {
+    let (pa, pb) = (verts[a as usize], verts[b as usize]);
+    let dx = (pa[0] - pb[0]) * width;
+    let dy = (pa[1] - pb[1]) * length;
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Split the ear-clipped blade along its longest edges so the surface has
+/// interior vertices. Only edges longer than a quarter of the leaf length are
+/// split, so a narrow leaf stays light and a broad blade gets enough points
+/// to bend across its width.
+fn subdivided_blade(
+    points: &[[f32; 2]],
+    width: f32,
+    length: f32,
+) -> (Vec<[f32; 2]>, Vec<[u32; 3]>) {
+    let mut verts: Vec<[f32; 2]> = points.to_vec();
+    let mut triangles: Vec<[u32; 3]> = triangulate(points)
+        .into_iter()
+        .map(|t| [t[0] as u32, t[1] as u32, t[2] as u32])
+        .collect();
+    // Small leaves keep their ear-clipped outline: no edge under 5 cm is ever
+    // split, so ground cover and small-leaved trees stay light.
+    let limit = (0.30 * length.max(1e-6)).max(0.06);
+    let mut midpoints: std::collections::HashMap<(u32, u32), u32> =
+        std::collections::HashMap::new();
+    // At most a small fixed budget of interior points per blade: enough for the
+    // fold and the droop to show, never so many that a whole forest's leaves
+    // grow heavy.
+    let budget = points.len() + 8;
+    for _ in 0..4 {
+        let mut next = Vec::with_capacity(triangles.len() + 4);
+        let mut changed = false;
+        for triangle in &triangles {
+            let edges = [
+                (triangle[0], triangle[1]),
+                (triangle[1], triangle[2]),
+                (triangle[2], triangle[0]),
+            ];
+            let mut best = 0;
+            let mut best_len = blade_edge(&verts, edges[0].0, edges[0].1, width, length);
+            for (index, &(a, b)) in edges.iter().enumerate().skip(1) {
+                let len = blade_edge(&verts, a, b, width, length);
+                if len > best_len {
+                    best = index;
+                    best_len = len;
+                }
+            }
+            if best_len <= limit || verts.len() >= budget {
+                next.push(*triangle);
+                continue;
+            }
+            let (a, b) = edges[best];
+            let key = if a < b { (a, b) } else { (b, a) };
+            let mid = *midpoints.entry(key).or_insert_with(|| {
+                let (pa, pb) = (verts[a as usize], verts[b as usize]);
+                let index = verts.len() as u32;
+                verts.push([(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5]);
+                index
+            });
+            let opp = triangle[(best + 2) % 3];
+            next.push([opp, a, mid]);
+            next.push([opp, mid, b]);
+            changed = true;
+        }
+        triangles = next;
+        if !changed {
+            break;
+        }
+    }
+    (verts, triangles)
+}
+
 /// One leaf mesh in local space: x is width, y is length and z is the normal.
 /// The mesh is centred on the leaf, with the stem below the base.
 pub fn leaf_mesh(spec: &LeafSpec) -> MeshData {
+    leaf_mesh_detail(spec, spec.length >= 0.28)
+}
+
+/// One leaf mesh; `detail` adds interior vertices to the blade so the bend
+/// has somewhere to show (big leaves), while small leaves keep their outline.
+fn leaf_mesh_detail(spec: &LeafSpec, detail: bool) -> MeshData {
     if spec.is_frond() {
         return frond_mesh(spec);
     }
     let points = spec.outline_points();
-    let triangles = triangulate(&points);
+    // With detail the blade is subdivided so it has interior vertices: the
+    // per-leaf fold, cup, droop and curl then bend the surface itself, not
+    // only the outline, and the shading turns across the blade. The outline
+    // keeps the first indices, so the rim strip still follows it.
+    let (blade, triangles) = if detail {
+        subdivided_blade(&points, spec.width, spec.length)
+    } else {
+        let plain = triangulate(&points)
+            .into_iter()
+            .map(|t| [t[0] as u32, t[1] as u32, t[2] as u32])
+            .collect();
+        (points.clone(), plain)
+    };
     let solid = spec.thickness > 1e-5;
     let half_thickness = spec.thickness.max(0.0) * 0.5;
     let fold = if spec.form == LeafForm::Folded {
@@ -417,10 +516,10 @@ pub fn leaf_mesh(spec: &LeafSpec) -> MeshData {
     };
     let fold_slope = fold.tan();
     let mut mesh = MeshData::default();
-    let mut front = Vec::with_capacity(points.len());
-    let mut back = Vec::with_capacity(points.len());
+    let mut front = Vec::with_capacity(blade.len());
+    let mut back = Vec::with_capacity(blade.len());
 
-    for point in &points {
+    for point in &blade {
         let x = point[0] * spec.width;
         let y = point[1] * spec.length;
         let z = x.abs() * fold_slope;
@@ -431,7 +530,7 @@ pub fn leaf_mesh(spec: &LeafSpec) -> MeshData {
         ));
     }
     if solid {
-        for point in &points {
+        for point in &blade {
             let x = point[0] * spec.width;
             let y = point[1] * spec.length;
             let z = x.abs() * fold_slope;
@@ -445,17 +544,17 @@ pub fn leaf_mesh(spec: &LeafSpec) -> MeshData {
 
     for triangle in &triangles {
         mesh.indices.extend_from_slice(&[
-            front[triangle[0]],
-            front[triangle[1]],
-            front[triangle[2]],
+            front[triangle[0] as usize],
+            front[triangle[1] as usize],
+            front[triangle[2] as usize],
         ]);
     }
     if solid {
         for triangle in &triangles {
             mesh.indices.extend_from_slice(&[
-                back[triangle[2]],
-                back[triangle[1]],
-                back[triangle[0]],
+                back[triangle[2] as usize],
+                back[triangle[1] as usize],
+                back[triangle[0] as usize],
             ]);
         }
         for index in 0..points.len() {
@@ -597,10 +696,22 @@ pub fn append_leaf(
     // curls further down along the normal, the blade cups across its width,
     // and the whole blade rolls about its midrib toward the tip, so no leaf
     // is a flat plane and a leaf seen edge on shows a curved rim.
-    let droop = 0.10 + 0.05 * (phase * 1.3 + 0.4).sin();
-    let curl = 0.16 + 0.09 * (phase * 1.7 + 2.1).sin();
-    let cup = 0.10 * (0.55 + 0.45 * (phase * 0.9 + 1.3).sin());
-    let twist = 0.24 * (phase * 2.1 + 0.7).sin();
+    let droop = 0.13 + 0.05 * (phase * 1.3 + 0.4).sin();
+    let curl = 0.19 + 0.08 * (phase * 1.7 + 2.1).sin();
+    let cup = 0.09 * (0.55 + 0.45 * (phase * 0.9 + 1.3).sin());
+    // A fold along the midrib: the two blade halves turn up from the rib, so
+    // the shading turns across the leaf and the midrib stays a crease.
+    let fold = 0.08 + 0.16 * (phase * 1.3 + 0.7).sin();
+    let twist = 0.26 * (phase * 2.1 + 0.7).sin();
+    // Per-leaf colour: one plant carries deep and bright leaves, with a small
+    // warm or cool shift from leaf to leaf.
+    let value = 1.0 + 0.18 * (phase * 2.3 + 0.9).sin();
+    let hue = 0.10 * (phase * 1.7 + 0.2).sin();
+    let leaf_tone = [
+        value * (1.0 + hue),
+        value * (1.0 + 0.3 * hue),
+        value * (1.0 - 0.5 * hue),
+    ];
     // A per-leaf normal tilt drawn from the leaf's own phase, so two leaves at
     // the same angle still catch the sun and the gloss highlight differently.
     let tilt_short = (phase * 2.3 + 0.4).sin() * 0.12;
@@ -614,21 +725,27 @@ pub fn append_leaf(
         let yn = (point.y / length + 0.5).clamp(0.0, 1.0);
         let xn = (point.x / length).clamp(-1.0, 1.0);
         // Droop and tip curl pull the midrib down along the leaf normal; the
-        // cup lifts the two halves of the blade toward the normal.
+        // fold along the midrib turns the two blade halves up from the rib and
+        // the cup rounds each half.
         let drop = length * (droop * yn * yn + curl * yn * yn * yn);
-        let lift = point.z - drop + length * cup * xn * xn;
+        let lift = point.z - drop + length * (cup * xn * xn + fold * xn.abs());
         let (sin_a, cos_a) = (twist * yn).sin_cos();
         let lateral = point.x * cos_a - lift * sin_a;
         let lift = point.x * sin_a + lift * cos_a;
         let position = center + short * lateral + long * point.y + normal * lift;
-        let local_normal = Vec3::from_array(local.normals[index]);
-        // The normal turns with the twist, and tilts along the leaf by the
-        // slope of the droop at this point of the midrib.
-        let n_lateral = local_normal.x * cos_a - local_normal.z * sin_a;
-        let n_lift = local_normal.x * sin_a + local_normal.z * cos_a;
-        let slope = 2.0 * droop * yn + 3.0 * curl * yn * yn;
+        // The exact slope of the bent blade at this point: the cup and the
+        // fold across the width, the droop and curl along the length. The
+        // shading turns steadily across the blade instead of jumping from
+        // facet to facet.
+        let slope_x = 2.0 * cup * xn + fold * if xn >= 0.0 { 1.0 } else { -1.0 };
+        let slope_y = 2.0 * droop * yn + 3.0 * curl * yn * yn;
+        let norm = 1.0 / (slope_x * slope_x + slope_y * slope_y + 1.0).sqrt();
+        let (nx, ny, nz) = (-slope_x * norm, slope_y * norm, norm);
+        // The normal turns with the twist about the midrib.
+        let n_lateral = nx * cos_a - nz * sin_a;
+        let n_lift = nx * sin_a + nz * cos_a;
         let world_normal = short * (n_lateral + tilt_short * n_lift)
-            + long * (local_normal.y + slope * n_lift + tilt_long * n_lift)
+            + long * (ny + tilt_long * n_lift)
             + normal * (n_lift * tilt_len);
         target.positions.push(position.to_array());
         target
@@ -636,9 +753,11 @@ pub fn append_leaf(
             .push(safe_normalize(world_normal, normal).to_array());
         target.uvs.push(local.uvs[index]);
         let color = local.colors.get(index).copied().unwrap_or([1.0; 3]);
-        target
-            .colors
-            .push([color[0] * tint[0], color[1] * tint[1], color[2] * tint[2]]);
+        target.colors.push([
+            color[0] * tint[0] * leaf_tone[0],
+            color[1] * tint[1] * leaf_tone[1],
+            color[2] * tint[2] * leaf_tone[2],
+        ]);
         target.sway.push(sway);
         target.phase.push(phase.rem_euclid(std::f32::consts::TAU));
         target.pivots.push(pivot.to_array());

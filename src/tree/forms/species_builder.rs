@@ -8,6 +8,88 @@
 //! low carpet of trifoliate leaves.
 
 use super::*;
+use crate::tree::flower::Bloom;
+
+/// The look of one species' blooms: petal and throat tints for the leaf
+/// atlas, petal count, stamen, cup, reflex and pinwheel twist.
+struct BloomStyle {
+    petal_tint: [f32; 3],
+    throat_tint: [f32; 3],
+    cell: u32,
+    petals: u32,
+    stamen: f32,
+    stamen_tint: [f32; 3],
+    cup: f32,
+    reflex: f32,
+    swirl: f32,
+}
+
+/// Put one bloom on a short stalk that starts at `base` (the shoot or cane
+/// tip) and runs along `dir`. The stalk is a real bark tube parented to the
+/// shoot, so the bloom sits on the plant and bends with it.
+#[allow(clippy::too_many_arguments)]
+fn push_bloom(
+    rng: &mut Rng,
+    tubes: &mut Vec<FormTube>,
+    blooms: &mut Vec<Bloom>,
+    style: &BloomStyle,
+    parent: usize,
+    base: Vec3,
+    dir: Vec3,
+    size: f32,
+    sway: f32,
+    phase: f32,
+    pivot: Vec3,
+) {
+    let dir = safe_normalize(dir, Vec3::Y);
+    let stalk = (size * 0.50).clamp(0.012, 0.06);
+    let mid = base + dir * (stalk * 0.5) + Vec3::Y * (stalk * 0.08);
+    let head = base + dir * stalk;
+    let radius = (size * 0.050).clamp(0.0012, 0.0045);
+    push_tube(
+        tubes,
+        FormTube {
+            spine: vec![base, mid, head],
+            radii: vec![radius, radius * 0.9, radius * 0.8],
+            sides: 5,
+            cap_start: false,
+            cap_end: true,
+            uv_scale: 2.0,
+            sway: Sway {
+                start: sway * 0.80,
+                end: sway + 0.05,
+                phase_start: phase,
+                phase_end: phase,
+            },
+            parent: Some(parent),
+        },
+    );
+    // The bloom faces out along the stalk, turned a little upward.
+    let normal = safe_normalize(dir + Vec3::Y * 0.12, dir);
+    let turn = rng.range(0.0, TAU);
+    let up = safe_normalize(
+        Vec3::Y + Vec3::new(turn.cos(), 0.0, turn.sin()) * 0.25,
+        Vec3::Z,
+    );
+    blooms.push(Bloom {
+        center: head,
+        normal,
+        up,
+        size,
+        petals: style.petals,
+        petal_tint: style.petal_tint,
+        throat_tint: style.throat_tint,
+        cell: style.cell,
+        stamen: style.stamen,
+        stamen_tint: style.stamen_tint,
+        cup: style.cup,
+        reflex: style.reflex,
+        swirl: style.swirl,
+        phase: rng.range(0.0, TAU),
+        sway: sway + 0.05,
+        pivot,
+    });
+}
 
 /// Build a named species when `params.species_builder` asks for one. Returns
 /// false when the name is empty or unknown, so the generic form runs instead.
@@ -17,6 +99,7 @@ pub(super) fn build_named(
     tubes: &mut Vec<FormTube>,
     cards: &mut Vec<FormCard>,
     main_tubes: &mut usize,
+    blooms: &mut Vec<Bloom>,
 ) -> bool {
     match params.species_builder.as_str() {
         "monstera" => build_petiole_rosette(
@@ -32,8 +115,8 @@ pub(super) fn build_named(
         "tree_fern" => build_frond_crown(
             params, rng, tubes, cards, main_tubes, 9.0, 5.0, 19.0, 8.0, 1.05, 46.0, 0.62, false,
         ),
-        "red_ti" => build_cane(params, rng, tubes, cards, main_tubes),
-        "hibiscus" => build_hibiscus(params, rng, tubes, cards, main_tubes),
+        "red_ti" => build_cane(params, rng, tubes, cards, blooms, main_tubes),
+        "hibiscus" => build_hibiscus(params, rng, tubes, cards, blooms, main_tubes),
         "clover" => build_clover(params, rng, tubes, cards, main_tubes),
         _ => return false,
     }
@@ -87,7 +170,7 @@ fn push_leaf(
         parent,
         keep_key: keep_key(params.seed, index),
         tint: {
-            let mut tint = tint_of(params.seed, index, tint_amount);
+            let mut tint = tint_of(params.seed, index, (tint_amount * 1.6).clamp(0.05, 0.45));
             // A few leaves carry an accent: bronze-red new growth and warm
             // yellow leaves, so one plant is not one flat green. A splitmix
             // hash spreads the accents evenly over the leaf indices.
@@ -620,6 +703,7 @@ fn build_cane(
     rng: &mut Rng,
     tubes: &mut Vec<FormTube>,
     cards: &mut Vec<FormCard>,
+    blooms: &mut Vec<Bloom>,
     main_tubes: &mut usize,
 ) {
     let height = params.trunk_height.clamp(0.3, 5.0);
@@ -633,6 +717,19 @@ fn build_cane(
     let sides = params.radial_segments.clamp(5, 8);
     let mut card_index = 0usize;
     *main_tubes = canes;
+    // Red ti's own bloom: a small five-petal pale pink flower with a deeper
+    // rose throat and a short yellow stamen, about a third of a leaf long.
+    let bloom_style = BloomStyle {
+        petal_tint: [3.6, 24.0, 13.0],
+        throat_tint: [1.1, 2.2, 2.4],
+        cell: 0,
+        petals: 5,
+        stamen: 0.40,
+        stamen_tint: [3.6, 30.0, 3.0],
+        cup: 0.45,
+        reflex: -0.22,
+        swirl: 0.50,
+    };
     for c in 0..canes {
         let az = TAU * c as f32 / canes as f32 + rng.range(-0.45, 0.45);
         let outward = Vec3::new(az.cos(), 0.0, az.sin());
@@ -736,6 +833,27 @@ fn build_cane(
                 0.18,
             );
         }
+        // A small spray of blooms at the growing point: each one stands on its
+        // own short stalk from the cane tip, so it sits on the plant.
+        for k in 0..3 {
+            let az = TAU * k as f32 / 3.0 + c as f32 * 1.3 + 0.5 + rng.range(-0.25, 0.25);
+            let out = Vec3::new(az.cos(), 0.0, az.sin());
+            let dir = safe_normalize(out * 0.40 + Vec3::Y * 0.92, Vec3::Y);
+            let size = leaf_size * rng.range(0.13, 0.16);
+            push_bloom(
+                rng,
+                tubes,
+                blooms,
+                &bloom_style,
+                cane,
+                tip + out * 0.006,
+                dir,
+                size,
+                0.48,
+                phase,
+                tip,
+            );
+        }
     }
 }
 
@@ -746,6 +864,7 @@ fn build_hibiscus(
     rng: &mut Rng,
     tubes: &mut Vec<FormTube>,
     cards: &mut Vec<FormCard>,
+    blooms: &mut Vec<Bloom>,
     main_tubes: &mut usize,
 ) {
     let height = params.trunk_height.clamp(0.3, 5.0);
@@ -759,78 +878,28 @@ fn build_hibiscus(
     let mut card_index = 0usize;
     *main_tubes = stems;
 
-    // One five-petal bloom around `center`, facing `normal`.
-    let bloom = |rng: &mut Rng,
-                 cards: &mut Vec<FormCard>,
-                 card_index: &mut usize,
-                 center: Vec3,
-                 normal: Vec3,
-                 size: f32,
-                 parent: usize,
-                 sway: f32| {
-        let normal = safe_normalize(normal, Vec3::Y);
-        let axis = if normal.y.abs() < 0.9 {
-            safe_normalize(normal.cross(Vec3::Y), Vec3::X)
-        } else {
-            safe_normalize(normal.cross(Vec3::X), Vec3::Z)
-        };
-        let other = normal.cross(axis);
-        // The bloom shares the leaf material, whose colour is a deep green, so
-        // the flower tint is scaled up into the red and amber the petal
-        // picture needs; cell 2 of the atlas is the red-boosted variant.
-        let tint = [
+    // The hibiscus bloom: five broad red-orange petals with a darker crimson
+    // throat and a long yellow stamen column. The petal and throat tints are
+    // vertex-colour multipliers on the leaf atlas (cell 2 is the red-boosted
+    // variant), scaled up out of the leaf's deep green.
+    let bloom_style = BloomStyle {
+        petal_tint: [
             params.flower_tint[0] * 46.0,
             params.flower_tint[1] * 0.72,
             params.flower_tint[2] * 30.0,
-        ];
-        for petal in 0..5 {
-            let ang = TAU * petal as f32 / 5.0 + rng.range(-0.12, 0.12);
-            let out = safe_normalize(axis * ang.cos() + other * ang.sin(), Vec3::X);
-            let petal_long = safe_normalize(out + normal * 0.30, out);
-            let petal_normal = safe_normalize(normal + out * 0.35, Vec3::Y);
-            *card_index += 1;
-            let scale = rng.range(0.92, 1.08);
-            cards.push(FormCard {
-                center: center + out * (size * 0.38) + normal * (size * 0.06),
-                normal: petal_normal,
-                length: size * scale,
-                width_ratio: 1.0,
-                long_hint: petal_long,
-                angle: rng.range(-0.15, 0.15),
-                roll: rng.range(-0.25, 0.25),
-                pitch: rng.range(-0.2, 0.2),
-                sway,
-                phase: phase_of(params.seed, 900 + *card_index, center),
-                pivot: center,
-                parent,
-                keep_key: keep_key(params.seed, 900 + *card_index),
-                tint: [
-                    tint[0] * rng.range(0.9, 1.08),
-                    tint[1] * rng.range(0.9, 1.08),
-                    tint[2] * rng.range(0.9, 1.08),
-                ],
-                cell: 2,
-            });
-        }
-        // Pale yellow stamen column in the middle of the bloom.
-        *card_index += 1;
-        cards.push(FormCard {
-            center: center + normal * (size * 0.16),
-            normal,
-            length: size * 0.42,
-            width_ratio: 0.35,
-            long_hint: normal,
-            angle: 0.0,
-            roll: 0.0,
-            pitch: 0.0,
-            sway,
-            phase: phase_of(params.seed, 950 + *card_index, center),
-            pivot: center,
-            parent,
-            keep_key: keep_key(params.seed, 950 + *card_index),
-            tint: [160.0, 5.5, 43.0],
-            cell: 2,
-        });
+        ],
+        throat_tint: [
+            params.flower_tint[0] * 3.0,
+            params.flower_tint[1] * 0.16,
+            params.flower_tint[2] * 10.5,
+        ],
+        cell: 2,
+        petals: 5,
+        stamen: 0.60,
+        stamen_tint: [20.0, 3.6, 7.5],
+        cup: 0.55,
+        reflex: -0.16,
+        swirl: 0.34,
     };
 
     for s in 0..stems {
@@ -916,7 +985,7 @@ fn build_hibiscus(
             let (position, _tangent) = sample_spine(&spine, t);
             let shoot_az = az + if k % 2 == 0 { 1.1 } else { -1.1 } + rng.range(-0.3, 0.3);
             let shoot_out = Vec3::new(shoot_az.cos(), 0.0, shoot_az.sin());
-            let shoot_len = height * rng.range(0.16, 0.28);
+            let shoot_len = height * rng.range(0.12, 0.21);
             let tip = position + shoot_out * shoot_len + Vec3::Y * (shoot_len * 0.35);
             let mid = position + shoot_out * (shoot_len * 0.5) + Vec3::Y * (shoot_len * 0.12);
             let shoot_tube = push_tube(
@@ -961,34 +1030,38 @@ fn build_hibiscus(
                     0.16,
                 );
             }
-            // One bloom per stem on the first shoot only: a flowering shrub
-            // shows a handful of clear blooms, not a wall of petals.
-            if k == 0 {
-                let bloom_size = leaf_size * rng.range(0.50, 0.64);
-                bloom(
-                    rng,
-                    cards,
-                    &mut card_index,
-                    tip + shoot_out * (bloom_size * 0.20) + Vec3::Y * (bloom_size * 0.16),
-                    safe_normalize(shoot_out * 0.55 + Vec3::Y * 0.8, Vec3::Y),
-                    bloom_size,
-                    shoot_tube,
-                    0.62,
-                );
-            }
+            // A bloom at the shoot tip, on its own short stalk that starts
+            // right at the tip, so it sits on the branch.
+            let bloom_size = leaf_size * rng.range(0.34, 0.40);
+            push_bloom(
+                rng,
+                tubes,
+                blooms,
+                &bloom_style,
+                shoot_tube,
+                tip,
+                safe_normalize(shoot_out * 0.62 + Vec3::Y * 0.78, Vec3::Y),
+                bloom_size,
+                0.62,
+                phase,
+                tip,
+            );
         }
         // A crown bloom at the stem tip.
         let tip = spine[segments];
-        let bloom_size = leaf_size * rng.range(0.55, 0.70);
-        bloom(
+        let bloom_size = leaf_size * rng.range(0.36, 0.42);
+        push_bloom(
             rng,
-            cards,
-            &mut card_index,
-            tip + outward * (bloom_size * 0.25) + Vec3::Y * (bloom_size * 0.20),
+            tubes,
+            blooms,
+            &bloom_style,
+            stem,
+            tip,
             safe_normalize(outward * 0.55 + Vec3::Y * 0.80, Vec3::Y),
             bloom_size,
-            stem,
             0.56,
+            phase,
+            tip,
         );
     }
 }

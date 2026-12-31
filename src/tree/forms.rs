@@ -92,6 +92,9 @@ struct FormStructure {
     tubes: Vec<FormTube>,
     ribbons: Vec<FormRibbon>,
     cards: Vec<FormCard>,
+    /// Solid blooms (hibiscus, red ti): cupped petals and a stamen column
+    /// appended into the leaf mesh as real geometry.
+    blooms: Vec<crate::tree::flower::Bloom>,
     /// How many tubes belong to the main trunk or stems, before collars or
     /// fronds were added. Used by the node graph summary.
     main_tubes: usize,
@@ -180,8 +183,16 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
     let mut tubes = Vec::new();
     let mut ribbons = Vec::new();
     let mut cards = Vec::new();
+    let mut blooms = Vec::new();
     let mut main_tubes = 0usize;
-    if !species_builder::build_named(params, rng, &mut tubes, &mut cards, &mut main_tubes) {
+    if !species_builder::build_named(
+        params,
+        rng,
+        &mut tubes,
+        &mut cards,
+        &mut main_tubes,
+        &mut blooms,
+    ) {
         match params.form {
             PlantForm::Tree => {}
             PlantForm::Grass => {
@@ -229,6 +240,7 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
         tubes,
         ribbons,
         cards,
+        blooms,
         main_tubes,
         roots: crate::tree::roots::build(params),
         leaf_spec: {
@@ -1151,6 +1163,19 @@ impl FormStructure {
                 .copied()
                 .filter(|bone| *bone != usize::MAX)
                 .unwrap_or(0) as u32;
+            skeleton.leaves_joints.resize(leaves.positions.len(), bone);
+        }
+        // Solid blooms ride in the leaf mesh at every LOD: they are small, and
+        // a flower that vanished on a LOD change would pop.
+        for bloom in &self.blooms {
+            let start = leaves.positions.len();
+            crate::tree::flower::append_bloom(&mut leaves, bloom);
+            if leaves.positions.len() == start {
+                continue;
+            }
+            bake_cell_uv(&mut leaves.uvs[start..], bloom.cell);
+            leaf_tube.resize(leaves.positions.len(), u32::MAX);
+            let bone = skeleton.bones.len().min(1) as u32;
             skeleton.leaves_joints.resize(leaves.positions.len(), bone);
         }
 

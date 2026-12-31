@@ -1153,6 +1153,8 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         look_num!(shadow_softness, "shadow_softness", "shadowSoftness");
         look_num!(fog_density, "fog_density", "fogDensity");
         look_num!(light_shafts, "light_shafts", "lightShafts");
+        look_num!(light_shaft_length, "light_shaft_length", "lightShaftLength");
+        look_num!(light_shaft_width, "light_shaft_width", "lightShaftWidth");
         macro_rules! look_colour {
             ($field:ident, $snake:literal, $camel:literal) => {
                 for key in [$snake, $camel] {
@@ -1169,6 +1171,8 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         look_colour!(sky_colour, "sky_color", "skyColor");
         look_colour!(horizon_colour, "horizon_colour", "horizonColour");
         look_colour!(horizon_colour, "horizon_color", "horizonColor");
+        look_colour!(light_shaft_colour, "light_shaft_colour", "lightShaftColour");
+        look_colour!(light_shaft_colour, "light_shaft_color", "lightShaftColor");
         look_colour!(ambient_colour, "ambient_colour", "ambientColour");
         look_colour!(ambient_colour, "ambient_color", "ambientColor");
         look_colour!(ground_bounce, "ground_bounce", "groundBounce");
@@ -2023,7 +2027,10 @@ fn tool_list() -> Vec<Value> {
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
                     "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
-                    "light_shafts": { "type": "number", "description": "Sun shafts through the canopy (0 to 1). Off by default; the Jungle sky preset turns them on." },
+                    "light_shafts": { "type": "number", "description": "Volumetric sun shafts through the canopy (0 to 1): beams in the air and a sun glow. Off by default; the Jungle sky preset turns them on." },
+                    "light_shaft_length": { "type": "number", "description": "Light shaft beam length in metres (2 to 80)." },
+                    "light_shaft_width": { "type": "number", "description": "Light shaft beam width in metres (0.2 to 6)." },
+                    "light_shaft_colour": { "type": "string", "description": "Light shaft beam colour: R,G,B or #rrggbb." },
                     "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
                     "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
                     "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
@@ -2227,7 +2234,10 @@ fn tool_list() -> Vec<Value> {
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
                     "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
-                    "light_shafts": { "type": "number", "description": "Sun shafts through the canopy (0 to 1). Off by default; the Jungle sky preset turns them on." },
+                    "light_shafts": { "type": "number", "description": "Volumetric sun shafts through the canopy (0 to 1): beams in the air and a sun glow. Off by default; the Jungle sky preset turns them on." },
+                    "light_shaft_length": { "type": "number", "description": "Light shaft beam length in metres (2 to 80)." },
+                    "light_shaft_width": { "type": "number", "description": "Light shaft beam width in metres (0.2 to 6)." },
+                    "light_shaft_colour": { "type": "string", "description": "Light shaft beam colour: R,G,B or #rrggbb." },
                     "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
                     "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
                     "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
@@ -2416,7 +2426,10 @@ fn tool_list() -> Vec<Value> {
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
                     "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
-                    "light_shafts": { "type": "number", "description": "Sun shafts through the canopy (0 to 1). Off by default; the Jungle sky preset turns them on." },
+                    "light_shafts": { "type": "number", "description": "Volumetric sun shafts through the canopy (0 to 1): beams in the air and a sun glow. Off by default; the Jungle sky preset turns them on." },
+                    "light_shaft_length": { "type": "number", "description": "Light shaft beam length in metres (2 to 80)." },
+                    "light_shaft_width": { "type": "number", "description": "Light shaft beam width in metres (0.2 to 6)." },
+                    "light_shaft_colour": { "type": "string", "description": "Light shaft beam colour: R,G,B or #rrggbb." },
                     "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
                     "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
                     "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
@@ -2581,7 +2594,10 @@ fn tool_list() -> Vec<Value> {
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
                     "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
-                    "light_shafts": { "type": "number", "description": "Sun shafts through the canopy (0 to 1). Off by default; the Jungle sky preset turns them on." },
+                    "light_shafts": { "type": "number", "description": "Volumetric sun shafts through the canopy (0 to 1): beams in the air and a sun glow. Off by default; the Jungle sky preset turns them on." },
+                    "light_shaft_length": { "type": "number", "description": "Light shaft beam length in metres (2 to 80)." },
+                    "light_shaft_width": { "type": "number", "description": "Light shaft beam width in metres (0.2 to 6)." },
+                    "light_shaft_colour": { "type": "string", "description": "Light shaft beam colour: R,G,B or #rrggbb." },
                     "fog_colour": { "type": "string", "description": "Fog colour: R,G,B or #rrggbb." },
                     "ground_material_colour": { "type": "string", "description": "Colour of the ground under the single-tree props: R,G,B or #rrggbb." },
                     "grass_density": { "type": "number", "description": "Ground prop grass density multiplier, 0 to 1." },
