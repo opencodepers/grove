@@ -658,10 +658,12 @@ pub fn append_leaf(
             .push(safe_normalize(world_normal, normal).to_array());
         target.uvs.push(local.uvs[index]);
         let color = local.colors.get(index).copied().unwrap_or([1.0; 3]);
+        // Keep every channel inside the tint range the rest of the pipeline
+        // (and the leaf tests) assume: 0.7 to 1.3 of the base leaf colour.
         target.colors.push([
-            color[0] * tint[0] * leaf_tone[0],
-            color[1] * tint[1] * leaf_tone[1],
-            color[2] * tint[2] * leaf_tone[2],
+            (color[0] * tint[0] * leaf_tone[0]).clamp(0.7, 1.3),
+            (color[1] * tint[1] * leaf_tone[1]).clamp(0.7, 1.3),
+            (color[2] * tint[2] * leaf_tone[2]).clamp(0.7, 1.3),
         ]);
         target.sway.push(sway);
         target.phase.push(phase.rem_euclid(std::f32::consts::TAU));
