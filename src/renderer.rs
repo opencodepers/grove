@@ -110,6 +110,8 @@ struct CameraUniform {
     /// x shadow strength (0..1), y shadow softness (0..1), z one shadow map
     /// texel in UV, w 1 when the shadow map holds this frame's casters.
     shadow: [f32; 4],
+    /// x aerial haze strength (0..1), y aerial distance in metres.
+    aerial: [f32; 4],
 }
 
 /// Side of the square sun shadow map, in texels. The map stores linear light
@@ -158,6 +160,9 @@ struct MaterialUniform {
     /// x is the procedural surface detail: 1 for bark and rock, 0 for leaves
     /// and cards. y and z are spare.
     detail: [f32; 4],
+    /// Leaves: x vein depth, y hue variance. Bark: x bark depth, y bark type
+    /// (0 plates, 1 vertical fissures, 2 horizontal rings).
+    surface: [f32; 4],
 }
 
 #[repr(C)]
@@ -2263,6 +2268,7 @@ impl SceneRenderer {
                 1.0 / SHADOW_SIZE as f32,
                 if cast_shadow { 1.0 } else { 0.0 },
             ],
+            aerial: look.aerial,
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
 
@@ -3463,6 +3469,12 @@ fn bark_uniform(materials: &Materials, mode: DisplayMode) -> MaterialUniform {
         // z marks a tree material: the GPU season blend overrides its colour
         // and snow. Props and cards keep z 0 and stay as they are.
         detail: [1.0, 0.0, 1.0, 0.0],
+        surface: [
+            materials.bark_depth.clamp(0.0, 1.0),
+            materials.bark_type.code(),
+            0.0,
+            0.0,
+        ],
     }
 }
 
@@ -3526,6 +3538,12 @@ fn leaf_uniform(materials: &Materials, mode: DisplayMode) -> MaterialUniform {
         // z marks a tree material: the GPU season blend overrides the leaf
         // colour, snow and leaf density. Cards and props keep z 0.
         detail: [0.0, 0.0, 1.0, 0.0],
+        surface: [
+            materials.leaf_vein_depth.clamp(0.0, 1.0),
+            materials.leaf_hue_variance.clamp(0.0, 1.0),
+            0.0,
+            0.0,
+        ],
     }
 }
 
@@ -3544,6 +3562,7 @@ fn prop_rock_uniform(mode: DisplayMode) -> MaterialUniform {
         shader_tint: [1.0, 1.0, 1.0, 0.0],
         snow_tint: [0.787, 0.848, 0.955, 1.0],
         detail: [0.0, 1.0, 0.0, 0.0],
+        surface: [0.0; 4],
     }
 }
 
@@ -3565,6 +3584,7 @@ fn prop_grass_uniform(mode: DisplayMode) -> MaterialUniform {
         shader_tint: [1.0, 1.0, 1.0, 0.0],
         snow_tint: [0.787, 0.848, 0.955, 1.0],
         detail: [0.0; 4],
+        surface: [0.0; 4],
     }
 }
 
@@ -3582,6 +3602,7 @@ fn cards_uniform(mode: DisplayMode) -> MaterialUniform {
         shader_tint: [1.0, 1.0, 1.0, 0.0],
         snow_tint: [0.787, 0.848, 0.955, 1.0],
         detail: [0.0; 4],
+        surface: [0.0; 4],
     }
 }
 
@@ -3633,7 +3654,7 @@ fn sun_shadow_matrix(view_proj: Mat4, sun: glam::Vec3) -> Mat4 {
     let view = Mat4::look_to_rh(sun * 500.0, -sun, up);
     let mut lo = glam::Vec3::splat(f32::INFINITY);
     let mut hi = glam::Vec3::splat(f32::NEG_INFINITY);
-    let mut add = |p: glam::Vec3, lo: &mut glam::Vec3, hi: &mut glam::Vec3| {
+    let add = |p: glam::Vec3, lo: &mut glam::Vec3, hi: &mut glam::Vec3| {
         let l = (view * p.extend(1.0)).truncate();
         *lo = lo.min(l);
         *hi = hi.max(l);
@@ -4085,6 +4106,8 @@ struct Camera {
     // x shadow strength, y shadow softness, z one shadow texel, w 1 when the
     // shadow map holds this frame's casters.
     shadow: vec4<f32>,
+    // x aerial haze strength, y aerial distance in metres.
+    aerial: vec4<f32>,
 };
 
 struct Material {
@@ -4109,6 +4132,8 @@ struct Material {
     snow_tint: vec4<f32>,
     // x: procedural surface detail (1 for bark and rock, 0 for leaves).
     detail: vec4<f32>,
+    // Leaves: x vein depth, y hue variance. Bark: x bark depth, y bark type.
+    surface: vec4<f32>,
 };
 
 struct ForestWind {
@@ -4616,6 +4641,36 @@ fn finish(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return pow(c, vec3<f32>(1.0 / (2.2 * max(camera.tone.z, 0.1))));
 }
 
+// The sky colour exactly at the horizon in a view direction: the same sky
+// gradient the sky pass draws at dir.y = 0, so the ground and the distant
+// trees meet the sky with no hard band at any camera height or sun angle.
+// Non-sky backdrops return their own horizon tone instead.
+fn horizon_colour(dir: vec3<f32>) -> vec3<f32> {
+    let mode = camera.sky_top.w;
+    if (mode > 1.5) {
+        return vec3<f32>(0.0975, 0.11, 0.125);
+    }
+    if (mode > 0.5) {
+        return clamp(vec3<f32>(0.335, 0.345, 0.365) * camera.ambient.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    let flat = normalize(vec3<f32>(dir.x, 0.0, dir.z) + vec3<f32>(1e-5, 0.0, 0.0));
+    return sky_gradient(flat);
+}
+
+// Aerial perspective on distant trees: the finish grade plus a blend toward
+// the horizon sky by distance. Strength and distance come from the look.
+fn finish_aerial(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    var c = finish(color, world);
+    if (camera.aerial.x > 0.001) {
+        let to_pixel = world - camera.camera_pos.xyz;
+        let d = length(to_pixel);
+        let dir = to_pixel / max(d, 1e-4);
+        let f = clamp(1.0 - exp(-d / max(camera.aerial.y, 1.0)), 0.0, 1.0) * camera.aerial.x;
+        c = mix(c, horizon_colour(dir), f);
+    }
+    return c;
+}
+
 // Snow crust cover on one face: a white layer that grows on flat and
 // windward faces with soft, noisy edges. The threshold follows
 // `season::snow_cover`; the noise makes the crust edge wander in world space
@@ -4775,78 +4830,140 @@ fn surface_fbm(p: vec3<f32>) -> f32 {
         + 0.15 * surface_noise(p * 4.11 + vec3<f32>(8.1, 2.2, 5.4));
 }
 
-// One bark sample: vertical plates split by deep furrows and hairline cracks,
-// round knots with a dark eye and a raised collar, broad dark and light
-// patches, pale lichen flecks and moss that gathers in irregular patches,
-// densest near the foot of the plant. The pattern follows the tube's own
-// around coordinate and the world height, so it works on every trunk and
-// branch of every plant.
+// One bark sample: a plate pattern chosen by kind (0 blocky plates, 1 long
+// vertical fissures, 2 horizontal rings), round knots as a raised radial swirl
+// with a dark centre and the grain flowing around them, crevices that darken
+// with the depth control, broad dark and light patches, pale lichen flecks and
+// moss that gathers in irregular patches, densest near the foot of the plant.
+// The pattern follows the tube's own around coordinate and the world height,
+// so it works on every trunk and branch of every plant.
 struct BarkSample {
     gain: vec3<f32>,
     ridge: f32,
     moss: f32,
     knot: f32,
+    relief: f32,
+    crack: f32,
 }
 
-fn bark_at(uv: vec2<f32>, height: f32) -> BarkSample {
+fn bark_at(uv: vec2<f32>, height: f32, kind: f32, depth: f32) -> BarkSample {
     let around = uv.x * 6.2831853;
     let cr = cos(around);
     let sr = sin(around);
+    let arc = around * 1.9;
     // A slow warp bends the ridges so they wander instead of running straight.
     let warp = surface_fbm(vec3<f32>(cr * 1.3, height * 0.45, sr * 1.3) + vec3<f32>(2.0, 1.0, 7.0));
-    let cx = cr * 5.4 + warp * 2.4;
-    let cz = sr * 5.4 + warp * 2.4;
-    // Coarse plates and fine grain: tall and narrow, so they read as ridges
-    // running up the trunk.
-    let coarse = surface_fbm(vec3<f32>(cx, height * 0.70, cz));
-    let fine = surface_noise(vec3<f32>(cx * 2.6, height * 2.0, cz * 2.6));
-    let ridge = smoothstep(0.36, 0.62, coarse * 0.78 + fine * 0.22);
-    // Hairline cracks split a plate along the grain, and short cross cracks
-    // break it across.
-    let hair = smoothstep(0.70, 0.88, surface_noise(vec3<f32>(cx * 2.9 + 4.0, height * 0.85, cz * 2.9)))
-        * smoothstep(0.40, 0.62, ridge);
-    let band = smoothstep(0.68, 0.86, surface_noise(vec3<f32>(cx * 1.2 + 7.0, height * 2.4, cz * 1.2)))
-        * smoothstep(0.30, 0.55, fine);
-    // Knots: sparse cells hold a round eye with a dark centre and a raised
-    // collar, like the scars where a branch was lost.
-    let kq = vec3<f32>(cr * 1.5 + 10.0, height * 0.62, sr * 1.5 + 5.0);
+    // Knots: sparse cells in the around/height space. Each knot has a jittered
+    // centre and a radius that sets how far the grain flows around it.
+    let cell_w = 1.4;
+    let cell_h = 0.9;
+    let kq = vec2<f32>(arc / cell_w + 0.5, height / cell_h + 0.5);
     let kc = floor(kq);
-    let jitter = vec3<f32>(
-        surface_hash(kc) - 0.5,
-        surface_hash(kc + vec3<f32>(3.7, 1.1, 5.3)) - 0.5,
-        surface_hash(kc + vec3<f32>(9.1, 4.3, 2.7)) - 0.5,
-    ) * 0.36;
-    let kf = fract(kq) - vec3<f32>(0.5) - jitter;
-    let kd = length(kf * vec3<f32>(1.0, 1.35, 1.0));
-    let kn = step(0.84, surface_hash(kc + vec3<f32>(17.0, 3.0, 11.0)));
-    let eye = 1.0 - smoothstep(0.045, 0.15, kd);
-    let collar = smoothstep(0.10, 0.20, kd) * (1.0 - smoothstep(0.22, 0.38, kd));
-    let knot = kn * clamp(eye + collar * 0.6, 0.0, 1.0);
+    let kf = fract(kq) - vec2<f32>(0.5);
+    let kn = step(0.46, surface_hash(vec3<f32>(kc.x, kc.y, 3.0)));
+    let jitter = (vec2<f32>(
+        surface_hash(vec3<f32>(kc.x, kc.y, 7.1)),
+        surface_hash(vec3<f32>(kc.x, kc.y, 11.3)),
+    ) - vec2<f32>(0.5)) * 0.24;
+    let kc_arc = (kc.x + 0.5 + jitter.x) * cell_w;
+    let kc_h = (kc.y + 0.5 + jitter.y) * cell_h;
+    let dx = arc - kc_arc;
+    let dy = height - kc_h;
+    let kd = length(vec2<f32>(dx, dy));
+    let knot_radius = 0.25 + 0.11 * surface_hash(vec3<f32>(kc.x + 5.0, kc.y + 2.0, 1.0));
+    let swirl = kn * exp(-kd * kd / (knot_radius * knot_radius * 3.0));
+    let ang = swirl * (2.4 + 0.8 * depth);
+    // Pattern coordinates rotate around the knot, so the grain and the plates
+    // flow around it instead of running straight through the eye.
+    let swirl_dx = dx * cos(ang) - dy * sin(ang);
+    let swirl_dy = dx * sin(ang) + dy * cos(ang);
+    let fp_s = kc_arc + swirl_dx;
+    let fp_h = kc_h + swirl_dy;
+    let pcr = cos(fp_s / 1.9);
+    let psr = sin(fp_s / 1.9);
+    let fine = surface_noise(vec3<f32>(pcr * 9.0, fp_h * 5.0, psr * 9.0));
+    var ridge = 0.5;
+    var crack = 0.0;
+    if (kind > 1.5) {
+        // Horizontal rings: stacked bands with dark grooves between them and
+        // fine horizontal fibres.
+        let band = 0.5 + 0.5 * sin(fp_h * 9.0 + warp * 3.2 + (pcr + psr) * 0.22);
+        let fibre = 0.65 + 0.35 * surface_noise(vec3<f32>(pcr * 2.5, fp_h * 26.0, psr * 2.5));
+        ridge = smoothstep(0.26, 0.62, band) * fibre;
+        crack = (1.0 - smoothstep(0.05, 0.24, band)) * 0.9;
+        // A few short vertical checks split the rings.
+        let check_n = surface_noise(vec3<f32>(pcr * 4.2 + 2.0, fp_h * 0.35, psr * 4.2));
+        crack = max(crack, (1.0 - smoothstep(0.0, 0.035, abs(check_n - 0.5))) * smoothstep(0.30, 0.70, ridge));
+    } else if (kind > 0.5) {
+        // Long vertical fissures: ridges run up the trunk with deep narrow
+        // grooves between them, broken by fine vertical checks.
+        let flute = surface_fbm(vec3<f32>(pcr * 5.6 + warp * 1.4, fp_h * 0.14, psr * 5.6) + vec3<f32>(1.7, 0.3, 4.1));
+        ridge = smoothstep(0.40, 0.56, flute * 0.82 + fine * 0.18);
+        crack = (1.0 - ridge) * 0.95;
+        let check = surface_noise(vec3<f32>(pcr * 18.0 + warp * 2.0, fp_h * 0.45, psr * 18.0));
+        crack = max(crack, (1.0 - smoothstep(0.0, 0.03, abs(check - 0.5))) * ridge * 0.7);
+        let flake = smoothstep(0.70, 0.90, surface_noise(vec3<f32>(pcr * 2.2, fp_h * 2.6, psr * 2.2)));
+        crack = max(crack, flake * 0.45);
+    } else {
+        // Plates: blocky slabs split by deep fissures in both directions, with
+        // hairline and cross cracks across each plate.
+        // Blocky plates: roughly as tall as they are wide, with deep vertical
+        // fissures between blocks and horizontal splits across them.
+        let block = surface_fbm(vec3<f32>(pcr * 2.0 + warp * 1.8, fp_h * 4.0, psr * 2.0 + warp * 1.8));
+        let slab = surface_noise(vec3<f32>(pcr * 4.4 + warp * 1.2, fp_h * 8.0, psr * 4.4));
+        ridge = smoothstep(0.44, 0.56, block * 0.72 + slab * 0.28);
+        // Long vertical fissures split the plates along the trunk.
+        let cross_n = surface_noise(vec3<f32>(pcr * 2.1 + 7.0, fp_h * 0.75, psr * 2.1));
+        // Shorter horizontal splits cut across the plates.
+        let split_n = surface_noise(vec3<f32>(pcr * 0.9 + 1.3, fp_h * 4.6, psr * 0.9 + 4.0));
+        let cross = 1.0 - smoothstep(0.0, 0.030, abs(cross_n - 0.5));
+        let split = 1.0 - smoothstep(0.0, 0.034, abs(split_n - 0.5));
+        let hair = smoothstep(0.68, 0.86, surface_noise(vec3<f32>(pcr * 6.0, fp_h * 9.0, psr * 6.0))) * smoothstep(0.42, 0.62, ridge);
+        crack = max(max(1.0 - ridge, max(cross, split)), hair * 0.7);
+        let band = smoothstep(0.70, 0.88, surface_noise(vec3<f32>(pcr * 1.2 + 8.0, fp_h * 2.3, psr * 1.2))) * smoothstep(0.30, 0.55, fine);
+        crack = max(crack, band * 0.35);
+    }
+    // Knot relief: a dark sunken eye with a raised collar and radial swirl
+    // rings around it, strongest right beside the centre.
+    let ka = atan2(dy, dx);
+    let eye = kn * (1.0 - smoothstep(knot_radius * 0.12, knot_radius * 0.44, kd));
+    let collar = kn * smoothstep(knot_radius * 0.46, knot_radius * 0.82, kd) * (1.0 - smoothstep(knot_radius * 0.84, knot_radius * 1.58, kd));
+    let rings = kn * exp(-kd * kd / (knot_radius * knot_radius * 1.4)) * (0.5 + 0.5 * sin(ka * 4.0 + kd * 46.0 - 1.0));
+    let knot = kn * clamp(eye + collar * 0.75 + rings * 0.35, 0.0, 1.0);
     // Dark and light patches across the whole trunk.
     let blotch = surface_fbm(vec3<f32>(cr * 1.1, height * 0.32, sr * 1.1) + vec3<f32>(5.0, 2.0, 1.0));
-    var gain = mix(vec3<f32>(0.46, 0.44, 0.42), vec3<f32>(1.18, 1.10, 0.98), ridge);
-    gain *= mix(vec3<f32>(0.76, 0.74, 0.72), vec3<f32>(1.16, 1.10, 1.00), smoothstep(0.30, 0.72, blotch));
-    gain *= 1.0 - 0.50 * hair;
-    gain *= 1.0 - 0.34 * band;
-    gain *= 1.0 - 0.72 * kn * eye;
-    gain *= 1.0 + 0.26 * kn * collar;
+    var gain = mix(vec3<f32>(0.46, 0.41, 0.36), vec3<f32>(1.72, 1.52, 1.24), ridge);
+    gain *= mix(vec3<f32>(0.80, 0.78, 0.75), vec3<f32>(1.18, 1.12, 1.02), smoothstep(0.30, 0.72, blotch));
+    // Crevices darken with the bark depth control: deep grooves go to a dark
+    // brown while the plate faces keep their body in direct sun.
+    let crevice = clamp(crack, 0.0, 1.0);
+    gain *= 1.0 - (0.26 + 0.62 * depth) * crevice;
+    gain *= 1.0 - 0.88 * eye;
+    gain *= 1.0 + 0.40 * collar + 0.26 * rings;
+    // Spiral rings flow around the knot so the swirl reads on the trunk.
+    let spiral = kn * swirl * (0.5 + 0.5 * sin(ka * 3.0 + kd * 42.0 + 1.4));
+    gain *= 1.0 + 0.42 * spiral;
+    // A dark fold around the knot collar where the bark tucks inward.
+    gain *= 1.0 - 0.30 * kn * smoothstep(knot_radius * 0.40, knot_radius * 0.55, kd) * (1.0 - smoothstep(knot_radius * 0.55, knot_radius * 0.72, kd));
     // Pale lichen flecks sit on the plates between the furrows.
     let fleck = smoothstep(0.76, 0.90, surface_noise(vec3<f32>(cr * 3.8 + 2.0, height * 2.3, sr * 3.8))) * ridge;
-    gain = mix(gain, vec3<f32>(0.80, 0.84, 0.72), fleck * 0.32);
+    gain = mix(gain, vec3<f32>(0.80, 0.84, 0.72), fleck * 0.30);
     // Moss gathers in irregular patches, densest near the damp foot.
     let moss_field = surface_fbm(vec3<f32>(cr * 2.6 + 4.0, height * 2.1, sr * 2.6) + vec3<f32>(7.0, 3.0, 1.0));
     let foot = clamp(1.0 - height / 2.3, 0.0, 1.0);
     let moss_lo = 0.58 - 0.16 * foot;
     let moss_hi = 0.78 - 0.14 * foot;
     let moss = smoothstep(moss_lo, moss_hi, moss_field) * (0.16 + 0.84 * foot) * (0.50 + 0.50 * (1.0 - ridge));
-    // Furrows and cracks never go black: a thin stem whose UVs compress the
-    // furrows keeps a readable bark brown instead of a black twig.
-    gain = max(gain, vec3<f32>(0.55, 0.52, 0.50));
+    // Furrows and cracks never go black, even at full depth.
+    gain = max(gain, vec3<f32>(0.16, 0.145, 0.13));
+    let relief = clamp(ridge * 0.92 + collar * 0.62 + rings * 0.34 + spiral * 0.26 - eye * 1.20 - crevice * 0.30, 0.0, 1.0);
     var result: BarkSample;
     result.gain = gain;
     result.ridge = ridge;
     result.moss = moss;
     result.knot = knot;
+    result.relief = relief;
+    result.crack = crevice;
     return result;
 }
 
@@ -4886,6 +5003,10 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     var ridge = 0.5;
     var knot = 0.0;
     var moss = 0.0;
+    var relief = 0.5;
+    var crevice = 0.0;
+    let bark_depth = material.surface.x;
+    let bark_kind = material.surface.y;
     if (stone > 0.0) {
         // Ground rocks: mottled stone plates with a fine grain, so a boulder
         // reads as stone and not as bark.
@@ -4894,10 +5015,12 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         ridge = smoothstep(0.30, 0.70, mottle * 0.72 + grain * 0.28);
         raw = raw * mix(vec3<f32>(0.70, 0.70, 0.72), vec3<f32>(1.08, 1.06, 1.02), ridge);
     } else if (detail > 0.0) {
-        let bark = bark_at(in.uv, in.height);
+        let bark = bark_at(in.uv, in.height, bark_kind, bark_depth);
         ridge = bark.ridge;
         knot = bark.knot;
         moss = bark.moss;
+        relief = bark.relief;
+        crevice = bark.crack;
         raw = raw * bark.gain;
         // Moss is its own matte green cloth over the bark, not a green tint of
         // the furrows: it keeps the plate relief but loses the warm sheen.
@@ -4922,9 +5045,21 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (!front) {
         n = -n;
     }
-    if (detail > 0.0) {
+    if (stone > 0.0) {
         let tangent = vec3<f32>(-sin(around), 0.0, cos(around));
         n = normalize(n + tangent * (ridge - 0.5) * (0.55 + material.maps.x * 0.9));
+    } else if (detail > 0.0) {
+        // Real bark relief: finite differences of the plate height along the
+        // around tangent and up the trunk, so crevices sink, plate edges catch
+        // the sun and knot collars stand proud. The depth control scales it.
+        let du = 0.004;
+        let dh = 0.035;
+        let relief_u = bark_at(in.uv + vec2<f32>(du, 0.0), in.height, bark_kind, bark_depth).relief;
+        let relief_h = bark_at(in.uv, in.height + dh, bark_kind, bark_depth).relief;
+        let tangent = vec3<f32>(-sin(around), 0.0, cos(around));
+        let slope_u = (relief_u - relief) * (4.0 + 12.0 * bark_depth);
+        let slope_h = (relief_h - relief) * (2.6 + 8.0 * bark_depth);
+        n = normalize(n + tangent * slope_u + vec3<f32>(0.0, 1.0, 0.0) * slope_h);
     }
     let shade_factor = clamp(in.shade, 0.0, 1.0);
     let soft = camera.sun.w;
@@ -4935,32 +5070,39 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let diffuse = wrap * camera.light_dir.w * shadow;
     let sky = 0.55 + 0.35 * clamp(n.y, -1.0, 1.0);
     let bounce = max(-n.y, 0.0);
+    let sun_gain = select(0.95, 0.94, detail > 0.0);
     var lit = base
         * (
-            camera.sun.rgb * diffuse * 0.95 * mix(0.38, 1.0, shade_factor)
-                + camera.ambient.rgb * sky * 0.46 * mix(0.58, 1.0, shade_factor)
-                + camera.bounce.rgb * bounce * 0.42 * mix(0.50, 1.0, shade_factor)
+            camera.sun.rgb * diffuse * sun_gain * mix(0.38, 1.0, shade_factor)
+                + camera.ambient.rgb * sky * 0.52 * mix(0.64, 1.0, shade_factor)
+                + camera.bounce.rgb * bounce * 0.46 * mix(0.54, 1.0, shade_factor)
         )
-        * (1.0 + gloss * 0.25);
+        * (1.0 + gloss * select(0.25, 0.12, detail > 0.0));
     // Roughness varies across the bark: the furrows are matte and the plates a
     // little smoother, so the sun leaves a soft broken sheen.
     if (stone > 0.0) {
         lit = lit * mix(0.88, 1.08, ridge);
     }
     if (detail > 0.0) {
-        // Plates catch the light and the deep furrows stay dark; a knot eye
-        // sinks below the surface and its collar stands proud.
-        lit = lit * mix(0.82, 1.12, ridge) * (1.0 - 0.22 * knot) * (1.0 - 0.18 * moss);
-        let rough = clamp(0.62 + 0.26 * (1.0 - ridge) - gloss * 0.30 + 0.25 * moss, 0.08, 0.97);
+        // Plates catch the light and the deep crevices stay dark; the cavity
+        // term keeps the bark's colour in direct sun instead of washing pale.
+        lit = lit * mix(0.86, 1.14, ridge) * mix(0.68, 1.06, clamp(relief, 0.0, 1.0))
+            * (1.0 - 0.24 * bark_depth * crevice) * (1.0 - 0.16 * moss);
+        let rough = clamp(0.66 + 0.24 * (1.0 - ridge) - gloss * 0.26 + 0.24 * moss, 0.10, 0.97);
         let half_dir = normalize(light + vec3<f32>(0.0, 0.25, 0.55));
-        let spec = pow(max(dot(n, half_dir), 0.0), 14.0)
+        let spec = pow(max(dot(n, half_dir), 0.0), 12.0)
             * (1.0 - rough)
-            * 0.55
+            * 0.32
+            * ridge
             * camera.light_dir.w
             * shadow
             * mix(0.3, 1.0, shade_factor)
-            * (1.0 - 0.8 * moss);
+            * (1.0 - 0.85 * moss);
         lit = lit + camera.sun.rgb * spec;
+        // Soft highlight ceiling for bark: a hot sun keeps rich brown plates
+        // with dark cracks instead of clipping to a pale sheet.
+        let ceiling = vec3<f32>(0.72, 0.62, 0.48);
+        lit = lit - max(lit - ceiling, vec3<f32>(0.0)) * (0.22 + 0.28 * bark_depth);
     }
     // Bark bump adds a ridge pattern that catches the light.
     let bump = material.maps.x;
@@ -4977,7 +5119,7 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         lit = lit * (1.0 + (1.0 - material.shader_b.x) * 0.25);
     }
     if (!visible) { discard; }
-    return vec4<f32>(finish(lit, in.world), 1.0);
+    return vec4<f32>(finish_aerial(lit, in.world), 1.0);
 }
 
 // Map a leaf UV into the 2x2 leaf atlas. Baked card UVs already sit inside
@@ -5037,6 +5179,35 @@ fn perturbed_normal(
     let sampled = vec3<f32>(map.x * 2.0 - 1.0, map.y * 2.0 - 1.0, map.z * 2.0 - 1.0);
     let scaled = normalize(vec3<f32>(sampled.xy * strength, max(sampled.z, 0.05)));
     return normalize(n + t * scaled.x + b * scaled.y);
+}
+
+// Procedural leaf veins: a midrib down the middle and secondary veins that
+// leave it and sweep toward the tip along the blade outline, plus a fine
+// tertiary net. Returns the proxy height (0..1) of the vein relief in leaf
+// local UV space (x across the blade, y base to tip).
+fn leaf_vein_height(luv: vec2<f32>) -> f32 {
+    let sx = luv.x * 2.0 - 1.0;
+    let ax = abs(sx);
+    let t = clamp(luv.y, 0.0, 1.0);
+    // The blade half-width follows the leaf outline: narrow at the base,
+    // widest around the middle, tapering to the tip.
+    let span = max(sin(3.14159265 * clamp(t * 0.96 + 0.02, 0.0, 1.0)), 0.0);
+    let half_w = 0.70 * pow(span, 0.62) + 0.05;
+    let ratio = clamp(ax / half_w, 0.0, 1.0);
+    let rib_w = 0.060 * (1.0 - 0.55 * t) + 0.010;
+    let rib = 1.0 - smoothstep(rib_w * 0.35, rib_w, ax);
+    // Secondary veins sweep toward the tip by 0.22 of a spacing at the margin.
+    let phase = (t - 0.22 * ratio) * 7.0 + 0.45;
+    let d = abs(phase - round(phase));
+    let sec = (1.0 - smoothstep(0.030, 0.150, d))
+        * smoothstep(0.03, 0.14, ratio)
+        * (1.0 - smoothstep(0.88, 1.0, ratio));
+    // Fine tertiary veins between the secondaries.
+    let tphase = (t + 0.55 * ratio) * 17.0;
+    let td = abs(tphase - round(tphase));
+    let tert = (1.0 - smoothstep(0.030, 0.12, td))
+        * smoothstep(0.08, 0.30, ratio) * (1.0 - smoothstep(0.85, 1.0, ratio));
+    return clamp(max(rib, max(sec * 0.78, tert * 0.34)), 0.0, 1.0);
 }
 
 @fragment
@@ -5105,6 +5276,38 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (texel.a < cut) {
         discard;
     }
+    // Per-species hue variance: each leaf gets a small hue shift from its own
+    // seeded tint, so a crown carries warm and cool greens from one species
+    // colour and one palette control.
+    let hue_amt = material.surface.y;
+    if (hue_amt > 0.001 && !petal) {
+        let leaf_id = dot(in.color, vec3<f32>(12.9898, 78.233, 37.719));
+        let h = fract(sin(leaf_id) * 43758.5453);
+        let shift = (h * 2.0 - 1.0) * hue_amt * 0.55;
+        base = vec3<f32>(
+            base.r * (1.0 + shift * 1.15),
+            base.g * (1.0 - shift * 0.38),
+            base.b * (1.0 - shift * 0.55),
+        );
+    }
+    // Procedural leaf anatomy: midrib, secondary veins that follow the outline
+    // and a fine tertiary net, shaped in leaf local UV space. Vein depth sets
+    // the tone contrast, the dark crease beside each vein and the relief tilt
+    // of the normal. Only real tree leaves get veins, not cards or grass.
+    let vein_depth = material.surface.x;
+    let veins_on = vein_depth > 0.001 && !petal && material.detail.z > 0.5;
+    let luv = fract(in.uv * 2.0);
+    var vein_grad = vec2<f32>(0.0, 0.0);
+    if (veins_on) {
+        let h0 = leaf_vein_height(luv);
+        let hu = leaf_vein_height(luv + vec2<f32>(0.003, 0.0));
+        let hv = leaf_vein_height(luv + vec2<f32>(0.0, 0.003));
+        vein_grad = vec2<f32>(hu - h0, hv - h0) / 0.003;
+        let vein_tone = mix(base, base * vec3<f32>(1.34, 1.40, 1.18) + vec3<f32>(0.010, 0.024, 0.004), h0 * 0.62);
+        // A dark crease beside each vein makes the pale rib read raised.
+        let crease = clamp(length(vein_grad) * 0.035, 0.0, 0.5) * (1.0 - h0);
+        base = vein_tone * (1.0 - vein_depth * crease * 0.55);
+    }
     // A leaf node shader graph modulates the leaf colour live.
     let raw = graph_layer(
         base,
@@ -5135,6 +5338,23 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (material.maps.x > 0.0) {
         let normal_sample = textureSample(normal_map, material_sampler, uv).rgb;
         lit_normal = perturbed_normal(in.normal, in.world, uv, normal_sample, material.maps.x);
+    }
+    if (veins_on) {
+        // Vein relief: tilt the shading normal along the vein height gradient,
+        // using the leaf's own tangent frame from mesh derivatives.
+        let dp1 = dpdx(in.world);
+        let dp2 = dpdy(in.world);
+        let duv1 = dpdx(in.uv);
+        let duv2 = dpdy(in.uv);
+        let det = duv1.x * duv2.y - duv2.x * duv1.y;
+        if (abs(det) > 1e-8) {
+            let tangent_lat = normalize(dp1 * duv2.y - dp2 * duv1.y);
+            let tangent_long = normalize(dp2 * duv1.x - dp1 * duv2.x);
+            let gx = clamp(vein_grad.x, -40.0, 40.0);
+            let gy = clamp(vein_grad.y, -40.0, 40.0);
+            let relief = vein_depth * 0.014;
+            lit_normal = normalize(lit_normal - tangent_lat * gx * relief - tangent_long * gy * relief);
+        }
     }
     var rough = 0.0;
     if (material.maps.y > 0.0) {
@@ -5174,15 +5394,23 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let through = material.maps.w;
     let subsurface = material.extra.x;
     let back_light = max(-ndl, 0.0);
-    let glow = through * (0.24 + 0.70 * back_light) + subsurface * (0.16 + 0.30 * max(ndl, 0.0));
+    // Sky light and sun light both feed the translucency: a leaf glows only
+    // from the light that reaches it, so at night or in deep shade it stays
+    // deep instead of neon.
+    let sky_light = camera.ambient.rgb * (0.55 + 0.45 * clamp(n.y, -1.0, 1.0)) * mix(0.62, 1.0, canopy)
+        + camera.bounce.rgb * max(-n.y, 0.0) * 0.18 * mix(0.55, 1.0, canopy);
+    let sun_light = sunlight * light_on * mix(0.36, 1.0, canopy) * shadow;
+    let glow = through * (0.18 + 0.64 * back_light) + subsurface * (0.14 + 0.26 * max(ndl, 0.0));
     let warmth = vec3<f32>(1.0 + through * 0.30, 1.0 + through * 0.34, 1.0 - through * 0.20);
     // An underside seen from the back is lit by the light that passes through
     // the blade, so a back-lit leaf stays a deep green instead of going black;
     // it is still matte and darker than the sunlit front. A leaf in shadow
     // still glows a little with the light scattered through the crown.
     let through_gain = select(1.7, 1.0, front);
+    let transmitted = base * glow * warmth * through_gain
+        * (sun_light * soft * 0.62 + sky_light * 0.52);
+    lit = lit + transmitted;
     let glow_shadow = mix(0.45, 1.0, shadow);
-    lit = lit + base * glow * warmth * sunlight * mix(0.60, 1.0, canopy) * light_on * 0.55 * through_gain * glow_shadow;
     // Rim light: the thin edge of a leaf catches the sun where the view runs
     // along the blade, strongest on back-lit, translucent leaves.
     let view = normalize(camera.camera_pos.xyz - in.world);
@@ -5200,9 +5428,17 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
             textureSample(material_texture, material_sampler, uv - vec2<f32>(0.0, 0.016)).a),
     );
     let edge_tone = base * 1.40 + vec3<f32>(0.015, 0.045, 0.010);
-    let edge_lit = edge * (0.45 + 0.55 * clamp(0.5 + 0.5 * ndl, 0.0, 1.0))
-        * (camera.ambient.rgb * 0.80 + sunlight * 0.35 * light_on * mix(0.35, 1.0, shadow));
-    lit = lit + edge_tone * edge_lit * 0.55;
+    // Edge thinning: the margin is thinner than the blade, so more light
+    // passes through it. The rim glow is tied to the sun and sky light and
+    // grows with translucency, while the margin colour thins to a lighter,
+    // fresher green.
+    let thin = clamp(edge * (0.35 + 0.65 * through), 0.0, 1.0);
+    let edge_sun = sunlight * (0.25 + 0.75 * soft) * light_on * mix(0.35, 1.0, canopy) * shadow;
+    let edge_sky = camera.ambient.rgb * (0.45 + 0.45 * sky) * mix(0.60, 1.0, canopy);
+    let edge_lit = edge_sun * (0.30 + 0.55 * through) * clamp(0.5 + 0.5 * ndl, 0.0, 1.0)
+        + edge_sky * (0.34 + 0.42 * (through + subsurface * 0.5));
+    lit = lit + edge_tone * thin * edge_lit * 0.95;
+    lit = lit * (1.0 + edge * through * 0.10);
     // No leaf goes black: the sky fill alone keeps every leaf a readable
     // green, so the shaded crown depth stays coloured. Petals keep a warm
     // sky fill on both faces so no bloom is dark or clipped.
@@ -5234,7 +5470,7 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     // The Height slot lifts the upper leaves a little.
     lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);
     if (!visible) { discard; }
-    return vec4<f32>(finish(lit, in.world), 1.0);
+    return vec4<f32>(finish_aerial(lit, in.world), 1.0);
 }
 
 @fragment
@@ -5380,21 +5616,21 @@ fn ground_fs(in: GroundOut) -> @location(0) vec4<f32> {
     // plant gets its soft contact shadow.
     let ground_shadow = sun_shadow(in.world, vec3<f32>(0.0, 1.0, 0.0), 0.02);
     let lit = shade(albedo, n, true) * mix(1.0, ground_shadow, 0.86);
-    let c = finish(lit, in.world);
-    // Distance haze: the ground fades into the sky colour in this view
-    // direction instead of ending in a hard line at the horizon. The haze
-    // colour is the same sky gradient the sky pass draws.
+    // The ground darkens with distance first, so the far floor reads as
+    // shaded earth instead of a bright flat sheet, then it blends into the
+    // exact sky colour at the horizon.
     let to_pixel = in.world - camera.camera_pos.xyz;
     let d = length(to_pixel);
     let dir = to_pixel / max(d, 1e-4);
-    let haze = clamp(1.0 - exp(-d * (0.010 + camera.fog.w * 0.9)), 0.0, 1.0);
-    let dark = mix(vec3<f32>(0.15, 0.16, 0.17), vec3<f32>(0.045, 0.06, 0.08), clamp(dir.y * 2.0 + 0.5, 0.0, 1.0));
-    // The haze colour is the sky just above the horizon, not the palest band
-    // on the horizon line itself, so the far ground dissolves into the sky's
-    // mid tone instead of ending in a pale flat strip.
-    let haze_dir = normalize(vec3<f32>(dir.x, max(dir.y, 0.0) + 0.07, dir.z));
-    let haze_colour = select(sky_gradient(haze_dir), dark, camera.sky_top.w > 1.5);
-    return vec4<f32>(mix(c, haze_colour, haze), 1.0);
+    let darken = 1.0 - 0.52 * smoothstep(4.0, 70.0, d);
+    let c = finish(lit * darken, in.world);
+    // Haze grows with distance: fog density plus the aerial strength spread
+    // over the haze distance, so a farther Haze distance keeps the near floor
+    // clear and melts the far floor into the horizon sky.
+    let haze_rate = 0.006 + camera.fog.w * 0.8
+        + camera.aerial.x * 0.9 / max(camera.aerial.y, 5.0);
+    let haze = clamp(1.0 - exp(-d * haze_rate), 0.0, 1.0);
+    return vec4<f32>(mix(c, horizon_colour(dir), haze), 1.0);
 }
 
 struct AoParams {
@@ -5613,22 +5849,19 @@ fn sky_gradient(dir_in: vec3<f32>) -> vec3<f32> {
     // The glows follow the sun's strength, so a dim or night sun leaves a
     // dark sky instead of a white haze.
     let sun_power = clamp(max(camera.sun.x, max(camera.sun.y, camera.sun.z)), 0.0, 1.2);
-    let low = pow(1.0 - up, 6.0);
+    let low = pow(1.0 - up, 4.0);
     let warm = mix(horizon, sun_hue, 0.45 + 0.35 * side);
-    // The zenith colour comes down fast: the pale horizon colour stays a low
-    // band and the sky above is deep blue with a mid-sky tone between them,
-    // instead of one flat pale sheet. A soft warm band sits only near the
-    // horizon on the sun side.
-    let rise = 1.0 - exp(-up * 5.0);
-    let mid = mix(horizon, zenith, 0.55);
-    var c = mix(horizon, mid, smoothstep(0.0, 0.16, up));
-    c = mix(c, zenith, smoothstep(0.08, 0.82, up) * (0.30 + 0.70 * rise));
+    // One smooth rise from the horizon colour to the zenith: no step or band
+    // at the horizon, so the sky meets the ground haze without a seam at any
+    // camera height. The low warm glow fades smoothly with elevation.
+    let rise = 1.0 - exp(-up * 3.0);
+    var c = mix(horizon, zenith, pow(rise, 0.62));
     // A soft broad cloud shelf high in the sky breaks the gradient into
     // layers without drawing stripes.
     let layer = surface_noise(vec3<f32>(dir_h.x * 1.1 + 3.0, up * 2.6 + 1.3, dir_h.y * 1.1));
-    let shelf = smoothstep(0.50, 0.85, layer) * smoothstep(0.12, 0.38, up) * (1.0 - smoothstep(0.55, 0.95, up));
-    c = mix(c, mix(c, horizon, 0.55), shelf * 0.22);
-    c = c + warm * low * (0.07 + 0.22 * side * side) * (0.50 + 0.28 * shafts) * sun_power;
+    let shelf = smoothstep(0.50, 0.85, layer) * smoothstep(0.0, 0.34, up) * (1.0 - smoothstep(0.55, 0.95, up));
+    c = mix(c, mix(c, horizon, 0.55), shelf * 0.20);
+    c = c + warm * low * (0.05 + 0.16 * side * side) * (0.50 + 0.28 * shafts) * sun_power;
     // A soft sun glow, strongest with the light shafts on.
     let toward = max(dot(dir, sun), 0.0);
     c = c + sun_hue * pow(toward, 28.0) * (0.08 + 0.30 * shafts) * sun_power;

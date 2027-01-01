@@ -1,0 +1,35 @@
+{
+  "age": 110.0,
+  "camera": {
+    "distance_m": 46.0,
+    "pitch": 0.11,
+    "target_y": 4.5,
+    "yaw": 1.55
+  },
+  "density": 4.2,
+  "files": [
+    "forest-scene-light-1440x900.png",
+    "forest-scene-dark-1440x900.png",
+    "forest-scene-light-1280x800.png",
+    "forest-scene-dark-1280x800.png"
+  ],
+  "forest": "oak stand",
+  "look": {
+    "aerial_distance": 50.0,
+    "aerial_haze": 0.45,
+    "fog_density": 0.0018
+  },
+  "notes": "A temperate oak forest stand in warm daylight: near trunks and crowns read clear, while the far trees fade into the horizon sky with aerial perspective (Aerial haze 0.45, Haze distance 50 m) and the distant ground darkens and melts into the same horizon tone with no hard band.",
+  "size_m": [
+    30.0,
+    26.0
+  ],
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

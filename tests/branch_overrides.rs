@@ -120,6 +120,23 @@ fn centroid(points: &[glam::Vec3]) -> glam::Vec3 {
     sum / points.len().max(1) as f32
 }
 
+/// The centre of the first ring of tube vertices: the smallest k from 3 up
+/// where the first k vertices sit at one radius around their centroid.
+fn base_ring_centre(points: &[glam::Vec3]) -> glam::Vec3 {
+    for k in 3..=12.min(points.len()) {
+        let centre = centroid(&points[..k]);
+        let radius = points[0].distance(centre);
+        if radius > 1e-5
+            && points[..k]
+                .iter()
+                .all(|p| (p.distance(centre) - radius).abs() < 1e-3)
+        {
+            return centre;
+        }
+    }
+    panic!("could not find the base ring of the branch");
+}
+
 fn diameter(points: &[glam::Vec3]) -> f32 {
     let mut furthest = 0.0f32;
     for (index, a) in points.iter().enumerate() {
@@ -374,26 +391,14 @@ fn a_moved_or_scaled_branch_carries_its_subtree_and_leaves() {
         (ratio - 1.5).abs() < 1e-3,
         "scaled branch diameter ratio {ratio} is not 1.5"
     );
-    // The branch base is the fixed point of the scale.
-    let nearest_before = before.iter().copied().min_by(|a, b| {
-        a.distance(centroid(&before))
-            .total_cmp(&b.distance(centroid(&before)))
-    });
-    let _ = nearest_before;
-    let base_point = before
-        .iter()
-        .copied()
-        .min_by(|a, b| a.y.total_cmp(&b.y))
-        .expect("branch points");
-    let nearest_after = after
-        .iter()
-        .copied()
-        .min_by(|a, b| a.distance(base_point).total_cmp(&b.distance(base_point)))
-        .expect("scaled branch points");
+    // The branch base (the centre of the base ring) is the fixed point of the
+    // scale; the ring radius itself grows with the branch.
+    let base_point = base_ring_centre(&before);
+    let base_after = base_ring_centre(&after);
     assert!(
-        nearest_after.distance(base_point) < 0.05,
+        base_after.distance(base_point) < 0.05,
         "the branch base moved while scaling: {}",
-        nearest_after.distance(base_point)
+        base_after.distance(base_point)
     );
     let other = *after_counts.keys().find(|id| **id != moving).unwrap();
     assert_eq!(
@@ -1045,7 +1050,10 @@ fn overrides_survive_scene_species_and_preset_files() {
         preset_scene.params.overrides, edited_params.overrides,
         "preset overrides changed"
     );
-    let preset_params = preset_scene.individual_params();
+    // A plant preset carries the saved plant itself in `params`; applying the
+    // fresh variation through `individual_params` would draw a second
+    // individual, so compare the embedded plant directly.
+    let preset_params = preset_scene.params.clone();
     let preset_mesh = generator::generate_level(&preset_params, 0, 1.0);
     assert_mesh_carries_edits(
         &preset_mesh,

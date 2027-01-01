@@ -40,6 +40,8 @@ already a finished, readable daylight scene without touching a control.
 | Shadow strength | 0 to 1 | 0.55 | How dark the ground contact and cast shadow is |
 | Shadow softness | 0 to 1 | 0.55 | Shadow edge softness |
 | Fog density | 0 to 0.15 per metre | 0.002 | Aerial depth strength (0 is no fog) |
+| Aerial haze | 0 to 1 | 0.45 | Distance fade of distant trees and the far ground into the horizon sky colour |
+| Haze distance | 5 to 500 m | 70 | Distance in metres where the aerial haze reaches about two thirds |
 | Fog colour | RGB | pale blue | Fog colour |
 
 Every value is clamped into its range and never becomes NaN or infinity.
@@ -148,5 +150,6 @@ preview with the same values, and the preview background follows the backdrop
 - `tests/browser_quality_smoke.mjs`: `grove_look_smoke_test()` in the browser
   wasm module plus review URLs that boot with no page errors.
 - Shots in `docs/shots/quality/`: `lighting-golden-*`, `lighting-jungle-*`,
-  `lighting-studio-*` (1440x900 and 1280x800, light and dark), and
-  `browser-lighting-*`.
+  `lighting-studio-*` (1440x900 and 1280x800, light and dark),
+  `browser-lighting-*`, plus the 0.22.0 horizon and aerial haze shots
+  `tree-closeup-*`, `jungle-scene-*` and `forest-scene-*`.

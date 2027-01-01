@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.22.0] - 2027-01-01
+
+### Added
+
+- **Leaf anatomy at close range.** `leaf_fs` and `leaf_vein_height` in `src/renderer.rs` draw a procedural midrib and seven pairs of secondary veins swept inside the leaf outline, a tertiary net and a dark crease, with the vein depth from **Vein depth** (Material `leaf_vein_depth`, 0..1) lifting the veins and tilting the normal from the leaf tangent frame. `LeafBend` in `src/tree/leaf.rs` drives **Leaf curl**, **Cup** and **Twist** (`leaf_curl`, `leaf_cup`, `leaf_twist_degrees` in `TreeParams`) on every generated and form-built leaf, and the seeded leaf variation adds size, roll, pitch and twist variance. Leaves are smaller and more numerous by default (`leaf_size` 0.16, `leaf_count_per_meter` 56) with **Leaf size**, **Density**, **Size var** and **Angle var** in Properties. Translucency and edge thinning follow sun and sky light.
+- **Bark types, knots and depth.** `bark_at` in `src/renderer.rs` has three patterns chosen by the new `BarkType` enum (Plated, Fissured, Ringed): blocky plates split by vertical and horizontal cracks, long vertical fissures with deep grooves, and horizontal rings with fibres. Knots are raised collars with spiral rings, a dark sunken eye and grain flowing around them; crevices darken with `bark_depth`. **Bark pattern** buttons and **Bark depth** are in Properties and the Generation trunk settings; each species sets its own type and depth, and a highlight ceiling keeps close bark brown in direct sun.
+- **Smooth horizon, distance ground and aerial perspective.** `sky_gradient` is one smooth horizon-to-zenith rise, `horizon_colour` returns the exact sky colour on the horizon, `mesh_fs`/`leaf_fs` call `finish_aerial` to blend distant trees toward it, and `ground_fs` darkens the floor with distance and blends into the same horizon tone. **Aerial haze** (`aerial_haze` 0..1) and **Haze distance** (`aerial_distance` 5..500 m) are in Properties > Lighting and saved in the look.
+- **Per-species leaf palettes and fill.** The species library gives every plant its own base leaf colour, hue variance and translucency: banana and areca are lime-green, tree fern, monstera, calathea and hibiscus sit darker and less yellow. **Leaf palette** in Properties edits Base colour, Hue variance and Translucency; they save with the project. **Leaf fill** scales leaf count up, leaf size down and gap noise away; hibiscus and red ti add nodes, shoots and twiglets, and hibiscus defaults to a full shrub.
+- **Canopy variance.** `CrownVariance` in `src/tree/generator.rs` seeds branch spread, crown width and height, twig length and the leaf clump rhythm along twigs from the tree seed. **Crown variance** is in Properties and the Fronds node; two trees of the same species with different seeds differ in crown shape and leaf clumping.
+- **Quality shots.** `docs/shots/quality/` is re-rendered for the single tree close-up, the single hibiscus plant, the jungle scene and the new `forest-scene-*` set at 1440x900 and 1280x800 in light and dark, desktop and browser, and the missing `plant-hibiscus-light-1440x900.png` is restored. A quality shot index lives at `docs/shots/quality/README.md`.
+
+### Changed
+
+- `Look` gains `aerial_haze` and `aerial_distance` (serde defaults 0.45 and 70 m); `Materials` gains `leaf_hue_variance`, `leaf_vein_depth`, `bark_type` and `bark_depth`; `TreeParams` gains `leaf_curl`, `leaf_cup`, `leaf_twist_degrees`, `leaf_fill` and `crown_variance`; the Generation graph's Fronds node stores curl, cup, twist, fill and crown variance. Species files keep the new leaf and crown fields, and the forest LOD reference height comes from the base plant so a stage change rebuilds only trees whose stage changes.
+- **Version 0.22.0** in `Cargo.toml`, `Cargo.lock`, `index.html`, `README.md` ("What is in 0.22.0"), `docs/ROADMAP.md`.
+
+### Limits in 0.22.0
+
+- Veins, bark plates, knots and clump variation are procedural shader and placement effects, not modelled geometry or scanned textures.
+- Aerial haze is a distance blend toward the horizon sky; it does not scatter light or cast shadows.
+- Leaf fill changes leaf count, size and gap along twigs plus extra shoots in the shrub builders; it does not add new branch generations.
+- The browser quality shots come from the wasm build in headless Chromium.
+
 ## [0.21.0] - 2026-12-31
 
 ### Added

@@ -705,6 +705,23 @@ pub struct TreeParams {
     /// through the gaps. 0 keeps every leaf, as before.
     #[serde(default)]
     pub leaf_gap: f32,
+    /// Leaf curl along the midrib, 0 to 1. 0 is a straight blade.
+    #[serde(default = "default_leaf_curl")]
+    pub leaf_curl: f32,
+    /// Leaf cup across the blade, 0 to 1. 0 is a flat cross-section.
+    #[serde(default = "default_leaf_cup")]
+    pub leaf_cup: f32,
+    /// Per-leaf twist half-range about the midrib, in degrees.
+    #[serde(default = "default_leaf_twist")]
+    pub leaf_twist_degrees: f32,
+    /// Plant fill, 0 to 1: more twig branching and smaller, denser leaves so
+    /// shrubs close their bare twig gaps.
+    #[serde(default = "default_leaf_fill")]
+    pub leaf_fill: f32,
+    /// Crown variance, 0 to 1: crown shape, leaf clumping and branch spread
+    /// differ with the seed, so two plants of one species do not match.
+    #[serde(default = "default_crown_variance")]
+    pub crown_variance: f32,
     /// Evergreen plants keep their leaves and needle colour through winter
     /// and hold snow on top instead of dropping bare.
     #[serde(default)]
@@ -911,7 +928,27 @@ fn default_flower_tint() -> [f32; 3] {
 }
 
 fn default_leaf_count() -> f32 {
-    42.0
+    56.0
+}
+
+fn default_leaf_curl() -> f32 {
+    0.5
+}
+
+fn default_leaf_cup() -> f32 {
+    0.35
+}
+
+fn default_leaf_twist() -> f32 {
+    16.0
+}
+
+fn default_leaf_fill() -> f32 {
+    0.35
+}
+
+fn default_crown_variance() -> f32 {
+    0.55
 }
 
 /// One displacement baked into a mesh: a direction, a strength and what it
@@ -944,10 +981,15 @@ impl Default for TreeParams {
             leaf_scale_variation: 0.2,
             leaf_tint_amount: 0.15,
             leaf_placement: LeafPlacement::Mixed,
-            leaf_count_per_meter: 42.0,
+            leaf_count_per_meter: 56.0,
             leaf_offset: 0.0,
             leaf_spread: 0.0,
             leaf_gap: 0.0,
+            leaf_curl: 0.5,
+            leaf_cup: 0.35,
+            leaf_twist_degrees: 16.0,
+            leaf_fill: 0.35,
+            crown_variance: 0.55,
             evergreen: false,
             flower_tint: default_flower_tint(),
             displacement_bakes: Vec::new(),
@@ -974,7 +1016,7 @@ impl Default for TreeParams {
             branch_droop: 0.2,
             gnarl: 0.25,
             leaf_density: 0.8,
-            leaf_size: 0.19,
+            leaf_size: 0.16,
             leaf_aspect: 0.85,
             radial_segments: 7,
             segments_per_branch: 5,
@@ -1036,6 +1078,31 @@ impl TreeParams {
         p.flower_tint = p.flower_tint.map(|c| c.clamp(0.0, 4.0));
         p.leaf_size = p.leaf_size.clamp(0.05, 2.0);
         p.leaf_aspect = p.leaf_aspect.clamp(0.05, 1.0);
+        p.leaf_curl = if p.leaf_curl.is_finite() {
+            p.leaf_curl.clamp(0.0, 1.0)
+        } else {
+            default_leaf_curl()
+        };
+        p.leaf_cup = if p.leaf_cup.is_finite() {
+            p.leaf_cup.clamp(0.0, 1.0)
+        } else {
+            default_leaf_cup()
+        };
+        p.leaf_twist_degrees = if p.leaf_twist_degrees.is_finite() {
+            p.leaf_twist_degrees.clamp(0.0, 90.0)
+        } else {
+            default_leaf_twist()
+        };
+        p.leaf_fill = if p.leaf_fill.is_finite() {
+            p.leaf_fill.clamp(0.0, 1.0)
+        } else {
+            default_leaf_fill()
+        };
+        p.crown_variance = if p.crown_variance.is_finite() {
+            p.crown_variance.clamp(0.0, 1.0)
+        } else {
+            default_crown_variance()
+        };
         p.forces.bend.strength = p.forces.bend.strength.clamp(-4.0, 4.0);
         p.forces.twist.strength = p.forces.twist.strength.clamp(-90.0, 90.0);
         p.forces.gravity.strength = p.forces.gravity.strength.clamp(0.0, 2.0);
@@ -1305,6 +1372,55 @@ impl Wind {
     }
 }
 
+/// The plate pattern of the bark shader: each type has its own relief.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarkType {
+    /// Blocky plates between deep fissures in both directions.
+    #[default]
+    Plated,
+    /// Long vertical fissures with ridges running up the trunk.
+    Fissured,
+    /// Horizontal rings and bands wrapping around the trunk.
+    Ringed,
+}
+
+impl BarkType {
+    pub const ALL: [BarkType; 3] = [BarkType::Plated, BarkType::Fissured, BarkType::Ringed];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BarkType::Plated => "Plates",
+            BarkType::Fissured => "Vertical fissures",
+            BarkType::Ringed => "Horizontal rings",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            BarkType::Plated => "plated",
+            BarkType::Fissured => "fissured",
+            BarkType::Ringed => "ringed",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        let name = name.trim();
+        Self::ALL.into_iter().find(|kind| {
+            kind.id().eq_ignore_ascii_case(name) || kind.label().eq_ignore_ascii_case(name)
+        })
+    }
+
+    /// The value the shader reads: 0 plates, 1 vertical fissures, 2 rings.
+    pub fn code(self) -> f32 {
+        match self {
+            BarkType::Plated => 0.0,
+            BarkType::Fissured => 1.0,
+            BarkType::Ringed => 2.0,
+        }
+    }
+}
+
 /// Appearance of the two materials. Colors are in sRGB display space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1399,6 +1515,18 @@ pub struct Materials {
         skip_serializing_if = "is_default_material_seed"
     )]
     pub material_seed: u64,
+    /// Seeded hue variance across the leaves, 0 to 1.
+    #[serde(default = "default_leaf_hue_variance")]
+    pub leaf_hue_variance: f32,
+    /// Procedural midrib and vein relief on the leaf blade, 0 to 1.
+    #[serde(default = "default_leaf_vein_depth")]
+    pub leaf_vein_depth: f32,
+    /// The plate pattern of the bark.
+    #[serde(default)]
+    pub bark_type: BarkType,
+    /// Bark relief depth, 0 to 1: crack depth, knot swirl and normal relief.
+    #[serde(default = "default_bark_depth")]
+    pub bark_depth: f32,
     /// Node shader graphs for the bark, leaf and snow materials. Empty keeps
     /// the plain material settings and writes nothing to older files.
     #[serde(
@@ -1419,6 +1547,18 @@ pub struct Materials {
 
 fn default_material_seed() -> u64 {
     1
+}
+
+fn default_leaf_hue_variance() -> f32 {
+    0.24
+}
+
+fn default_leaf_vein_depth() -> f32 {
+    0.55
+}
+
+fn default_bark_depth() -> f32 {
+    0.55
 }
 
 fn is_default_material_seed(value: &u64) -> bool {
@@ -1486,6 +1626,10 @@ impl Default for Materials {
             bark_wetness: 0.0,
             material_variation: 0.0,
             material_seed: default_material_seed(),
+            leaf_hue_variance: default_leaf_hue_variance(),
+            leaf_vein_depth: default_leaf_vein_depth(),
+            bark_type: BarkType::Plated,
+            bark_depth: default_bark_depth(),
             shaders: crate::tree::shader::ShaderSet::default(),
             bakes: crate::tree::bake::BakeSettings::default(),
             lod_materials: Vec::new(),
@@ -1568,6 +1712,10 @@ impl Materials {
             || self.material_variation.abs() > 1e-6
             || self.material_seed != default_material_seed()
             || (self.subsurface - default_subsurface()).abs() > 1e-6
+            || (self.leaf_hue_variance - default_leaf_hue_variance()).abs() > 1e-6
+            || (self.leaf_vein_depth - default_leaf_vein_depth()).abs() > 1e-6
+            || self.bark_type != BarkType::Plated
+            || (self.bark_depth - default_bark_depth()).abs() > 1e-6
     }
 
     /// True when the Bakes group asks for AO or normal maps.

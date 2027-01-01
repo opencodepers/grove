@@ -316,6 +316,13 @@ fn materials(
         bark_bump: bump,
         material_variation: variation,
         material_seed: 1,
+        // Every species has its own palette: base colour, seeded hue variance
+        // across the leaves, vein relief and bark relief depth. Species with a
+        // stronger variation keep a wider hue spread across the crown.
+        leaf_hue_variance: (0.16 + variation * 0.5).clamp(0.10, 0.48),
+        leaf_vein_depth: 0.58,
+        bark_type: crate::model::BarkType::Plated,
+        bark_depth: 0.56,
         ..Materials::default()
     }
 }
@@ -336,7 +343,7 @@ fn file(
     name: &'static str,
     form: PlantForm,
     params: TreeParams,
-    materials: Materials,
+    mut materials: Materials,
     lifespan: f32,
     growth_rate: f32,
     variation: Variation,
@@ -344,6 +351,22 @@ fn file(
     let mut generator = params.clamped();
     generator.form = form;
     generator.seed = generator.seed.max(1);
+    // Each kind of bark gets its own plate pattern: birch and the palms carry
+    // horizontal rings, ash, beech, willow and the fibrous tropical stems get
+    // long vertical fissures, and the rest keep blocky plates with knots.
+    match name {
+        "Birch" => {
+            materials.bark_type = crate::model::BarkType::Ringed;
+            materials.bark_depth = 0.40;
+        }
+        "Banana" | "Areca Palm" | "Red Ti plant" => {
+            materials.bark_type = crate::model::BarkType::Ringed;
+        }
+        "Ash" | "Beech" | "Willow" | "Tree fern" | "Hibiscus" => {
+            materials.bark_type = crate::model::BarkType::Fissured;
+        }
+        _ => {}
+    }
     SpeciesFile {
         version: crate::species::SPECIES_VERSION,
         name: name.to_owned(),
@@ -539,6 +562,7 @@ fn oak() -> SpeciesFile {
         leaf_count_per_meter: 21.0,
         leaf_offset: 0.03,
         leaf_spread: 0.5,
+        leaf_fill: 0.0,
         radial_segments: 8,
         segments_per_branch: 4,
         level_overrides: vec![
@@ -1763,9 +1787,13 @@ fn magnolia() -> SpeciesFile {
         crown_taper: 0.2,
         branch_droop: 0.18,
         gnarl: 0.16,
-        leaf_density: 0.92,
-        leaf_size: 0.26,
+        leaf_density: 0.96,
+        leaf_size: 0.21,
         leaf_aspect: 0.5,
+        leaf_fill: 0.55,
+        leaf_curl: 0.6,
+        leaf_cup: 0.42,
+        leaf_twist_degrees: 28.0,
         leaf_shape_kind: LeafShapeKind::Oval,
         leaf_fold_degrees: 20.0,
         leaf_stem: 0.05,
@@ -1774,7 +1802,7 @@ fn magnolia() -> SpeciesFile {
         leaf_scale_variation: 0.24,
         leaf_tint_amount: 0.2,
         leaf_placement: LeafPlacement::Mesh,
-        leaf_count_per_meter: 14.0,
+        leaf_count_per_meter: 20.0,
         leaf_offset: 0.02,
         leaf_spread: 0.62,
         radial_segments: 9,
@@ -2480,8 +2508,6 @@ fn thistle() -> SpeciesFile {
     )
 }
 
-/// Every library species, in family order: trees, palms, shrubs, climbers,
-/// grasses, ground plants, then flowers.
 // ---- tropical understory and jungle library --------------------------------
 
 /// A broad, split-leaf understory plant: a low clump of stems carrying large
@@ -2520,14 +2546,14 @@ fn monstera() -> SpeciesFile {
         leaf_tex(
             materials(
                 [0.22, 0.30, 0.15],
-                [0.20, 0.46, 0.18],
+                [0.12, 0.32, 0.16],
                 palette(
-                    Some([0.26, 0.52, 0.20]),
-                    Some([0.20, 0.46, 0.18]),
-                    [0.26, 0.46, 0.16],
-                    Some([0.20, 0.44, 0.18]),
+                    Some([0.15, 0.36, 0.18]),
+                    Some([0.12, 0.32, 0.16]),
+                    [0.17, 0.34, 0.15],
+                    Some([0.13, 0.32, 0.17]),
                 ),
-                0.55,
+                0.50,
                 0.5,
                 0.2,
                 0.24,
@@ -2571,10 +2597,10 @@ fn banana() -> SpeciesFile {
         ..TreeParams::default()
     };
     let seasons = palette(
-        Some([0.34, 0.58, 0.16]),
-        Some([0.28, 0.54, 0.14]),
-        [0.48, 0.5, 0.14],
-        Some([0.28, 0.5, 0.15]),
+        Some([0.48, 0.70, 0.20]),
+        Some([0.42, 0.63, 0.16]),
+        [0.55, 0.58, 0.18],
+        Some([0.40, 0.60, 0.18]),
     );
     file(
         "Banana",
@@ -2583,9 +2609,9 @@ fn banana() -> SpeciesFile {
         leaf_tex(
             materials(
                 [0.36, 0.40, 0.22],
-                [0.28, 0.54, 0.14],
+                [0.42, 0.63, 0.16],
                 seasons,
-                0.62,
+                0.72,
                 0.55,
                 0.16,
                 0.22,
@@ -2630,10 +2656,10 @@ fn areca_palm() -> SpeciesFile {
         ..TreeParams::default()
     };
     let seasons = palette(
-        Some([0.22, 0.46, 0.15]),
-        Some([0.19, 0.43, 0.13]),
-        [0.22, 0.44, 0.14],
-        Some([0.19, 0.42, 0.14]),
+        Some([0.40, 0.66, 0.18]),
+        Some([0.36, 0.60, 0.15]),
+        [0.34, 0.56, 0.15],
+        Some([0.34, 0.58, 0.16]),
     );
     file(
         "Areca Palm",
@@ -2642,9 +2668,9 @@ fn areca_palm() -> SpeciesFile {
         leaf_tex(
             materials(
                 [0.42, 0.42, 0.30],
-                [0.19, 0.43, 0.13],
+                [0.36, 0.60, 0.15],
                 seasons,
-                0.46,
+                0.55,
                 0.5,
                 0.2,
                 0.22,
@@ -2689,10 +2715,10 @@ fn tree_fern() -> SpeciesFile {
         ..TreeParams::default()
     };
     let seasons = palette(
-        Some([0.28, 0.56, 0.17]),
-        Some([0.23, 0.5, 0.15]),
-        [0.26, 0.5, 0.15],
-        Some([0.23, 0.48, 0.16]),
+        Some([0.18, 0.42, 0.16]),
+        Some([0.16, 0.38, 0.15]),
+        [0.19, 0.39, 0.15],
+        Some([0.16, 0.37, 0.16]),
     );
     file(
         "Tree fern",
@@ -2701,9 +2727,9 @@ fn tree_fern() -> SpeciesFile {
         leaf_tex(
             materials(
                 [0.26, 0.22, 0.16],
-                [0.23, 0.5, 0.15],
+                [0.16, 0.38, 0.15],
                 seasons,
-                0.5,
+                0.52,
                 0.52,
                 0.22,
                 0.24,
@@ -2753,12 +2779,12 @@ fn calathea() -> SpeciesFile {
                 [0.24, 0.30, 0.18],
                 [0.17, 0.42, 0.20],
                 palette(
-                    Some([0.22, 0.48, 0.22]),
-                    Some([0.17, 0.42, 0.20]),
-                    [0.28, 0.42, 0.18],
-                    Some([0.18, 0.40, 0.20]),
+                    Some([0.15, 0.36, 0.18]),
+                    Some([0.11, 0.30, 0.16]),
+                    [0.18, 0.32, 0.15],
+                    Some([0.12, 0.30, 0.17]),
                 ),
-                0.52,
+                0.48,
                 0.5,
                 0.18,
                 0.24,
@@ -2798,6 +2824,7 @@ fn red_ti() -> SpeciesFile {
         leaf_placement: LeafPlacement::Mesh,
         leaf_count_per_meter: 26.0,
         leaf_gap: 0.12,
+        leaf_fill: 0.55,
         evergreen: true,
         radial_segments: 6,
         segments_per_branch: 6,
@@ -2845,8 +2872,9 @@ fn hibiscus() -> SpeciesFile {
         spread: 0.5,
         branch_droop: 0.34,
         gnarl: 0.16,
-        leaf_density: 0.86,
-        leaf_size: 0.19,
+        leaf_density: 0.92,
+        leaf_size: 0.14,
+        leaf_fill: 0.78,
         leaf_aspect: 0.8,
         leaf_shape_kind: LeafShapeKind::Heart,
         leaf_fold_degrees: 14.0,
@@ -2869,14 +2897,14 @@ fn hibiscus() -> SpeciesFile {
         leaf_tex(
             materials(
                 [0.30, 0.26, 0.18],
-                [0.18, 0.44, 0.17],
+                [0.14, 0.34, 0.16],
                 palette(
-                    Some([0.24, 0.5, 0.2]),
-                    Some([0.18, 0.44, 0.17]),
-                    [0.32, 0.44, 0.18],
-                    Some([0.19, 0.42, 0.18]),
+                    Some([0.17, 0.39, 0.18]),
+                    Some([0.14, 0.34, 0.16]),
+                    [0.21, 0.37, 0.16],
+                    Some([0.15, 0.34, 0.17]),
                 ),
-                0.5,
+                0.46,
                 0.52,
                 0.16,
                 0.22,
@@ -2942,6 +2970,8 @@ fn clover() -> SpeciesFile {
     )
 }
 
+/// Every library species, in family order: trees, palms, shrubs, climbers,
+/// grasses, ground plants, tropical understory, then flowers.
 pub fn all() -> Vec<LibrarySpecies> {
     vec![
         LibrarySpecies {

@@ -581,6 +581,40 @@ fn frond_mesh(spec: &LeafSpec) -> MeshData {
 
 /// Append one leaf to `target`, with its basis, tint and wind values.
 #[allow(clippy::too_many_arguments)]
+/// Bend, cup and twist of one plant's leaves, from the generation controls.
+/// `twist` is the twist half-range in radians about the midrib; every leaf
+/// draws its own seeded share of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeafBend {
+    /// Curl along the midrib, 0 to 1.
+    pub curl: f32,
+    /// Cup across the blade, 0 to 1.
+    pub cup: f32,
+    /// Twist half-range about the midrib, in radians.
+    pub twist: f32,
+}
+
+impl Default for LeafBend {
+    fn default() -> Self {
+        Self {
+            curl: 0.5,
+            cup: 0.35,
+            twist: 16.0f32.to_radians(),
+        }
+    }
+}
+
+impl LeafBend {
+    /// The bend controls of one plant's parameters.
+    pub fn from_params(params: &crate::model::TreeParams) -> Self {
+        Self {
+            curl: params.leaf_curl.clamp(0.0, 1.0),
+            cup: params.leaf_cup.clamp(0.0, 1.0),
+            twist: params.leaf_twist_degrees.clamp(0.0, 90.0).to_radians(),
+        }
+    }
+}
+
 pub fn append_leaf(
     target: &mut MeshData,
     spec: &LeafSpec,
@@ -593,21 +627,68 @@ pub fn append_leaf(
     phase: f32,
     pivot: Vec3,
 ) {
+    append_leaf_with(
+        target,
+        spec,
+        center,
+        long,
+        short,
+        normal,
+        tint,
+        sway,
+        phase,
+        pivot,
+        LeafBend::default(),
+    );
+}
+
+/// Append one real leaf mesh with the plant's bend, cup and twist controls.
+/// Each leaf takes a seeded share of every control from its own wind phase.
+#[allow(clippy::too_many_arguments)]
+pub fn append_leaf_with(
+    target: &mut MeshData,
+    spec: &LeafSpec,
+    center: Vec3,
+    long: Vec3,
+    short: Vec3,
+    normal: Vec3,
+    tint: [f32; 3],
+    sway: f32,
+    phase: f32,
+    pivot: Vec3,
+    bend: LeafBend,
+) {
     let local = unit_leaf_mesh(spec);
     let scale = spec.length.max(0.0);
     let base = target.positions.len() as u32;
     // A per-leaf bend, curl, cup and twist, from the leaf's own wind phase so
-    // the same leaf always bends the same way. The midrib droops and the tip
-    // curls further down along the normal, the blade cups across its width,
-    // and the whole blade rolls about its midrib toward the tip, so no leaf
-    // is a flat plane and a leaf seen edge on shows a curved rim.
-    let droop = 0.13 + 0.05 * (phase * 1.3 + 0.4).sin();
-    let curl = 0.19 + 0.08 * (phase * 1.7 + 2.1).sin();
-    let cup = 0.09 * (0.55 + 0.45 * (phase * 0.9 + 1.3).sin());
+    // the same leaf always bends the same way, scaled by the plant's curl, cup
+    // and twist controls. The midrib droops and the tip curls further down
+    // along the normal, the blade cups across its width, and the whole blade
+    // rolls about its midrib toward the tip, so no leaf is a flat plane and a
+    // leaf seen edge on shows a curved rim.
+    let curl_control = if bend.curl.is_finite() {
+        bend.curl.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let cup_control = if bend.cup.is_finite() {
+        bend.cup.clamp(0.0, 1.0)
+    } else {
+        0.35
+    };
+    let twist_control = if bend.twist.is_finite() {
+        bend.twist.clamp(0.0, 90.0f32.to_radians())
+    } else {
+        16.0f32.to_radians()
+    };
+    let droop = 0.06 + 0.14 * curl_control + 0.05 * (phase * 1.3 + 0.4).sin();
+    let curl = curl_control * (0.38 + 0.16 * (phase * 1.7 + 2.1).sin());
+    let cup = cup_control * 0.26 * (0.55 + 0.45 * (phase * 0.9 + 1.3).sin());
     // A fold along the midrib: the two blade halves turn up from the rib, so
     // the shading turns across the leaf and the midrib stays a crease.
     let fold = 0.08 + 0.16 * (phase * 1.3 + 0.7).sin();
-    let twist = 0.26 * (phase * 2.1 + 0.7).sin();
+    let twist = twist_control * (phase * 2.1 + 0.7).sin();
     // Per-leaf colour: one plant carries deep and bright leaves, with a small
     // warm or cool shift from leaf to leaf.
     let value = 1.0 + 0.18 * (phase * 2.3 + 0.9).sin();

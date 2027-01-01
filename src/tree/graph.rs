@@ -34,14 +34,53 @@ pub struct GraphNodeDoc {
     #[serde(default)]
     pub bend_curve: Option<Vec<[f32; 2]>>,
     /// Frond settings.
-    #[serde(default)]
+    #[serde(default = "default_density")]
     pub density: f32,
-    #[serde(default)]
+    #[serde(default = "default_leaf_size")]
     pub size: f32,
+    /// Leaf bend, cup, twist and crown controls carried on the fronds tile.
+    #[serde(default = "default_leaf_curl")]
+    pub curl: f32,
+    #[serde(default = "default_leaf_cup")]
+    pub cup: f32,
+    #[serde(default = "default_leaf_twist")]
+    pub twist: f32,
+    #[serde(default = "default_leaf_fill")]
+    pub fill: f32,
+    #[serde(default = "default_crown_variance")]
+    pub crown_variance: f32,
 }
 
 fn default_custom() -> bool {
     true
+}
+
+fn default_density() -> f32 {
+    0.8
+}
+
+fn default_leaf_size() -> f32 {
+    0.16
+}
+
+fn default_leaf_curl() -> f32 {
+    0.5
+}
+
+fn default_leaf_cup() -> f32 {
+    0.35
+}
+
+fn default_leaf_twist() -> f32 {
+    16.0
+}
+
+fn default_leaf_fill() -> f32 {
+    0.35
+}
+
+fn default_crown_variance() -> f32 {
+    0.55
 }
 
 impl GraphNodeDoc {
@@ -56,8 +95,13 @@ impl GraphNodeDoc {
             taper: 0.2,
             custom: false,
             bend_curve: None,
-            density: 0.8,
-            size: 0.19,
+            density: default_density(),
+            size: default_leaf_size(),
+            curl: default_leaf_curl(),
+            cup: default_leaf_cup(),
+            twist: default_leaf_twist(),
+            fill: default_leaf_fill(),
+            crown_variance: default_crown_variance(),
         }
     }
 }
@@ -100,6 +144,11 @@ impl GraphDoc {
             let mut node = GraphNodeDoc::new(GraphKind::Fronds, 0);
             node.density = params.leaf_density;
             node.size = params.leaf_size;
+            node.curl = params.leaf_curl;
+            node.cup = params.leaf_cup;
+            node.twist = params.leaf_twist_degrees;
+            node.fill = params.leaf_fill;
+            node.crown_variance = params.crown_variance;
             nodes.push(node);
             links.push((previous, nodes.len() - 1));
             previous = nodes.len() - 1;
@@ -139,6 +188,7 @@ impl GraphDoc {
         let mut overrides = Vec::new();
         let mut density = 0.0;
         let mut mesh = false;
+        let mut fronds: Option<&GraphNodeDoc> = None;
         for index in self.chain() {
             let node = &self.nodes[index];
             match node.kind {
@@ -155,7 +205,10 @@ impl GraphDoc {
                         None
                     });
                 }
-                GraphKind::Fronds => density = node.density,
+                GraphKind::Fronds => {
+                    density = node.density;
+                    fronds = Some(node);
+                }
                 GraphKind::LeafMesh => mesh = true,
                 GraphKind::Trunk => {}
             }
@@ -170,6 +223,14 @@ impl GraphDoc {
             .collect();
         params.leaf_density = density;
         params.leaf_mesh = mesh;
+        if let Some(node) = fronds {
+            params.leaf_size = node.size.clamp(0.05, 2.0);
+            params.leaf_curl = node.curl.clamp(0.0, 1.0);
+            params.leaf_cup = node.cup.clamp(0.0, 1.0);
+            params.leaf_twist_degrees = node.twist.clamp(0.0, 90.0);
+            params.leaf_fill = node.fill.clamp(0.0, 1.0);
+            params.crown_variance = node.crown_variance.clamp(0.0, 1.0);
+        }
     }
 
     /// Why a link from `from` to `to` is not allowed, or `Ok` when it is.

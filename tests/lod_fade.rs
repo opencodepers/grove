@@ -35,6 +35,7 @@ fn detailed_params() -> TreeParams {
         children_per_split: 3,
         levels: 2,
         leaf_density: 0.4,
+        leaf_size: 0.22,
         radial_segments: 3,
         segments_per_branch: 2,
         ..TreeParams::default()

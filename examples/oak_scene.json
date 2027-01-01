@@ -40,6 +40,18 @@
     "leaf_count_per_meter": 21.0,
     "leaf_offset": 0.03,
     "leaf_spread": 0.5,
+    "leaf_gap": 0.0,
+    "leaf_curl": 0.5,
+    "leaf_cup": 0.35,
+    "leaf_twist_degrees": 16.0,
+    "leaf_fill": 0.35,
+    "crown_variance": 0.55,
+    "evergreen": false,
+    "flower_tint": [
+      1.75,
+      0.58,
+      2.25
+    ],
     "displacement_bakes": [],
     "bend_curve": null,
     "taper_curve": null,
@@ -830,7 +842,10 @@
       "light_strength": 0.6,
       "sun_azimuth": 120.0,
       "sun_elevation": 45.0,
-      "obstacle_bend": true
+      "obstacle_bend": true,
+      "light": 0.5,
+      "moisture": 0.5,
+      "nutrients": 0.5
     }
   },
   "materials": {
@@ -867,7 +882,11 @@
     "leaf_translucency": 0.45,
     "bark_bump": 0.45,
     "material_variation": 0.25,
-    "material_seed": 11212
+    "material_seed": 11212,
+    "leaf_hue_variance": 0.24,
+    "leaf_vein_depth": 0.55,
+    "bark_type": "plated",
+    "bark_depth": 0.55
   },
   "wind": {
     "strength": 0.4,
@@ -886,6 +905,8 @@
   "graph": null,
   "season": "Summer",
   "season_amount": 1.0,
+  "season_blend": 1.0,
+  "season_blend_seconds": 1.5,
   "stage": "Mature",
   "stage_blend": 0.0,
   "stage_spread": 0.0,
@@ -928,7 +949,11 @@
           "back_spacing": 0.0,
           "uv_rect": null,
           "leaf_normal": 1.0,
-          "leaf_roughness": 1.0
+          "leaf_roughness": 1.0,
+          "leaf_hue_variance": 0.24,
+          "leaf_vein_depth": 0.55,
+          "bark_type": "plated",
+          "bark_depth": 0.55
         }
       }
     ],
@@ -1105,6 +1130,7 @@
     "cluster_strength": 0.0,
     "cluster_size": 14.0,
     "tilt_degrees": 0.0,
+    "lod_fade": 0.12,
     "season": "Summer",
     "season_amount": 1.0,
     "stage": "Mature",
@@ -1138,7 +1164,10 @@
       "light_strength": 0.6,
       "sun_azimuth": 120.0,
       "sun_elevation": 45.0,
-      "obstacle_bend": true
+      "obstacle_bend": true,
+      "light": 0.5,
+      "moisture": 0.5,
+      "nutrients": 0.5
     },
     "ecosystem": {
       "on": false,
@@ -1150,18 +1179,26 @@
       "moisture_map": "",
       "mask": "",
       "exclusions": [],
-      "spacing": 0.0
-    }
+      "spacing": 0.0,
+      "light_min": 0.0,
+      "light_max": 1.0
+    },
+    "paint_target": "trees",
+    "ground_paint_species": "grass"
   },
   "variation": {
     "seed": 0,
+    "amount": 1.0,
     "trunk_height": 0.0,
     "trunk_radius": 0.0,
+    "crown_spread": 0.0,
     "branch_angle": 0.0,
     "branch_count": 0.0,
     "foliage_size": 0.0,
+    "leaf_color": 0.0,
     "lean": 0.0,
-    "twist": 0.0
+    "twist": 0.0,
+    "mutation": 0.0
   },
   "seed_mode": "fixed",
   "variation_index": 0,
@@ -1171,10 +1208,19 @@
     "grass": "meadow",
     "grass_count": 260,
     "grass_radius": 5.6,
-    "grass_height": 0.5,
+    "grass_height": 0.42,
     "rock": "limestone",
     "rock_count": 18,
     "rock_radius": 5.8,
-    "rock_size": 0.62
+    "rock_size": 0.62,
+    "ground_color": [
+      0.2,
+      0.15,
+      0.1
+    ],
+    "grass_density": 1.0,
+    "rock_scatter": 1.0,
+    "clover_count": 30,
+    "rosette_count": 10
   }
 }

@@ -1,0 +1,66 @@
+# Grove quality shots
+
+Beauty proof shots for Grove 0.22.0, rendered from the real app and the wasm
+browser build. Every desktop set is 1440 x 900 and 1280 x 800 in the Light and
+Dark themes. The browser set uses the same four subjects, sizes and themes.
+
+## Single tree close-up (magnolia)
+
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [tree-closeup-light-1440x900.png](tree-closeup-light-1440x900.png) | [tree-closeup-light-1280x800.png](tree-closeup-light-1280x800.png) |
+| Dark | [tree-closeup-dark-1440x900.png](tree-closeup-dark-1440x900.png) | [tree-closeup-dark-1280x800.png](tree-closeup-dark-1280x800.png) |
+
+Shows the trunk filling about a quarter of the viewport with blocky bark plates,
+deep vertical and horizontal cracks and a dark-centred knot, veined and cupped
+leaves at close range, and the ground darkening into the horizon haze.
+
+## Single plant close-up (hibiscus)
+
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [plant-hibiscus-light-1440x900.png](plant-hibiscus-light-1440x900.png) | [plant-hibiscus-light-1280x800.png](plant-hibiscus-light-1280x800.png) |
+| Dark | [plant-hibiscus-dark-1440x900.png](plant-hibiscus-dark-1440x900.png) | [plant-hibiscus-dark-1280x800.png](plant-hibiscus-dark-1280x800.png) |
+
+The long-standing `plant-hibiscus-1440x900.png` and
+`plant-hibiscus-1280x800.png` names are kept beside them.
+
+## Jungle scene
+
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [jungle-scene-light-1440x900.png](jungle-scene-light-1440x900.png) | [jungle-scene-light-1280x800.png](jungle-scene-light-1280x800.png) |
+| Dark | [jungle-scene-dark-1440x900.png](jungle-scene-dark-1440x900.png) | [jungle-scene-dark-1280x800.png](jungle-scene-dark-1280x800.png) |
+
+The Tropical jungle ecosystem with lime-green banana and areca leaves, darker
+jungle greens, a soft horizon haze with no hard band and aerial perspective on
+the distant trees.
+
+## Forest scene
+
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [forest-scene-light-1440x900.png](forest-scene-light-1440x900.png) | [forest-scene-light-1280x800.png](forest-scene-light-1280x800.png) |
+| Dark | [forest-scene-dark-1440x900.png](forest-scene-dark-1440x900.png) | [forest-scene-dark-1280x800.png](forest-scene-dark-1280x800.png) |
+
+An oak forest stand: near trunks and crowns read clear, far trees fade into the
+horizon sky with aerial haze and the ground melts into the same horizon tone.
+
+## Browser (wasm in headless Chromium)
+
+| Subject | Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- | --- |
+| Tree close-up | Light | [browser-tree-closeup-light-1440x900.png](browser-tree-closeup-light-1440x900.png) | [browser-tree-closeup-light-1280x800.png](browser-tree-closeup-light-1280x800.png) |
+| Tree close-up | Dark | [browser-tree-closeup-dark-1440x900.png](browser-tree-closeup-dark-1440x900.png) | [browser-tree-closeup-dark-1280x800.png](browser-tree-closeup-dark-1280x800.png) |
+| Hibiscus | Light | [browser-plant-hibiscus-light-1440x900.png](browser-plant-hibiscus-light-1440x900.png) | [browser-plant-hibiscus-light-1280x800.png](browser-plant-hibiscus-light-1280x800.png) |
+| Hibiscus | Dark | [browser-plant-hibiscus-dark-1440x900.png](browser-plant-hibiscus-dark-1440x900.png) | [browser-plant-hibiscus-dark-1280x800.png](browser-plant-hibiscus-dark-1280x800.png) |
+| Jungle scene | Light | [browser-jungle-scene-light-1440x900.png](browser-jungle-scene-light-1440x900.png) | [browser-jungle-scene-light-1280x800.png](browser-jungle-scene-light-1280x800.png) |
+| Jungle scene | Dark | [browser-jungle-scene-dark-1440x900.png](browser-jungle-scene-dark-1440x900.png) | [browser-jungle-scene-dark-1280x800.png](browser-jungle-scene-dark-1280x800.png) |
+| Forest scene | Light | [browser-forest-scene-light-1440x900.png](browser-forest-scene-light-1440x900.png) | [browser-forest-scene-light-1280x800.png](browser-forest-scene-light-1280x800.png) |
+| Forest scene | Dark | [browser-forest-scene-dark-1440x900.png](browser-forest-scene-dark-1440x900.png) | [browser-forest-scene-dark-1280x800.png](browser-forest-scene-dark-1280x800.png) |
+
+## Earlier sets
+
+Other shots in this folder (`lighting-*`, `vegetation-bush-*`, `snow-*`,
+`plant-*` for the other library plants, `crisp-text-*` and their `browser-*`
+counterparts) come from earlier passes and stay as they were rendered.

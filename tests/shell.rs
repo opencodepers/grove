@@ -1633,7 +1633,12 @@ fn a_curve_point_changes_the_mesh() {
     even_bend.bend_curve = Some(vec![[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]]);
     let highest = |tree: &grove::mesh::TreeMesh| -> f32 {
         let mut best = (f32::MIN, 0.0f32);
-        for point in &tree.bark.positions {
+        for (index, point) in tree.bark.positions.iter().enumerate() {
+            // The trunk is the unpickable tube; a lifted crown branch can
+            // reach as high as the trunk top, so skip the branch bark here.
+            if tree.bark_tube.get(index).copied() != Some(u32::MAX) {
+                continue;
+            }
             if point[1] > best.0 {
                 best = (point[1], point[0]);
             }

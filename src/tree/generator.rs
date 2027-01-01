@@ -13,7 +13,7 @@ use crate::lod::{LOD_COUNT, LodSettings};
 use crate::mesh::{Bone, Bounds, LeafShape, MeshData, Skeleton, Sway, TreeMesh, safe_normalize};
 use crate::model::{CapStyle, DisplacementBake, LeafPlacement, LeafShapeKind, TreeParams, Wind};
 use crate::tree::forms;
-use crate::tree::leaf::{LeafSpec, LeafVariation, append_leaf, basis};
+use crate::tree::leaf::{LeafBend, LeafSpec, LeafVariation, append_leaf_with, basis};
 use crate::tree::overrides::{BranchOverrides, Cumulative};
 use crate::tree::studio::DisplacementTarget;
 use crate::tree::zones::{Forces, Knots, Prune, ZoneCurve, ZoneKind};
@@ -80,6 +80,8 @@ struct TreeStructure {
     leaf_shape: LeafShape,
     /// The real leaf mesh, carried from the parameters.
     leaf_spec: LeafSpec,
+    /// Curl, cup and twist controls of every real leaf mesh.
+    leaf_bend: LeafBend,
     /// The displacements baked into the mesh, in the order they were baked.
     bakes: Vec<DisplacementBake>,
     /// The forces the build applies to the whole tree.
@@ -699,7 +701,7 @@ impl TreeStructure {
                     card.roll,
                     card.pitch,
                 );
-                append_leaf(
+                append_leaf_with(
                     &mut leaves,
                     &spec,
                     card.center,
@@ -710,6 +712,7 @@ impl TreeStructure {
                     leaf_sway,
                     leaf_phase,
                     card.pivot,
+                    self.leaf_bend,
                 );
                 bake_cell_uv(&mut leaves.uvs[start..], cell);
                 stats.leaf_tris += spec.triangles();
@@ -1736,6 +1739,68 @@ struct Builder<'a> {
     wood_triangles: usize,
     /// Terrain, light and obstacle reactions for this plant.
     env: crate::tree::environment::GrowthEnv,
+    /// Seeded crown shape, leaf clumping and branch spread for this tree.
+    crown: CrownVariance,
+}
+
+/// Seeded crown variance: crown shape (taller or wider), branch spread and
+/// leaf clumping all change with the seed and the crown variance control, so
+/// two plants of the same species and parameters still differ.
+#[derive(Clone, Copy, Debug)]
+struct CrownVariance {
+    /// Multiplier on the branch split angle.
+    branch_spread: f32,
+    /// Vertical crown shape: above 1 lifts and lengthens, below 1 opens out.
+    crown_height: f32,
+    /// Sideways reach of each branch tip.
+    crown_width: f32,
+    /// Clumping strength, 0 to 1, from the crown variance control.
+    clump: f32,
+    /// Seeded phase of the leaf clump wave along every twig.
+    clump_phase: f32,
+    /// Seeded number of leaf clumps along a twig.
+    clump_freq: f32,
+}
+
+impl CrownVariance {
+    fn from_params(p: &TreeParams) -> Self {
+        let amount = if p.crown_variance.is_finite() {
+            p.crown_variance.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let unit = |salt: u64| -> f32 {
+            let mut x = p
+                .seed
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(salt.wrapping_mul(0xBF58_476D_1CE4_E5B9));
+            x ^= x >> 30;
+            x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            x ^= x >> 27;
+            x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+            x ^= x >> 31;
+            (x >> 40) as f32 / (1u64 << 24) as f32
+        };
+        Self {
+            branch_spread: 1.0 + (unit(1) * 2.0 - 1.0) * 0.24 * amount,
+            crown_height: 1.0 + (unit(2) * 2.0 - 1.0) * 0.18 * amount,
+            crown_width: 1.0 + (unit(3) * 2.0 - 1.0) * 0.22 * amount,
+            clump: amount,
+            clump_phase: unit(4) * TAU,
+            clump_freq: 4.0 + unit(5) * 5.0,
+        }
+    }
+
+    /// Leaf density along one twig at `along` (0..1): clumps of dense leaves
+    /// with sparser stretches between them, seeded per tree and per twig.
+    fn clump_gain(&self, along: f32, parent: usize) -> f32 {
+        if self.clump <= 0.001 {
+            return 1.0;
+        }
+        let wave = 0.5
+            + 0.5 * (along * self.clump_freq * TAU + self.clump_phase + parent as f32 * 1.7).sin();
+        1.0 - self.clump * 0.36 * (1.0 - wave.powf(1.6))
+    }
 }
 
 impl<'a> Builder<'a> {
@@ -1749,6 +1814,7 @@ impl<'a> Builder<'a> {
             triangles: 0,
             wood_triangles: 0,
             env: crate::tree::environment::GrowthEnv::new(params),
+            crown: CrownVariance::from_params(params),
         }
     }
 
@@ -1771,6 +1837,7 @@ impl<'a> Builder<'a> {
             seed: self.params.seed,
             leaf_shape: self.params.leaf_shape(),
             leaf_spec: self.params.leaf_spec(),
+            leaf_bend: LeafBend::from_params(self.params),
             overrides: self.params.overrides.clone(),
             hidden_tubes: Vec::new(),
             bakes: self.params.displacement_bakes.clone(),
@@ -2260,6 +2327,7 @@ impl<'a> Builder<'a> {
             let axis = side * azimuth.cos() + other * azimuth.sin();
             let angle = p.level_angle(child_level).to_radians()
                 * self.rng.range(0.75, 1.15)
+                * self.crown.branch_spread
                 * p.zone_multiplier(ZoneKind::Branches, child_level, ZoneCurve::Angle, fraction);
             let mut dir = rotate_axis(tangent, axis, angle);
 
@@ -2267,7 +2335,11 @@ impl<'a> Builder<'a> {
                 Vec3::new(attach.x, 0.0, attach.z) - Vec3::new(start.x, 0.0, start.z),
                 Vec3::X,
             );
-            dir += outward * p.spread * 0.35;
+            // Seeded crown shape: wider or narrower reach sideways and an
+            // upright or open lift, so one tree grows tall and narrow and the
+            // next spreads wide from the same species parameters.
+            dir += outward * p.spread * 0.35 * self.crown.crown_width;
+            dir += Vec3::Y * (self.crown.crown_height - 1.0) * 0.55;
             dir += Vec3::new(
                 self.rng.range(-1.0, 1.0),
                 self.rng.range(-0.25, 0.35),
@@ -2285,11 +2357,14 @@ impl<'a> Builder<'a> {
                         child_shade,
                         self.env.light_strength,
                     ) - 1.0);
+            let shape_length = 1.0 + (self.crown.crown_height - 1.0) * 0.30
+                - (self.crown.crown_width - 1.0) * 0.20;
             let child_length = length
                 * p.level_length(child_level)
                 * self.rng.range(0.85, 1.12)
                 * p.zone_multiplier(ZoneKind::Branches, child_level, ZoneCurve::Length, fraction)
-                * child_stretch;
+                * child_stretch
+                * shape_length.clamp(0.72, 1.28);
             let child_radius = (radius_here * 0.62).max(0.004);
             // The child inherits the parent's sway at the joint, then adds its
             // own part further out.
@@ -2335,9 +2410,16 @@ impl<'a> Builder<'a> {
             .and_then(|tube| tube.spine.first().copied())
             .or_else(|| spine.first().copied())
             .unwrap_or(Vec3::ZERO);
-        let count = (p.leaf_density * scale * length * p.leaf_count_per_meter)
+        // Plant fill: more, smaller leaves per twig so shrubs close their bare
+        // gaps; seeded crown variance clumps them along each twig.
+        let fill = if p.leaf_fill.is_finite() {
+            p.leaf_fill.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let count = (p.leaf_density * scale * length * p.leaf_count_per_meter * (1.0 + 0.55 * fill))
             .round()
-            .clamp(0.0, 96.0) as u32;
+            .clamp(0.0, 112.0) as u32;
         let mesh_triangles = p.leaf_spec().triangles();
         let card_triangles = p.leaf_shape().triangles();
         // The generation budget and the leaf placement stay the same as the
@@ -2357,11 +2439,23 @@ impl<'a> Builder<'a> {
                 return;
             }
             // Seeded gaps inside a cluster: a leaf is left out so branches and
-            // twigs show through the foliage. Zero keeps every leaf.
-            if p.leaf_gap > 0.0 && self.rng.unit() < p.leaf_gap.clamp(0.0, 0.6) {
+            // twigs show through the foliage. Fill closes most of the gap, and
+            // zero keeps every leaf.
+            let gap = p.leaf_gap.clamp(0.0, 0.6) * (1.0 - 0.85 * fill);
+            if gap > 0.0 && self.rng.unit() < gap {
                 continue;
             }
             let along = self.rng.range(from, to);
+            // Seeded leaf clumping along the twig: dense clumps with sparser
+            // stretches between them, so one crown is not evenly dusted.
+            if self.crown.clump > 0.001 {
+                let gain = self.crown.clump_gain(along, parent);
+                let key =
+                    phase_of(Vec3::new(along, parent as f32, 1.0), p.seed ^ 0x51ED_5EED) / TAU;
+                if key > gain {
+                    continue;
+                }
+            }
             let (center, radius) = sample_polyline(spine, radii, along);
             let tangent = sample_tangent(spine, along);
             let outward = safe_normalize(
@@ -2376,7 +2470,10 @@ impl<'a> Builder<'a> {
             // Spread pushes the leaves out from the branch and opens them up.
             let spread = p.leaf_spread.clamp(0.0, 1.0);
             let mut position = center
-                + outward * (radius * 1.1 + p.leaf_offset + spread * p.leaf_size * 1.5)
+                + outward
+                    * (radius * 1.1
+                        + p.leaf_offset
+                        + spread * p.leaf_size * 1.5 * self.crown.crown_width)
                 + jitter * p.leaf_size * (0.55 + spread * 0.85);
             // Keep the lowest cards above the ground plane.
             position.y = position.y.max(0.03);
@@ -2396,7 +2493,7 @@ impl<'a> Builder<'a> {
                 p.leaf_scale_variation,
                 p.leaf_tint_amount,
             );
-            let size = p.leaf_size * variation.scale;
+            let size = p.leaf_size * variation.scale * (1.0 - 0.30 * fill);
             let mesh = match p.leaf_placement {
                 LeafPlacement::Card => false,
                 LeafPlacement::Mesh => true,

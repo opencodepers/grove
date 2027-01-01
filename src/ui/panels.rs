@@ -155,6 +155,8 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     let mut height = state.params.trunk_height;
                     let mut radius = state.params.base_radius;
                     let mut taper = state.params.taper;
+                    let mut bark_depth = state.materials.bark_depth.clamp(0.0, 1.0);
+                    let mut bark_type = state.materials.bark_type;
                     slider_row(
                         child,
                         "Height",
@@ -179,6 +181,33 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                         &mut started,
                         &mut changed,
                     );
+                    child.add_space(4.0);
+                    child.label(
+                        egui::RichText::new("Bark pattern")
+                            .font(theme::caption())
+                            .color(theme.palette.text_secondary),
+                    );
+                    for kind in crate::model::BarkType::ALL {
+                        if crate::ui::kit::selectable_label(
+                            child,
+                            bark_type == kind,
+                            kind.label(),
+                        )
+                        .on_hover_text("Each bark type has its own plate pattern on every trunk and branch.")
+                        .clicked()
+                        {
+                            bark_type = kind;
+                            changed = true;
+                        }
+                    }
+                    slider_row(
+                        child,
+                        "Bark depth",
+                        &mut bark_depth,
+                        0.0..=1.0,
+                        &mut started,
+                        &mut changed,
+                    );
                     if started {
                         state.begin_edit();
                     }
@@ -186,6 +215,8 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                         state.params.trunk_height = height;
                         state.params.base_radius = radius;
                         state.params.taper = taper;
+                        state.materials.bark_type = bark_type;
+                        state.materials.bark_depth = bark_depth;
                         state.apply_graph();
                     }
                 }
@@ -321,6 +352,12 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                     }
                 }
                 GraphKind::Fronds => {
+                    let mut vein_depth = state.materials.leaf_vein_depth.clamp(0.0, 1.0);
+                    child.label(
+                        egui::RichText::new("Leaves")
+                            .font(theme::caption())
+                            .color(theme.palette.text_secondary),
+                    );
                     slider_row(
                         child,
                         "Density",
@@ -337,10 +374,65 @@ fn node_settings_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
                         &mut started,
                         &mut changed,
                     );
+                    slider_row(
+                        child,
+                        "Curl",
+                        &mut edited.curl,
+                        0.0..=1.0,
+                        &mut started,
+                        &mut changed,
+                    );
+                    slider_row(
+                        child,
+                        "Cup",
+                        &mut edited.cup,
+                        0.0..=1.0,
+                        &mut started,
+                        &mut changed,
+                    );
+                    slider_row(
+                        child,
+                        "Twist",
+                        &mut edited.twist,
+                        0.0..=90.0,
+                        &mut started,
+                        &mut changed,
+                    );
+                    slider_row(
+                        child,
+                        "Vein depth",
+                        &mut vein_depth,
+                        0.0..=1.0,
+                        &mut started,
+                        &mut changed,
+                    );
+                    child.add_space(4.0);
+                    child.label(
+                        egui::RichText::new("Plant fill and crown")
+                            .font(theme::caption())
+                            .color(theme.palette.text_secondary),
+                    );
+                    slider_row(
+                        child,
+                        "Fill",
+                        &mut edited.fill,
+                        0.0..=1.0,
+                        &mut started,
+                        &mut changed,
+                    );
+                    slider_row(
+                        child,
+                        "Crown variance",
+                        &mut edited.crown_variance,
+                        0.0..=1.0,
+                        &mut started,
+                        &mut changed,
+                    );
                     if started {
                         state.begin_edit();
                     }
                     if changed {
+                        state.materials.leaf_vein_depth = vein_depth;
                         state.graph_doc.nodes[index] = edited;
                         state.apply_graph();
                     }
@@ -4113,6 +4205,20 @@ fn lighting_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         3,
         "Aerial depth: how fast the image fades toward the fog colour with distance, per metre.",
     );
+    row(
+        "Aerial haze",
+        &mut look.aerial_haze,
+        0.0..=1.0,
+        2,
+        "Aerial perspective on distant trees: how strongly far trees dissolve into the sky colour at the horizon.",
+    );
+    row(
+        "Haze distance",
+        &mut look.aerial_distance,
+        5.0..=300.0,
+        0,
+        "Distance in metres at which the aerial haze reaches about two thirds of its strength. Larger keeps far trees clear longer.",
+    );
     let mut colour_row = |ui: &mut egui::Ui, label: &str, colour: &mut [f32; 3], text: &str| {
         ui.horizontal(|ui| {
             ui.add_space(9.0);
@@ -5405,6 +5511,7 @@ pub(super) fn properties_panel(ui: &mut egui::Ui, state: &mut AppState, rect: Re
             } else {
                 form_properties(ui, &theme, state, &mut changed);
             }
+            plant_surface_sections(ui, &theme, state, &mut changed);
             super::zones_panel::quality_section(ui, &theme, state);
 
             // The LOD count and the last build live in the Resolution
@@ -5709,6 +5816,219 @@ pub(super) fn section_title(ui: &mut egui::Ui, theme: &Theme, title: &str) {
 /// A labelled number with its unit and its limit. The value clamps and the
 /// clamp is written to the Output log.
 #[allow(clippy::too_many_arguments)]
+/// Leaf detail, per-species leaf palette and bark controls for every plant.
+/// These are the pass 6 surface controls: leaf curl, cup, twist, vein relief,
+/// fill and crown variance, the editable species palette (base colour, hue
+/// variance, translucency) and bark pattern and depth.
+fn plant_surface_sections(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    state: &mut AppState,
+    changed: &mut bool,
+) {
+    section_title(ui, theme, "Leaf detail");
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Leaf size",
+        " m",
+        0.03,
+        0.8,
+        state.params.leaf_size,
+        |params, value| params.leaf_size = value,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Density",
+        "",
+        0.0,
+        1.0,
+        state.params.leaf_density,
+        |params, value| params.leaf_density = value,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Curl",
+        "",
+        0.0,
+        1.0,
+        state.params.leaf_curl,
+        |params, value| params.leaf_curl = value,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Cup",
+        "",
+        0.0,
+        1.0,
+        state.params.leaf_cup,
+        |params, value| params.leaf_cup = value,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Twist",
+        "°",
+        0.0,
+        90.0,
+        state.params.leaf_twist_degrees,
+        |params, value| params.leaf_twist_degrees = value,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Size var",
+        "",
+        0.0,
+        0.5,
+        state.params.leaf_scale_variation,
+        |params, value| params.leaf_scale_variation = value,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Angle var",
+        "°",
+        0.0,
+        60.0,
+        state.params.leaf_roll_degrees,
+        |params, value| {
+            params.leaf_roll_degrees = value;
+            params.leaf_pitch_degrees = value * 0.65;
+        },
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Fill",
+        "",
+        0.0,
+        1.0,
+        state.params.leaf_fill,
+        |params, value| params.leaf_fill = value,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Crown var",
+        "",
+        0.0,
+        1.0,
+        state.params.crown_variance,
+        |params, value| params.crown_variance = value,
+    );
+    let mut vein_depth = state.materials.leaf_vein_depth.clamp(0.0, 1.0);
+    if ground_slider(
+        ui,
+        theme,
+        "Vein depth",
+        &mut vein_depth,
+        0.0..=1.0,
+        2,
+        "Relief and tone contrast of the procedural midrib and secondary veins, from 0 to 1.",
+    ) {
+        state.materials.leaf_vein_depth = vein_depth;
+        *changed = true;
+    }
+
+    section_title(ui, theme, "Leaf palette");
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(
+            egui::RichText::new("Base colour")
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+        );
+        let mut colour = state
+            .materials
+            .leaf_color
+            .map(|channel| channel.clamp(0.0, 1.0));
+        if crate::ui::kit::color_field(ui, &mut colour, "Leaf colour", true, 52.0)
+            .on_hover_text(
+                "Base leaf colour of this plant's species palette. Saved with the project.",
+            )
+            .changed()
+        {
+            state.set_leaf_colour(colour);
+            *changed = true;
+        }
+    });
+    let mut hue = state.materials.leaf_hue_variance.clamp(0.0, 1.0);
+    if ground_slider(
+        ui,
+        theme,
+        "Hue variance",
+        &mut hue,
+        0.0..=1.0,
+        2,
+        "How far individual leaves shift in hue around the species base colour, from 0 to 1.",
+    ) {
+        state.materials.leaf_hue_variance = hue;
+        *changed = true;
+    }
+    let mut translucency = state.materials.leaf_translucency.clamp(0.0, 1.0);
+    if ground_slider(
+        ui,
+        theme,
+        "Translucency",
+        &mut translucency,
+        0.0..=1.0,
+        2,
+        "How much light passes through this species' leaves; tied to the sun and sky light.",
+    ) {
+        state.materials.leaf_translucency = translucency;
+        *changed = true;
+    }
+
+    section_title(ui, theme, "Bark");
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(
+            egui::RichText::new("Pattern")
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+        );
+        for kind in crate::model::BarkType::ALL {
+            if crate::ui::kit::selectable_label(ui, state.materials.bark_type == kind, kind.label())
+                .on_hover_text(
+                    "Each bark type has its own plate pattern: vertical fissures, horizontal rings or plates.",
+                )
+                .clicked()
+            {
+                state.materials.bark_type = kind;
+                *changed = true;
+            }
+        }
+    });
+    let mut bark_depth = state.materials.bark_depth.clamp(0.0, 1.0);
+    if ground_slider(
+        ui,
+        theme,
+        "Bark depth",
+        &mut bark_depth,
+        0.0..=1.0,
+        2,
+        "Depth of the bark relief: crack darkness, plate edges and knot swirl, from 0 to 1.",
+    ) {
+        state.materials.bark_depth = bark_depth;
+        *changed = true;
+    }
+}
+
 fn number_row(
     ui: &mut egui::Ui,
     theme: &Theme,

@@ -2692,13 +2692,7 @@ impl ForestScene {
         billboards: &[Option<Billboard>],
         started: Instant,
     ) -> Self {
-        let staged_base =
-            crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
-        let height = generator::generate_level(&staged_base, 0, growth)
-            .bounds
-            .size()
-            .y
-            .max(0.5);
+        let height = lod_reference_height(params, growth);
         let speeds = forest_site_speeds(forest, &species, &instances);
         let mut trees = Vec::with_capacity(instances.len());
         for instance in instances {
@@ -3273,17 +3267,7 @@ impl ForestScene {
         let mut wholesale = false;
         // The reference height the rebuild path uses for LOD decisions. Compute
         // it once so the reuse check asks for exactly the same level.
-        let reference_height = {
-            let staged =
-                crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
-            Some(
-                generator::generate_level(&staged, 0, growth)
-                    .bounds
-                    .size()
-                    .y
-                    .max(0.5),
-            )
-        };
+        let reference_height = lod_reference_height(params, growth);
         let mut decisions: Vec<Decision> = Vec::with_capacity(instance_list.len());
         for instance in &instance_list {
             let setup_index = (instance.species as usize).min(species_count - 1);
@@ -3320,7 +3304,7 @@ impl ForestScene {
                     // LOD and billboard changes: keep the generator output only
                     // when the level this camera asks for is the level the tree
                     // already shows.
-                    let height = reference_height.unwrap_or(0.5);
+                    let height = reference_height;
                     let distance = camera.distance_to(instance, height);
                     let raw = camera.level_for(distance, height * instance.scale);
                     let uses_billboard = raw >= BILLBOARD_LEVEL && setup.billboards;
@@ -3424,17 +3408,7 @@ impl ForestScene {
                 old_posed[index] = None;
                 old_caches[index] = None;
             }
-            let height = *local_height.get_or_insert_with(|| {
-                reference_height.unwrap_or_else(|| {
-                    let staged =
-                        crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
-                    generator::generate_level(&staged, 0, growth)
-                        .bounds
-                        .size()
-                        .y
-                        .max(0.5)
-                })
-            });
+            let height = *local_height.get_or_insert(reference_height);
             let raw_level = camera.level_for(
                 camera.distance_to(&instance, height),
                 height * instance.scale,
@@ -3621,15 +3595,7 @@ impl ForestScene {
             let index = (instance.species as usize).min(species.len().saturating_sub(1));
             let setup = &species[index];
             let billboard = billboard_for(&self.billboards, index);
-            let local_height = *height.get_or_insert_with(|| {
-                let staged =
-                    crate::tree::growth::stage_params(params, forest.stage, forest.stage_blend);
-                generator::generate_level(&staged, 0, growth)
-                    .bounds
-                    .size()
-                    .y
-                    .max(0.5)
-            });
+            let local_height = *height.get_or_insert_with(|| lod_reference_height(params, growth));
             let raw_level = camera.level_for(
                 camera.distance_to(&instance, local_height),
                 local_height * instance.scale,
@@ -4351,6 +4317,18 @@ impl ForestScene {
     pub fn tallest(&self) -> f32 {
         self.trees.iter().map(tree_height).fold(0.0f32, f32::max)
     }
+}
+
+/// Reference height for forest LOD decisions: the plant built at its own
+/// stage settings. Stage and age scaling change the mesh, not the distance at
+/// which LODs switch, so a stage change leaves trees of other stages on their
+/// current level instead of rebuilding every tree near a threshold.
+fn lod_reference_height(params: &TreeParams, growth: f32) -> f32 {
+    generator::generate_level(params, 0, growth)
+        .bounds
+        .size()
+        .y
+        .max(0.5)
 }
 
 /// Height of one built tree in metres: its mesh height times its scale.

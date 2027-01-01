@@ -727,10 +727,18 @@ fn build_cane(
 ) {
     let height = params.trunk_height.clamp(0.3, 5.0);
     let base_radius = params.base_radius.clamp(0.008, 0.35);
-    let leaf_size = params.leaf_size.clamp(0.05, 1.5);
+    // Plant fill: smaller, denser leaves and more side branching so the shrub
+    // closes bare twig gaps; crown spread varies with the seed.
+    let fill = if params.leaf_fill.is_finite() {
+        params.leaf_fill.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let leaf_size = params.leaf_size.clamp(0.05, 1.5) * (1.0 - 0.28 * fill);
     let aspect = params.leaf_aspect.clamp(0.10, 1.0);
     let lean = params.lean_degrees.to_radians();
     let density = params.leaf_density.clamp(0.0, 1.0);
+    let seed_spread = 0.84 + 0.34 * (phase_of(params.seed, 3, Vec3::ZERO) / TAU);
     let canes = (3.0 + density * 4.0).round().clamp(2.0, 7.0) as usize;
     let segments = params.segments_per_branch.clamp(5, 10) as usize;
     let sides = params.radial_segments.clamp(5, 8);
@@ -756,7 +764,7 @@ fn build_cane(
         let az = TAU * c as f32 / canes as f32 + rng.range(-0.45, 0.45);
         let outward = Vec3::new(az.cos(), 0.0, az.sin());
         let side = Vec3::new(-az.sin(), 0.0, az.cos());
-        let fan = rng.range(0.10, 0.34) + lean * 0.5;
+        let fan = (rng.range(0.10, 0.34) + lean * 0.5) * seed_spread;
         let length = height * rng.range(0.72, 1.12);
         let root = outward * rng.range(0.02, 0.09) + Vec3::Y * 0.004;
         let mut spine = Vec::with_capacity(segments + 1);
@@ -796,7 +804,7 @@ fn build_cane(
                 parent: None,
             },
         );
-        let nodes = (10.0 + density * 8.0).round().clamp(8.0, 20.0) as usize;
+        let nodes = (10.0 + density * 8.0 + fill * 8.0).round().clamp(8.0, 28.0) as usize;
         let cane_radius = base_radius * 0.6;
         for n in 0..nodes {
             let t = 0.24 + 0.74 * ((n as f32 + 0.5) / nodes as f32);
@@ -828,9 +836,11 @@ fn build_cane(
                 0.22,
             );
         }
-        // One new flush of small upright leaves at the cane tip.
+        // One new flush of small upright leaves at the cane tip; fill adds
+        // more, and a pair of side twiglets covers the lower cane.
         let tip = spine[segments];
-        for k in 0..3 {
+        let flush = 3 + (fill * 2.0).round() as usize;
+        for k in 0..flush {
             let az = TAU * k as f32 / 3.0 + c as f32 * 0.9 + rng.range(-0.3, 0.3);
             let leaf_out = Vec3::new(az.cos(), 0.0, az.sin());
             let leaf_length = leaf_size * rng.range(0.42, 0.58);
@@ -854,6 +864,57 @@ fn build_cane(
                 cane,
                 0.18,
             );
+        }
+        if fill > 0.2 {
+            for side_k in 0..2 {
+                let side_az = az + if side_k == 0 { 1.15 } else { -1.15 } + rng.range(-0.2, 0.2);
+                let side_out = Vec3::new(side_az.cos(), 0.0, side_az.sin());
+                let (at, _) = sample_spine(&spine, 0.3 + 0.3 * side_k as f32);
+                let side_len = length * (0.14 + 0.06 * fill);
+                let side_tip = at + side_out * side_len + Vec3::Y * (side_len * 0.3);
+                let side_tube = push_tube(
+                    tubes,
+                    FormTube {
+                        spine: vec![at, at.lerp(side_tip, 0.5) + Vec3::Y * 0.02, side_tip],
+                        radii: vec![cane_radius * 0.5, base_radius * 0.22, base_radius * 0.10],
+                        sides: 4,
+                        cap_start: false,
+                        cap_end: true,
+                        uv_scale: 2.0,
+                        sway: Sway {
+                            start: 0.3,
+                            end: 0.55,
+                            phase_start: phase,
+                            phase_end: phase,
+                        },
+                        parent: Some(cane),
+                    },
+                );
+                for leaf_k in 0..3 {
+                    let lx_az = side_az + (leaf_k as f32 - 1.0) * 1.5 + rng.range(-0.25, 0.25);
+                    let lx_out = Vec3::new(lx_az.cos(), 0.0, lx_az.sin());
+                    let lx_len = leaf_size * rng.range(0.62, 0.86);
+                    let point = at.lerp(side_tip, 0.25 + 0.3 * leaf_k as f32);
+                    card_index += 1;
+                    push_leaf(
+                        params,
+                        rng,
+                        cards,
+                        card_index,
+                        point + lx_out * (lx_len * 0.4),
+                        lx_out * 0.88 + Vec3::Y * 0.25,
+                        Vec3::Y * 0.85 + lx_out * 0.35,
+                        lx_len,
+                        aspect,
+                        0.28,
+                        0.22,
+                        0.42,
+                        at,
+                        side_tube,
+                        0.20,
+                    );
+                }
+            }
         }
         // A small spray of blooms at the growing point: each one stands on its
         // own short stalk from the cane tip, so it sits on the plant.
@@ -891,9 +952,22 @@ fn build_hibiscus(
 ) {
     let height = params.trunk_height.clamp(0.3, 5.0);
     let base_radius = params.base_radius.clamp(0.008, 0.35);
-    let leaf_size = params.leaf_size.clamp(0.05, 1.2);
+    // Plant fill: smaller, denser leaves and more side branching so the shrub
+    // closes its bare twig gaps. Crown shape and spread vary with the seed.
+    let fill = if params.leaf_fill.is_finite() {
+        params.leaf_fill.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let leaf_size = params.leaf_size.clamp(0.05, 1.2) * (1.0 - 0.30 * fill);
+    // A fuller shrub carries thinner canes so the leaf mass, not bare wood,
+    // fills the frame.
+    let stem_radius = base_radius * (1.0 - 0.26 * fill);
     let aspect = params.leaf_aspect.clamp(0.10, 1.0);
     let density = params.leaf_density.clamp(0.0, 1.0);
+    let seed_spread = 0.84 + 0.34 * (phase_of(params.seed, 3, Vec3::ZERO) / TAU);
+    let seed_height = 0.92 + 0.16 * (phase_of(params.seed, 7, Vec3::ZERO) / TAU);
+    let height = height * seed_height;
     let stems = (3.0 + density * 3.0).round().clamp(2.0, 6.0) as usize;
     let segments = 7usize;
     let sides = params.radial_segments.clamp(5, 8);
@@ -934,14 +1008,14 @@ fn build_hibiscus(
         let az = TAU * s as f32 / stems as f32 + rng.range(-0.4, 0.4);
         let outward = Vec3::new(az.cos(), 0.0, az.sin());
         let side = Vec3::new(-az.sin(), 0.0, az.cos());
-        let fan = rng.range(0.16, 0.42) + params.spread.clamp(0.0, 1.0) * 0.25;
+        let fan = (rng.range(0.16, 0.42) + params.spread.clamp(0.0, 1.0) * 0.25) * seed_spread;
         let length = height * rng.range(0.78, 1.12);
         let root = outward * rng.range(0.02, 0.08) + Vec3::Y * 0.004;
         let mut spine = Vec::with_capacity(segments + 1);
         let mut radii = Vec::with_capacity(segments + 1);
         let mut point = root;
         spine.push(point);
-        radii.push(base_radius);
+        radii.push(stem_radius);
         for step in 1..=segments {
             let t = (step as f32 - 0.5) / segments as f32;
             let angle = fan * (0.4 + 0.9 * t);
@@ -952,7 +1026,7 @@ fn build_hibiscus(
             );
             point += dir * (length / segments as f32);
             spine.push(point);
-            radii.push((base_radius * (1.0 - 0.68 * t)).max(0.003));
+            radii.push((stem_radius * (1.0 - 0.68 * t)).max(0.003));
         }
         let phase = phase_of(params.seed, s * 21 + 5, root);
         let sway = Sway {
@@ -974,40 +1048,53 @@ fn build_hibiscus(
                 parent: None,
             },
         );
-        let nodes = (7.0 + density * 6.0).round().clamp(6.0, 14.0) as usize;
+        let nodes = (7.0 + density * 6.0 + fill * 9.0).round().clamp(6.0, 26.0) as usize;
+        // Fill wraps two to three leaves around every node so no length of
+        // cane shows as a bare stick.
+        let per_node = if fill > 0.15 {
+            2 + (fill * 1.3).round() as usize
+        } else {
+            1
+        };
         for n in 0..nodes {
-            let t = 0.16 + 0.80 * ((n as f32 + 0.5) / nodes as f32);
+            let t = 0.07 + 0.90 * ((n as f32 + 0.5) / nodes as f32);
             let (position, tangent) = sample_spine(&spine, t);
-            let leaf_az = TAU * (n as f32 * 0.381_966) + s as f32 * 1.1 + rng.range(-0.25, 0.25);
-            let leaf_out = Vec3::new(leaf_az.cos(), 0.0, leaf_az.sin());
-            let leaf_length = leaf_size * rng.range(0.84, 1.20) * (1.04 - 0.22 * t);
-            let long_dir = safe_normalize(
-                leaf_out * 0.85 + Vec3::Y * (0.30 - 0.25 * t) + tangent * 0.2,
-                leaf_out,
-            );
-            let normal = blade_normal(long_dir, leaf_out, tangent.cross(leaf_out), rng, 0.40);
-            let center = position + leaf_out * (leaf_length * 0.42) + Vec3::Y * 0.01;
-            card_index += 1;
-            push_leaf(
-                params,
-                rng,
-                cards,
-                card_index,
-                center,
-                long_dir,
-                normal,
-                leaf_length,
-                aspect,
-                0.30,
-                0.24,
-                0.18 + 0.44 * t,
-                root,
-                stem,
-                0.16,
-            );
+            for ring in 0..per_node {
+                let leaf_az = TAU * (n as f32 * 0.381_966 + ring as f32 / per_node as f32)
+                    + s as f32 * 1.1
+                    + rng.range(-0.25, 0.25);
+                let leaf_out = Vec3::new(leaf_az.cos(), 0.0, leaf_az.sin());
+                let leaf_length = leaf_size * rng.range(0.84, 1.20) * (1.04 - 0.22 * t);
+                let long_dir = safe_normalize(
+                    leaf_out * 0.85 + Vec3::Y * (0.30 - 0.25 * t) + tangent * 0.2,
+                    leaf_out,
+                );
+                let normal = blade_normal(long_dir, leaf_out, tangent.cross(leaf_out), rng, 0.40);
+                let center = position + leaf_out * (leaf_length * 0.42) + Vec3::Y * 0.01;
+                card_index += 1;
+                push_leaf(
+                    params,
+                    rng,
+                    cards,
+                    card_index,
+                    center,
+                    long_dir,
+                    normal,
+                    leaf_length,
+                    aspect,
+                    0.30,
+                    0.24,
+                    0.18 + 0.44 * t,
+                    root,
+                    stem,
+                    0.16,
+                );
+            }
         }
-        // Side shoots with their own leaves and a bloom at the tip.
-        let shoots = 2 + (n_f32(density) * 2.0).round() as usize;
+        // Side shoots with their own leaves and a bloom at the tip. Fill adds
+        // more shoots and a small twiglet on each, so no stretch of stem stays
+        // bare between the leaf clusters.
+        let shoots = (2 + (n_f32(density) * 2.0 + fill * 3.0).round() as usize).clamp(2, 8);
         for k in 0..shoots {
             let t = 0.34 + 0.42 * (k as f32 + 0.5) / shoots as f32;
             let (position, _tangent) = sample_spine(&spine, t);
@@ -1020,7 +1107,7 @@ fn build_hibiscus(
                 tubes,
                 FormTube {
                     spine: vec![position, mid, tip],
-                    radii: vec![base_radius * 0.5, base_radius * 0.38, base_radius * 0.22],
+                    radii: vec![stem_radius * 0.5, stem_radius * 0.38, stem_radius * 0.22],
                     sides: 5,
                     cap_start: false,
                     cap_end: true,
@@ -1034,11 +1121,15 @@ fn build_hibiscus(
                     parent: Some(stem),
                 },
             );
-            for leaf_k in 0..3 {
-                let lx_az = shoot_az + (leaf_k as f32 - 1.0) * 1.9 + rng.range(-0.3, 0.3);
+            let shoot_leaves = 3 + (fill * 4.0).round() as usize;
+            for leaf_k in 0..shoot_leaves {
+                let lx_az = shoot_az
+                    + (leaf_k as f32 - (shoot_leaves as f32 - 1.0) * 0.5) * 1.35
+                    + rng.range(-0.3, 0.3);
                 let lx_out = Vec3::new(lx_az.cos(), 0.0, lx_az.sin());
                 let lx_len = leaf_size * rng.range(0.78, 1.0);
-                let at = position.lerp(tip, 0.35 + 0.22 * leaf_k as f32);
+                let frac = 0.20 + 0.62 * (leaf_k as f32 / (shoot_leaves.max(2) - 1) as f32);
+                let at = position.lerp(tip, frac);
                 card_index += 1;
                 push_leaf(
                     params,
@@ -1057,6 +1148,57 @@ fn build_hibiscus(
                     shoot_tube,
                     0.16,
                 );
+            }
+            // Fill adds a short twiglet off the shoot with its own leaves, so
+            // the twig gap between the shoot and the stem is covered.
+            if fill > 0.15 {
+                let twig_az =
+                    shoot_az + if k % 2 == 0 { 0.85 } else { -0.85 } + rng.range(-0.25, 0.25);
+                let twig_out = Vec3::new(twig_az.cos(), 0.0, twig_az.sin());
+                let twig_len = shoot_len * (0.45 + 0.25 * fill);
+                let twig_tip = mid + twig_out * twig_len + Vec3::Y * (twig_len * 0.28);
+                let twig_mid = mid + twig_out * (twig_len * 0.5) + Vec3::Y * (twig_len * 0.08);
+                let twig_tube = push_tube(
+                    tubes,
+                    FormTube {
+                        spine: vec![mid, twig_mid, twig_tip],
+                        radii: vec![stem_radius * 0.26, stem_radius * 0.2, stem_radius * 0.12],
+                        sides: 4,
+                        cap_start: false,
+                        cap_end: true,
+                        uv_scale: 2.0,
+                        sway: Sway {
+                            start: 0.4,
+                            end: 0.66,
+                            phase_start: phase,
+                            phase_end: phase,
+                        },
+                        parent: Some(shoot_tube),
+                    },
+                );
+                for twig_k in 0..2 {
+                    let tx_az = twig_az + (twig_k as f32 - 0.5) * 2.0 + rng.range(-0.3, 0.3);
+                    let tx_out = Vec3::new(tx_az.cos(), 0.0, tx_az.sin());
+                    let tx_len = leaf_size * rng.range(0.72, 0.95);
+                    card_index += 1;
+                    push_leaf(
+                        params,
+                        rng,
+                        cards,
+                        card_index,
+                        mid.lerp(twig_tip, 0.4 + 0.42 * twig_k as f32) + tx_out * (tx_len * 0.4),
+                        tx_out * 0.9 + Vec3::Y * 0.18,
+                        Vec3::Y * 0.85 + tx_out * 0.38,
+                        tx_len,
+                        aspect,
+                        0.30,
+                        0.24,
+                        0.5,
+                        mid,
+                        twig_tube,
+                        0.16,
+                    );
+                }
             }
             // A bloom at the shoot tip, on its own short stalk that starts
             // right at the tip, so it sits on the branch.

@@ -185,6 +185,12 @@ pub struct Look {
     pub light_shaft_width: f32,
     /// Light shaft beam colour: warm sunlit air by default.
     pub light_shaft_colour: [f32; 3],
+    /// Aerial perspective on distant trees, 0..1: how strongly the air
+    /// between the camera and a far tree blends it into the horizon sky.
+    pub aerial_haze: f32,
+    /// Distance in metres at which the aerial haze reaches about two thirds
+    /// of its full strength. Larger keeps far trees clear longer.
+    pub aerial_distance: f32,
 }
 
 impl Default for Look {
@@ -216,6 +222,8 @@ impl Default for Look {
             light_shaft_length: 24.0,
             light_shaft_width: 1.4,
             light_shaft_colour: [1.0, 0.84, 0.58],
+            aerial_haze: 0.45,
+            aerial_distance: 70.0,
         }
     }
 }
@@ -270,6 +278,8 @@ impl Look {
                 .clamp(2.0, 80.0),
             light_shaft_width: finite(self.light_shaft_width, d.light_shaft_width).clamp(0.2, 6.0),
             light_shaft_colour: colour(self.light_shaft_colour, d.light_shaft_colour),
+            aerial_haze: finite(self.aerial_haze, d.aerial_haze).clamp(0.0, 1.0),
+            aerial_distance: finite(self.aerial_distance, d.aerial_distance).clamp(5.0, 500.0),
         }
     }
 
@@ -501,6 +511,7 @@ impl Look {
                 self.light_shaft_colour[2],
                 0.0,
             ],
+            aerial: [self.aerial_haze, self.aerial_distance, 0.0, 0.0],
         }
     }
 }
@@ -528,6 +539,8 @@ pub struct LookGpu {
     pub shaft: [f32; 4],
     /// rgb beam colour, w unused.
     pub shaft_colour: [f32; 4],
+    /// x aerial haze strength (0..1), y aerial distance in metres.
+    pub aerial: [f32; 4],
 }
 
 impl LookGpu {
@@ -628,6 +641,8 @@ pub fn smoke_report() -> String {
     look.saturation = 1.2;
     look.shadow_strength = 0.8;
     look.fog_density = 0.01;
+    look.aerial_haze = 0.7;
+    look.aerial_distance = 40.0;
     let gpu = look.gpu();
     let json = serde_json::to_string(&look).unwrap_or_default();
     let back: Look = serde_json::from_str(&json).unwrap_or_default();
@@ -641,6 +656,7 @@ pub fn smoke_report() -> String {
         "bounce_changed": gpu.bounce != base.bounce,
         "tone_changed": gpu.tone != base.tone,
         "fog_changed": gpu.fog != base.fog,
+        "aerial_changed": gpu.aerial != base.aerial,
         "sky_changed": gpu.sky_top != base.sky_top,
         "round_trip": back == look,
         "time_changes_sun": evening.sun_elevation != default.sun_elevation

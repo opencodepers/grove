@@ -3667,8 +3667,20 @@ impl AppState {
     /// Build a complete multi-species forest from an ecosystem preset and
     /// switch to Forest mode. The same preset and seed give the same forest.
     pub fn load_ecosystem_preset(&mut self, name: &str) -> Result<(), String> {
+        self.load_ecosystem_preset_with(name, None, None)
+    }
+
+    /// Load an ecosystem preset with an optional area size in metres and
+    /// density in plants per 100 square metres applied before the first
+    /// build, so a browser review URL does not build the full preset first.
+    pub fn load_ecosystem_preset_with(
+        &mut self,
+        name: &str,
+        size: Option<[f32; 2]>,
+        density: Option<f32>,
+    ) -> Result<(), String> {
         use crate::tree::ecosystem_preset;
-        let preset = self
+        let mut preset = self
             .ecosystem_presets
             .iter()
             .find(|item| item.preset.name.eq_ignore_ascii_case(name.trim()))
@@ -3677,6 +3689,13 @@ impl AppState {
             .unwrap_or_else(|| {
                 ecosystem_preset::find_preset(name, Path::new(ecosystem_preset::ECOSYSTEM_DIR))
             })?;
+        if let Some([width, depth]) = size {
+            preset.width = width;
+            preset.depth = depth;
+        }
+        if let Some(density) = density {
+            preset.density = density;
+        }
         let forest = preset.build(None)?;
         self.snapshot();
         if !self.scene_mode.is_forest() {
@@ -3715,12 +3734,6 @@ impl AppState {
         self.status.ok(self.ecosystem_status.clone());
         self.log(LogLevel::Info, self.ecosystem_status.clone());
         Ok(())
-    }
-
-    /// Change the forest density (plants per 100 square metres) after an
-    /// ecosystem preset loads, and rebuild the stand.
-    pub(crate) fn set_forest_density(&mut self, density: f32) {
-        self.set_forest_area(None, density);
     }
 
     /// Change the forest size (width and depth in metres, when given) and

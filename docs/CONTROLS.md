@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 229 controls work, 0 is disabled.
+Totals: 239 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -237,6 +237,16 @@ Totals: 229 controls work, 0 is disabled.
 | Roots | Taper | works | Tip radius as a fraction of the base radius. |
 | Roots | Spread | works | Reach of the root away from the trunk, in metres. |
 | Roots | Depth | works | Depth of the root below the trunk base, in metres. |
+| Generation | Trunk node Bark pattern | works | Plates, Vertical fissures or Horizontal rings: each bark type has its own plate pattern on every trunk and branch. |
+| Generation | Trunk node Bark depth | works | Depth of the bark relief, 0 to 1: crack darkness, plate edges and knot swirl. |
+| Generation | Fronds node Curl / Cup / Twist | works | Bends every leaf blade along its length, cups the two halves and twists it, 0 to 1 (Twist 0 to 90 degrees). |
+| Generation | Fronds node Vein depth | works | Relief and tone contrast of the procedural midrib and secondary leaf veins, 0 to 1. |
+| Generation | Fronds node Fill | works | Leaf fill, 0 to 1: more leaves per twig, smaller leaves and fewer random gaps. |
+| Generation | Fronds node Crown variance | works | Seeded branch spread, crown width and height, twig length and leaf clumping, 0 to 1. |
+| Properties | Leaf detail | works | Leaf size, Density, Curl, Cup, Twist, Size var, Angle var, Fill, Crown var and Vein depth for the plant surface. |
+| Properties | Leaf palette | works | Base colour, Hue variance and Translucency of the species leaf palette, saved with the project. |
+| Properties | Bark | works | Pattern buttons (Plates, Vertical fissures, Horizontal rings) and Bark depth for the plant surface. |
+| Properties | Aerial haze / Haze distance | works | Distance fade of distant trees and the far ground into the horizon sky colour, 0 to 1, and the distance in metres at which it reaches about two thirds. |
 
 ## Why a control can be disabled
 
@@ -251,8 +261,9 @@ preset, **Backdrop**, **Sun colour**, **Sun elevation**, **Sun azimuth**,
 **Sun intensity**, **Sun softness**, **Sky colour**, **Horizon colour**,
 **Sky brightness**, **Ambient intensity**, **Ambient colour**, **Ground bounce**,
 **Exposure**, **Contrast**, **Gamma**, **Saturation**, **Shadow strength**,
-**Shadow softness**, **Fog density** and **Fog colour**. Every control previews
-live and saves with the plant or scene. See `docs/LIGHTING.md`.
+**Shadow softness**, **Fog density**, **Fog colour**, **Aerial haze** and
+**Haze distance**. Every control previews live and saves with the plant or
+scene. See `docs/LIGHTING.md`.
 
 ## Ground material controls (0.17.0)
 

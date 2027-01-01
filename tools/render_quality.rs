@@ -39,18 +39,40 @@ fn render_set(
     let output_override = std::env::var_os("GROVE_OUT").map(std::path::PathBuf::from);
     let output = output_override.as_deref().unwrap_or(Path::new(DIR));
     fs::create_dir_all(output).map_err(|e| format!("Cannot create {}: {e}", output.display()))?;
-    let mut files = Vec::new();
     // GROVE_ONE=1 renders only the 1440x900 light shot, for a quick look
-    // while tuning a scene.
+    // while tuning a scene. GROVE_THEME=light|dark and GROVE_SIZE=1440|1280
+    // narrow a full run to one theme or one size without touching the others.
     let one = std::env::var("GROVE_ONE").is_ok();
+    let theme_filter = std::env::var("GROVE_THEME").ok();
+    let size_filter = std::env::var("GROVE_SIZE").ok();
     let sizes: &[(u32, u32)] = if one { &SIZES[..1] } else { &SIZES[..] };
     let themes: &[(ThemeMode, &str)] = if one {
         &[(ThemeMode::Light, "light")]
     } else {
         &[(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")]
     };
+    let files: Vec<String> = SIZES
+        .iter()
+        .flat_map(|&(width, height)| {
+            ["light", "dark"]
+                .iter()
+                .map(move |label| format!("{stem}-{label}-{width}x{height}.png"))
+        })
+        .collect();
     for &(width, height) in sizes {
         for &(mode, label) in themes {
+            if theme_filter
+                .as_deref()
+                .is_some_and(|wanted| wanted != label)
+            {
+                continue;
+            }
+            if size_filter
+                .as_deref()
+                .is_some_and(|wanted| !width.to_string().starts_with(wanted))
+            {
+                continue;
+            }
             let mut options = build(mode);
             options.width = width;
             options.height = height;
@@ -62,7 +84,6 @@ fn render_set(
                 .save(&path)
                 .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
             println!("Wrote {} via {}", path.display(), rendered.adapter);
-            files.push(name);
         }
     }
     let mut metadata = json!({
@@ -112,6 +133,33 @@ fn golden_look() -> Look {
     look.clamped()
 }
 
+/// Clear daylight for the single-tree close-up: warm sun from the front, a
+/// pale blue horizon and no green shaft veil, so bark and leaf veins read
+/// clearly while the distant ground still darkens into the horizon haze.
+fn closeup_look() -> Look {
+    let mut look = Look {
+        time_of_day: 10.5,
+        ..Look::default()
+    };
+    look.apply_time_of_day();
+    look.sun_elevation = 46.0;
+    look.sun_azimuth = 128.0;
+    look.sun_intensity = 1.45;
+    look.sun_colour = [1.14, 1.01, 0.84];
+    look.ambient_intensity = 0.64;
+    look.ambient_colour = [0.80, 0.86, 0.96];
+    look.ground_bounce = [0.40, 0.35, 0.24];
+    look.fog_density = 0.0025;
+    look.fog_colour = [0.64, 0.74, 0.84];
+    look.aerial_haze = 0.55;
+    look.aerial_distance = 58.0;
+    look.contrast = 1.10;
+    look.saturation = 1.12;
+    look.shadow_strength = 0.70;
+    look.light_shafts = 0.0;
+    look.clamped()
+}
+
 fn jungle_look() -> Look {
     let mut look = Look::default();
     look.time_of_day = 11.0;
@@ -129,6 +177,9 @@ fn jungle_look() -> Look {
     look.contrast = 1.12;
     look.saturation = 1.16;
     look.shadow_strength = 0.72;
+    // A gentle shaft so the sunlit canopy reads without washing the bark and
+    // leaf colour in a green veil.
+    look.light_shafts = 0.22;
     look.clamped()
 }
 
@@ -340,7 +391,7 @@ fn main() -> Result<(), String> {
             ("tree_fern", 1.9, 6.6, 0.20),
             ("calathea", 0.42, 2.5, 0.34),
             ("red_ti", 0.8, 3.2, 0.24),
-            ("hibiscus", 0.62, 2.6, 0.28),
+            ("hibiscus", 0.58, 2.1, 0.24),
             ("clover", 0.06, 0.75, 0.42),
         ];
         let mut closeup_props = grove::tree::props::GroundProps::default();
@@ -366,36 +417,57 @@ fn main() -> Result<(), String> {
                 plant_props.grass_density = 0.18;
                 plant_props.rock_scatter = 0.0;
             }
-            for (width, height) in [(1440u32, 900u32), (1280, 800)] {
-                let options = RenderOptions {
-                    preset: "bush".to_owned(),
-                    species_library: Some(id.to_owned()),
-                    theme: ThemeMode::Light,
-                    texture: Some(LEAF_TEXTURE.to_owned()),
-                    look: Some(jungle_look()),
-                    library_open: Some(false),
-                    ground_props: Some(plant_props.clone()),
-                    hide_timeline: true,
-                    grid: Some(false),
-                    camera_target: Some([0.0, target_y, 0.0]),
-                    // The sun sits at azimuth 122 degrees in the jungle look:
-                    // the camera stands near it, so leaf faces are front lit.
-                    camera_yaw: Some(1.55),
-                    camera_pitch: Some(pitch),
-                    camera_distance: Some(distance),
-                    width,
-                    height,
-                    ..RenderOptions::default()
-                };
-                let rendered = ui_render::render(&options)?;
-                let name = format!("plant-{id}-{width}x{height}.png");
-                let path = closeup_dir.join(&name);
-                rendered
-                    .image
-                    .save(&path)
-                    .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
-                println!("Wrote {} via {}", path.display(), rendered.adapter);
-                closeups.push(name);
+            // Every plant close-up is rendered in the Light theme at both sizes
+            // under its long standing name. The hibiscus is the pass 6 plant
+            // proof shot, so it gets Light and Dark at both sizes with the
+            // -light- / -dark- names as well, including the exact
+            // plant-hibiscus-light-1440x900.png the README links to.
+            let hibiscus = id == "hibiscus";
+            let themes: &[(ThemeMode, &str)] = if hibiscus {
+                &[(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")]
+            } else {
+                &[(ThemeMode::Light, "light")]
+            };
+            for &(width, height) in &[(1440u32, 900u32), (1280, 800)] {
+                for &(mode, label) in themes {
+                    let options = RenderOptions {
+                        preset: "bush".to_owned(),
+                        species_library: Some(id.to_owned()),
+                        theme: mode,
+                        texture: Some(LEAF_TEXTURE.to_owned()),
+                        look: Some(jungle_look()),
+                        library_open: Some(false),
+                        ground_props: Some(plant_props.clone()),
+                        hide_timeline: true,
+                        grid: Some(false),
+                        camera_target: Some([0.0, target_y, 0.0]),
+                        // The sun sits at azimuth 122 degrees in the jungle look:
+                        // the camera stands near it, so leaf faces are front lit.
+                        camera_yaw: Some(1.55),
+                        camera_pitch: Some(pitch),
+                        camera_distance: Some(distance),
+                        width,
+                        height,
+                        ..RenderOptions::default()
+                    };
+                    let rendered = ui_render::render(&options)?;
+                    let mut names = Vec::new();
+                    if mode == ThemeMode::Light {
+                        names.push(format!("plant-{id}-{width}x{height}.png"));
+                    }
+                    if hibiscus {
+                        names.push(format!("plant-{id}-{label}-{width}x{height}.png"));
+                    }
+                    for name in names {
+                        let path = closeup_dir.join(&name);
+                        rendered
+                            .image
+                            .save(&path)
+                            .map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+                        println!("Wrote {} via {}", path.display(), rendered.adapter);
+                        closeups.push(name);
+                    }
+                }
             }
         }
     }
@@ -413,22 +485,22 @@ fn main() -> Result<(), String> {
                 species_library: Some("magnolia".to_owned()),
                 theme: mode,
                 texture: Some(LEAF_TEXTURE.to_owned()),
-                look: Some(jungle_look()),
+                look: Some(closeup_look()),
                 ground_props: Some(tree_props.clone()),
                 library_open: Some(false),
                 hide_timeline: true,
                 grid: Some(false),
-                camera_target: Some([0.0, 2.6, 0.0]),
+                camera_target: Some([0.0, 2.9, 0.0]),
                 camera_yaw: Some(1.55),
-                camera_pitch: Some(0.10),
-                camera_distance: Some(5.6),
+                camera_pitch: Some(0.02),
+                camera_distance: Some(4.0),
                 ..RenderOptions::default()
             },
-            "One magnolia tree in the Jungle look, close enough to read the trunk and lower crown together: bark plates, furrows, hairline and cross cracks, knots with a dark eye and a raised collar, lichen flecks and moss at the foot, veined leaves with lighter edge rims, leaf-to-stem shadow and a soft contact shadow on the soil under the crown.",
+            "One magnolia tree in clear warm daylight, close enough to read the trunk and lower crown together: blocky bark plates split by deep vertical and horizontal cracks, raised knot collars, veined leaves with a midrib and secondary veins, leaf curl and cup, and distant ground darkening into the horizon haze.",
             json!({
                 "species": "magnolia",
-                "look": {"sky_preset": "jungle"},
-                "camera": {"distance_m": 5.6, "yaw": 1.55, "pitch": 0.10, "target_y": 2.6},
+                "look": {"aerial_haze": 0.55, "aerial_distance": 58.0},
+                "camera": {"distance_m": 4.0, "yaw": 1.55, "pitch": 0.02, "target_y": 2.9},
             }),
         )?;
     }
@@ -465,6 +537,71 @@ fn main() -> Result<(), String> {
                 "camera": {"distance_m": 10.0, "yaw": 5.2, "pitch": 0.16, "target_y": 2.2}, "density": 28.0, "size_m": [24.0, 24.0],
                 "notes": "no grid, soil floor, flat ground (hill_height 0)",
                 "closeups": closeups,
+            }),
+        )?;
+    }
+
+    if wanted("vegetation") || wanted("forest") {
+        // A temperate forest stand: the same frame shows near trees clear and
+        // far trees fading into the horizon haze with aerial perspective.
+        let mut forest_look = Look {
+            time_of_day: 15.5,
+            ..Look::default()
+        };
+        forest_look.apply_time_of_day();
+        forest_look.sun_elevation = 38.0;
+        forest_look.sun_azimuth = 128.0;
+        forest_look.sun_intensity = 1.35;
+        forest_look.sun_colour = [1.15, 1.00, 0.82];
+        forest_look.ambient_intensity = 0.60;
+        forest_look.ambient_colour = [0.78, 0.84, 0.94];
+        forest_look.fog_density = 0.0018;
+        forest_look.fog_colour = [0.78, 0.84, 0.92];
+        forest_look.aerial_haze = 0.45;
+        forest_look.aerial_distance = 50.0;
+        forest_look.saturation = 1.12;
+        forest_look.contrast = 1.06;
+        forest_look.shadow_strength = 0.66;
+        let forest_look = forest_look.clamped();
+        let forest_props = grove::tree::props::GroundProps {
+            grass_density: 0.65,
+            rock_scatter: 0.22,
+            ..grove::tree::props::GroundProps::default()
+        };
+        render_set(
+            "forest-scene",
+            |mode| RenderOptions {
+                preset: "oak".to_owned(),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                forest: true,
+                forest_density: Some(4.2),
+                forest_width: Some(30.0),
+                forest_depth: Some(26.0),
+                forest_spacing: Some(1.2),
+                forest_cluster: Some(0.35),
+                forest_cluster_size: Some(9.0),
+                forest_age: Some(110.0),
+                forest_seed: Some(2026),
+                ground_props: Some(forest_props.clone()),
+                look: Some(forest_look.clone()),
+                library_open: Some(false),
+                hide_timeline: true,
+                grid: Some(false),
+                camera_target: Some([0.0, env_f32("GROVE_TARGET_Y", 4.5), 0.0]),
+                camera_yaw: Some(env_f32("GROVE_YAW", 1.55)),
+                camera_pitch: Some(env_f32("GROVE_PITCH", 0.11)),
+                camera_distance: Some(env_f32("GROVE_DIST", 46.0)),
+                ..RenderOptions::default()
+            },
+            "A temperate oak forest stand in warm daylight: near trunks and crowns read clear, while the far trees fade into the horizon sky with aerial perspective (Aerial haze 0.45, Haze distance 50 m) and the distant ground darkens and melts into the same horizon tone with no hard band.",
+            json!({
+                "forest": "oak stand",
+                "look": {"aerial_haze": 0.45, "aerial_distance": 50.0, "fog_density": 0.0018},
+                "camera": {"distance_m": 46.0, "yaw": 1.55, "pitch": 0.11, "target_y": 4.5},
+                "density": 4.2,
+                "size_m": [30.0, 26.0],
+                "age": 110.0,
             }),
         )?;
     }

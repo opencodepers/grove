@@ -23,6 +23,11 @@ pub enum Picked {
 /// Mount the Grove window on the page. Called by the wasm entry point in
 /// `main.rs`, so the start symbol is exported from the binary target.
 pub fn run() -> Result<(), JsValue> {
+    // Report a Rust panic in the browser console and on the loading card so a
+    // failed web build names its cause instead of only "unreachable".
+    std::panic::set_hook(Box::new(|info| {
+        fail(&format!("Grove stopped: {info}"));
+    }));
     let window = web_sys::window().ok_or("no window")?;
     let document = window.document().ok_or("no document")?;
     document.set_title("Grove");
@@ -339,6 +344,13 @@ pub fn run() -> Result<(), JsValue> {
                             if let Some(value) = query_number("fog-density") {
                                 app.state.look.fog_density = value as f32;
                             }
+                            // Aerial perspective: ?aerial-haze=0.55&aerial-distance=50.
+                            if let Some(value) = query_number("aerial-haze") {
+                                app.state.look.aerial_haze = (value as f32).clamp(0.0, 1.0);
+                            }
+                            if let Some(value) = query_number("aerial-distance") {
+                                app.state.look.aerial_distance = (value as f32).clamp(5.0, 500.0);
+                            }
                             if let Some(value) = query_number("shadow-strength") {
                                 app.state.look.shadow_strength = value as f32;
                             }
@@ -445,6 +457,39 @@ pub fn run() -> Result<(), JsValue> {
                                         "water" => crate::tree::soil::SoilPreview::Water,
                                         _ => crate::tree::soil::SoilPreview::Depth,
                                     };
+                            }
+                            // Multi-species stand without an ecosystem preset:
+                            // ?mode=forest&forest-species=banana,areca_palm,hibiscus
+                            // takes library ids in equal shares, so a review URL
+                            // can show a mixed jungle stand in the browser.
+                            if let Some(value) = param("forest-species") {
+                                let ids: Vec<&str> = value
+                                    .split(',')
+                                    .map(str::trim)
+                                    .filter(|id| !id.is_empty())
+                                    .collect();
+                                let mut list = Vec::new();
+                                let share = if ids.is_empty() {
+                                    0.0
+                                } else {
+                                    1.0 / ids.len() as f32
+                                };
+                                for id in ids {
+                                    if let Some(entry) = crate::tree::library::find(id) {
+                                        let mut item =
+                                            crate::tree::forest::ForestSpecies::from_definition(
+                                                entry.species(),
+                                                share,
+                                            );
+                                        item.name = entry.name.to_owned();
+                                        item.scale_min = 0.85;
+                                        item.scale_max = 1.15;
+                                        list.push(item.clamped());
+                                    }
+                                }
+                                if !list.is_empty() {
+                                    app.state.forest.species = list;
+                                }
                             }
                             app.state.forest = app.state.forest.clamped();
                             // Switch after the stand values are in place: switching
@@ -651,9 +696,9 @@ pub fn run() -> Result<(), JsValue> {
                                 props.rock_scatter = value.clamp(0.0, 1.0);
                                 app.state.set_ground_props(props);
                             }
-                            if let Some(value) = param("ecosystem-preset") {
-                                let _ = app.state.load_ecosystem_preset(&value);
-                            }
+                            // Size and density are read first, so an ecosystem
+                            // preset builds once at the requested area instead
+                            // of building the full preset and rebuilding.
                             let mut eco_size = None;
                             if let Some(value) = query_number("ecosystem-width") {
                                 let mut size = eco_size
@@ -667,8 +712,16 @@ pub fn run() -> Result<(), JsValue> {
                                 size[1] = value;
                                 eco_size = Some(size);
                             }
-                            if let Some(value) = query_number("ecosystem-density") {
-                                app.state.set_forest_area(eco_size, value);
+                            let eco_density = query_number("ecosystem-density");
+                            if let Some(value) = param("ecosystem-preset") {
+                                app.state.refresh_ecosystem_presets();
+                                let _ = app.state.load_ecosystem_preset_with(
+                                    &value,
+                                    eco_size,
+                                    eco_density,
+                                );
+                            } else if let Some(density) = eco_density {
+                                app.state.set_forest_area(eco_size, density);
                             } else if let Some(size) = eco_size {
                                 app.state
                                     .set_forest_area(Some(size), app.state.forest.density);

@@ -105,6 +105,8 @@ struct FormStructure {
     /// `mesh_leaves` is true, so palms, climbers and shrubs can carry the same
     /// leaf shapes as the branching tree.
     leaf_spec: crate::tree::leaf::LeafSpec,
+    /// Curl, cup and twist controls for every real leaf mesh of this form.
+    leaf_bend: crate::tree::leaf::LeafBend,
     mesh_leaves: bool,
     /// Leaf shape swapped in by a leaf-cluster override, per card. Parallel to
     /// `cards` and kept in step when hidden cards are dropped.
@@ -252,6 +254,7 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
             }
             spec
         },
+        leaf_bend: crate::tree::leaf::LeafBend::from_params(params),
         mesh_leaves: params.leaf_placement == crate::model::LeafPlacement::Mesh
             || params
                 .custom_leaf
@@ -1107,7 +1110,7 @@ impl FormStructure {
                     card.roll,
                     card.pitch,
                 );
-                crate::tree::leaf::append_leaf(
+                crate::tree::leaf::append_leaf_with(
                     &mut leaves,
                     &spec,
                     card.center,
@@ -1118,6 +1121,7 @@ impl FormStructure {
                     card.sway,
                     card.phase,
                     card.pivot,
+                    self.leaf_bend,
                 );
                 bake_cell_uv(&mut leaves.uvs[start..], card.cell);
             } else {

@@ -396,6 +396,8 @@ fn the_look_is_saved_with_the_scene_and_clamps() {
         shadow_softness: 0.65,
         fog_density: 0.012,
         fog_colour: [0.85, 0.7, 0.55],
+        aerial_haze: 0.45,
+        aerial_distance: 70.0,
     }
     .clamped();
     let json = scene.to_json().expect("scene json");

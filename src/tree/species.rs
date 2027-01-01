@@ -840,6 +840,10 @@ const LEAF_KEYS: &[&str] = &[
     "leaf_size",
     "leaf_aspect",
     "leaf_mesh",
+    "leaf_curl",
+    "leaf_cup",
+    "leaf_twist_degrees",
+    "leaf_fill",
 ];
 
 const OUTPUT_KEYS: &[&str] = &[
@@ -981,6 +985,8 @@ pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
     keys.push("environment");
     // Hand-placed branch and leaf-cluster overrides travel with every form.
     keys.push("overrides");
+    // Seeded crown shape, branch spread and leaf clumping travel too.
+    keys.push("crown_variance");
     // A drawn leaf outline from the leaf-mesh editor travels with every form.
     keys.push("custom_leaf");
     keys

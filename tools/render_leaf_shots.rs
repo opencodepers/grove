@@ -63,8 +63,6 @@ fn shapes() -> Result<(), String> {
             LeafShapeKind::Split => [0.74, 1.04, 0.74],
             LeafShapeKind::Frond => [0.80, 1.08, 0.66],
             LeafShapeKind::Palm => [0.84, 1.06, 0.68],
-            // Any shape added later gets a neutral green until it has its own.
-            _ => [0.80, 1.04, 0.72],
         };
         append_leaf(
             &mut leaves,
