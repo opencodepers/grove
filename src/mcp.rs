@@ -1152,6 +1152,9 @@ fn scene_options(args: &Value) -> Result<agent::SceneOptions, String> {
         look_num!(shadow_strength, "shadow_strength", "shadowStrength");
         look_num!(shadow_softness, "shadow_softness", "shadowSoftness");
         look_num!(fog_density, "fog_density", "fogDensity");
+        look_num!(fog_height, "fog_height", "fogHeight");
+        look_num!(fog_falloff, "fog_falloff", "fogFalloff");
+        look_num!(fog_distance, "fog_distance", "fogDistance");
         look_num!(light_shafts, "light_shafts", "lightShafts");
         look_num!(light_shaft_length, "light_shaft_length", "lightShaftLength");
         look_num!(light_shaft_width, "light_shaft_width", "lightShaftWidth");
@@ -2026,7 +2029,10 @@ fn tool_list() -> Vec<Value> {
                     "saturation": { "type": "number", "description": "Saturation (0 to 2)." },
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
-                    "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "fog_density": { "type": "number", "description": "Height fog density at the base height, per metre (0 to 0.15)." },
+                    "fog_height": { "type": "number", "description": "Fog base height in metres (-50 to 200)." },
+                    "fog_falloff": { "type": "number", "description": "Fog height falloff in metres (0.5 to 200)." },
+                    "fog_distance": { "type": "number", "description": "Fog layer reach from the camera in metres (5 to 500)." },
                     "light_shafts": { "type": "number", "description": "Volumetric sun shafts through the canopy (0 to 1): beams in the air and a sun glow. Off by default; the Jungle sky preset turns them on." },
                     "light_shaft_length": { "type": "number", "description": "Light shaft beam length in metres (2 to 80)." },
                     "light_shaft_width": { "type": "number", "description": "Light shaft beam width in metres (0.2 to 6)." },
@@ -2233,7 +2239,10 @@ fn tool_list() -> Vec<Value> {
                     "saturation": { "type": "number", "description": "Saturation (0 to 2)." },
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
-                    "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "fog_density": { "type": "number", "description": "Height fog density at the base height, per metre (0 to 0.15)." },
+                    "fog_height": { "type": "number", "description": "Fog base height in metres (-50 to 200)." },
+                    "fog_falloff": { "type": "number", "description": "Fog height falloff in metres (0.5 to 200)." },
+                    "fog_distance": { "type": "number", "description": "Fog layer reach from the camera in metres (5 to 500)." },
                     "light_shafts": { "type": "number", "description": "Volumetric sun shafts through the canopy (0 to 1): beams in the air and a sun glow. Off by default; the Jungle sky preset turns them on." },
                     "light_shaft_length": { "type": "number", "description": "Light shaft beam length in metres (2 to 80)." },
                     "light_shaft_width": { "type": "number", "description": "Light shaft beam width in metres (0.2 to 6)." },
@@ -2425,7 +2434,10 @@ fn tool_list() -> Vec<Value> {
                     "saturation": { "type": "number", "description": "Saturation (0 to 2)." },
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
-                    "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "fog_density": { "type": "number", "description": "Height fog density at the base height, per metre (0 to 0.15)." },
+                    "fog_height": { "type": "number", "description": "Fog base height in metres (-50 to 200)." },
+                    "fog_falloff": { "type": "number", "description": "Fog height falloff in metres (0.5 to 200)." },
+                    "fog_distance": { "type": "number", "description": "Fog layer reach from the camera in metres (5 to 500)." },
                     "light_shafts": { "type": "number", "description": "Volumetric sun shafts through the canopy (0 to 1): beams in the air and a sun glow. Off by default; the Jungle sky preset turns them on." },
                     "light_shaft_length": { "type": "number", "description": "Light shaft beam length in metres (2 to 80)." },
                     "light_shaft_width": { "type": "number", "description": "Light shaft beam width in metres (0.2 to 6)." },
@@ -2593,7 +2605,10 @@ fn tool_list() -> Vec<Value> {
                     "saturation": { "type": "number", "description": "Saturation (0 to 2)." },
                     "shadow_strength": { "type": "number", "description": "Ground shadow strength (0 to 1)." },
                     "shadow_softness": { "type": "number", "description": "Ground shadow softness (0 to 1)." },
-                    "fog_density": { "type": "number", "description": "Fog or aerial depth density per metre (0 to 0.15)." },
+                    "fog_density": { "type": "number", "description": "Height fog density at the base height, per metre (0 to 0.15)." },
+                    "fog_height": { "type": "number", "description": "Fog base height in metres (-50 to 200)." },
+                    "fog_falloff": { "type": "number", "description": "Fog height falloff in metres (0.5 to 200)." },
+                    "fog_distance": { "type": "number", "description": "Fog layer reach from the camera in metres (5 to 500)." },
                     "light_shafts": { "type": "number", "description": "Volumetric sun shafts through the canopy (0 to 1): beams in the air and a sun glow. Off by default; the Jungle sky preset turns them on." },
                     "light_shaft_length": { "type": "number", "description": "Light shaft beam length in metres (2 to 80)." },
                     "light_shaft_width": { "type": "number", "description": "Light shaft beam width in metres (0.2 to 6)." },

@@ -597,7 +597,11 @@ fn stage_spread_is_deterministic_and_seeded() {
             .iter()
             .all(|tree| tree.stage == GrowthStage::Mature && tree.stage_blend == 0.0)
     );
-    let flat_mesh = generator::generate_level(&base, 0, 1.0);
+    // Forest instance meshes keep the leaf vein strips off to bound stand
+    // memory, so compare them against the same plain generator settings.
+    let mut forest_base = base.clone();
+    forest_base.leaf_vein_relief = 0.0;
+    let flat_mesh = generator::generate_level(&forest_base, 0, 1.0);
     for tree in &plain.trees {
         // Same base shape apart from the scatter seed; no stage change.
         assert_eq!(tree.mesh, flat_mesh);

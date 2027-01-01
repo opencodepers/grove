@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.23.0] - 2027-01-01
+
+### Added
+
+- **Real height fog.** `Look` gains `fog_height`, `fog_falloff` and `fog_distance`; `fog_optical_depth` and `fog_colour_at` integrate `density(h) = density0 * exp(-(h - h0) / falloff)` along the view ray, with **Fog density**, **Fog height**, **Fog falloff**, **Fog distance** and **Fog colour** in Properties > Lighting / Sky and the same maths in the viewport, software preview, headless render, browser viewport and billboard bake (`bake_with_settings_look`). Fog colour still warms toward the sun. Tests: `tests/fog.rs`; browser smoke: `tests/browser_fog_smoke.mjs`; CLI/MCP `--fog-height`, `--fog-falloff`, `--fog-distance`, review URL `fog-height`, `fog-falloff`, `fog-distance`; `grove_fog_smoke_test`.
+- **Leaf veins and bark relief as real geometry.** `src/tree/relief.rs` adds CPU bark pattern relief and smoke report; `append_vein_geometry` in `src/tree/leaf.rs` adds a midrib ridge and two secondary vein pairs (24 triangles, 33 vertices per leaf) scaled by **Vein relief** (`leaf_vein_relief`), off at LOD 2 and above. Trunk and branch rings are displaced along normals from the bark depth pattern with **Relief height** (`bark_relief_height`) and **Subdivision** (`bark_relief_subdiv`), bounded and clamped to the tube radius so twigs keep their rings; trees bending around an obstacle keep subdivision at 1 for clearance; the shader detail stays on top. Reaches viewport, software render, glTF/GLB, OBJ/MTL, browser and round-trips in scenes, species and presets. Tests: `tests/geometry_relief.rs`; browser smoke: `tests/browser_relief_smoke.mjs`; CLI/MCP and review URL `leaf-vein-relief`, `bark-relief-height`, `bark-relief-subdiv`; `grove_relief_smoke_test`.
+- **Review URL guards.** `src/review_url.rs` guards every review URL parameter: unknown or missing ecosystem preset, species, forest file or preset falls back to the default scene with a status-bar note, numbers clamp and unknown strings fall back. A wasm trap on bad `ecosystem-preset=` is fixed. Tests: `tests/review_url.rs`; browser smoke: `tests/browser_review_smoke.mjs`.
+
+### Changed
+
+- Lighting panel and docs rename the v0.22.0 **Aerial haze** / **Haze distance** controls to the integrated height-fog controls; old look files load with the new fog defaults and old `aerial-haze` / `haze-distance` review keys are ignored with a status-bar note.
+- `engine/wind_samples.json` is regenerated from the oak preset so its leaf and bark picks match the new relief vertices; `tests/shell.rs` export waits and the browser review smoke are adjusted for the heavier default oak mesh (guards still check every fallback, and the bad `ecosystem-preset=` case still proves the scene renders). Leaf mesh triangle counts include the vein geometry at LOD 0 and 1 (oak leaf 10 → 34 triangles, 12 → 45 vertices before bend; LOD 2 unchanged at 10).
+- **Version 0.23.0** in `Cargo.toml`, `Cargo.lock`, `index.html` (`grove-version`), `README.md` ("What is in 0.23.0"), `docs/ROADMAP.md` and `docs/PARITY.md`.
+
+### Limits in 0.23.0
+
+- Leaf veins are geometry for the midrib and two secondary pairs only; the finer tertiary net is still a shader pattern. Forest instance meshes keep the leaf vein strips off to bound 50-tree stand memory; the single-tree viewport, software render, exports and billboard bake carry them.
+- Bark relief is displaced at subdivided ring vertices from the bark depth pattern; the finest cracks, lichen and moss stay in the shader, and the relief is bounded by 0.65 of **Relief height** and 0.6 of the tube radius.
+- Height fog is an analytic exponential-height integral with no volumetric light-shaft scattering and does not occlude the sun; raising **Fog height** increases density at ground level.
+- The browser shots come from the software WebGL2/wasm build in headless Chromium.
+
 ## [0.22.0] - 2027-01-01
 
 ### Added

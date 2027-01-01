@@ -1889,7 +1889,8 @@ pub fn species_billboard_sources(
         .map(|setup| {
             let (stage, blend) = setup.effective_stage();
             let staged = crate::tree::growth::stage_params(&setup.params, stage, blend);
-            let mut mesh = generator::generate_level(&staged, 0, growth);
+            let mut mesh =
+                generator::generate_level_with_materials(&staged, 0, growth, &setup.materials);
             crate::tree::bake::apply_to_tree(&mut mesh, &setup.materials.bakes);
             (setup.name.clone(), mesh, setup.materials.clone())
         })
@@ -2191,7 +2192,12 @@ fn build_species_tree(
     if let Some(cards) = resolved.leaf_cards {
         staged.leaf_cards = cards.clamp(1, 4);
     }
-    let mut mesh = generator::generate_level(&staged, level, growth);
+    // Forest stands instantiate many trees at every LOD; the extra vein strips
+    // are kept for the single tree, exports and billboards, where one plant is
+    // in focus, so a 50-tree stand stays inside the wasm and test memory budget.
+    staged.leaf_vein_relief = 0.0;
+    let mut mesh =
+        generator::generate_level_with_materials(&staged, level, growth, &setup.materials);
     apply_soil_shape(
         &mut mesh,
         instance.soil_height,

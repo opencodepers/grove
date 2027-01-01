@@ -82,6 +82,8 @@ struct TreeStructure {
     leaf_spec: LeafSpec,
     /// Curl, cup and twist controls of every real leaf mesh.
     leaf_bend: LeafBend,
+    /// Real surface relief: leaf veins and bark displacement, per LOD.
+    relief: crate::tree::relief::SurfaceRelief,
     /// The displacements baked into the mesh, in the order they were baked.
     bakes: Vec<DisplacementBake>,
     /// The forces the build applies to the whole tree.
@@ -504,6 +506,10 @@ impl TreeStructure {
     /// because they are taken while the mesh is built. `lod_index` is the LOD
     /// level, so a zone with a low LOD count drops out of the coarser levels.
     fn mesh_with_stats(&self, lod: &LodSettings, lod_index: u32) -> (TreeMesh, MeshStats) {
+        let relief = self.relief.for_level(lod_index as usize);
+        let bark_relief = crate::tree::relief::BarkRelief::from_surface(&relief);
+        let mut leaf_bend = self.leaf_bend;
+        leaf_bend.vein_relief = relief.leaf_vein;
         let mut bark = MeshData::default();
         let mut leaves = MeshData::default();
         let mut roots = MeshData::default();
@@ -579,9 +585,9 @@ impl TreeStructure {
             }
             let sides = tube.sides.min(lod.sides).max(3);
             let segments = tube.spine.len().saturating_sub(1);
-            stats.branch_tris += segments * sides as usize * 2;
+            let planned_branch = segments * sides as usize * 2;
             let caps = tube.cap_start as usize + tube.cap_end as usize;
-            stats.cap_tris += caps * sides as usize;
+            let planned_caps = caps * sides as usize;
             stats.bones += 1;
             // The zone that owns this tube sets how strongly it answers the
             // wind and how far its phase is shifted.
@@ -593,7 +599,8 @@ impl TreeStructure {
                 phase_end: tube.sway.phase_end + phase_offset,
             };
             let first = bark.positions.len();
-            bark.push_tube(
+            let before_tris = bark.triangle_count();
+            bark.push_tube_relief(
                 &tube.spine,
                 &tube.radii,
                 sides,
@@ -601,7 +608,20 @@ impl TreeStructure {
                 tube.cap_end,
                 tube.uv_scale,
                 sway,
+                &bark_relief,
             );
+            // Relief subdivision adds rings and sides, so count the triangles
+            // that really landed in the mesh and split them in the planned
+            // branch/cap ratio.
+            let actual_tris = bark.triangle_count().saturating_sub(before_tris);
+            let planned = planned_branch + planned_caps;
+            let branch_part = if planned > 0 {
+                actual_tris * planned_branch / planned
+            } else {
+                actual_tris
+            };
+            stats.branch_tris += branch_part;
+            stats.cap_tris += actual_tris - branch_part;
             if bark.positions.len() > first {
                 bark_tube.resize(
                     bark.positions.len(),
@@ -712,10 +732,10 @@ impl TreeStructure {
                     leaf_sway,
                     leaf_phase,
                     card.pivot,
-                    self.leaf_bend,
+                    leaf_bend,
                 );
                 bake_cell_uv(&mut leaves.uvs[start..], cell);
-                stats.leaf_tris += spec.triangles();
+                stats.leaf_tris += spec.triangles() + leaf_bend.vein_triangles(&spec);
             } else {
                 leaves.push_card(
                     card.center,
@@ -1360,23 +1380,25 @@ pub fn generate_level_with_materials(
 ) -> TreeMesh {
     let params = params.clamped();
     let cards = materials.material_for_lod(level).leaf_cards;
+    let relief = crate::tree::relief::SurfaceRelief::from_params_and_materials(&params, materials);
     if !params.form.is_tree() {
         let mut level_params = params.clone();
         if let Some(cards) = cards {
             level_params.leaf_cards = cards.clamp(1, 4);
         }
-        return generate_level(&level_params, level, growth);
+        let mut mesh = forms::generate_level_with_relief(&level_params, level, growth, relief);
+        crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
+        return mesh;
     }
-    let Some(cards) = cards else {
-        return generate_level(&params, level, growth);
-    };
-    let structure = build_structure(&params, growth);
+    let structure = build_structure_relief(&params, growth, relief);
     let level = level.min(LOD_COUNT as usize - 1);
     let mut lod = LodSettings::for_level(level, &params);
-    let base = params.leaf_cards.clamp(1, 4) as f32;
-    let ratio = cards.clamp(1, 4) as f32 / base;
-    lod.leaf_keep = (lod.leaf_keep * ratio).clamp(0.02, 1.0);
-    lod.card_scale *= (1.0 / ratio).clamp(0.6, 1.4).powf(0.3);
+    if let Some(cards) = cards {
+        let base = params.leaf_cards.clamp(1, 4) as f32;
+        let ratio = cards.clamp(1, 4) as f32 / base;
+        lod.leaf_keep = (lod.leaf_keep * ratio).clamp(0.02, 1.0);
+        lod.card_scale *= (1.0 / ratio).clamp(0.6, 1.4).powf(0.3);
+    }
     let mut mesh = structure.mesh(&lod, level as u32);
     crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
     crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
@@ -1585,6 +1607,15 @@ pub fn node_graph(params: &TreeParams, growth: f32) -> NodeGraph {
 /// Build the mature structure and make it younger. One RNG pass serves every
 /// growth value, so the mature tree never depends on the growth code.
 fn build_structure(params: &TreeParams, growth: f32) -> TreeStructure {
+    let relief = crate::tree::relief::SurfaceRelief::from_params(params);
+    build_structure_relief(params, growth, relief)
+}
+
+fn build_structure_relief(
+    params: &TreeParams,
+    growth: f32,
+    relief: crate::tree::relief::SurfaceRelief,
+) -> TreeStructure {
     // Environment-aware growth: on a steep slope the whole plant grows
     // shorter, stops past the slope limit, and a snow surface shortens the
     // season. The environment is off by default, so nothing changes then.
@@ -1605,6 +1636,7 @@ fn build_structure(params: &TreeParams, growth: f32) -> TreeStructure {
     let shaped_owned = env_effective.habit.shaped_params(env_effective);
     let effective = shaped_owned.as_ref().unwrap_or(env_effective);
     let mut structure = Builder::new(effective).build();
+    structure.relief = relief;
     structure.apply_growth(growth);
     structure.prune_and_knot();
     structure.apply_overrides();
@@ -1838,6 +1870,7 @@ impl<'a> Builder<'a> {
             leaf_shape: self.params.leaf_shape(),
             leaf_spec: self.params.leaf_spec(),
             leaf_bend: LeafBend::from_params(self.params),
+            relief: crate::tree::relief::SurfaceRelief::from_params(self.params),
             overrides: self.params.overrides.clone(),
             hidden_tubes: Vec::new(),
             bakes: self.params.displacement_bakes.clone(),

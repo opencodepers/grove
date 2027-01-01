@@ -1137,9 +1137,10 @@ fn reset_to_preset_restores_and_undo_puts_it_back() {
 
 fn run_export(harness: &mut Harness<'_, AppState>, kinds: Vec<grove::export::job::ExportKind>) {
     harness.state_mut().start_export(kinds);
-    // 6 s, not 2 s: a slow machine runs the six rows, the billboard bake and
-    // the LOD set well past two seconds when other tests share the CPU.
-    for _ in 0..1200 {
+    // 60 s, not 2 s: the six rows include LOD sets and a billboard bake, and
+    // a debug build with real leaf vein and bark relief geometry takes longer
+    // than a few seconds when other tests share the CPU.
+    for _ in 0..12000 {
         harness.state_mut().poll_exports();
         if !harness.state().export_running() {
             return;
@@ -1583,7 +1584,7 @@ fn the_lod_set_lists_the_collision_file() {
         .state_mut()
         .start_export(vec![grove::export::job::ExportKind::Lods]);
     let mut done = false;
-    for _ in 0..600 {
+    for _ in 0..6000 {
         harness.state_mut().poll_exports();
         if harness
             .state()

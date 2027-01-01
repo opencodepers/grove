@@ -15,6 +15,7 @@
 
 use crate::mesh::{Bounds, MeshData, TreeMesh};
 use crate::model::Materials;
+use crate::tree::look::Look;
 use glam::{Vec2, Vec3};
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -244,6 +245,20 @@ pub fn bake_with_settings(
     planes: u32,
     settings: BillboardSettings,
 ) -> Result<Billboard, String> {
+    bake_with_settings_look(tree, materials, planes, settings, &Look::default())
+}
+
+/// Bake with the chosen view count, atlas size and scene look. The height fog
+/// of the look runs along the bake camera rays through the same
+/// `Look::fog_optical_depth` the viewport shader and software preview use, so
+/// a far tree's lower leaves take more veil than its crown in the baked image.
+pub fn bake_with_settings_look(
+    tree: &TreeMesh,
+    materials: &Materials,
+    planes: u32,
+    settings: BillboardSettings,
+    look: &Look,
+) -> Result<Billboard, String> {
     let settings = settings.clamped();
     let resolved = materials.billboard_materials();
     let materials = &resolved;
@@ -284,6 +299,7 @@ pub fn bake_with_settings(
             cell_width,
             cell_height,
             *angle,
+            look,
         );
         let column = view as u32 % columns;
         let row = view as u32 / columns;
@@ -331,6 +347,7 @@ fn render_view(
     width: u32,
     height: u32,
     angle: f32,
+    look: &Look,
 ) -> RgbaImage {
     let center = bounds.center();
     let half_width = world_width * 0.5;
@@ -354,6 +371,17 @@ fn render_view(
     let mut texture = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
     let mut depth = vec![f32::NEG_INFINITY; (width * height) as usize];
     let light = Vec3::new(0.45, 0.82, 0.36).normalize();
+    // The bake camera position for height fog: the same three-quarter framing
+    // the software preview uses, 2 x the largest tree dimension from centre.
+    let max_dim = bounds.size().max_element().max(0.1);
+    let elevation = 0.203_96_f32;
+    let horizontal = (1.0 - elevation * elevation).sqrt();
+    let bake_eye = center
+        + Vec3::new(
+            radians.sin() * horizontal,
+            elevation,
+            radians.cos() * horizontal,
+        ) * (max_dim * 2.0);
 
     let bark = materials.tinted_bark();
     let leaves = materials.tinted_leaves();
@@ -376,6 +404,7 @@ fn render_view(
             let mut uvs = [Vec2::ZERO; 3];
             let mut depths = [0.0f32; 3];
             let mut turned = [Vec3::ZERO; 3];
+            let mut world_points = [Vec3::ZERO; 3];
             let mut aos = [1.0f32; 3];
             let mut visible = true;
             for slot in 0..3 {
@@ -384,7 +413,9 @@ fn render_view(
                     visible = false;
                     break;
                 };
-                let point = turn(Vec3::from_array(*position));
+                let world_point = Vec3::from_array(*position);
+                world_points[slot] = world_point;
+                let point = turn(world_point);
                 turned[slot] = point;
                 points[slot] = to_pixel(point);
                 depths[slot] = point.z;
@@ -528,6 +559,16 @@ fn render_view(
                             out[channel] = (out[channel] * (1.0 - wet * 0.22)
                                 + rgb[channel] * shade * bump * 0.45 * (ridge - 0.5)
                                 + sheen)
+                                .clamp(0.0, 1.0);
+                        }
+                    }
+                    // Height fog along the bake camera ray: the same shared
+                    // profile as the viewport, preview and headless render.
+                    let world = world_points[0] * w0 + world_points[1] * w1 + world_points[2] * w2;
+                    let (fog, fog_colour) = look.fog_at(bake_eye.to_array(), world.to_array());
+                    if fog > 0.0 {
+                        for channel in 0..3 {
+                            out[channel] = (out[channel] * (1.0 - fog) + fog_colour[channel] * fog)
                                 .clamp(0.0, 1.0);
                         }
                     }

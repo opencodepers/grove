@@ -170,10 +170,16 @@ pub struct Look {
     pub shadow_strength: f32,
     /// Shadow softness (0..1).
     pub shadow_softness: f32,
-    /// Fog or aerial depth density, per metre (0..0.15); 0 is no fog.
+    /// Fog density at the base height, per metre (0..0.15); 0 is no fog.
     pub fog_density: f32,
-    /// Fog colour.
+    /// Fog colour at the base of the layer.
     pub fog_colour: [f32; 3],
+    /// Base height of the fog layer in metres: density falls off above it.
+    pub fog_height: f32,
+    /// Height falloff in metres: density halves every falloff * ln 2 metres.
+    pub fog_falloff: f32,
+    /// How far the fog layer reaches from the camera in metres.
+    pub fog_distance: f32,
     /// Light shafts through the canopy (0..1): the strength of the sun beams
     /// in the air and the glow near the sun in the sky. Off by default; the
     /// Jungle sky preset turns them on.
@@ -185,12 +191,6 @@ pub struct Look {
     pub light_shaft_width: f32,
     /// Light shaft beam colour: warm sunlit air by default.
     pub light_shaft_colour: [f32; 3],
-    /// Aerial perspective on distant trees, 0..1: how strongly the air
-    /// between the camera and a far tree blends it into the horizon sky.
-    pub aerial_haze: f32,
-    /// Distance in metres at which the aerial haze reaches about two thirds
-    /// of its full strength. Larger keeps far trees clear longer.
-    pub aerial_distance: f32,
 }
 
 impl Default for Look {
@@ -218,12 +218,13 @@ impl Default for Look {
             shadow_softness: 0.55,
             fog_density: 0.002,
             fog_colour: [0.72, 0.80, 0.88],
+            fog_height: 0.0,
+            fog_falloff: 12.0,
+            fog_distance: 120.0,
             light_shafts: 0.0,
             light_shaft_length: 24.0,
             light_shaft_width: 1.4,
             light_shaft_colour: [1.0, 0.84, 0.58],
-            aerial_haze: 0.45,
-            aerial_distance: 70.0,
         }
     }
 }
@@ -273,13 +274,14 @@ impl Look {
             shadow_softness: finite(self.shadow_softness, d.shadow_softness).clamp(0.0, 1.0),
             fog_density: finite(self.fog_density, d.fog_density).clamp(0.0, 0.15),
             fog_colour: colour(self.fog_colour, d.fog_colour),
+            fog_height: finite(self.fog_height, d.fog_height).clamp(-50.0, 200.0),
+            fog_falloff: finite(self.fog_falloff, d.fog_falloff).clamp(0.5, 200.0),
+            fog_distance: finite(self.fog_distance, d.fog_distance).clamp(5.0, 500.0),
             light_shafts: finite(self.light_shafts, d.light_shafts).clamp(0.0, 1.0),
             light_shaft_length: finite(self.light_shaft_length, d.light_shaft_length)
                 .clamp(2.0, 80.0),
             light_shaft_width: finite(self.light_shaft_width, d.light_shaft_width).clamp(0.2, 6.0),
             light_shaft_colour: colour(self.light_shaft_colour, d.light_shaft_colour),
-            aerial_haze: finite(self.aerial_haze, d.aerial_haze).clamp(0.0, 1.0),
-            aerial_distance: finite(self.aerial_distance, d.aerial_distance).clamp(5.0, 500.0),
         }
     }
 
@@ -511,7 +513,7 @@ impl Look {
                 self.light_shaft_colour[2],
                 0.0,
             ],
-            aerial: [self.aerial_haze, self.aerial_distance, 0.0, 0.0],
+            fog_shape: [self.fog_height, self.fog_falloff, self.fog_distance, 0.0],
         }
     }
 }
@@ -539,8 +541,8 @@ pub struct LookGpu {
     pub shaft: [f32; 4],
     /// rgb beam colour, w unused.
     pub shaft_colour: [f32; 4],
-    /// x aerial haze strength (0..1), y aerial distance in metres.
-    pub aerial: [f32; 4],
+    /// x base height, y height falloff metres, z fog distance metres, w unused.
+    pub fog_shape: [f32; 4],
 }
 
 impl LookGpu {
@@ -566,6 +568,9 @@ pub struct PreviewLight {
     pub shadow_strength: f32,
     pub fog_density: f32,
     pub fog_colour: [f32; 3],
+    pub fog_height: f32,
+    pub fog_falloff: f32,
+    pub fog_distance: f32,
     pub backdrop: LookBackdrop,
 }
 
@@ -585,6 +590,9 @@ impl Look {
             shadow_strength: self.shadow_strength,
             fog_density: self.fog_density,
             fog_colour: self.fog_colour,
+            fog_height: self.fog_height,
+            fog_falloff: self.fog_falloff,
+            fog_distance: self.fog_distance,
             backdrop: self.backdrop,
         }
     }
@@ -615,12 +623,82 @@ impl PreviewLight {
         out
     }
 
-    /// Fog factor at `distance` metres from the camera.
+    /// Optical depth of the height fog along the ray from `eye` to `point`.
+    ///
+    /// Density decays with height: `density(h) = density0 * exp(-(h - h0) / falloff)`.
+    /// The ray is integrated over at most `fog_distance` metres, so a point
+    /// beyond the fog layer keeps the veil reached at its far edge. This is
+    /// the one CPU copy of the shader formula in `src/renderer.rs`.
+    pub fn fog_optical_depth(&self, eye: [f32; 3], point: [f32; 3]) -> f32 {
+        if self.fog_density <= 0.0 {
+            return 0.0;
+        }
+        let dx = point[0] - eye[0];
+        let dy_raw = point[1] - eye[1];
+        let dz = point[2] - eye[2];
+        let raw = (dx * dx + dy_raw * dy_raw + dz * dz).sqrt();
+        if !raw.is_finite() || raw <= 1e-5 {
+            return 0.0;
+        }
+        let falloff = self.fog_falloff.max(0.1);
+        let dist = (self.fog_distance.max(0.1)).min(raw);
+        let dir_y = dy_raw / raw;
+        let dy = dir_y * dist;
+        let rho0 = self.fog_density * (-(eye[1] - self.fog_height) / falloff).exp();
+        let depth = if dy.abs() > 1e-3 {
+            let k = dy / dist.max(1e-4);
+            rho0 * falloff * (1.0 - (-dy / falloff).exp()) / k
+        } else {
+            rho0 * dist
+        };
+        depth.max(0.0)
+    }
+
+    /// Fog amount at `distance` metres from the camera, ignoring height.
     pub fn fog(&self, distance: f32) -> f32 {
         if self.fog_density <= 0.0 || !distance.is_finite() {
             return 0.0;
         }
-        (1.0 - (-distance.max(0.0) * self.fog_density).exp()).clamp(0.0, 0.85)
+        1.0 - (-distance.max(0.0) * self.fog_density).exp()
+    }
+
+    /// The fog colour along a view direction, warmed toward the sun.
+    pub fn fog_colour_at(&self, direction: [f32; 3]) -> [f32; 3] {
+        let len = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt();
+        let (dx, dy, dz) = if len > 1e-5 {
+            (direction[0] / len, direction[1] / len, direction[2] / len)
+        } else {
+            (0.0, 0.0, 1.0)
+        };
+        let sun = self.sun;
+        let sun = [sun[0].max(0.0), sun[1].max(0.0), sun[2].max(0.0)];
+        let peak = sun[0].max(sun[1]).max(sun[2]).max(0.001);
+        let hue = [
+            (sun[0] / peak).clamp(0.0, 1.0),
+            (sun[1] / peak).clamp(0.0, 1.0),
+            (sun[2] / peak).clamp(0.0, 1.0),
+        ];
+        let s = self.sun_dir;
+        let toward = (dx * s[0] + dy * s[1] + dz * s[2]).max(0.0);
+        let warm = toward.powf(6.0) * 0.55;
+        let mut out = [0.0f32; 3];
+        for i in 0..3 {
+            let base = self.fog_colour[i].clamp(0.0, 1.0);
+            let target = ((base * 0.35 + hue[i] * 0.65).clamp(0.0, 1.0) * 1.08).clamp(0.0, 1.0);
+            out[i] = (base + (target - base) * warm).clamp(0.0, 1.0);
+        }
+        out
+    }
+
+    /// Fog amount and fog colour at a surface point seen from `eye`.
+    pub fn fog_at(&self, eye: [f32; 3], point: [f32; 3]) -> (f32, [f32; 3]) {
+        let depth = self.fog_optical_depth(eye, point);
+        let amount = (1.0 - (-depth).exp()).clamp(0.0, 1.0);
+        let dir = [point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]];
+        (amount, self.fog_colour_at(dir))
     }
 }
 
@@ -641,8 +719,9 @@ pub fn smoke_report() -> String {
     look.saturation = 1.2;
     look.shadow_strength = 0.8;
     look.fog_density = 0.01;
-    look.aerial_haze = 0.7;
-    look.aerial_distance = 40.0;
+    look.fog_height = 2.0;
+    look.fog_falloff = 8.0;
+    look.fog_distance = 90.0;
     let gpu = look.gpu();
     let json = serde_json::to_string(&look).unwrap_or_default();
     let back: Look = serde_json::from_str(&json).unwrap_or_default();
@@ -656,7 +735,7 @@ pub fn smoke_report() -> String {
         "bounce_changed": gpu.bounce != base.bounce,
         "tone_changed": gpu.tone != base.tone,
         "fog_changed": gpu.fog != base.fog,
-        "aerial_changed": gpu.aerial != base.aerial,
+        "fog_shape_changed": gpu.fog_shape != base.fog_shape,
         "sky_changed": gpu.sky_top != base.sky_top,
         "round_trip": back == look,
         "time_changes_sun": evening.sun_elevation != default.sun_elevation
@@ -764,6 +843,147 @@ mod tests {
         let grey_red = Look::default().preview().finish([0.4, 0.2, 0.2]);
         assert!(red[0] - red[1] > grey_red[0] - grey_red[1]);
         assert!(grey[0] > 0.0);
-        assert_eq!(look.preview().fog(10.0) > 0.0, look.fog_density > 0.0);
+        assert_eq!(
+            look.preview()
+                .fog_optical_depth([0.0, 1.0, 0.0], [0.0, 1.0, -10.0])
+                > 0.0,
+            look.fog_density > 0.0
+        );
     }
+}
+
+impl Look {
+    /// Optical depth of the height fog along the ray from `eye` to `point`.
+    ///
+    /// Density decays with height: `density(h) = density0 * exp(-(h - h0) / falloff)`.
+    /// The ray is integrated over at most `fog_distance` metres, so a point
+    /// beyond the fog layer keeps the veil reached at its far edge. This is
+    /// the one CPU copy of the shader formula in `src/renderer.rs`.
+    pub fn fog_optical_depth(&self, eye: [f32; 3], point: [f32; 3]) -> f32 {
+        if self.fog_density <= 0.0 {
+            return 0.0;
+        }
+        let dx = point[0] - eye[0];
+        let dy_raw = point[1] - eye[1];
+        let dz = point[2] - eye[2];
+        let raw = (dx * dx + dy_raw * dy_raw + dz * dz).sqrt();
+        if !raw.is_finite() || raw <= 1e-5 {
+            return 0.0;
+        }
+        let falloff = self.fog_falloff.max(0.1);
+        let dist = (self.fog_distance.max(0.1)).min(raw);
+        let dir_y = dy_raw / raw;
+        let dy = dir_y * dist;
+        let rho0 = self.fog_density * (-(eye[1] - self.fog_height) / falloff).exp();
+        let depth = if dy.abs() > 1e-3 {
+            let k = dy / dist.max(1e-4);
+            rho0 * falloff * (1.0 - (-dy / falloff).exp()) / k
+        } else {
+            rho0 * dist
+        };
+        depth.max(0.0)
+    }
+
+    /// The fog colour along a view direction, warmed toward the sun.
+    pub fn fog_colour_at(&self, direction: [f32; 3]) -> [f32; 3] {
+        let len = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt();
+        let (dx, dy, dz) = if len > 1e-5 {
+            (direction[0] / len, direction[1] / len, direction[2] / len)
+        } else {
+            (0.0, 0.0, 1.0)
+        };
+        let sun = self.sun_light();
+        let sun = [sun[0].max(0.0), sun[1].max(0.0), sun[2].max(0.0)];
+        let peak = sun[0].max(sun[1]).max(sun[2]).max(0.001);
+        let hue = [
+            (sun[0] / peak).clamp(0.0, 1.0),
+            (sun[1] / peak).clamp(0.0, 1.0),
+            (sun[2] / peak).clamp(0.0, 1.0),
+        ];
+        let s = self.sun_dir();
+        let toward = (dx * s[0] + dy * s[1] + dz * s[2]).max(0.0);
+        let warm = toward.powf(6.0) * 0.55;
+        let mut out = [0.0f32; 3];
+        for i in 0..3 {
+            let base = self.fog_colour[i].clamp(0.0, 1.0);
+            let target = ((base * 0.35 + hue[i] * 0.65).clamp(0.0, 1.0) * 1.08).clamp(0.0, 1.0);
+            out[i] = (base + (target - base) * warm).clamp(0.0, 1.0);
+        }
+        out
+    }
+
+    /// Fog amount and fog colour at a surface point seen from `eye`.
+    pub fn fog_at(&self, eye: [f32; 3], point: [f32; 3]) -> (f32, [f32; 3]) {
+        let depth = self.fog_optical_depth(eye, point);
+        let amount = (1.0 - (-depth).exp()).clamp(0.0, 1.0);
+        let dir = [point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]];
+        (amount, self.fog_colour_at(dir))
+    }
+}
+
+/// Browser and desktop smoke report for the height fog: the shared optical
+/// depth formula, height falloff, the fog distance cap, sun warming and the
+/// software preview copy are checked on the same numbers. The browser test
+/// calls `grove_fog_smoke_test()`.
+pub fn fog_smoke_report() -> String {
+    let mut look = Look::default();
+    look.fog_density = 0.03;
+    look.fog_height = 0.0;
+    look.fog_falloff = 6.0;
+    look.fog_distance = 120.0;
+    look.fog_colour = [0.72, 0.80, 0.88];
+    look.sun_elevation = 35.0;
+    look.sun_azimuth = 40.0;
+    let eye = [0.0f32, 1.7, 0.0];
+    let base = [0.0f32, 0.6, -40.0];
+    let crown = [0.0f32, 7.4, -39.3];
+    let (base_veil, _) = look.fog_at(eye, base);
+    let (crown_veil, _) = look.fog_at(eye, crown);
+    let preview = look.preview();
+    let (preview_veil, _) = preview.fog_at(eye, base);
+    let same_base = look.fog_optical_depth(eye, [0.0, 1.7, -30.0]);
+    let same_base_again = look.preview().fog_optical_depth(eye, [0.0, 1.7, -30.0]);
+    let near = look.fog_optical_depth([0.0, 2.0, 0.0], [0.0, 2.0, -10.0]);
+    let far = look.fog_optical_depth([0.0, 2.0, 0.0], [0.0, 2.0, -80.0]);
+    let capped = look.fog_optical_depth([0.0, 2.0, 0.0], [0.0, 2.0, -120.0]);
+    let capped_far = look.fog_optical_depth([0.0, 2.0, 0.0], [0.0, 2.0, -400.0]);
+    let sun = look.sun_dir();
+    let warm = look.fog_colour_at(sun);
+    let cool = look.fog_colour_at([-sun[0], -sun[1], -sun[2]]);
+    let warm_lift = (warm[0] - cool[0]) + (warm[1] - cool[1]) + (warm[2] - cool[2]);
+    let mut capped_look = look.clone();
+    capped_look.fog_distance = 20.0;
+    let short_layer = capped_look.fog_optical_depth([0.0, 2.0, 0.0], [0.0, 2.0, -80.0]);
+    let no_fog = {
+        let mut off = look.clone();
+        off.fog_density = 0.0;
+        off.fog_optical_depth(eye, base)
+    };
+    serde_json::json!({
+        "base_veil": base_veil,
+        "crown_veil": crown_veil,
+        "base_more_than_crown": base_veil > crown_veil + 0.05,
+        "preview_veil": preview_veil,
+        "preview_matches_look": (preview_veil - base_veil).abs() < 1e-6,
+        "same_depth": same_base,
+        "same_depth_preview": same_base_again,
+        "same_depth_matches_preview": (same_base - same_base_again).abs() < 1e-6,
+        "near_depth": near,
+        "far_depth": far,
+        "far_more_than_near": far > near * 4.0,
+        "capped_depth": capped,
+        "capped_far_depth": capped_far,
+        "fog_distance_caps": (capped - capped_far).abs() < 1e-6,
+        "short_layer_depth": short_layer,
+        "short_layer_shorter": short_layer < capped * 0.4,
+        "warm_lift": warm_lift,
+        "warm_toward_sun": warm_lift > 0.02,
+        "no_fog_depth": no_fog,
+        "gpu_fog": look.gpu().fog,
+        "gpu_fog_shape": look.gpu().fog_shape,
+    })
+    .to_string()
 }

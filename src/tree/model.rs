@@ -722,6 +722,20 @@ pub struct TreeParams {
     /// differ with the seed, so two plants of one species do not match.
     #[serde(default = "default_crown_variance")]
     pub crown_variance: f32,
+    /// Real vein geometry on every leaf card at LOD 0 and LOD 1, in metres:
+    /// the raised midrib ridge and secondary vein strips stand this far above
+    /// the blade. 0 turns the geometry off; LOD 2 and above always omit it.
+    #[serde(default = "default_leaf_vein_relief")]
+    pub leaf_vein_relief: f32,
+    /// Bark relief height in metres: trunk and branch tubes move their skin
+    /// along the normal from the bark depth pattern by up to this height.
+    /// 0 keeps smooth tubes; the shader grain still draws on top.
+    #[serde(default = "default_bark_relief_height")]
+    pub bark_relief_height: f32,
+    /// Bark subdivision amount, 1 to 4: extra vertices around and along the
+    /// trunk and branches so the bark relief has vertices to move.
+    #[serde(default = "default_bark_relief_subdiv")]
+    pub bark_relief_subdiv: u32,
     /// Evergreen plants keep their leaves and needle colour through winter
     /// and hold snow on top instead of dropping bare.
     #[serde(default)]
@@ -951,6 +965,18 @@ fn default_crown_variance() -> f32 {
     0.55
 }
 
+fn default_leaf_vein_relief() -> f32 {
+    0.002
+}
+
+fn default_bark_relief_height() -> f32 {
+    0.02
+}
+
+fn default_bark_relief_subdiv() -> u32 {
+    2
+}
+
 /// One displacement baked into a mesh: a direction, a strength and what it
 /// moves. The bake is a second pass, so it keeps the tree shape as it was when
 /// the button was pressed.
@@ -990,6 +1016,9 @@ impl Default for TreeParams {
             leaf_twist_degrees: 16.0,
             leaf_fill: 0.35,
             crown_variance: 0.55,
+            leaf_vein_relief: 0.002,
+            bark_relief_height: 0.02,
+            bark_relief_subdiv: 2,
             evergreen: false,
             flower_tint: default_flower_tint(),
             displacement_bakes: Vec::new(),
@@ -1103,6 +1132,17 @@ impl TreeParams {
         } else {
             default_crown_variance()
         };
+        p.leaf_vein_relief = if p.leaf_vein_relief.is_finite() {
+            p.leaf_vein_relief.clamp(0.0, 0.01)
+        } else {
+            default_leaf_vein_relief()
+        };
+        p.bark_relief_height = if p.bark_relief_height.is_finite() {
+            p.bark_relief_height.clamp(0.0, 0.08)
+        } else {
+            default_bark_relief_height()
+        };
+        p.bark_relief_subdiv = p.bark_relief_subdiv.clamp(1, 4);
         p.forces.bend.strength = p.forces.bend.strength.clamp(-4.0, 4.0);
         p.forces.twist.strength = p.forces.twist.strength.clamp(-90.0, 90.0);
         p.forces.gravity.strength = p.forces.gravity.strength.clamp(0.0, 2.0);

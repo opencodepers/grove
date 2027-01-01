@@ -68,11 +68,13 @@ fn custom_leaf_reaches_every_output_and_survives_files() {
         edited.leaves.triangle_count(),
         base.leaves.triangle_count()
     );
-    let leaf_count = base.leaves.positions.len() / 12;
+    // Every leaf carries its 12-point blade plus the vein geometry (33
+    // vertices: 9 midrib and 24 secondary vein strip vertices).
+    let leaf_count = base.leaves.positions.len() / (12 + 33);
     assert!(leaf_count > 0);
     assert_eq!(
         edited.leaves.positions.len(),
-        leaf_count * review.outline_points(),
+        leaf_count * (review.outline_points() + 33),
         "every leaf did not use the custom outline"
     );
     assert_ne!(edited.leaves.positions, base.leaves.positions);

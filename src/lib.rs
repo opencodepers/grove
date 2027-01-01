@@ -4,7 +4,7 @@
 //! the window in [`app`] and the interface in [`ui`]. The render tools are in
 //! `tools/`.
 
-#![recursion_limit = "512"]
+#![recursion_limit = "1024"]
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod agent;
@@ -24,6 +24,7 @@ pub mod impostor;
 pub mod mcp;
 pub mod preview;
 pub mod renderer;
+pub mod review_url;
 pub mod settings;
 pub mod text;
 pub mod theme;

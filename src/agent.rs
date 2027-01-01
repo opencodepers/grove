@@ -2502,6 +2502,9 @@ impl SceneOptions {
             l.shadow_softness = v
         })?;
         look_number(&parsed, "fog-density", &mut |l, v| l.fog_density = v)?;
+        look_number(&parsed, "fog-height", &mut |l, v| l.fog_height = v)?;
+        look_number(&parsed, "fog-falloff", &mut |l, v| l.fog_falloff = v)?;
+        look_number(&parsed, "fog-distance", &mut |l, v| l.fog_distance = v)?;
         look_number(&parsed, "light-shafts", &mut |l, v| l.light_shafts = v)?;
         look_number(&parsed, "light-shaft-length", &mut |l, v| {
             l.light_shaft_length = v
@@ -3742,6 +3745,9 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         "shadow-strength",
         "shadow-softness",
         "fog-density",
+        "fog-height",
+        "fog-falloff",
+        "fog-distance",
         "light-shafts",
         "light-shaft-length",
         "light-shaft-width",
@@ -3945,6 +3951,9 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         "shadow-strength",
         "shadow-softness",
         "fog-density",
+        "fog-height",
+        "fog-falloff",
+        "fog-distance",
         "light-shafts",
         "light-shaft-length",
         "light-shaft-width",
@@ -4203,6 +4212,9 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         "shadow-strength",
         "shadow-softness",
         "fog-density",
+        "fog-height",
+        "fog-falloff",
+        "fog-distance",
         "light-shafts",
         "light-shaft-length",
         "light-shaft-width",
@@ -4360,6 +4372,9 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         "shadow-strength",
         "shadow-softness",
         "fog-density",
+        "fog-height",
+        "fog-falloff",
+        "fog-distance",
         "light-shafts",
         "light-shaft-length",
         "light-shaft-width",

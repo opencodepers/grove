@@ -30,6 +30,7 @@ pub mod overrides;
 pub mod paint;
 pub mod presets;
 pub mod props;
+pub mod relief;
 pub mod reuse;
 pub mod roots;
 pub mod scene;

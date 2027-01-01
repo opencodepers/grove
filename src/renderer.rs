@@ -110,8 +110,8 @@ struct CameraUniform {
     /// x shadow strength (0..1), y shadow softness (0..1), z one shadow map
     /// texel in UV, w 1 when the shadow map holds this frame's casters.
     shadow: [f32; 4],
-    /// x aerial haze strength (0..1), y aerial distance in metres.
-    aerial: [f32; 4],
+    /// x fog base height, y height falloff metres, z fog distance metres.
+    fog_shape: [f32; 4],
 }
 
 /// Side of the square sun shadow map, in texels. The map stores linear light
@@ -2268,7 +2268,7 @@ impl SceneRenderer {
                 1.0 / SHADOW_SIZE as f32,
                 if cast_shadow { 1.0 } else { 0.0 },
             ],
-            aerial: look.aerial,
+            fog_shape: look.fog_shape,
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
 
@@ -4106,8 +4106,8 @@ struct Camera {
     // x shadow strength, y shadow softness, z one shadow texel, w 1 when the
     // shadow map holds this frame's casters.
     shadow: vec4<f32>,
-    // x aerial haze strength, y aerial distance in metres.
-    aerial: vec4<f32>,
+    // x fog base height, y height falloff metres, z fog distance metres.
+    fog_shape: vec4<f32>,
 };
 
 struct Material {
@@ -4621,54 +4621,72 @@ fn shade(base: vec3<f32>, normal: vec3<f32>, front: bool) -> vec3<f32> {
     return base * (camera.sun.rgb * diffuse * 0.85 + camera.ambient.rgb * sky * 0.45);
 }
 
+// Optical depth of the height fog along the ray from `eye` to `point`.
+// Density decays with height: density(h) = density0 * exp(-(h - h0) / falloff).
+// The ray is integrated over at most fog_distance metres, so a point beyond
+// the fog layer keeps the veil reached at its far edge. This is the one WGSL
+// copy of the CPU formula in Look::fog_optical_depth (src/tree/look.rs).
+fn fog_optical_depth(eye: vec3<f32>, point: vec3<f32>) -> f32 {
+    let density = camera.fog.w;
+    if (density <= 0.0) {
+        return 0.0;
+    }
+    let delta = point - eye;
+    let raw = length(delta);
+    if (raw <= 1e-5 || raw != raw) {
+        return 0.0;
+    }
+    let falloff = max(camera.fog_shape.y, 0.1);
+    let dist = min(max(camera.fog_shape.z, 0.1), raw);
+    let dir_y = delta.y / raw;
+    let dy = dir_y * dist;
+    let rho0 = density * exp(-(eye.y - camera.fog_shape.x) / falloff);
+    var depth = rho0 * dist;
+    if (abs(dy) > 1e-3) {
+        let k = dy / max(dist, 1e-4);
+        depth = rho0 * falloff * (1.0 - exp(-dy / falloff)) / k;
+    }
+    return max(depth, 0.0);
+}
+
+// The fog colour along a view ray: the look fog colour, warmed toward the sun
+// with a forward-scatter lobe (pow 6, 0.55 strength). Mirrors
+// Look::fog_colour_at in src/tree/look.rs.
+fn fog_colour_at(direction: vec3<f32>) -> vec3<f32> {
+    let len = length(direction);
+    var dir = vec3<f32>(0.0, 0.0, 1.0);
+    if (len > 1e-5) {
+        dir = direction / len;
+    }
+    let sun_light = max(camera.sun.rgb, vec3<f32>(0.0));
+    let peak = max(max(sun_light.x, sun_light.y), max(sun_light.z, 0.001));
+    let hue = clamp(sun_light / peak, vec3<f32>(0.0), vec3<f32>(1.0));
+    let s = normalize(camera.light_dir.xyz);
+    let toward = max(dot(dir, s), 0.0);
+    let warm = pow(toward, 6.0) * 0.55;
+    let base = clamp(camera.fog.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let warm_target = clamp((base * 0.35 + hue * 0.65) * 1.08, vec3<f32>(0.0), vec3<f32>(1.0));
+    return clamp(base + (warm_target - base) * warm, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // Apply the look grade to lit linear light and encode it for the sRGB target:
-// exposure, contrast around mid grey, saturation, aerial fog by distance and
-// gamma. The same steps as `PreviewLight::finish` in src/tree/look.rs.
+// exposure, contrast around mid grey, saturation, height fog along the view
+// ray and gamma. The same steps as `PreviewLight::finish` in src/tree/look.rs.
 fn finish(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     var c = max(color, vec3<f32>(0.0)) * camera.tone.x;
     c = max((c - vec3<f32>(0.18)) * camera.tone.y + vec3<f32>(0.18), vec3<f32>(0.0));
     let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
     c = max(mix(vec3<f32>(luma), c, camera.tone.w), vec3<f32>(0.0));
     if (camera.fog.w > 0.0) {
-        let d = length(world - camera.camera_pos.xyz);
-        let f = clamp(1.0 - exp(-d * camera.fog.w), 0.0, 0.85);
+        let eye = camera.camera_pos.xyz;
+        let depth = fog_optical_depth(eye, world);
+        let f = clamp(1.0 - exp(-depth), 0.0, 1.0);
         // The fog colour is a look colour (sRGB), so it enters the linear
-        // grade as linear light: the far haze keeps the colour the user picked
-        // instead of washing out to a pale sheet.
-        let fog_linear = pow(clamp(camera.fog.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
+        // grade as linear light: the veil keeps the colour chosen for it.
+        let fog_linear = pow(fog_colour_at(world - eye), vec3<f32>(2.2));
         c = mix(c, fog_linear, f);
     }
     return pow(c, vec3<f32>(1.0 / (2.2 * max(camera.tone.z, 0.1))));
-}
-
-// The sky colour exactly at the horizon in a view direction: the same sky
-// gradient the sky pass draws at dir.y = 0, so the ground and the distant
-// trees meet the sky with no hard band at any camera height or sun angle.
-// Non-sky backdrops return their own horizon tone instead.
-fn horizon_colour(dir: vec3<f32>) -> vec3<f32> {
-    let mode = camera.sky_top.w;
-    if (mode > 1.5) {
-        return vec3<f32>(0.0975, 0.11, 0.125);
-    }
-    if (mode > 0.5) {
-        return clamp(vec3<f32>(0.335, 0.345, 0.365) * camera.ambient.w, vec3<f32>(0.0), vec3<f32>(1.0));
-    }
-    let flat = normalize(vec3<f32>(dir.x, 0.0, dir.z) + vec3<f32>(1e-5, 0.0, 0.0));
-    return sky_gradient(flat);
-}
-
-// Aerial perspective on distant trees: the finish grade plus a blend toward
-// the horizon sky by distance. Strength and distance come from the look.
-fn finish_aerial(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
-    var c = finish(color, world);
-    if (camera.aerial.x > 0.001) {
-        let to_pixel = world - camera.camera_pos.xyz;
-        let d = length(to_pixel);
-        let dir = to_pixel / max(d, 1e-4);
-        let f = clamp(1.0 - exp(-d / max(camera.aerial.y, 1.0)), 0.0, 1.0) * camera.aerial.x;
-        c = mix(c, horizon_colour(dir), f);
-    }
-    return c;
 }
 
 // Snow crust cover on one face: a white layer that grows on flat and
@@ -5119,7 +5137,7 @@ fn mesh_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         lit = lit * (1.0 + (1.0 - material.shader_b.x) * 0.25);
     }
     if (!visible) { discard; }
-    return vec4<f32>(finish_aerial(lit, in.world), 1.0);
+    return vec4<f32>(finish(lit, in.world), 1.0);
 }
 
 // Map a leaf UV into the 2x2 leaf atlas. Baked card UVs already sit inside
@@ -5470,7 +5488,7 @@ fn leaf_fs(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     // The Height slot lifts the upper leaves a little.
     lit = lit * (1.0 + clamp(in.height * 0.25, 0.0, 1.0) * material.extra.y * 0.08);
     if (!visible) { discard; }
-    return vec4<f32>(finish_aerial(lit, in.world), 1.0);
+    return vec4<f32>(finish(lit, in.world), 1.0);
 }
 
 @fragment
@@ -5617,20 +5635,11 @@ fn ground_fs(in: GroundOut) -> @location(0) vec4<f32> {
     let ground_shadow = sun_shadow(in.world, vec3<f32>(0.0, 1.0, 0.0), 0.02);
     let lit = shade(albedo, n, true) * mix(1.0, ground_shadow, 0.86);
     // The ground darkens with distance first, so the far floor reads as
-    // shaded earth instead of a bright flat sheet, then it blends into the
-    // exact sky colour at the horizon.
-    let to_pixel = in.world - camera.camera_pos.xyz;
-    let d = length(to_pixel);
-    let dir = to_pixel / max(d, 1e-4);
+    // shaded earth instead of a bright flat sheet, then the shared height fog
+    // in finish() veils it with the same optical depth as every other surface.
+    let d = length(in.world - camera.camera_pos.xyz);
     let darken = 1.0 - 0.52 * smoothstep(4.0, 70.0, d);
-    let c = finish(lit * darken, in.world);
-    // Haze grows with distance: fog density plus the aerial strength spread
-    // over the haze distance, so a farther Haze distance keeps the near floor
-    // clear and melts the far floor into the horizon sky.
-    let haze_rate = 0.006 + camera.fog.w * 0.8
-        + camera.aerial.x * 0.9 / max(camera.aerial.y, 5.0);
-    let haze = clamp(1.0 - exp(-d * haze_rate), 0.0, 1.0);
-    return vec4<f32>(mix(c, horizon_colour(dir), haze), 1.0);
+    return vec4<f32>(finish(lit * darken, in.world), 1.0);
 }
 
 struct AoParams {

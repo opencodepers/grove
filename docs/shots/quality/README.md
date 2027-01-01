@@ -1,8 +1,8 @@
 # Grove quality shots
 
-Beauty proof shots for Grove 0.22.0, rendered from the real app and the wasm
+Beauty proof shots for Grove 0.23.0, rendered from the real app and the wasm
 browser build. Every desktop set is 1440 x 900 and 1280 x 800 in the Light and
-Dark themes. The browser set uses the same four subjects, sizes and themes.
+Dark themes. The browser set uses the same subjects, sizes and themes; pass 7 adds the fog stand and relief close-up in both desktop and browser sets.
 
 ## Single tree close-up (magnolia)
 
@@ -64,3 +64,31 @@ horizon sky with aerial haze and the ground melts into the same horizon tone.
 Other shots in this folder (`lighting-*`, `vegetation-bush-*`, `snow-*`,
 `plant-*` for the other library plants, `crisp-text-*` and their `browser-*`
 counterparts) come from earlier passes and stay as they were rendered.
+
+## Height fog stand (0.23.0)
+
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [fog-height-light-1440x900.png](fog-height-light-1440x900.png) | [fog-height-light-1280x800.png](fog-height-light-1280x800.png) |
+| Dark | [fog-height-dark-1440x900.png](fog-height-dark-1440x900.png) | [fog-height-dark-1280x800.png](fog-height-dark-1280x800.png) |
+| Browser light | [browser-fog-height-light-1440x900.png](browser-fog-height-light-1440x900.png) | [browser-fog-height-light-1280x800.png](browser-fog-height-light-1280x800.png) |
+| Browser dark | [browser-fog-height-dark-1440x900.png](browser-fog-height-dark-1440x900.png) | [browser-fog-height-dark-1280x800.png](browser-fog-height-dark-1280x800.png) |
+
+Real height fog (`fog_density` 0.05, `fog_height` 0.4 m, `fog_falloff` 3.2 m,
+`fog_distance` 55 m) over an oak stand: far trunks sink into the fog layer at
+their bases while their crowns stay clear, and the fog warms toward the sun.
+Desktop renders from `tools/render_quality.rs` (`fog` set); browser shots from
+the wasm build with the same review URL values.
+
+## Relief close-up (0.23.0)
+
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [relief-closeup-light-1440x900.png](relief-closeup-light-1440x900.png) | [relief-closeup-light-1280x800.png](relief-closeup-light-1280x800.png) |
+| Dark | [relief-closeup-dark-1440x900.png](relief-closeup-dark-1440x900.png) | [relief-closeup-dark-1280x800.png](relief-closeup-dark-1280x800.png) |
+| Browser light | [browser-relief-closeup-light-1440x900.png](browser-relief-closeup-light-1440x900.png) | [browser-relief-closeup-light-1280x800.png](browser-relief-closeup-light-1280x800.png) |
+| Browser dark | [browser-relief-closeup-dark-1440x900.png](browser-relief-closeup-dark-1440x900.png) | [browser-relief-closeup-dark-1280x800.png](browser-relief-closeup-dark-1280x800.png) |
+
+Magnolia trunk and leaves with leaf **Vein relief** 0.008 m, bark **Relief height**
+0.02 m and **Subdivision** 3: raised leaf veins and displaced bark plates break
+the silhouettes at close range.

@@ -1,0 +1,41 @@
+{
+  "age": 75.0,
+  "camera": {
+    "distance_m": 30.0,
+    "pitch": 0.06,
+    "target_y": 3.0,
+    "yaw": 1.55
+  },
+  "density": 1.5,
+  "files": [
+    "fog-height-light-1440x900.png",
+    "fog-height-dark-1440x900.png",
+    "fog-height-light-1280x800.png",
+    "fog-height-dark-1280x800.png"
+  ],
+  "forest": "oak stand",
+  "look": {
+    "fog_colour": [
+      0.76,
+      0.83,
+      0.92
+    ],
+    "fog_density": 0.05,
+    "fog_distance": 55.0,
+    "fog_falloff": 3.2,
+    "fog_height": 0.4
+  },
+  "notes": "Real height fog in an oak stand: density decays with height from base height 0.4 m with a 3.2 m falloff and a 55 m fog distance. Far trunks and the distant ground sink into the bluish fog layer at their bases while the crowns above stay clear, and the fog warms toward the sun.",
+  "size_m": [
+    20.0,
+    20.0
+  ],
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

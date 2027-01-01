@@ -1,0 +1,29 @@
+{
+  "camera": {
+    "distance_m": 3.6,
+    "pitch": 0.02,
+    "target_y": 2.8,
+    "yaw": 1.55
+  },
+  "files": [
+    "relief-closeup-light-1440x900.png",
+    "relief-closeup-dark-1440x900.png",
+    "relief-closeup-light-1280x800.png",
+    "relief-closeup-dark-1280x800.png"
+  ],
+  "notes": "Close-up of a magnolia tree showing real geometry relief at the default controls: raised leaf vein strips (midrib ridge and secondary vein pairs) standing above the blade and showing in the leaf silhouette from the low angle, and trunk and branch tubes displaced along their normals from the bark depth pattern with 3x subdivision, with the shader grain kept on top.",
+  "relief": {
+    "bark_relief_height_m": 0.02,
+    "bark_relief_subdiv": 3,
+    "leaf_vein_relief_m": 0.008
+  },
+  "sizes": [
+    "1440x900",
+    "1280x800"
+  ],
+  "species": "magnolia",
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

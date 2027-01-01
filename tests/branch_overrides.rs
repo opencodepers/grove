@@ -26,6 +26,10 @@ fn oak() -> (TreeParams, Materials) {
     let species = entry.species();
     let mut params = species.individual_params(0);
     params.forces = Default::default();
+    // These tests measure override offsets against the plain tube settings;
+    // the relief geometry has its own tests in tests/geometry_relief.rs.
+    params.bark_relief_height = 0.0;
+    params.leaf_vein_relief = 0.0;
     (params, species.materials)
 }
 

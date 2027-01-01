@@ -151,8 +151,9 @@ fn closeup_look() -> Look {
     look.ground_bounce = [0.40, 0.35, 0.24];
     look.fog_density = 0.0025;
     look.fog_colour = [0.64, 0.74, 0.84];
-    look.aerial_haze = 0.55;
-    look.aerial_distance = 58.0;
+    look.fog_height = 1.2;
+    look.fog_falloff = 10.0;
+    look.fog_distance = 70.0;
     look.contrast = 1.10;
     look.saturation = 1.12;
     look.shadow_strength = 0.70;
@@ -496,10 +497,10 @@ fn main() -> Result<(), String> {
                 camera_distance: Some(4.0),
                 ..RenderOptions::default()
             },
-            "One magnolia tree in clear warm daylight, close enough to read the trunk and lower crown together: blocky bark plates split by deep vertical and horizontal cracks, raised knot collars, veined leaves with a midrib and secondary veins, leaf curl and cup, and distant ground darkening into the horizon haze.",
+            "One magnolia tree in clear warm daylight, close enough to read the trunk and lower crown together: blocky bark plates split by deep vertical and horizontal cracks, raised knot collars, veined leaves with a midrib and secondary veins, leaf curl and cup, and distant ground fading into real height fog.",
             json!({
                 "species": "magnolia",
-                "look": {"aerial_haze": 0.55, "aerial_distance": 58.0},
+                "look": {"fog_height": 1.2, "fog_falloff": 10.0, "fog_distance": 70.0},
                 "camera": {"distance_m": 4.0, "yaw": 1.55, "pitch": 0.02, "target_y": 2.9},
             }),
         )?;
@@ -557,8 +558,9 @@ fn main() -> Result<(), String> {
         forest_look.ambient_colour = [0.78, 0.84, 0.94];
         forest_look.fog_density = 0.0018;
         forest_look.fog_colour = [0.78, 0.84, 0.92];
-        forest_look.aerial_haze = 0.45;
-        forest_look.aerial_distance = 50.0;
+        forest_look.fog_height = 2.0;
+        forest_look.fog_falloff = 14.0;
+        forest_look.fog_distance = 145.0;
         forest_look.saturation = 1.12;
         forest_look.contrast = 1.06;
         forest_look.shadow_strength = 0.66;
@@ -594,14 +596,125 @@ fn main() -> Result<(), String> {
                 camera_distance: Some(env_f32("GROVE_DIST", 46.0)),
                 ..RenderOptions::default()
             },
-            "A temperate oak forest stand in warm daylight: near trunks and crowns read clear, while the far trees fade into the horizon sky with aerial perspective (Aerial haze 0.45, Haze distance 50 m) and the distant ground darkens and melts into the same horizon tone with no hard band.",
+            "A temperate oak forest stand in warm daylight: near trunks and crowns read clear, while the far trees fade into the horizon sky with height fog (density 0.0018, base height 2 m, falloff 14 m, distance 145 m) that veils the far trees and the distant ground into the same horizon tone with no hard band.",
             json!({
                 "forest": "oak stand",
-                "look": {"aerial_haze": 0.45, "aerial_distance": 50.0, "fog_density": 0.0018},
+                "look": {"fog_height": 2.0, "fog_falloff": 14.0, "fog_distance": 145.0, "fog_density": 0.0018},
                 "camera": {"distance_m": 46.0, "yaw": 1.55, "pitch": 0.11, "target_y": 4.5},
                 "density": 4.2,
                 "size_m": [30.0, 26.0],
                 "age": 110.0,
+            }),
+        )?;
+    }
+
+    if wanted("fog") {
+        // Low ground fog in an oak stand: the far trees' bases sink into the
+        // fog layer while their crowns stay clear, because density decays
+        // with height.
+        let mut fog_look = Look {
+            time_of_day: 15.2,
+            ..Look::default()
+        };
+        fog_look.apply_time_of_day();
+        fog_look.sun_elevation = 34.0;
+        fog_look.sun_azimuth = 128.0;
+        fog_look.sun_intensity = 1.32;
+        fog_look.sun_colour = [1.14, 1.0, 0.84];
+        fog_look.ambient_intensity = 0.62;
+        fog_look.ambient_colour = [0.80, 0.86, 0.96];
+        fog_look.fog_density = 0.05;
+        fog_look.fog_height = 0.4;
+        fog_look.fog_falloff = 3.2;
+        fog_look.fog_distance = 55.0;
+        fog_look.fog_colour = [0.76, 0.83, 0.92];
+        fog_look.saturation = 1.10;
+        fog_look.contrast = 1.06;
+        fog_look.shadow_strength = 0.62;
+        let fog_look = fog_look.clamped();
+        let fog_props = grove::tree::props::GroundProps {
+            grass_density: 0.6,
+            rock_scatter: 0.2,
+            ..grove::tree::props::GroundProps::default()
+        };
+        render_set(
+            "fog-height",
+            |mode| RenderOptions {
+                preset: "oak".to_owned(),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                forest: true,
+                forest_density: Some(1.5),
+                forest_width: Some(20.0),
+                forest_depth: Some(20.0),
+                forest_spacing: Some(1.2),
+                forest_cluster: Some(0.3),
+                forest_cluster_size: Some(7.0),
+                forest_age: Some(75.0),
+                forest_seed: Some(2026),
+                ground_props: Some(fog_props.clone()),
+                leaf_vein_relief: Some(0.0),
+                bark_relief_height: Some(0.0),
+                look: Some(fog_look.clone()),
+                library_open: Some(false),
+                hide_timeline: true,
+                grid: Some(false),
+                camera_target: Some([0.0, 3.0, 0.0]),
+                camera_yaw: Some(1.55),
+                camera_pitch: Some(0.06),
+                camera_distance: Some(30.0),
+                ..RenderOptions::default()
+            },
+            "Real height fog in an oak stand: density decays with height from base height 0.4 m with a 3.2 m falloff and a 55 m fog distance. Far trunks and the distant ground sink into the bluish fog layer at their bases while the crowns above stay clear, and the fog warms toward the sun.",
+            json!({
+                "forest": "oak stand",
+                "look": {
+                    "fog_density": 0.05,
+                    "fog_height": 0.4,
+                    "fog_falloff": 3.2,
+                    "fog_distance": 55.0,
+                    "fog_colour": [0.76, 0.83, 0.92],
+                },
+                "camera": {"distance_m": 30.0, "yaw": 1.55, "pitch": 0.06, "target_y": 3.0},
+                "density": 1.5,
+                "size_m": [20.0, 20.0],
+                "age": 75.0,
+            }),
+        )?;
+    }
+
+    if wanted("relief") {
+        // Close-up on a magnolia: leaf vein ridges and bark relief stand out
+        // in the silhouette at the default relief controls.
+        let mut relief_props = grove::tree::props::GroundProps::default();
+        relief_props.grass_density = 0.35;
+        relief_props.rock_scatter = 0.0;
+        render_set(
+            "relief-closeup",
+            |mode| RenderOptions {
+                preset: "oak".to_owned(),
+                species_library: Some("magnolia".to_owned()),
+                theme: mode,
+                texture: Some(LEAF_TEXTURE.to_owned()),
+                look: Some(closeup_look()),
+                ground_props: Some(relief_props.clone()),
+                library_open: Some(false),
+                hide_timeline: true,
+                grid: Some(false),
+                leaf_vein_relief: Some(0.008),
+                bark_relief_height: Some(0.02),
+                bark_relief_subdiv: Some(3),
+                camera_target: Some([0.0, 2.8, 0.0]),
+                camera_yaw: Some(1.55),
+                camera_pitch: Some(0.02),
+                camera_distance: Some(3.6),
+                ..RenderOptions::default()
+            },
+            "Close-up of a magnolia tree showing real geometry relief at the default controls: raised leaf vein strips (midrib ridge and secondary vein pairs) standing above the blade and showing in the leaf silhouette from the low angle, and trunk and branch tubes displaced along their normals from the bark depth pattern with 3x subdivision, with the shader grain kept on top.",
+            json!({
+                "species": "magnolia",
+                "relief": {"leaf_vein_relief_m": 0.008, "bark_relief_height_m": 0.020, "bark_relief_subdiv": 3},
+                "camera": {"distance_m": 3.6, "yaw": 1.55, "pitch": 0.02, "target_y": 2.8},
             }),
         )?;
     }

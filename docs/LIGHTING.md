@@ -39,10 +39,11 @@ already a finished, readable daylight scene without touching a control.
 | Saturation | 0 to 2 | 1.08 | Colour saturation |
 | Shadow strength | 0 to 1 | 0.55 | How dark the ground contact and cast shadow is |
 | Shadow softness | 0 to 1 | 0.55 | Shadow edge softness |
-| Fog density | 0 to 0.15 per metre | 0.002 | Aerial depth strength (0 is no fog) |
-| Aerial haze | 0 to 1 | 0.45 | Distance fade of distant trees and the far ground into the horizon sky colour |
-| Haze distance | 5 to 500 m | 70 | Distance in metres where the aerial haze reaches about two thirds |
-| Fog colour | RGB | pale blue | Fog colour |
+| Fog density | 0 to 0.15 per metre | 0.002 | Density at the base height (0 is no fog) |
+| Fog height | -20 to 30 m | 0 | Base height h0 of the exponential height density |
+| Fog falloff | 0.2 to 40 m | 3 | Height falloff: density(h) = density0 * exp(-(h - h0) / falloff) |
+| Fog distance | 5 to 500 m | 70 | Distance scale of the fog optical depth |
+| Fog colour | RGB | pale blue | Fog colour; it warms toward the sun |
 
 Every value is clamped into its range and never becomes NaN or infinity.
 
@@ -110,6 +111,17 @@ the browser WebGL2 build draw the same beams. `sky_fs` adds a soft sun glow
 that grows with the shaft strength. The ground haze mixes fully into
 `sky_gradient`, and the fog colour is converted from the look's sRGB value to
 linear light before the grade, so the horizon keeps its colour.
+Height fog in 0.23.0 replaces the colour blend with an analytic integral of
+`density(h) = density0 * exp(-(h - h0) / falloff)` along the view ray: the
+optical depth is `density0 * exp(-(h0 - cam_y) / falloff) * falloff *
+(1 - exp(-ray_y * distance / falloff)) / ray_y` (with the limit for level
+rays), divided by **Fog distance**, and the veil is `1 - exp(-depth)`. The fog
+colour blends from the look colour toward a warm sun tint with the sun
+direction. The same WGSL functions `fog_shape`, `fog_optical_depth` and
+`fog_colour_at` run in the viewport, the headless render and the browser
+viewport; the Rust mirror in `Look::fog_optical_depth` runs in the software
+preview and the billboard bake. Raising **Fog height** raises density at
+ground level.
 The controls are `Look.light_shafts` (0 to 1, off by default, set to 1 by the
 **Jungle** sky preset and to 0 by the other presets), `light_shaft_length`,
 `light_shaft_width` and `light_shaft_colour`. The small software preview and

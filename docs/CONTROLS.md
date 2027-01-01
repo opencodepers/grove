@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 239 controls work, 0 is disabled.
+Totals: 241 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -246,7 +246,9 @@ Totals: 239 controls work, 0 is disabled.
 | Properties | Leaf detail | works | Leaf size, Density, Curl, Cup, Twist, Size var, Angle var, Fill, Crown var and Vein depth for the plant surface. |
 | Properties | Leaf palette | works | Base colour, Hue variance and Translucency of the species leaf palette, saved with the project. |
 | Properties | Bark | works | Pattern buttons (Plates, Vertical fissures, Horizontal rings) and Bark depth for the plant surface. |
-| Properties | Aerial haze / Haze distance | works | Distance fade of distant trees and the far ground into the horizon sky colour, 0 to 1, and the distance in metres at which it reaches about two thirds. |
+| Properties | Fog density / Fog height / Fog falloff / Fog distance / Fog colour | works | Integrated exponential height fog along the view ray: base density, base height h0, falloff in metres, distance scale and a colour that warms toward the sun. |
+| Properties | Vein relief | works | Raised midrib and secondary leaf vein geometry thickness, 0 to 0.01 m, off at LOD 2 and above. |
+| Properties | Relief height / Subdivision | works | Bark geometry displacement height, 0 to 0.1 m, and bark mesh subdivision, 0 to 3, with shader detail on top. |
 
 ## Why a control can be disabled
 
@@ -261,8 +263,8 @@ preset, **Backdrop**, **Sun colour**, **Sun elevation**, **Sun azimuth**,
 **Sun intensity**, **Sun softness**, **Sky colour**, **Horizon colour**,
 **Sky brightness**, **Ambient intensity**, **Ambient colour**, **Ground bounce**,
 **Exposure**, **Contrast**, **Gamma**, **Saturation**, **Shadow strength**,
-**Shadow softness**, **Fog density**, **Fog colour**, **Aerial haze** and
-**Haze distance**. Every control previews live and saves with the plant or
+**Shadow softness**, **Fog density**, **Fog height**, **Fog falloff**, **Fog distance**
+and **Fog colour**. Every control previews live and saves with the plant or
 scene. See `docs/LIGHTING.md`.
 
 ## Ground material controls (0.17.0)

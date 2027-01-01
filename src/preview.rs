@@ -661,9 +661,6 @@ fn fill(
                     + light.bounce[channel] * bounce * 0.30;
             }
         }
-        let centroid = (triangle.points[0] + triangle.points[1] + triangle.points[2]) / 3.0;
-        let fog = light.fog((eye - centroid).length());
-
         let min_x = pa.0.min(pb.0).min(pc.0).floor().max(0.0) as i32;
         let max_x = (pa.0.max(pb.0).max(pc.0).ceil() as i32).min(width as i32 - 1);
         let min_y = pa.1.min(pb.1).min(pc.1).floor().max(0.0) as i32;
@@ -707,10 +704,16 @@ fn fill(
                         color[1] * lit_rgb[1],
                         color[2] * lit_rgb[2],
                     ];
+                    // Height fog along the view ray through the same density
+                    // profile the viewport shader integrates: every pixel gets
+                    // its own veil from its own world position.
+                    let world =
+                        triangle.points[0] * w0 + triangle.points[1] * w1 + triangle.points[2] * w2;
+                    let (fog, fog_colour) = light.fog_at(eye.to_array(), world.to_array());
                     if fog > 0.0 {
                         for channel in 0..3 {
                             shaded[channel] =
-                                shaded[channel] * (1.0 - fog) + light.fog_colour[channel] * fog;
+                                shaded[channel] * (1.0 - fog) + fog_colour[channel] * fog;
                         }
                     }
                     let shaded = light.finish(shaded);

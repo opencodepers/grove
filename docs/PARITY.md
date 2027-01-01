@@ -15,6 +15,15 @@ just because the desktop implementation exists.
 - **Browser build** — the wasm/WebGL2 window built by `tools/build-web.sh` and
   deployed to Pages.
 
+## Pass 7: height fog, relief geometry and review URL guard (0.23.0)
+
+| Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |
+| --- | --- | --- | --- | --- |
+| Real height fog | Properties > Lighting: **Fog density**, **Fog height**, **Fog falloff**, **Fog distance** and **Fog colour**; viewport and software preview use `fog_optical_depth` / `fog_colour_at` with `density(h) = density0 * exp(-(h - h0) / falloff)` | `--fog-density`, `--fog-height`, `--fog-falloff`, `--fog-distance`, `--fog-colour` on new/set/render/export; MCP snake_case/camelCase; headless render uses the same shader | glTF/GLB, OBJ/MTL and billboard bake (`bake_with_settings_look`) use the same look; software render integrates the same optical depth | Same controls, shader and billboard bake; review URL `fog-density`, `fog-height`, `fog-falloff`, `fog-distance`, `fog-colour`; `grove_fog_smoke_test` and `tests/browser_fog_smoke.mjs` prove the same numbers (base 0.6293369 vs crown 0.4397104; same-depth 0.6779418; warm lift 0.2295975) |
+| Leaf vein geometry | `append_vein_geometry`: midrib ridge and two secondary vein pairs (24 tris, 33 verts per leaf), **Vein relief** 0 to 0.01 m (default 0.002), off at LOD 2+ | `leaf_vein_relief` / `leaf-vein-relief`; MCP `leafVeinRelief`; review URL `leaf-vein-relief` | Viewport, software render, glTF/GLB (displaced mesh), OBJ/MTL and billboard bake; forest instance builders set `leaf_vein_relief` 0 to bound stand memory; round-trips in scene, species and preset files | Same generator and controls; `grove_relief_smoke_test` and `tests/browser_relief_smoke.mjs` check triangles 10 → 34 at LOD 0/1 and 10 at LOD 2 |
+| Bark relief geometry | `push_tube_relief`: ring vertices displaced along normals from the bark depth pattern, **Relief height** 0 to 0.1 m (default 0.02), **Subdivision** 0 to 3 (default 2), bounded by 0.65 of height and 0.6 of radius, shader grain kept on top | `bark_relief_height`, `bark_relief_subdiv`; MCP snake_case/camelCase; review URL `bark-relief-height`, `bark-relief-subdiv` | Same displaced mesh in viewport, software render, glTF/GLB, OBJ/MTL and browser; round-trips in scenes, species and presets | Same code and controls; `grove_relief_smoke_test` checks 18 → 60 vertices and displacement bound 0.013 at height 0.02 |
+| Review URL guards | n/a | `src/review_url.rs` unit tests | n/a | Every URL parameter guarded: unknown/missing `ecosystem-preset`, species, forest file or preset falls back to the default scene with a status-bar note; out-of-range numbers clamp; unknown strings fall back; no panic or trap (`grove_review_url_smoke_test`, `tests/review_url.rs` 7 tests, `tests/browser_review_smoke.mjs` loads a bad `ecosystem-preset=` and proves the scene renders) |
+
 ## Species library and plant forms (unreleased)
 
 | Capability | Desktop app | CLI, headless and MCP | Exports | Browser build |

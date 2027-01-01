@@ -390,21 +390,84 @@ impl MeshData {
         uv_scale: f32,
         sway: Sway,
     ) {
+        self.push_tube_relief(
+            spine,
+            radii,
+            sides,
+            cap_start,
+            cap_end,
+            uv_scale,
+            sway,
+            &crate::tree::relief::BarkRelief::default(),
+        );
+    }
+
+    /// Sweep a circle along `spine` and move its skin along the normal from
+    /// the bark depth pattern. `relief.subdiv` adds rings around and along the
+    /// tube so the relief has vertices to move; `relief.height` 0 keeps the
+    /// exact smooth tube of [`MeshData::push_tube`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_tube_relief(
+        &mut self,
+        spine: &[Vec3],
+        radii: &[f32],
+        sides: u32,
+        cap_start: bool,
+        cap_end: bool,
+        uv_scale: f32,
+        sway: Sway,
+        relief: &crate::tree::relief::BarkRelief,
+    ) {
         if spine.len() < 2 || radii.len() != spine.len() {
             return;
         }
-        let sides = sides.max(3) as usize;
-        let mut frames: Vec<(Vec3, Vec3)> = Vec::with_capacity(spine.len());
+        let relief_on = relief.active();
+        // Subdivide only where the tube is thick enough to carry the detail:
+        // trunks and main limbs get the full subdivision, twigs and grass
+        // stems keep their rings and just move their existing vertices.
+        let max_radius = radii.iter().cloned().fold(0.0f32, f32::max);
+        let thickness_detail = 1 + (max_radius / 0.12).floor().clamp(0.0, 3.0) as u32;
+        let subdiv = if relief_on {
+            relief.subdiv.clamp(1, 4).min(thickness_detail) as usize
+        } else {
+            1
+        };
+        let sides_orig = sides.max(3) as usize;
+        let sides = if relief_on && subdiv > 1 {
+            (sides_orig * subdiv).clamp(sides_orig, 64)
+        } else {
+            sides_orig
+        };
+        // Subdivide rings: each original segment gets `subdiv` steps, then the
+        // final endpoint closes the tube.
+        let mut ring_positions: Vec<Vec3> = Vec::new();
+        let mut ring_radii: Vec<f32> = Vec::new();
+        if subdiv > 1 {
+            for i in 0..spine.len() - 1 {
+                for k in 0..subdiv {
+                    let t = k as f32 / subdiv as f32;
+                    ring_positions.push(spine[i].lerp(spine[i + 1], t));
+                    ring_radii.push(radii[i] + (radii[i + 1] - radii[i]) * t);
+                }
+            }
+            ring_positions.push(*spine.last().unwrap());
+            ring_radii.push(*radii.last().unwrap());
+        } else {
+            ring_positions.extend_from_slice(spine);
+            ring_radii.extend_from_slice(radii);
+        }
+        let ring_count = ring_positions.len();
+        let mut frames: Vec<(Vec3, Vec3)> = Vec::with_capacity(ring_count);
         let mut prev_normal = Vec3::ZERO;
         let mut along = 0.0;
 
-        for i in 0..spine.len() {
+        for i in 0..ring_count {
             let tangent = if i == 0 {
-                spine[1] - spine[0]
-            } else if i + 1 == spine.len() {
-                spine[i] - spine[i - 1]
+                ring_positions[1] - ring_positions[0]
+            } else if i + 1 == ring_count {
+                ring_positions[i] - ring_positions[i - 1]
             } else {
-                spine[i + 1] - spine[i - 1]
+                ring_positions[i + 1] - ring_positions[i - 1]
             };
             let tangent = safe_normalize(tangent, Vec3::Y);
             let normal = if i == 0 || prev_normal == Vec3::ZERO {
@@ -422,23 +485,29 @@ impl MeshData {
         }
 
         let base = self.vertex_count() as u32;
-        for (i, (position, radius)) in spine.iter().zip(radii).enumerate() {
+        for i in 0..ring_count {
+            let position = ring_positions[i];
+            let radius = ring_radii[i];
             let (_, normal) = frames[i];
             let tangent = frames[i].0;
             let binormal = tangent.cross(normal);
             if i > 0 {
-                along += spine[i].distance(spine[i - 1]);
+                along += ring_positions[i].distance(ring_positions[i - 1]);
             }
-            let t = i as f32 / (spine.len() - 1) as f32;
+            let t = i as f32 / (ring_count - 1) as f32;
             let vertex_sway = sway.start + (sway.end - sway.start) * t;
             let vertex_phase = sway.phase_start + (sway.phase_end - sway.phase_start) * t;
             for s in 0..sides {
-                let a = s as f32 / sides as f32 * std::f32::consts::TAU;
+                let u_frac = s as f32 / sides as f32;
+                let a = u_frac * std::f32::consts::TAU;
                 let (sin, cos) = a.sin_cos();
                 let dir = normal * cos + binormal * sin;
-                let uv = [s as f32 / sides as f32, along * uv_scale];
+                // Use arc length along the tube instead of world height so the
+                // relief pattern moves and rotates with the branch.
+                let disp = crate::tree::relief::bark_displacement(u_frac, along, radius, relief);
+                let uv = [u_frac, along * uv_scale];
                 self.push_vertex(
-                    *position + dir * *radius,
+                    position + dir * (radius + disp),
                     dir,
                     uv,
                     vertex_sway,
@@ -448,7 +517,7 @@ impl MeshData {
             }
         }
 
-        for ring in 0..spine.len() as u32 - 1 {
+        for ring in 0..ring_count as u32 - 1 {
             for s in 0..sides as u32 {
                 let next = (s + 1) % sides as u32;
                 let a = base + ring * sides as u32 + s;
@@ -461,7 +530,7 @@ impl MeshData {
 
         if cap_start {
             let center = self.push_vertex(
-                spine[0],
+                ring_positions[0],
                 -frames[0].0,
                 [0.5, 0.0],
                 sway.start,
@@ -477,10 +546,10 @@ impl MeshData {
         }
 
         if cap_end {
-            let last = spine.len() - 1;
+            let last = ring_count - 1;
             let tangent = frames[last].0;
             let center = self.push_vertex(
-                spine[last],
+                ring_positions[last],
                 tangent,
                 [0.5, 1.0],
                 sway.end,

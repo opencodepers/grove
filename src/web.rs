@@ -11,6 +11,7 @@ thread_local! {
     static PICKED: RefCell<Vec<Picked>> = const { RefCell::new(Vec::new()) };
     static REPAINT: RefCell<Option<eframe::egui::Context>> = const { RefCell::new(None) };
     static LOADED_INDIVIDUALS: RefCell<Option<String>> = const { RefCell::new(None) };
+    static LAST_REVIEW_STATUS: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 /// One file the browser picker returned.
@@ -62,152 +63,179 @@ pub fn run() -> Result<(), JsValue> {
                             let raw_query = web_sys::window()
                                 .and_then(|window| window.location().search().ok())
                                 .unwrap_or_default();
-                            let query = raw_query.to_ascii_lowercase();
-                            if query.contains("screen=settings") {
+                            let mut review = crate::review_url::ReviewReader::new(&raw_query);
+                            let screen = review.raw("screen").map(|value| value.trim().to_ascii_lowercase());
+                            if screen.as_deref() == Some("settings") {
                                 app.state.settings_open = true;
                                 app.state.workbench_open = false;
-                            } else if query.contains("screen=workbench") {
+                            } else if screen.as_deref() == Some("workbench") {
                                 app.state.workbench_open = true;
                                 app.state.settings_open = false;
+                            } else if let Some(value) = screen.as_deref() {
+                                review.notice(format!(
+                                    "Ignored \"screen\": unknown screen \"{value}\"."
+                                ));
                             }
                             // Review query options, so a browser screenshot and
-                            // smoke test can open a window in a known state:
-                            // ?window=species-browser, ?species-library=ID,
-                            // ?species-group=ID, ?species-family=NAME,
-                            // ?species-search=TEXT, ?page=Leaf, ?theme=light|dark.
-                            let param = |key: &str| -> Option<String> {
-                                raw_query
-                                    .trim_start_matches('?')
-                                    .split('&')
-                                    .find_map(|pair| {
-                                        let (name, value) = pair.split_once('=')?;
-                                        (name.eq_ignore_ascii_case(key))
-                                            .then(|| value.replace('+', " "))
-                                    })
+                            // smoke test can open a window in a known state.
+                            // Every value is guarded: numbers clamp, unknown
+                            // words fall back to the default and leave a note.
+                            // Scene selectors (ecosystem preset, species, built-in
+                            // preset, forest species, file paths) are validated
+                            // first. An unknown or missing selector leaves the
+                            // default scene untouched and leaves a status note.
+                            let scene_check =
+                                crate::review_url::check_scene(review.query(), &app.state.ecosystem_presets);
+                            let scene_fallback = scene_check.fallback;
+                            for notice in &scene_check.notices {
+                                review.notice(notice.clone());
+                            }
+                            let scene_applied = if scene_fallback {
+                                crate::review_url::SceneApplied {
+                                    fallback: true,
+                                    notices: Vec::new(),
+                                    ecosystem_loaded: false,
+                                }
+                            } else {
+                                crate::review_url::apply_scene_selection(review.query(), &mut app.state)
                             };
-                            // Forest competition review state: ?mode=forest or
-                            // ?competition=1 opens Forest with competition on,
-                            // with the stand and sliders set from the query.
-                            let query_number = |key: &str| -> Option<f32> {
-                                param(key).and_then(|value| value.trim().parse::<f32>().ok())
+                            for notice in &scene_applied.notices {
+                                review.notice(notice.clone());
+                            }
+                            let mode_value = review.raw("mode").map(|value| value.trim().to_ascii_lowercase());
+                            let mode_forest = match mode_value.as_deref() {
+                                Some("forest") => true,
+                                Some("single") | Some("tree") | Some("single-tree") => false,
+                                Some(other) => {
+                                    review.notice(format!(
+                                        "Ignored \"mode\": unknown mode \"{other}\"."
+                                    ));
+                                    false
+                                }
+                                None => false,
                             };
-                            // A look colour in the query: ?sun-colour=1.1,0.72,0.42.
-                            let query_colour = |key: &str| -> Option<[f32; 3]> {
-                                let value = param(key)?;
-                                let parts: Vec<f32> = value
-                                    .trim()
-                                    .split(|c: char| c == ',' || c.is_whitespace())
-                                    .filter(|part| !part.is_empty())
-                                    .filter_map(|part| part.parse::<f32>().ok())
-                                    .collect();
-                                (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
-                            };
-                            let forest_mode = param("mode").as_deref() == Some("forest")
-                                || param("forest").as_deref() == Some("1")
-                                || param("competition").is_some()
-                                || param("soil").is_some()
-                                || param("streaming").is_some()
-                                || param("timeline").is_some()
-                                || param("paint-target").is_some()
-                                || param("ground-paint-demo").is_some()
-                                || param("lod-fade").is_some();
-                            if let Some(value) = query_number("forest-count") {
+                            let forest_switch = review.switch("forest");
+                            let competition_switch = review.switch("competition");
+                            let soil_switch = review.switch("soil");
+                            let streaming_switch = review.switch("streaming");
+                            let timeline_switch = review.switch("timeline");
+                            let paint_target_value = review.raw("paint-target").map(str::to_owned);
+                            let ground_paint_demo = review.switch("ground-paint-demo");
+                            let lod_fade_value = review.number("lod-fade", 0.0..=0.5);
+                            let mut forest_mode = !scene_fallback
+                                && (mode_forest
+                                    || forest_switch == Some(true)
+                                    || competition_switch.is_some()
+                                    || soil_switch.is_some()
+                                    || streaming_switch.is_some()
+                                    || timeline_switch.is_some()
+                                    || paint_target_value.is_some()
+                                    || ground_paint_demo == Some(true)
+                                    || lod_fade_value.is_some());
+                            if let Some(value) = review.number("forest-count", 1.0..=10.0) {
                                 app.state.forest.count = value.round().max(1.0) as u32;
                             }
-                            if let Some(value) = query_number("forest-width") {
+                            if let Some(value) = review.number("forest-width", 2.0..=200.0) {
                                 app.state.forest.width = value;
                             }
-                            if let Some(value) = query_number("forest-depth") {
+                            if let Some(value) = review.number("forest-depth", 2.0..=200.0) {
                                 app.state.forest.depth = value;
                             }
-                            if let Some(value) = query_number("lod-fade") {
+                            if let Some(value) = lod_fade_value {
                                 app.state.forest.lod_fade = value;
                             }
                             // Forest panel scroll offset and the preset library
                             // list for review shots, e.g.
                             // ?mode=forest&lod-fade=0.12&library=0&forest-scroll=930.
-                            if let Some(value) = query_number("forest-scroll") {
+                            if let Some(value) = review.number("forest-scroll", 0.0..=20000.0) {
                                 app.state.forest_controls_scroll = Some(value);
                             }
-                            if let Some(value) = param("library") {
-                                app.state.library_open = !matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "0" | "off" | "false" | "closed" | "no"
-                                );
+                            if let Some(value) = review.switch("library") {
+                                app.state.library_open = value;
                             }
-                            if let Some(value) = query_number("forest-seed") {
+                            if let Some(value) = review.number("forest-seed", 0.0..=4000000000.0) {
                                 app.state.forest.seed = value.max(0.0).round() as u64;
                             }
-                            if let Some(value) = query_number("forest-age") {
+                            if let Some(value) = review.number("forest-age", 0.0..=1000.0) {
                                 app.state.forest.age = Some(value);
                                 app.state.age = Some(value);
                             }
-                            if let Some(value) = query_number("forest-spacing") {
+                            if let Some(value) = review.number("forest-spacing", 0.0..=20.0) {
                                 app.state.forest.spacing = value;
                             }
-                            if let Some(value) = query_number("forest-jitter") {
+                            if let Some(value) = review.number("forest-jitter", 0.0..=1.0) {
                                 app.state.forest.jitter = value;
                             }
                             // Streaming review state: ?streaming=1&streaming-tile=32&streaming-view=250.
-                            if let Some(value) = param("streaming") {
-                                app.state.forest.streaming.on = !matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "0" | "off" | "false" | "no"
-                                );
+                            if let Some(value) = streaming_switch {
+                                app.state.forest.streaming.on = value;
                             }
-                            if let Some(value) = query_number("streaming-tile") {
+                            if let Some(value) = review.number("streaming-tile", 1.0..=1024.0) {
                                 app.state.forest.streaming.tile_size = value;
                             }
-                            if let Some(value) = query_number("streaming-view") {
+                            if let Some(value) = review.number("streaming-view", 1.0..=20000.0) {
                                 app.state.forest.streaming.view_distance = value;
                             }
                             // Ecosystem timeline review state:
                             // ?timeline=1&timeline-year=25&timeline-years=50&timeline-seed-fall=0.5&timeline-spread=12&timeline-die-off=0.35.
-                            if let Some(value) = param("timeline") {
-                                app.state.forest.timeline.on = !matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "0" | "off" | "false" | "no"
-                                );
+                            if let Some(value) = timeline_switch {
+                                app.state.forest.timeline.on = value;
                             }
-                            if let Some(value) = query_number("timeline-year") {
+                            if let Some(value) = review.number("timeline-year", 0.0..=1000.0) {
                                 app.state.forest.timeline.year = value;
                             }
-                            if let Some(value) = query_number("timeline-years") {
+                            if let Some(value) = review.number("timeline-years", 1.0..=1000.0) {
                                 app.state.forest.timeline.years = value;
                             }
-                            if let Some(value) = query_number("timeline-seed-fall") {
+                            if let Some(value) = review.number("timeline-seed-fall", 0.0..=1.0) {
                                 app.state.forest.timeline.seed_fall = value;
                             }
-                            if let Some(value) = query_number("timeline-spread") {
+                            if let Some(value) = review.number("timeline-spread", 0.0..=100.0) {
                                 app.state.forest.timeline.spread = value;
                             }
-                            if let Some(value) = query_number("timeline-die-off") {
+                            if let Some(value) = review.number("timeline-die-off", 0.0..=1.0) {
                                 app.state.forest.timeline.die_off = value;
                             }
                             // Ground paint review state:
                             // ?paint-target=ground&ground-species=flowers&ground-paint-demo=1.
-                            if let Some(value) = param("paint-target") {
-                                app.state.forest.paint_target = if matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "ground" | "g" | "1"
-                                ) {
-                                    crate::tree::paint::PaintTarget::Ground
-                                } else {
-                                    crate::tree::paint::PaintTarget::Trees
+                            if let Some(value) = paint_target_value {
+                                app.state.forest.paint_target = match value
+                                    .trim()
+                                    .to_ascii_lowercase()
+                                    .as_str()
+                                {
+                                    "ground" | "g" | "1" => {
+                                        crate::tree::paint::PaintTarget::Ground
+                                    }
+                                    "trees" | "tree" | "t" | "0" => {
+                                        crate::tree::paint::PaintTarget::Trees
+                                    }
+                                    other => {
+                                        review.notice(format!(
+                                            "Ignored \"paint-target\": unknown target \"{other}\"."
+                                        ));
+                                        app.state.forest.paint_target
+                                    }
                                 };
                             }
-                            if let Some(value) = param("ground-species") {
-                                let kind = match value.trim().to_ascii_lowercase().as_str() {
-                                    "grass" => crate::tree::ground::GroundPlant::Grass,
-                                    "flowers" => crate::tree::ground::GroundPlant::Flowers,
-                                    "moss" => crate::tree::ground::GroundPlant::Moss,
-                                    "ferns" => crate::tree::ground::GroundPlant::Ferns,
-                                    "bushes" => crate::tree::ground::GroundPlant::Bushes,
-                                    _ => app.state.forest.ground_paint_species,
-                                };
-                                app.state.forest.ground_paint_species = kind;
+                            if let Some(value) = review.text("ground-species") {
+                                match value.trim().to_ascii_lowercase().as_str() {
+                                    "grass" => app.state.forest.ground_paint_species =
+                                        crate::tree::ground::GroundPlant::Grass,
+                                    "flowers" => app.state.forest.ground_paint_species =
+                                        crate::tree::ground::GroundPlant::Flowers,
+                                    "moss" => app.state.forest.ground_paint_species =
+                                        crate::tree::ground::GroundPlant::Moss,
+                                    "ferns" => app.state.forest.ground_paint_species =
+                                        crate::tree::ground::GroundPlant::Ferns,
+                                    "bushes" => app.state.forest.ground_paint_species =
+                                        crate::tree::ground::GroundPlant::Bushes,
+                                    other => review.notice(format!(
+                                        "Ignored \"ground-species\": unknown plant \"{other}\"."
+                                    )),
+                                }
                             }
-                            if param("ground-paint-demo").as_deref() == Some("1") {
+                            if ground_paint_demo == Some(true) {
                                 let width = app.state.forest.width.max(8.0);
                                 let depth = app.state.forest.depth.max(8.0);
                                 let mut points = Vec::new();
@@ -237,377 +265,427 @@ pub fn run() -> Result<(), JsValue> {
                                 );
                                 app.state.forest.ground_paint_strokes.push(stroke);
                             }
-                            if let Some(value) = param("competition") {
-                                app.state.forest.competition.on =
-                                    !matches!(value.trim(), "0" | "off" | "false");
+                            if let Some(value) = competition_switch {
+                                app.state.forest.competition.on = value;
                             }
-                            if let Some(value) = query_number("competition-strength") {
+                            if let Some(value) = review.number("competition-strength", 0.0..=1.0) {
                                 app.state.forest.competition.strength = value;
                             }
-                            if let Some(value) = query_number("competition-shading") {
+                            if let Some(value) = review.number("competition-shading", 0.0..=1.0) {
                                 app.state.forest.competition.shading = value;
                             }
-                            if let Some(value) = query_number("competition-die-out") {
+                            if let Some(value) = review.number("competition-die-out", 0.0..=1.0) {
                                 app.state.forest.competition.die_out = value;
                             }
-                            if let Some(value) = query_number("competition-tolerance") {
+                            if let Some(value) = review.number("competition-tolerance", 0.0..=1.0) {
                                 app.state.forest.competition.tolerance = value;
                             }
                             // Soil and water review state: ?soil=1 opens Forest with
                             // soil on, with the field set from the query.
-                            if let Some(value) = param("soil") {
-                                app.state.forest.soil.on =
-                                    !matches!(value.trim(), "0" | "off" | "false");
+                            if let Some(value) = soil_switch {
+                                app.state.forest.soil.on = value;
                             }
-                            if let Some(value) = query_number("soil-seed") {
+                            if let Some(value) = review.number("soil-seed", 0.0..=4000000000.0) {
                                 app.state.forest.soil.seed = value.max(0.0).round() as u64;
                             }
-                            if let Some(value) = query_number("soil-scale") {
+                            if let Some(value) = review.number("soil-scale", 0.1..=1000.0) {
                                 app.state.forest.soil.scale = value;
                             }
-                            if let Some(value) = query_number("soil-depth-min") {
+                            if let Some(value) = review.number("soil-depth-min", 0.0..=1000.0) {
                                 app.state.forest.soil.depth_min = value;
                             }
-                            if let Some(value) = query_number("soil-depth-max") {
+                            if let Some(value) = review.number("soil-depth-max", 0.0..=1000.0) {
                                 app.state.forest.soil.depth_max = value;
                             }
-                            if let Some(value) = query_number("soil-quality-min") {
+                            if let Some(value) = review.number("soil-quality-min", 0.0..=1.0) {
                                 app.state.forest.soil.quality_min = value;
                             }
-                            if let Some(value) = query_number("soil-quality-max") {
+                            if let Some(value) = review.number("soil-quality-max", 0.0..=1.0) {
                                 app.state.forest.soil.quality_max = value;
                             }
-                            if let Some(value) = query_number("soil-water-min") {
+                            if let Some(value) = review.number("soil-water-min", 0.0..=1000.0) {
                                 app.state.forest.soil.water_min = value;
                             }
-                            if let Some(value) = query_number("soil-water-max") {
+                            if let Some(value) = review.number("soil-water-max", 0.0..=1000.0) {
                                 app.state.forest.soil.water_max = value;
                             }
-                            if let Some(value) = param("soil-depth-map") {
+                            if let Some(value) = review.text("soil-depth-map") {
                                 app.state.forest.soil.depth_map = value;
                             }
-                            if let Some(value) = param("soil-quality-map") {
+                            if let Some(value) = review.text("soil-quality-map") {
                                 app.state.forest.soil.quality_map = value;
                             }
-                            if let Some(value) = param("soil-water-map") {
+                            if let Some(value) = review.text("soil-water-map") {
                                 app.state.forest.soil.water_map = value;
                             }
                             // Single tree snow load: ?snow=1[&snow-load=F][&season=winter].
-                            if let Some(value) = param("season") {
-                                if let Some(season) =
-                                    crate::tree::season::Season::parse(value.trim())
-                                {
-                                    app.state.set_season(season);
+                            if let Some(value) = review.text("season") {
+                                match crate::tree::season::Season::parse(value.trim()) {
+                                    Some(season) => app.state.set_season(season),
+                                    None => review.notice(format!(
+                                        "Ignored \"season\": unknown season \"{value}\"."
+                                    )),
                                 }
                             }
-                            if let Some(value) = query_number("season-amount") {
+                            if let Some(value) = review.number("season-amount", 0.0..=1.0) {
                                 app.state.set_season_amount(value.clamp(0.0, 1.0));
                             }
-                            if let Some(value) = query_number("season-blend-seconds") {
+                            if let Some(value) = review.number("season-blend-seconds", 0.0..=60.0) {
                                 app.state.set_season_blend_seconds(value);
                             }
-                            if let Some(value) = query_number("season-blend") {
+                            if let Some(value) = review.number("season-blend", 0.0..=1.0) {
                                 app.state.set_season_blend(value);
                             }
                             // Lighting and look: ?time-of-day=15.5&sky-preset=jungle.
-                            if let Some(value) = query_number("time-of-day") {
+                            if let Some(value) = review.number("time-of-day", 0.0..=24.0) {
                                 app.state.look.time_of_day = value as f32;
                                 app.state.look.apply_time_of_day();
                             }
-                            if let Some(value) = param("sky-preset")
-                                && let Some(preset) =
-                                    crate::tree::look::SkyPreset::parse(value.trim())
-                            {
-                                app.state.look.apply_sky_preset(preset);
+                            if let Some(value) = review.text("sky-preset") {
+                                match crate::tree::look::SkyPreset::parse(value.trim()) {
+                                    Some(preset) => app.state.look.apply_sky_preset(preset),
+                                    None => review.notice(format!(
+                                        "Ignored \"sky-preset\": unknown preset \"{value}\"."
+                                    )),
+                                }
                             }
-                            if let Some(value) = param("backdrop")
-                                && let Some(backdrop) =
-                                    crate::tree::look::LookBackdrop::parse(value.trim())
-                            {
-                                app.state.look.backdrop = backdrop;
+                            if let Some(value) = review.text("backdrop") {
+                                match crate::tree::look::LookBackdrop::parse(value.trim()) {
+                                    Some(backdrop) => app.state.look.backdrop = backdrop,
+                                    None => review.notice(format!(
+                                        "Ignored \"backdrop\": unknown backdrop \"{value}\"."
+                                    )),
+                                }
                             }
-                            if let Some(value) = query_number("exposure") {
+                            if let Some(value) = review.number("exposure", -3.0..=3.0) {
                                 app.state.look.exposure = value as f32;
                             }
-                            if let Some(value) = query_number("sun-intensity") {
+                            if let Some(value) = review.number("sun-intensity", 0.0..=4.0) {
                                 app.state.look.sun_intensity = value as f32;
                             }
-                            if let Some(value) = query_number("sun-elevation") {
+                            if let Some(value) = review.number("sun-elevation", -10.0..=90.0) {
                                 app.state.look.sun_elevation = value as f32;
                             }
-                            if let Some(value) = query_number("sun-azimuth") {
+                            if let Some(value) = review.number("sun-azimuth", 0.0..=360.0) {
                                 app.state.look.sun_azimuth = value as f32;
                             }
-                            if let Some(value) = query_number("ambient-intensity") {
+                            if let Some(value) = review.number("ambient-intensity", 0.0..=2.0) {
                                 app.state.look.ambient_intensity = value as f32;
                             }
-                            if let Some(value) = query_number("fog-density") {
+                            if let Some(value) = review.number("fog-density", 0.0..=0.15) {
                                 app.state.look.fog_density = value as f32;
                             }
-                            // Aerial perspective: ?aerial-haze=0.55&aerial-distance=50.
-                            if let Some(value) = query_number("aerial-haze") {
-                                app.state.look.aerial_haze = (value as f32).clamp(0.0, 1.0);
+                            // Height fog: ?fog-height=0&fog-falloff=12&fog-distance=120.
+                            if let Some(value) = review.number("fog-height", -50.0..=200.0) {
+                                app.state.look.fog_height = value as f32;
                             }
-                            if let Some(value) = query_number("aerial-distance") {
-                                app.state.look.aerial_distance = (value as f32).clamp(5.0, 500.0);
+                            if let Some(value) = review.number("fog-falloff", 0.5..=200.0) {
+                                app.state.look.fog_falloff = value as f32;
                             }
-                            if let Some(value) = query_number("shadow-strength") {
+                            if let Some(value) = review.number("fog-distance", 5.0..=500.0) {
+                                app.state.look.fog_distance = value as f32;
+                            }
+                            if let Some(value) = review.number("shadow-strength", 0.0..=1.0) {
                                 app.state.look.shadow_strength = value as f32;
                             }
-                            if let Some(value) = query_number("saturation") {
+                            if let Some(value) = review.number("saturation", 0.0..=2.0) {
                                 app.state.look.saturation = value as f32;
                             }
-                            if let Some(value) = query_number("contrast") {
+                            if let Some(value) = review.number("contrast", 0.5..=1.8) {
                                 app.state.look.contrast = value as f32;
                             }
                             // Every remaining look value: sun softness and
                             // colour, sky colours and brightness, ambient
                             // colour, ground bounce, gamma, shadow softness and
                             // fog colour, so a review URL can set the whole look.
-                            if let Some(value) = query_number("sun-softness") {
+                            if let Some(value) = review.number("sun-softness", 0.0..=1.0) {
                                 app.state.look.sun_softness = value as f32;
                             }
-                            if let Some(value) = query_colour("sun-colour") {
+                            if let Some(value) = review.colour("sun-colour") {
                                 app.state.look.sun_colour = value;
                             }
-                            if let Some(value) = query_colour("sky-colour") {
+                            if let Some(value) = review.colour("sky-colour") {
                                 app.state.look.sky_colour = value;
                             }
-                            if let Some(value) = query_colour("horizon-colour") {
+                            if let Some(value) = review.colour("horizon-colour") {
                                 app.state.look.horizon_colour = value;
                             }
-                            if let Some(value) = query_number("sky-brightness") {
+                            if let Some(value) = review.number("sky-brightness", 0.2..=2.0) {
                                 app.state.look.sky_brightness = value as f32;
                             }
-                            if let Some(value) = query_number("light-shafts") {
+                            if let Some(value) = review.number("light-shafts", 0.0..=1.0) {
                                 app.state.look.light_shafts = value as f32;
                             }
-                            if let Some(value) = query_number("light-shaft-length") {
+                            if let Some(value) = review.number("light-shaft-length", 2.0..=80.0) {
                                 app.state.look.light_shaft_length = value as f32;
                             }
-                            if let Some(value) = query_number("light-shaft-width") {
+                            if let Some(value) = review.number("light-shaft-width", 0.2..=6.0) {
                                 app.state.look.light_shaft_width = value as f32;
                             }
-                            if let Some(value) = query_colour("light-shaft-colour") {
+                            if let Some(value) = review.colour("light-shaft-colour") {
                                 app.state.look.light_shaft_colour = value;
                             }
-                            if let Some(value) = query_colour("ambient-colour") {
+                            if let Some(value) = review.colour("ambient-colour") {
                                 app.state.look.ambient_colour = value;
                             }
-                            if let Some(value) = query_colour("ground-bounce") {
+                            if let Some(value) = review.colour("ground-bounce") {
                                 app.state.look.ground_bounce = value;
                             }
-                            if let Some(value) = query_number("gamma") {
+                            if let Some(value) = review.number("gamma", 0.6..=1.6) {
                                 app.state.look.gamma = value as f32;
                             }
-                            if let Some(value) = query_number("shadow-softness") {
+                            if let Some(value) = review.number("shadow-softness", 0.0..=1.0) {
                                 app.state.look.shadow_softness = value as f32;
                             }
-                            if let Some(value) = query_colour("fog-colour") {
+                            if let Some(value) = review.colour("fog-colour") {
                                 app.state.look.fog_colour = value;
                             }
                             app.state.look = app.state.look.clamped();
                             // Output panel review state: the glTF wind and growth
                             // bakes and the scroll offset, e.g.
                             // ?wind-bake=1&wind-seconds=2&growth-bake=1&growth-seconds=3.
-                            if let Some(value) = param("wind-bake") {
-                                app.state.export_wind_bake = matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "1" | "on" | "true" | "yes"
-                                );
+                            if let Some(value) = review.switch("wind-bake") {
+                                app.state.export_wind_bake = value;
                             }
-                            if let Some(value) = query_number("wind-seconds") {
+                            if let Some(value) = review.number("wind-seconds", 0.0..=60.0) {
                                 app.state.export_wind_seconds = value;
                             }
-                            if let Some(value) = query_number("wind-fps") {
+                            if let Some(value) = review.number("wind-fps", 1.0..=120.0) {
                                 app.state.export_wind_fps = value.max(0.0).round() as u32;
                             }
-                            if let Some(value) = param("growth-bake") {
-                                app.state.export_growth_bake = matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "1" | "on" | "true" | "yes"
-                                );
+                            if let Some(value) = review.switch("growth-bake") {
+                                app.state.export_growth_bake = value;
                             }
-                            if let Some(value) = query_number("growth-seconds") {
+                            if let Some(value) = review.number("growth-seconds", 0.0..=60.0) {
                                 app.state.export_growth_seconds = value;
                             }
-                            if let Some(value) = query_number("growth-years-per-second") {
+                            if let Some(value) = review.number("growth-years-per-second", 0.01..=100.0) {
                                 app.state.export_growth_years_per_second = value;
                             }
-                            if let Some(value) = query_number("output-scroll") {
+                            if let Some(value) = review.number("output-scroll", 0.0..=20000.0) {
                                 app.state.output_scroll = Some(value);
                             }
-                            if let Some(value) = param("snow") {
-                                let on = matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "1" | "on" | "true" | "yes"
-                                );
-                                let load = query_number("snow-load")
-                                    .unwrap_or(app.state.snow().load)
-                                    .clamp(0.0, 1.0);
-                                app.state.set_snow_load(on, load);
-                            } else if let Some(value) = query_number("snow-load") {
-                                let load = value.clamp(0.0, 1.0);
-                                app.state.set_snow_load(true, load);
+                            let snow_switch = review.switch("snow");
+                            let snow_load = review.number("snow-load", 0.0..=1.0);
+                            if let Some(on) = snow_switch {
+                                let load = snow_load.unwrap_or(app.state.snow().load);
+                                app.state.set_snow_load(on, load.clamp(0.0, 1.0));
+                            } else if let Some(load) = snow_load {
+                                app.state.set_snow_load(true, load.clamp(0.0, 1.0));
                             }
-                            if let Some(value) = param("soil-preview") {
-                                app.state.forest.soil.preview =
-                                    match value.trim().to_ascii_lowercase().as_str() {
-                                        "quality" => crate::tree::soil::SoilPreview::Quality,
-                                        "water" => crate::tree::soil::SoilPreview::Water,
-                                        _ => crate::tree::soil::SoilPreview::Depth,
-                                    };
-                            }
-                            // Multi-species stand without an ecosystem preset:
-                            // ?mode=forest&forest-species=banana,areca_palm,hibiscus
-                            // takes library ids in equal shares, so a review URL
-                            // can show a mixed jungle stand in the browser.
-                            if let Some(value) = param("forest-species") {
-                                let ids: Vec<&str> = value
-                                    .split(',')
-                                    .map(str::trim)
-                                    .filter(|id| !id.is_empty())
-                                    .collect();
-                                let mut list = Vec::new();
-                                let share = if ids.is_empty() {
-                                    0.0
-                                } else {
-                                    1.0 / ids.len() as f32
-                                };
-                                for id in ids {
-                                    if let Some(entry) = crate::tree::library::find(id) {
-                                        let mut item =
-                                            crate::tree::forest::ForestSpecies::from_definition(
-                                                entry.species(),
-                                                share,
-                                            );
-                                        item.name = entry.name.to_owned();
-                                        item.scale_min = 0.85;
-                                        item.scale_max = 1.15;
-                                        list.push(item.clamped());
-                                    }
-                                }
-                                if !list.is_empty() {
-                                    app.state.forest.species = list;
+                            if let Some(value) = review.text("soil-preview") {
+                                match value.trim().to_ascii_lowercase().as_str() {
+                                    "quality" => app.state.forest.soil.preview =
+                                        crate::tree::soil::SoilPreview::Quality,
+                                    "water" => app.state.forest.soil.preview =
+                                        crate::tree::soil::SoilPreview::Water,
+                                    "depth" => app.state.forest.soil.preview =
+                                        crate::tree::soil::SoilPreview::Depth,
+                                    other => review.notice(format!(
+                                        "Ignored \"soil-preview\": unknown preview \"{other}\"."
+                                    )),
                                 }
                             }
                             app.state.forest = app.state.forest.clamped();
                             // Switch after the stand values are in place: switching
-                            // rebuilds the forest right away, so it must not build
-                            // the default stand first.
-                            if forest_mode {
+                            // rebuilds the forest with the installed species and a
+                            // capped tree count, never the full desktop default.
+                            if forest_mode
+                                && !scene_fallback
+                                && !scene_applied.ecosystem_loaded
+                                && !app.state.scene_mode().is_forest()
+                            {
+                                if app.state.forest.count > crate::review_url::REVIEW_MAX_TREES {
+                                    app.state.forest.count = crate::review_url::REVIEW_MAX_TREES;
+                                    review.notice(format!(
+                                        "Review build caps the forest at {} trees.",
+                                        crate::review_url::REVIEW_MAX_TREES
+                                    ));
+                                }
                                 app.state
                                     .set_scene_mode(crate::tree::forest::SceneMode::Forest);
+                            } else if app.state.scene_mode().is_forest() {
+                                // Rebuild once with every forest value from the
+                                // query applied (preset, size, density, count).
+                                app.state.set_forest_params(app.state.forest.clone());
                             }
-                            if param("window").as_deref() == Some("species-browser") {
-                                app.state.species_browser_window = true;
+                            if let Some(value) = review.raw("window").map(str::to_owned) {
+                                match value.trim().to_ascii_lowercase().as_str() {
+                                    "species-browser" => app.state.species_browser_window = true,
+                                    "leaf-editor" => {
+                                        app.state.leaf_editor_open = false;
+                                        app.state.open_leaf_editor();
+                                    }
+                                    other => review.notice(format!(
+                                        "Ignored \"window\": unknown window \"{other}\"."
+                                    )),
+                                }
                             }
-                            if let Some(id) = param("species-library") {
-                                app.state.apply_library_species(&id);
-                            }
-                            if param("window").as_deref() == Some("leaf-editor") {
-                                app.state.leaf_editor_open = false;
-                                app.state.open_leaf_editor();
-                            }
-                            if let Some(group) = param("species-group") {
-                                app.state.species_group = crate::tree::library::SpeciesGroup::ALL
+                            if let Some(group) = review.text("species-group") {
+                                let found = crate::tree::library::SpeciesGroup::ALL
                                     .into_iter()
                                     .find(|entry| {
                                         entry.id().eq_ignore_ascii_case(&group)
                                             || entry.label().eq_ignore_ascii_case(&group)
                                     });
+                                match found {
+                                    Some(found) => app.state.species_group = Some(found),
+                                    None => review.notice(format!(
+                                        "Ignored \"species-group\": unknown group \"{group}\"."
+                                    )),
+                                }
                             }
-                            if let Some(family) = param("species-family") {
+                            if let Some(family) = review.text("species-family") {
                                 app.state.species_family = Some(family);
                             }
-                            if let Some(page) = param("page").and_then(|label| {
-                                crate::tree::studio::StudioPage::from_label(&label)
-                            }) {
-                                app.state.studio.page = page;
+                            if let Some(label) = review.text("page") {
+                                match crate::tree::studio::StudioPage::from_label(&label) {
+                                    Some(page) => app.state.studio.page = page,
+                                    None => review.notice(format!(
+                                        "Ignored \"page\": unknown page \"{label}\"."
+                                    )),
+                                }
                             }
-                            if let Some(search) = param("species-search") {
+                            if let Some(search) = review.raw("species-search").map(str::to_owned) {
                                 app.state.species_search = search;
                             }
                             // Branch editor review state: ?branch-tool=1,
                             // ?branch-pick=branch:2 or leaf:12, ?branch-hide=1,
                             // ?branch-offset=0.6,0.4,0, ?branch-scale=1.25,
-                            // ?branch-leaf=maple.
-                            if let Some(spec) = param("branch-pick")
-                                && let Some((target, id)) = spec.split_once(':')
-                                && let Ok(branch) = id.trim().parse::<u32>()
-                            {
-                                let target = if target.to_ascii_lowercase().starts_with("leaf") {
-                                    crate::tree::overrides::OverrideTarget::LeafCluster
-                                } else {
-                                    crate::tree::overrides::OverrideTarget::Branch
-                                };
-                                let pick = crate::tree::overrides::BranchPick::new(target, branch);
-                                app.state.branch_pick = Some(pick);
-                                let hidden = param("branch-hide").as_deref().is_some_and(|value| {
-                                    value == "1" || value.eq_ignore_ascii_case("true")
-                                });
-                                let offset = param("branch-offset").and_then(|text| {
-                                    let values: Vec<f32> = text
-                                        .split(',')
-                                        .filter_map(|part| part.trim().parse().ok())
-                                        .collect();
-                                    <[f32; 3]>::try_from(values).ok()
-                                });
-                                let scale = param("branch-scale")
-                                    .and_then(|text| text.trim().parse::<f32>().ok());
-                                let shape = param("branch-leaf")
-                                    .and_then(|name| crate::model::LeafShapeKind::parse(&name));
-                                if hidden || offset.is_some() || scale.is_some() || shape.is_some()
-                                {
-                                    let _ = app.state.edit_selected_branch(|entry| {
-                                        if hidden {
-                                            entry.hidden = true;
-                                        }
-                                        if let Some(offset) = offset {
-                                            entry.offset = offset;
-                                        }
-                                        if let Some(scale) = scale {
-                                            entry.scale = scale;
-                                        }
-                                        if let Some(shape) = shape {
-                                            entry.leaf_shape = Some(shape);
-                                        }
+                            // ?branch-leaf=maple. Unknown values are ignored
+                            // with a note instead of breaking the pick.
+                            if let Some(spec) = review.raw("branch-pick").map(str::to_owned) {
+                                let parsed = spec
+                                    .split_once(':')
+                                    .and_then(|(target, id)| {
+                                        let branch = id.trim().parse::<u32>().ok()?;
+                                        let target = if target
+                                            .to_ascii_lowercase()
+                                            .starts_with("leaf")
+                                        {
+                                            crate::tree::overrides::OverrideTarget::LeafCluster
+                                        } else {
+                                            crate::tree::overrides::OverrideTarget::Branch
+                                        };
+                                        Some(crate::tree::overrides::BranchPick::new(
+                                            target, branch,
+                                        ))
                                     });
+                                match parsed {
+                                    Some(pick) => {
+                                        app.state.branch_pick = Some(pick);
+                                        let hidden = review.switch("branch-hide");
+                                        let offset_text = review.text("branch-offset");
+                                        let offset = match offset_text.as_deref() {
+                                            Some(text) => {
+                                                let values: Vec<f32> = text
+                                                    .split(',')
+                                                    .map(|part| part.trim().parse::<f32>())
+                                                    .collect::<Result<Vec<f32>, _>>()
+                                                    .unwrap_or_default();
+                                                match <[f32; 3]>::try_from(values) {
+                                                    Ok(offset) => Some(offset),
+                                                    Err(_) => {
+                                                        review.notice(format!(
+                                                            "Ignored \"branch-offset\": \"{text}\" is not x,y,z."
+                                                        ));
+                                                        None
+                                                    }
+                                                }
+                                            }
+                                            None => None,
+                                        };
+                                        let scale =
+                                            review.number("branch-scale", 0.05..=20.0);
+                                        let shape = match review.text("branch-leaf") {
+                                            Some(name) => match crate::model::LeafShapeKind::parse(
+                                                &name,
+                                            ) {
+                                                Some(kind) => Some(kind),
+                                                None => {
+                                                    review.notice(format!(
+                                                        "Ignored \"branch-leaf\": unknown leaf shape \"{name}\"."
+                                                    ));
+                                                    None
+                                                }
+                                            },
+                                            None => None,
+                                        };
+                                        if hidden == Some(true)
+                                            || offset.is_some()
+                                            || scale.is_some()
+                                            || shape.is_some()
+                                        {
+                                            let _ = app.state.edit_selected_branch(|entry| {
+                                                if hidden == Some(true) {
+                                                    entry.hidden = true;
+                                                }
+                                                if let Some(offset) = offset {
+                                                    entry.offset = offset;
+                                                }
+                                                if let Some(scale) = scale {
+                                                    entry.scale = scale;
+                                                }
+                                                if let Some(shape) = shape {
+                                                    entry.leaf_shape = Some(shape);
+                                                }
+                                            });
+                                        }
+                                    }
+                                    None => review.notice(format!(
+                                        "Ignored \"branch-pick\": \"{spec}\" is not branch:N or leaf:N."
+                                    )),
                                 }
                             }
-                            if param("branch-tool").as_deref().is_some_and(|value| {
-                                value == "1" || value.eq_ignore_ascii_case("true")
-                            }) {
+                            if review.switch("branch-tool") == Some(true) {
                                 app.state.set_tool(crate::app::Tool::Branch);
                             }
                             // Leaf mesh editor review state: ?window=leaf-editor,
                             // ?leaf-preset=maple, ?leaf-drawn=star,
                             // ?leaf-texture=gold, ?leaf-apply=1,
                             // ?leaf-demo-library=1.
-                            if param("leaf-preset").is_some() {
-                                app.state.leaf_editor_open = false;
-                                app.state.open_leaf_editor();
-                            }
-                            if param("leaf-drawn").as_deref() == Some("star") {
-                                if !app.state.leaf_editor_open {
-                                    app.state.refresh_leaf_library();
+                            if review.has("leaf-preset") {
+                                if let Some(name) = review.text("leaf-preset") {
+                                    match crate::model::LeafShapeKind::parse(&name) {
+                                        Some(kind) => {
+                                            app.state.leaf_editor_open = false;
+                                            app.state.open_leaf_editor();
+                                            app.state.load_leaf_builtin(kind);
+                                        }
+                                        None => review.notice(format!(
+                                            "Ignored \"leaf-preset\": unknown leaf shape \"{name}\"."
+                                        )),
+                                    }
                                 }
-                                app.state.leaf_draft =
-                                    crate::tree::leaf_shape::review_drawn_shape();
-                                app.state.leaf_draw_mode =
-                                    crate::tree::leaf_shape::LeafDrawMode::Edit;
-                                app.state.leaf_selected_point = Some(4);
-                                app.state.leaf_editor_status.clear();
                             }
-                            if let Some(kind) = param("leaf-preset")
-                                .and_then(|name| crate::model::LeafShapeKind::parse(&name))
-                            {
-                                app.state.load_leaf_builtin(kind);
+                            if let Some(value) = review.text("leaf-drawn") {
+                                if value.eq_ignore_ascii_case("star") {
+                                    if !app.state.leaf_editor_open {
+                                        app.state.refresh_leaf_library();
+                                    }
+                                    app.state.leaf_draft =
+                                        crate::tree::leaf_shape::review_drawn_shape();
+                                    app.state.leaf_draw_mode =
+                                        crate::tree::leaf_shape::LeafDrawMode::Edit;
+                                    app.state.leaf_selected_point = Some(4);
+                                    app.state.leaf_editor_status.clear();
+                                } else {
+                                    review.notice(format!(
+                                        "Ignored \"leaf-drawn\": unknown drawing \"{value}\"."
+                                    ));
+                                }
                             }
-                            if let Some(texture) = param("leaf-texture") {
-                                app.state.set_leaf_texture(&texture, true);
+                            if let Some(texture) = review.text("leaf-texture") {
+                                if crate::tree::leaf_shape::texture_preset_by_id(&texture).is_some()
+                                {
+                                    app.state.set_leaf_texture(&texture, true);
+                                } else {
+                                    review.notice(format!(
+                                        "Ignored \"leaf-texture\": unknown texture \"{texture}\"."
+                                    ));
+                                }
                             }
-                            if param("leaf-demo-library").as_deref() == Some("1") {
+                            if review.switch("leaf-demo-library") == Some(true) {
                                 let mut star = crate::tree::leaf_shape::review_drawn_shape();
                                 star.name = "Star leaf".to_owned();
                                 star.texture = "gold".to_owned();
@@ -622,134 +700,180 @@ pub fn run() -> Result<(), JsValue> {
                                 let _ = crate::tree::leaf_shape::save_library(&lance);
                                 app.state.refresh_leaf_library();
                             }
-                            if param("leaf-apply").as_deref() == Some("1") {
+                            if review.switch("leaf-apply") == Some(true) {
                                 app.state.apply_leaf_draft();
                             }
                             // Habit review state: ?habit-droop=0.85,
                             // ?habit-wind=0.8, ?habit-wind-dir=30,
                             // ?habit-clip=ball, ?habit-height=1.2,
                             // ?habit-radius=1.4.
-                            let habit = &mut app.state.params.habit;
-                            let before_habit = habit.clone();
-                            if let Some(value) =
-                                param("habit-droop").and_then(|value| value.parse::<f32>().ok())
-                            {
-                                habit.gravity_droop = value;
+                            if !scene_fallback {
+                                let before_habit = app.state.params.habit.clone();
+                                let droop = review.number("habit-droop", 0.0..=1.0);
+                                let sweep = review.number("habit-wind", 0.0..=1.0);
+                                let direction = review.number("habit-wind-dir", 0.0..=360.0);
+                                let clip = match review.text("habit-clip") {
+                                    Some(value) => match crate::tree::habit::ClipForm::parse(&value) {
+                                        Some(form) => Some(form),
+                                        None => {
+                                            review.notice(format!(
+                                                "Ignored \"habit-clip\": unknown clip form \"{value}\"."
+                                            ));
+                                            None
+                                        }
+                                    },
+                                    None => None,
+                                };
+                                let height = review.number("habit-height", 0.6..=12.0);
+                                let radius = review.number("habit-radius", 0.3..=6.0);
+                                {
+                                    let habit = &mut app.state.params.habit;
+                                    if let Some(value) = droop {
+                                        habit.gravity_droop = value;
+                                    }
+                                    if let Some(value) = sweep {
+                                        habit.wind_sweep = value;
+                                    }
+                                    if let Some(value) = direction {
+                                        habit.wind_direction = value;
+                                    }
+                                    if let Some(form) = clip {
+                                        habit.clip = form;
+                                    }
+                                    if let Some(value) = height {
+                                        habit.clip_height = value;
+                                    }
+                                    if let Some(value) = radius {
+                                        habit.clip_radius = value;
+                                    }
+                                }
+                                if app.state.params.habit != before_habit {
+                                    app.state.params.habit = app.state.params.habit.clamped();
+                                    app.state.params_changed();
+                                }
                             }
-                            if let Some(value) =
-                                param("habit-wind").and_then(|value| value.parse::<f32>().ok())
-                            {
-                                habit.wind_sweep = value;
-                            }
-                            if let Some(value) =
-                                param("habit-wind-dir").and_then(|value| value.parse::<f32>().ok())
-                            {
-                                habit.wind_direction = value;
-                            }
-                            if let Some(form) = param("habit-clip")
-                                .and_then(|value| crate::tree::habit::ClipForm::parse(&value))
-                            {
-                                habit.clip = form;
-                            }
-                            if let Some(value) =
-                                param("habit-height").and_then(|value| value.parse::<f32>().ok())
-                            {
-                                habit.clip_height = value;
-                            }
-                            if let Some(value) =
-                                param("habit-radius").and_then(|value| value.parse::<f32>().ok())
-                            {
-                                habit.clip_radius = value;
-                            }
-                            if app.state.params.habit != before_habit {
-                                app.state.params.habit = app.state.params.habit.clamped();
-                                app.state.params_changed();
+                            // Real geometry relief review state:
+                            // ?leaf-vein-relief=0.004&bark-relief-height=0.03&bark-relief-subdiv=3.
+                            if !scene_fallback {
+                                let before = (
+                                    app.state.params.leaf_vein_relief,
+                                    app.state.params.bark_relief_height,
+                                    app.state.params.bark_relief_subdiv,
+                                );
+                                if let Some(value) = review.number("leaf-vein-relief", 0.0..=0.01) {
+                                    app.state.params.leaf_vein_relief = value;
+                                }
+                                if let Some(value) =
+                                    review.number("bark-relief-height", 0.0..=0.08)
+                                {
+                                    app.state.params.bark_relief_height = value;
+                                }
+                                if let Some(value) =
+                                    review.number("bark-relief-subdiv", 1.0..=4.0)
+                                {
+                                    app.state.params.bark_relief_subdiv = value.round() as u32;
+                                }
+                                let after = (
+                                    app.state.params.leaf_vein_relief,
+                                    app.state.params.bark_relief_height,
+                                    app.state.params.bark_relief_subdiv,
+                                );
+                                if after != before {
+                                    app.state.params = app.state.params.clamped();
+                                    app.state.params_changed();
+                                }
                             }
                             // Batch 13: lighting panel, ground material, tropical
-                            // ecosystem and close-up camera, e.g.
-                            // ?lighting-open=1&time-of-day=18&sky-preset=golden_hour&theme=light.
-                            if let Some(value) = query_number("generation-scroll") {
+                            // ecosystem and close-up camera.
+                            if let Some(value) = review.number("generation-scroll", 0.0..=20000.0) {
                                 app.state.generation_scroll = Some(value);
                             }
-                            if let Some(value) = param("lighting-open") {
-                                app.state.lighting_open = !matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "0" | "off" | "false" | "closed" | "no"
-                                );
+                            if let Some(value) = review.switch("lighting-open") {
+                                app.state.lighting_open = value;
                             }
-                            if let Some(value) = query_number("camera-distance") {
+                            if let Some(value) = review.number("camera-distance", 0.5..=500.0) {
                                 app.state.camera.distance = value;
                             }
-                            if let Some(value) = query_number("camera-yaw") {
+                            if let Some(value) = review.number("camera-yaw", -3600.0..=3600.0) {
                                 app.state.camera.yaw = value;
                             }
-                            if let Some(value) = query_number("camera-pitch") {
+                            if let Some(value) = review.number("camera-pitch", -89.0..=89.0) {
                                 app.state.camera.pitch = value;
                             }
-                            if let Some(value) = query_number("grass-density") {
+                            if let Some(value) = review.number("grass-density", 0.0..=1.0) {
                                 let mut props = app.state.ground_props.clone();
-                                props.grass_density = value.clamp(0.0, 1.0);
+                                props.grass_density = value;
                                 app.state.set_ground_props(props);
                             }
-                            if let Some(value) = query_number("rock-scatter") {
+                            if let Some(value) = review.number("rock-scatter", 0.0..=1.0) {
                                 let mut props = app.state.ground_props.clone();
-                                props.rock_scatter = value.clamp(0.0, 1.0);
+                                props.rock_scatter = value;
                                 app.state.set_ground_props(props);
                             }
-                            // Size and density are read first, so an ecosystem
-                            // preset builds once at the requested area instead
-                            // of building the full preset and rebuilding.
+                            // Stand area and density without an ecosystem
+                            // preset: ecosystem-width, ecosystem-depth and
+                            // ecosystem-density resize the current forest.
                             let mut eco_size = None;
-                            if let Some(value) = query_number("ecosystem-width") {
+                            if let Some(value) = review.number("ecosystem-width", 10.0..=400.0) {
                                 let mut size = eco_size
                                     .unwrap_or([app.state.forest.width, app.state.forest.depth]);
                                 size[0] = value;
                                 eco_size = Some(size);
                             }
-                            if let Some(value) = query_number("ecosystem-depth") {
+                            if let Some(value) = review.number("ecosystem-depth", 10.0..=400.0) {
                                 let mut size = eco_size
                                     .unwrap_or([app.state.forest.width, app.state.forest.depth]);
                                 size[1] = value;
                                 eco_size = Some(size);
                             }
-                            let eco_density = query_number("ecosystem-density");
-                            if let Some(value) = param("ecosystem-preset") {
-                                app.state.refresh_ecosystem_presets();
-                                let _ = app.state.load_ecosystem_preset_with(
-                                    &value,
-                                    eco_size,
-                                    eco_density,
-                                );
-                            } else if let Some(density) = eco_density {
-                                app.state.set_forest_area(eco_size, density);
-                            } else if let Some(size) = eco_size {
-                                app.state
-                                    .set_forest_area(Some(size), app.state.forest.density);
-                            }
-                            if let Some(value) = param("camera-target") {
-                                let mut parts = value
-                                    .split(',')
-                                    .filter_map(|part| part.trim().parse::<f32>().ok());
-                                if let (Some(x), Some(y), Some(z)) =
-                                    (parts.next(), parts.next(), parts.next())
-                                {
-                                    app.state.camera.target = glam::Vec3::new(x, y, z);
+                            let eco_density = review.number("ecosystem-density", 0.02..=6.0);
+                            let ecosystem_choice = matches!(
+                                scene_check.choice,
+                                crate::review_url::SceneChoice::Ecosystem { .. }
+                            );
+                            if !ecosystem_choice {
+                                if let Some(density) = eco_density {
+                                    app.state.forest.placement =
+                                        crate::tree::forest::ScatterMode::Density;
+                                    app.state.forest.density = density;
+                                }
+                                if let Some(size) = eco_size {
+                                    app.state.forest.width = size[0];
+                                    app.state.forest.depth = size[1];
+                                }
+                                if eco_density.is_some() || eco_size.is_some() {
+                                    app.state.forest = app.state.forest.clamped();
+                                    if app.state.scene_mode().is_forest() {
+                                        app.state.set_forest_params(app.state.forest.clone());
+                                    }
                                 }
                             }
-                            if let Some(value) = param("grid") {
-                                app.state.show.grid = !matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "0" | "off" | "false" | "closed" | "no"
-                                );
+                            if let Some(value) = review.text("camera-target") {
+                                let values: Result<Vec<f32>, _> = value
+                                    .split(',')
+                                    .map(|part| part.trim().parse::<f32>())
+                                    .collect();
+                                match values {
+                                    Ok(parts) if parts.len() == 3 => {
+                                        let clamp = |v: f32| v.clamp(-1000.0, 1000.0);
+                                        app.state.camera.target = glam::Vec3::new(
+                                            clamp(parts[0]),
+                                            clamp(parts[1]),
+                                            clamp(parts[2]),
+                                        );
+                                    }
+                                    _ => review.notice(format!(
+                                        "Ignored \"camera-target\": \"{value}\" is not x,y,z numbers."
+                                    )),
+                                }
                             }
-                            if let Some(value) = param("export-path") {
+                            if let Some(value) = review.switch("grid") {
+                                app.state.show.grid = value;
+                            }
+                            if let Some(value) = review.raw("export-path").map(str::to_owned) {
                                 app.state.export_path = value;
                             }
-                            if let Some(value) = param("output-only") {
-                                let only = !matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "0" | "off" | "false" | "closed" | "no"
-                                );
+                            if let Some(only) = review.switch("output-only") {
                                 app.state
                                     .layout
                                     .set_visible(crate::app::Panel::Materials, !only);
@@ -757,16 +881,33 @@ pub fn run() -> Result<(), JsValue> {
                                     .layout
                                     .set_visible(crate::app::Panel::Output, true);
                             }
-                            if let Some(value) = query_number("right-width") {
-                                app.state.layout.right_width = value.clamp(260.0, 900.0);
+                            if let Some(value) = review.number("right-width", 260.0..=900.0) {
+                                app.state.layout.right_width = value;
                             }
-                            if param("theme").as_deref() == Some("light") {
-                                app.state
-                                    .set_theme_mode(&cc.egui_ctx, crate::theme::ThemeMode::Light);
-                            } else if param("theme").as_deref() == Some("dark") {
-                                app.state
-                                    .set_theme_mode(&cc.egui_ctx, crate::theme::ThemeMode::Dark);
+                            if let Some(value) = review.text("theme") {
+                                match value.trim().to_ascii_lowercase().as_str() {
+                                    "light" => app.state.set_theme_mode(
+                                        &cc.egui_ctx,
+                                        crate::theme::ThemeMode::Light,
+                                    ),
+                                    "dark" => app.state.set_theme_mode(
+                                        &cc.egui_ctx,
+                                        crate::theme::ThemeMode::Dark,
+                                    ),
+                                    other => review.notice(format!(
+                                        "Ignored \"theme\": unknown theme \"{other}\"."
+                                    )),
+                                }
                             }
+                            let notices = review.take_notices();
+                            if !notices.is_empty() {
+                                app.state
+                                    .status
+                                    .error(format!("Review URL: {}", notices.join(" ")));
+                            }
+                            LAST_REVIEW_STATUS.with(|slot| {
+                                *slot.borrow_mut() = app.state.status_message().to_owned();
+                            });
                             Box::new(app) as Box<dyn eframe::App>
                         })
                         .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
@@ -780,6 +921,23 @@ pub fn run() -> Result<(), JsValue> {
         }
     });
     Ok(())
+}
+
+/// Browser smoke check for the review URL guards: unknown or missing scene
+/// selectors fall back to the default scene with a message, numbers clamp,
+/// and bad text is ignored with a note. `tests/browser_review_smoke.mjs`
+/// calls `grove_review_url_smoke_test()` on the wasm module.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_review_url_smoke_test")]
+pub fn review_url_smoke_test() -> String {
+    crate::review_url::smoke_report()
+}
+
+/// The status bar line the last review URL left after it was applied.
+/// `tests/browser_review_smoke.mjs` calls `grove_last_review_status()` to
+/// prove an unknown ecosystem preset leaves a fallback message.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_last_review_status")]
+pub fn last_review_status() -> String {
+    LAST_REVIEW_STATUS.with(|slot| slot.borrow().clone())
 }
 
 fn fail(message: &str) {
@@ -2288,4 +2446,22 @@ pub fn season_blend_smoke_test() -> String {
         "round_trip": round_trip,
     })
     .to_string()
+}
+
+/// Height fog smoke report for the browser build: the shared `Look` fog
+/// formula (optical depth, height falloff, distance cap, sun warming and the
+/// preview copy). `tests/browser_fog_smoke.mjs` calls this and compares the
+/// numbers with the desktop test in `tests/fog.rs`.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_fog_smoke_test")]
+pub fn fog_smoke_test() -> String {
+    crate::tree::look::fog_smoke_report()
+}
+
+/// Real geometry relief smoke report for the browser build: leaf vein
+/// strips, the LOD switch, bark displacement bounds and the scene, species
+/// and preset round trips. `tests/browser_relief_smoke.mjs` calls this and
+/// compares the numbers with the desktop test in `tests/geometry_relief.rs`.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_relief_smoke_test")]
+pub fn relief_smoke_test() -> String {
+    crate::tree::relief::relief_smoke_report()
 }

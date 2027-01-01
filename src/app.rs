@@ -3698,9 +3698,6 @@ impl AppState {
         }
         let forest = preset.build(None)?;
         self.snapshot();
-        if !self.scene_mode.is_forest() {
-            self.set_scene_mode(crate::tree::forest::SceneMode::Forest);
-        }
         self.season = forest.season;
         self.season_amount = forest.season_amount;
         self.stage = forest.stage;
@@ -3711,11 +3708,20 @@ impl AppState {
         self.growth_rate = forest.growth_rate;
         self.params.environment = forest.environment.clone();
         self.params.seed = forest.seed;
+        // Install the preset forest before the mode switch: the switch
+        // rebuilds the stand, and rebuilding the old default forest first
+        // builds dozens of full trees and runs the browser build out of
+        // memory.
         self.forest = forest;
         self.built_forest = None;
+        self.built_forest_billboard = None;
         self.built_params = None;
         self.force_full_rebuild = true;
-        self.rebuild_if_changed();
+        if !self.scene_mode.is_forest() {
+            self.set_scene_mode(crate::tree::forest::SceneMode::Forest);
+        } else {
+            self.rebuild_if_changed();
+        }
         self.ecosystem_preset_name = preset.name.clone();
         if let Some(index) = self
             .ecosystem_presets

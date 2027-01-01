@@ -844,6 +844,7 @@ const LEAF_KEYS: &[&str] = &[
     "leaf_cup",
     "leaf_twist_degrees",
     "leaf_fill",
+    "leaf_vein_relief",
 ];
 
 const OUTPUT_KEYS: &[&str] = &[
@@ -853,6 +854,8 @@ const OUTPUT_KEYS: &[&str] = &[
     "lod_switch",
     "billboard_planes",
     "cast_shadow",
+    "bark_relief_height",
+    "bark_relief_subdiv",
 ];
 
 const TREE_KEYS: &[&str] = &[

@@ -18,7 +18,12 @@ fn oak() -> (grove::model::TreeParams, Materials) {
     if Path::new("assets/textures/leaf.png").exists() {
         materials.leaf_texture = "assets/textures/leaf.png".to_owned();
     }
-    (preset.params, materials)
+    // The drop test compares raw LOD triangle counts; relief geometry has its
+    // own LOD tests in tests/geometry_relief.rs.
+    let mut params = preset.params;
+    params.leaf_vein_relief = 0.0;
+    params.bark_relief_height = 0.0;
+    (params, materials)
 }
 
 fn mesh_triangles(

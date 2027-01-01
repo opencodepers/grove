@@ -592,6 +592,10 @@ pub struct LeafBend {
     pub cup: f32,
     /// Twist half-range about the midrib, in radians.
     pub twist: f32,
+    /// Real vein geometry height in metres: the raised midrib ridge and
+    /// secondary vein strips stand this high above the blade. 0 turns the
+    /// vein geometry off.
+    pub vein_relief: f32,
 }
 
 impl Default for LeafBend {
@@ -600,6 +604,7 @@ impl Default for LeafBend {
             curl: 0.5,
             cup: 0.35,
             twist: 16.0f32.to_radians(),
+            vein_relief: 0.0,
         }
     }
 }
@@ -611,9 +616,32 @@ impl LeafBend {
             curl: params.leaf_curl.clamp(0.0, 1.0),
             cup: params.leaf_cup.clamp(0.0, 1.0),
             twist: params.leaf_twist_degrees.clamp(0.0, 90.0).to_radians(),
+            vein_relief: if params.leaf_vein_relief.is_finite() {
+                params.leaf_vein_relief.clamp(0.0, 0.01)
+            } else {
+                0.0
+            },
+        }
+    }
+
+    /// Triangles the vein geometry adds to one leaf mesh at this bend.
+    pub fn vein_triangles(&self, spec: &LeafSpec) -> usize {
+        if self.vein_relief <= 1e-6 || spec.is_frond() || spec.width <= 1e-5 {
+            0
+        } else {
+            VEIN_TRIANGLES
         }
     }
 }
+
+/// Triangles the vein strips add to one leaf: a raised midrib ridge (two
+/// segments, eight triangles) and two secondary vein pairs (four strips, four
+/// triangles each). The strips stay lean so a full crown keeps its real vein
+/// geometry in the browser as well as on the desktop.
+pub const VEIN_TRIANGLES: usize = 24;
+/// Vertices the vein strips add to one leaf: midrib 9 and four secondary vein
+/// strips of 6.
+pub const VEIN_VERTICES: usize = 33;
 
 pub fn append_leaf(
     target: &mut MeshData,
@@ -706,8 +734,9 @@ pub fn append_leaf_with(
     // without lowering its upward part (snow sits on the same upward faces).
     let tilt_len = (1.0 + tilt_short * tilt_short + tilt_long * tilt_long).sqrt();
     let length = spec.length.max(1e-5);
-    for index in 0..local.positions.len() {
-        let point = Vec3::from_array(local.positions[index]) * scale;
+    // Place one local point (metres, in the flat leaf frame) into the world
+    // with the bend, and return its world position and exact slope normal.
+    let place = |point: Vec3| -> (Vec3, Vec3) {
         let yn = (point.y / length + 0.5).clamp(0.0, 1.0);
         let xn = (point.x / length).clamp(-1.0, 1.0);
         // Droop and tip curl pull the midrib down along the leaf normal; the
@@ -733,10 +762,13 @@ pub fn append_leaf_with(
         let world_normal = short * (n_lateral + tilt_short * n_lift)
             + long * (ny + tilt_long * n_lift)
             + normal * (n_lift * tilt_len);
+        (position, safe_normalize(world_normal, normal))
+    };
+    for index in 0..local.positions.len() {
+        let point = Vec3::from_array(local.positions[index]) * scale;
+        let (position, world_normal) = place(point);
         target.positions.push(position.to_array());
-        target
-            .normals
-            .push(safe_normalize(world_normal, normal).to_array());
+        target.normals.push(world_normal.to_array());
         target.uvs.push(local.uvs[index]);
         let color = local.colors.get(index).copied().unwrap_or([1.0; 3]);
         // Keep every channel inside the tint range the rest of the pipeline
@@ -757,6 +789,202 @@ pub fn append_leaf_with(
     }
     for index in local.indices {
         target.indices.push(base + index);
+    }
+    let vein_relief = if bend.vein_relief.is_finite() {
+        bend.vein_relief.clamp(0.0, 0.01)
+    } else {
+        0.0
+    };
+    let half_thickness = spec.thickness.max(0.0) * 0.5;
+    let fold = if spec.form == LeafForm::Folded {
+        spec.fold_degrees.clamp(-80.0, 80.0).to_radians() * 0.5
+    } else {
+        0.0
+    };
+    let fold_slope = fold.tan();
+    if vein_relief > 1e-6 && !spec.is_frond() && spec.width > 1e-5 {
+        let base_color = local.colors.first().copied().unwrap_or([1.0; 3]);
+        let mut push_leaf_vertex =
+            |target: &mut MeshData, position: Vec3, normal: Vec3, uv: [f32; 2]| {
+                target.positions.push(position.to_array());
+                target.normals.push(normal.to_array());
+                target.uvs.push(uv);
+                let color = base_color;
+                // Keep every channel inside the tint range the rest of the pipeline
+                // (and the leaf tests) assume: 0.7 to 1.3 of the base leaf colour.
+                target.colors.push([
+                    (color[0] * tint[0] * leaf_tone[0]).clamp(0.7, 1.3),
+                    (color[1] * tint[1] * leaf_tone[1]).clamp(0.7, 1.3),
+                    (color[2] * tint[2] * leaf_tone[2]).clamp(0.7, 1.3),
+                ]);
+                target.sway.push(sway);
+                target.phase.push(phase.rem_euclid(std::f32::consts::TAU));
+                target.pivots.push(pivot.to_array());
+                target.trunk.push(0.0);
+                target.sway_response.push(1.0);
+                target.flutter_response.push(1.0);
+                target.shade.push(1.0);
+                target.ao.push(1.0);
+            };
+        append_vein_geometry(
+            target,
+            spec,
+            &place,
+            &mut push_leaf_vertex,
+            vein_relief,
+            half_thickness,
+            fold_slope,
+        );
+    }
+}
+
+/// Half of the leaf width at fractional length `t` (0 base, 1 tip), in metres,
+/// from the outline polygon. A horizontal line at the height cuts the outline
+/// at the blade edge, so the secondary veins end inside the real silhouette.
+fn blade_half_width(points: &[[f32; 2]], t: f32, length: f32, width: f32) -> f32 {
+    let y = (-0.5 + t.clamp(0.0, 1.0)) * length;
+    let mut best: f32 = 0.0;
+    for index in 0..points.len() {
+        let a = points[index];
+        let b = points[(index + 1) % points.len()];
+        let ay = a[1] * length;
+        let by = b[1] * length;
+        if (ay - y) * (by - y) <= 0.0 && (ay - by).abs() > 1e-9 {
+            let f = (y - ay) / (by - ay);
+            let x = (a[0] + (b[0] - a[0]) * f) * width;
+            if x.abs() > best {
+                best = x.abs();
+            }
+        }
+    }
+    if best > 1e-6 {
+        best
+    } else {
+        width * 0.35 * (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin().max(0.0)
+    }
+}
+
+/// Append the raised vein strips to one leaf: the midrib ridge and the
+/// secondary vein pairs. Every strip is a small tent with a centre ridge, so
+/// it stands above the blade and shows in the silhouette from a low angle.
+/// UVs and colours match the blade; normals are rebuilt from the strip faces.
+#[allow(clippy::too_many_arguments)]
+fn append_vein_geometry<F, G>(
+    target: &mut MeshData,
+    spec: &LeafSpec,
+    place: &F,
+    push_vertex: &mut G,
+    relief: f32,
+    half_thickness: f32,
+    fold_slope: f32,
+) where
+    F: Fn(Vec3) -> (Vec3, Vec3),
+    G: FnMut(&mut MeshData, Vec3, Vec3, [f32; 2]),
+{
+    let length = spec.length.max(1e-5);
+    let width = spec.width.max(1e-5);
+    let points = spec.outline_points();
+    let height = relief.min(length * 0.08).max(0.0);
+    if height <= 1e-7 {
+        return;
+    }
+    let eps = length * 0.0015 + 0.0001;
+    let vein_base = target.positions.len() as u32;
+    let uv_for = |x: f32, y: f32| {
+        [
+            (x / width + 0.5).clamp(0.0, 1.0),
+            (y / length + 0.5).clamp(0.0, 1.0),
+        ]
+    };
+    let blade_z = |x: f32| x.abs() * fold_slope + half_thickness;
+    let mut triangle_list: Vec<[u32; 3]> = Vec::new();
+
+    // One tent strip between two stations. Each station has left base, centre
+    // ridge and right base vertices. `stations` holds (x, y, raise, half_width).
+    let mut push_tent = |stations: &[(f32, f32, f32, f32)], triangles: &mut Vec<[u32; 3]>| {
+        let first = target.positions.len() as u32;
+        for &(x, y, raise, half_w) in stations {
+            let base_z = blade_z(x) + eps;
+            for (offset, z) in [(-half_w, base_z), (0.0, base_z + raise), (half_w, base_z)] {
+                let lx = x + offset;
+                let local = Vec3::new(lx, y, z);
+                let (position, normal) = place(local);
+                push_vertex(target, position, normal, uv_for(lx, y));
+            }
+        }
+        for i in 0..stations.len() - 1 {
+            let a = first + (i as u32) * 3;
+            let b = a + 3;
+            // Left slope, then right slope.
+            triangles.push([a, a + 1, b]);
+            triangles.push([a + 1, b + 1, b]);
+            triangles.push([a + 1, a + 2, b + 1]);
+            triangles.push([a + 2, b + 2, b + 1]);
+        }
+    };
+
+    // Midrib ridge from near the base to near the tip.
+    let mid_t = [0.07f32, 0.50, 0.93];
+    let midrib: Vec<(f32, f32, f32, f32)> = mid_t
+        .iter()
+        .map(|&t| {
+            let y = (-0.5 + t) * length;
+            let hw = (length * 0.032 * (1.0 - 0.72 * t)).max(length * 0.005);
+            (0.0, y, height * (1.0 - 0.55 * t), hw)
+        })
+        .collect();
+    push_tent(&midrib, &mut triangle_list);
+
+    // Secondary vein pairs: two pairs from near the midrib toward the edge.
+    for &t0 in &[0.22f32, 0.52] {
+        let t1 = (t0 + 0.16).min(0.93);
+        for side in [-1.0f32, 1.0] {
+            let y0 = (-0.5 + t0) * length;
+            let y1 = (-0.5 + t1) * length;
+            let w0 = blade_half_width(&points, t0, length, width);
+            let w1 = blade_half_width(&points, t1, length, width);
+            let x0 = side * w0 * 0.22;
+            let x1 = side * w1 * 0.86;
+            let hw0 = (length * 0.0075 * (1.0 - 0.45 * t0)).max(length * 0.0012);
+            let hw1 = hw0 * 0.7;
+            let raise0 = height * 0.70;
+            let raise1 = height * 0.28;
+            let station0 = (x0, y0, raise0, hw0);
+            let station1 = (x1, y1, raise1, hw1);
+            push_tent(&[station0, station1], &mut triangle_list);
+        }
+    }
+
+    // Rebuild normals on the new strips from their own faces, oriented like
+    // the blade normal each vertex started with, so the slopes catch light.
+    let mut accumulated: Vec<Vec3> = vec![Vec3::ZERO; target.positions.len() - vein_base as usize];
+    for tri in &triangle_list {
+        let a = Vec3::from_array(target.positions[tri[0] as usize]);
+        let b = Vec3::from_array(target.positions[tri[1] as usize]);
+        let c = Vec3::from_array(target.positions[tri[2] as usize]);
+        let mut face = (b - a).cross(c - a);
+        if face.length_squared() <= 1e-16 {
+            continue;
+        }
+        let hint = Vec3::from_array(target.normals[tri[0] as usize]);
+        if face.dot(hint) < 0.0 {
+            face = -face;
+        }
+        for &index in tri {
+            accumulated[(index - vein_base) as usize] += face;
+        }
+    }
+    for (offset, sum) in accumulated.iter().enumerate() {
+        let index = vein_base as usize + offset;
+        if sum.length_squared() > 1e-16 {
+            let hint = Vec3::from_array(target.normals[index]);
+            target.normals[index] = safe_normalize(*sum, hint).to_array();
+        }
+    }
+    for tri in triangle_list {
+        target.indices.push(tri[0]);
+        target.indices.push(tri[1]);
+        target.indices.push(tri[2]);
     }
 }
 

@@ -3997,7 +3997,7 @@ fn lighting_row(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         );
         crate::ui::kit::checkbox(ui, &mut state.lighting_open, "Controls")
             .on_hover_text(
-                "Show or hide the Lighting controls: time of day, sun, sky, ambient and fill, exposure and grade, shadows and fog. Every value is saved with the scene and drives the viewport and the preview.",
+                "Show or hide the Lighting controls: time of day, sun, sky, ambient and fill, exposure and grade, shadows and height fog. Every value is saved with the scene and drives the viewport and the preview.",
             );
     });
     ui.add_space(1.0);
@@ -4203,21 +4203,28 @@ fn lighting_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         &mut look.fog_density,
         0.0..=0.15,
         3,
-        "Aerial depth: how fast the image fades toward the fog colour with distance, per metre.",
+        "Height fog density at the base height, per metre: light scattered per metre along the view ray. 0 is no fog.",
     );
     row(
-        "Aerial haze",
-        &mut look.aerial_haze,
-        0.0..=1.0,
-        2,
-        "Aerial perspective on distant trees: how strongly far trees dissolve into the sky colour at the horizon.",
+        "Fog height",
+        &mut look.fog_height,
+        -20.0..=100.0,
+        1,
+        "Base height of the fog layer in metres. Density is highest here and falls off above it, so a far plant's base is more veiled than its crown.",
     );
     row(
-        "Haze distance",
-        &mut look.aerial_distance,
-        5.0..=300.0,
+        "Fog falloff",
+        &mut look.fog_falloff,
+        0.5..=100.0,
+        1,
+        "Height falloff in metres: density drops to 1/e of its base value every falloff metres above Fog height.",
+    );
+    row(
+        "Fog distance",
+        &mut look.fog_distance,
+        5.0..=500.0,
         0,
-        "Distance in metres at which the aerial haze reaches about two thirds of its strength. Larger keeps far trees clear longer.",
+        "How far the fog layer reaches from the camera in metres. The optical depth integrates along the view ray up to this distance.",
     );
     let mut colour_row = |ui: &mut egui::Ui, label: &str, colour: &mut [f32; 3], text: &str| {
         ui.horizontal(|ui| {
@@ -4274,7 +4281,7 @@ fn lighting_section(ui: &mut egui::Ui, theme: &Theme, state: &mut AppState) {
         ui,
         "Fog colour",
         &mut look.fog_colour,
-        "The colour the distance fades toward.",
+        "The fog colour at the base of the layer. It warms toward the sun along view rays that look toward the sun.",
     );
     if changed {
         state.look = look.clamped();
@@ -5929,6 +5936,17 @@ fn plant_surface_sections(
         state.params.crown_variance,
         |params, value| params.crown_variance = value,
     );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Vein relief",
+        "mm",
+        0.0,
+        10.0,
+        state.params.leaf_vein_relief * 1000.0,
+        |params, value| params.leaf_vein_relief = value * 0.001,
+    );
     let mut vein_depth = state.materials.leaf_vein_depth.clamp(0.0, 1.0);
     if ground_slider(
         ui,
@@ -5937,7 +5955,7 @@ fn plant_surface_sections(
         &mut vein_depth,
         0.0..=1.0,
         2,
-        "Relief and tone contrast of the procedural midrib and secondary veins, from 0 to 1.",
+        "Relief and tone contrast of the procedural midrib and secondary veins, from 0 to 1. The Vein relief control above is real geometry at LOD 0 and 1.",
     ) {
         state.materials.leaf_vein_depth = vein_depth;
         *changed = true;
@@ -6027,6 +6045,28 @@ fn plant_surface_sections(
         state.materials.bark_depth = bark_depth;
         *changed = true;
     }
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Relief height",
+        "mm",
+        0.0,
+        80.0,
+        state.params.bark_relief_height * 1000.0,
+        |params, value| params.bark_relief_height = value * 0.001,
+    );
+    *changed |= number_row(
+        ui,
+        theme,
+        state,
+        "Subdivision",
+        "x",
+        1.0,
+        4.0,
+        state.params.bark_relief_subdiv as f32,
+        |params, value| params.bark_relief_subdiv = value.round().clamp(1.0, 4.0) as u32,
+    );
 }
 
 fn number_row(

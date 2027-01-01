@@ -107,6 +107,8 @@ struct FormStructure {
     leaf_spec: crate::tree::leaf::LeafSpec,
     /// Curl, cup and twist controls for every real leaf mesh of this form.
     leaf_bend: crate::tree::leaf::LeafBend,
+    /// Real surface relief: leaf veins and bark displacement, per LOD.
+    relief: crate::tree::relief::SurfaceRelief,
     mesh_leaves: bool,
     /// Leaf shape swapped in by a leaf-cluster override, per card. Parallel to
     /// `cards` and kept in step when hidden cards are dropped.
@@ -182,6 +184,15 @@ fn sample_radius(radii: &[f32], t: f32) -> f32 {
 }
 
 fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
+    let relief = crate::tree::relief::SurfaceRelief::from_params(params);
+    build_struct_with_relief(params, rng, relief)
+}
+
+fn build_struct_with_relief(
+    params: &TreeParams,
+    rng: &mut Rng,
+    relief: crate::tree::relief::SurfaceRelief,
+) -> FormStructure {
     let mut tubes = Vec::new();
     let mut ribbons = Vec::new();
     let mut cards = Vec::new();
@@ -255,6 +266,7 @@ fn build_struct(params: &TreeParams, rng: &mut Rng) -> FormStructure {
             spec
         },
         leaf_bend: crate::tree::leaf::LeafBend::from_params(params),
+        relief,
         mesh_leaves: params.leaf_placement == crate::model::LeafPlacement::Mesh
             || params
                 .custom_leaf
@@ -976,6 +988,10 @@ impl FormStructure {
         let mut leaf_tube: Vec<u32> = Vec::new();
         let mut tube_bones = vec![usize::MAX; self.tubes.len()];
         let side_scale = SIDE_KEEP[level];
+        let relief = self.relief.for_level(level);
+        let bark_relief = crate::tree::relief::BarkRelief::from_surface(&relief);
+        let mut leaf_bend = self.leaf_bend;
+        leaf_bend.vein_relief = relief.leaf_vein;
 
         for (index, tube) in self.tubes.iter().enumerate() {
             if self.hidden_tubes.get(index).copied().unwrap_or(false) {
@@ -983,7 +999,7 @@ impl FormStructure {
             }
             let sides = ((tube.sides as f32 * side_scale).round() as u32).max(3);
             let first = bark.positions.len();
-            bark.push_tube(
+            bark.push_tube_relief(
                 &tube.spine,
                 &tube.radii,
                 sides,
@@ -991,6 +1007,7 @@ impl FormStructure {
                 tube.cap_end,
                 tube.uv_scale,
                 tube.sway,
+                &bark_relief,
             );
             if bark.positions.len() > first {
                 bark_tube.resize(
@@ -1121,7 +1138,7 @@ impl FormStructure {
                     card.sway,
                     card.phase,
                     card.pivot,
-                    self.leaf_bend,
+                    leaf_bend,
                 );
                 bake_cell_uv(&mut leaves.uvs[start..], card.cell);
             } else {
@@ -1280,9 +1297,21 @@ impl FormStructure {
 
 /// One level of a plant form. Level 0 is the full plant.
 pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMesh {
+    let relief = crate::tree::relief::SurfaceRelief::from_params(params);
+    generate_level_with_relief(params, level, growth, relief)
+}
+
+/// One level of a plant form with explicit surface relief settings (the
+/// caller has the bark material, so the bark pattern matches the shader).
+pub fn generate_level_with_relief(
+    params: &TreeParams,
+    level: usize,
+    growth: f32,
+    relief: crate::tree::relief::SurfaceRelief,
+) -> TreeMesh {
     let params = params.clamped();
     let mut rng = Rng::new(params.seed);
-    let structure = build_struct(&params, &mut rng);
+    let structure = build_struct_with_relief(&params, &mut rng, relief);
     let mut mesh = structure.mesh_with_stats(level, growth).0;
     crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
     mesh

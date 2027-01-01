@@ -309,6 +309,12 @@ pub struct RenderOptions {
     pub camera_zooms_from: Option<f32>,
     /// Lighting and look applied before the image is drawn.
     pub look: Option<crate::tree::look::Look>,
+    /// Leaf vein geometry height override, in metres.
+    pub leaf_vein_relief: Option<f32>,
+    /// Bark relief height override, in metres.
+    pub bark_relief_height: Option<f32>,
+    /// Bark subdivision override, 1 to 4.
+    pub bark_relief_subdiv: Option<u32>,
     /// Open the Lighting section of the Generation panel.
     pub lighting_open: bool,
     /// Extra display scale factor (the Windows 100% / 125% / 150% setting):
@@ -491,6 +497,9 @@ impl Default for RenderOptions {
             camera_distance: None,
             camera_zooms_from: None,
             look: None,
+            leaf_vein_relief: None,
+            bark_relief_height: None,
+            bark_relief_subdiv: None,
             lighting_open: false,
             pixels_per_point: None,
             generation_scroll: None,
@@ -1081,6 +1090,22 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if let Some(look) = &options.look {
         state.look = look.clamped();
+    }
+    let relief_changed = options.leaf_vein_relief.is_some()
+        || options.bark_relief_height.is_some()
+        || options.bark_relief_subdiv.is_some();
+    if let Some(value) = options.leaf_vein_relief {
+        state.params.leaf_vein_relief = value;
+    }
+    if let Some(value) = options.bark_relief_height {
+        state.params.bark_relief_height = value;
+    }
+    if let Some(value) = options.bark_relief_subdiv {
+        state.params.bark_relief_subdiv = value;
+    }
+    if relief_changed {
+        state.params = state.params.clamped();
+        state.params_changed();
     }
     state.lighting_open = options.lighting_open;
     state.season_window = options.season_window;
