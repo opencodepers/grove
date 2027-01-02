@@ -9,6 +9,7 @@ pub fn build(ui: &mut egui::Ui, state: &mut AppState) {
     state.show(ui);
 }
 
+pub mod authoring;
 pub mod export_panel;
 pub mod kit;
 pub mod leaf_editor;

@@ -548,6 +548,15 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
             state.open_plant_arch(0);
             ui.close();
         }
+        if crate::ui::kit::menu_item(ui, "Authoring workspace", "", true)
+            .on_hover_text(
+                "Open Species Studio, Plant Designer, Procedural Graph, Custom Organ Builder and Ecosystem Designer on one project.",
+            )
+            .clicked()
+        {
+            state.open_authoring(0);
+            ui.close();
+        }
         if crate::ui::kit::menu_item(ui, "Individuals", "", true)
             .on_hover_text("Open the captured individuals library.")
             .clicked()
@@ -1484,6 +1493,7 @@ fn growth_scrub_bar(ui: &mut egui::Ui, state: &mut AppState, rect: Rect) {
         || state.individuals_window
         || state.leaf_editor_open
         || state.plant_arch_open
+        || state.authoring_open
     {
         return;
     }
@@ -2870,6 +2880,36 @@ fn windows(state: &mut AppState, ui: &mut egui::Ui) {
         });
         if !open {
             state.plant_arch_open = false;
+        }
+    }
+
+    if state.authoring_open {
+        let mut open = true;
+        let screen = ctx.viewport_rect();
+        let width = 980.0f32.min((screen.width() - 40.0).max(560.0));
+        let height = 700.0f32.min((screen.height() - 90.0).max(460.0));
+        let _ = crate::ui::kit::FlyingPanel::new(
+            egui::Id::unique(("grove_window", "Authoring workspace")),
+            "Authoring workspace",
+            &mut open,
+        )
+        .resizable(true)
+        .width(width)
+        .height(height)
+        .fixed_size([width, height])
+        .pos(pos2(
+            (screen.center().x - width * 0.5).max(12.0),
+            (screen.center().y - height * 0.5).max(36.0),
+        ))
+        .show(&ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("authoring_window")
+                .max_height(height - 36.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| crate::ui::authoring::authoring_window(ui, state));
+        });
+        if !open {
+            state.authoring_open = false;
         }
     }
 

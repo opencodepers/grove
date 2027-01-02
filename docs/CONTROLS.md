@@ -92,6 +92,13 @@ Totals: 262 controls work, 0 is disabled.
 | Plant architecture | Organ library tab | works | Shows attached organ modules and the 23-organ library with Attach buttons. |
 | Plant architecture | Species descriptor tab | works | Creates, saves, reopens, edits, shares and applies custom species descriptors. |
 | Plant architecture | Morphology engines tab | works | Shows the current plant's engine and the registry of ten engines with forms, structure, live sample stats and Load sample buttons. |
+| Window menu | Authoring workspace | works | Opens the five connected authoring workspaces on one project. |
+| Authoring workspace | Species Studio | works | Names the plant, starts from any library species, reopens saved custom species and saves the validated species descriptor. |
+| Authoring workspace | Plant Designer | works | High-level height, leaf size, leaf density, spread, variation, seed, season and bark/leaf colour controls with a shared preview. |
+| Authoring workspace | Procedural Graph | works | Low-level graph stats, traits, stable IDs, axis sample, organ counts, Rebuild, Validate and Export graph JSON. |
+| Authoring workspace | Custom Organ Builder | works | Attaches organ modules, edits colour, size, count, variation and enabled state, removes modules and adds demo organs. |
+| Authoring workspace | Ecosystem Designer | works | Saves and places three linked instances, edits the species through an instance, lists forest species and exports GLB, OBJ, ecosystem JSON and project JSON. |
+| Authoring workspace | Shared strip | works | Software preview of the live plant, project and species identity, graph counts, linked instance count and Undo/Redo. |
 | Plant architecture | Load sample | works | Applies the engine's sample species to the live plant and switches to that engine. |
 | Plant architecture | Rebuild graph | works | Rebuilds the plant graph from the current plant parameters and organ modules. |
 | Plant architecture | Validate graph | works | Validates graph version, axes, segments, branch links and organs, and reports the result. |

@@ -173,3 +173,69 @@ count, then the registry of ten engines with their forms, structure sentence,
 axes, segments, organ kinds, triangles, height, validity and a Load sample
 button. Review URL: `?window=plant-arch&plant-arch-tab=engines`.
 Desktop: `render_ui <theme> <out> --size <WxH> --plant-arch-tab engines`.
+
+### Authoring workspace (pass 9, item 2)
+Twenty desktop shots and twenty browser shots, one set for each of the five connected workspaces (`--authoring-demo` runs Lavender through save species, placement and the ecosystem edit first).
+
+**Species Studio** (`--authoring-tab studio`)
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [authoring-studio-light-1440x900.png](authoring-studio-light-1440x900.png) | [authoring-studio-light-1280x800.png](authoring-studio-light-1280x800.png) |
+| Dark | [authoring-studio-dark-1440x900.png](authoring-studio-dark-1440x900.png) | [authoring-studio-dark-1280x800.png](authoring-studio-dark-1280x800.png) |
+| Browser theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [browser-authoring-studio-light-1440x900.png](browser-authoring-studio-light-1440x900.png) | [browser-authoring-studio-light-1280x800.png](browser-authoring-studio-light-1280x800.png) |
+| Dark | [browser-authoring-studio-dark-1440x900.png](browser-authoring-studio-dark-1440x900.png) | [browser-authoring-studio-dark-1280x800.png](browser-authoring-studio-dark-1280x800.png) |
+
+**Plant Designer** (`--authoring-tab designer`)
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [authoring-designer-light-1440x900.png](authoring-designer-light-1440x900.png) | [authoring-designer-light-1280x800.png](authoring-designer-light-1280x800.png) |
+| Dark | [authoring-designer-dark-1440x900.png](authoring-designer-dark-1440x900.png) | [authoring-designer-dark-1280x800.png](authoring-designer-dark-1280x800.png) |
+| Browser theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [browser-authoring-designer-light-1440x900.png](browser-authoring-designer-light-1440x900.png) | [browser-authoring-designer-light-1280x800.png](browser-authoring-designer-light-1280x800.png) |
+| Dark | [browser-authoring-designer-dark-1440x900.png](browser-authoring-designer-dark-1440x900.png) | [browser-authoring-designer-dark-1280x800.png](browser-authoring-designer-dark-1280x800.png) |
+
+**Procedural Graph** (`--authoring-tab graph`)
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [authoring-graph-light-1440x900.png](authoring-graph-light-1440x900.png) | [authoring-graph-light-1280x800.png](authoring-graph-light-1280x800.png) |
+| Dark | [authoring-graph-dark-1440x900.png](authoring-graph-dark-1440x900.png) | [authoring-graph-dark-1280x800.png](authoring-graph-dark-1280x800.png) |
+| Browser theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [browser-authoring-graph-light-1440x900.png](browser-authoring-graph-light-1440x900.png) | [browser-authoring-graph-light-1280x800.png](browser-authoring-graph-light-1280x800.png) |
+| Dark | [browser-authoring-graph-dark-1440x900.png](browser-authoring-graph-dark-1440x900.png) | [browser-authoring-graph-dark-1280x800.png](browser-authoring-graph-dark-1280x800.png) |
+
+**Custom Organ Builder** (`--authoring-tab organs`)
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [authoring-organs-light-1440x900.png](authoring-organs-light-1440x900.png) | [authoring-organs-light-1280x800.png](authoring-organs-light-1280x800.png) |
+| Dark | [authoring-organs-dark-1440x900.png](authoring-organs-dark-1440x900.png) | [authoring-organs-dark-1280x800.png](authoring-organs-dark-1280x800.png) |
+| Browser theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [browser-authoring-organs-light-1440x900.png](browser-authoring-organs-light-1440x900.png) | [browser-authoring-organs-light-1280x800.png](browser-authoring-organs-light-1280x800.png) |
+| Dark | [browser-authoring-organs-dark-1440x900.png](browser-authoring-organs-dark-1440x900.png) | [browser-authoring-organs-dark-1280x800.png](browser-authoring-organs-dark-1280x800.png) |
+
+**Ecosystem Designer** (`--authoring-tab ecosystem`)
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [authoring-ecosystem-light-1440x900.png](authoring-ecosystem-light-1440x900.png) | [authoring-ecosystem-light-1280x800.png](authoring-ecosystem-light-1280x800.png) |
+| Dark | [authoring-ecosystem-dark-1440x900.png](authoring-ecosystem-dark-1440x900.png) | [authoring-ecosystem-dark-1280x800.png](authoring-ecosystem-dark-1280x800.png) |
+| Browser theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [browser-authoring-ecosystem-light-1440x900.png](browser-authoring-ecosystem-light-1440x900.png) | [browser-authoring-ecosystem-light-1280x800.png](browser-authoring-ecosystem-light-1280x800.png) |
+| Dark | [browser-authoring-ecosystem-dark-1440x900.png](browser-authoring-ecosystem-dark-1440x900.png) | [browser-authoring-ecosystem-dark-1280x800.png](browser-authoring-ecosystem-dark-1280x800.png) |
+
+The shared strip shows the real software preview of the live plant, the
+project and species identity, engine and builder, axes, segments, branch
+links, organs, triangles, linked instances and Undo/Redo on every tab.
+Species Studio shows the descriptor and saved species; Plant Designer shows
+the high-level sliders, season and colours; Procedural Graph shows stats,
+traits, stable IDs, organ counts and the axis sample; Custom Organ Builder
+shows two attached organ modules with editable colour, size, count and
+variation plus the 23-organ library; Ecosystem Designer shows the workflow
+line, three placed instances, the edit-through-instance card, the forest
+species list and the export action. Review URL:
+`?window=authoring&authoring-tab=<tab>&authoring-demo=1`; desktop:
+`render_ui <theme> <out> --size <WxH> --authoring-tab <tab> --authoring-demo`.

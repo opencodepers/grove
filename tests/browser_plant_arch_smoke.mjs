@@ -10,7 +10,10 @@
 //   migrates a v1 species and prepares a mixed ecosystem entry,
 // - the morphology engines wasm export builds all ten engines with valid
 //   graphs, distinct shapes, deterministic seeds, variation and graph JSON,
-// - the Plant architecture review URL opens every tab in the browser build,
+// - the authoring wasm export runs the whole workflow (author, save species,
+//   place in an ecosystem, edit it there, export) in the browser build,
+// - the Plant architecture and Authoring workspace review URLs open every tab
+//   in the browser build,
 // - a custom species created in the browser is saved in localStorage with the
 //   shared descriptor format and can be reopened from the library list.
 //
@@ -104,12 +107,14 @@ async function main() {
         organs: await module.grove_organ_library_smoke_test(),
         species: await module.grove_species_descriptor_smoke_test(),
         engines: await module.grove_morphology_engines_smoke_test(),
+        authoring: await module.grove_authoring_smoke_test(),
       };
     });
     const graph = JSON.parse(reports.graph);
     const organs = JSON.parse(reports.organs);
     const species = JSON.parse(reports.species);
     const engines = JSON.parse(reports.engines);
+    const authoring = JSON.parse(reports.authoring);
     check(graph.ok === true, `plant graph smoke failed: ${reports.graph}`);
     check(graph.distinct_engines === true, `plant graph engines not distinct: ${reports.graph}`);
     check(graph.stable_ids === true, `plant graph ids not stable: ${reports.graph}`);
@@ -128,11 +133,22 @@ async function main() {
     for (const entry of engines.entries) {
       check(entry.ok === true, `engine ${entry.id} failed: ${JSON.stringify(entry)}`);
     }
+    check(authoring.ok === true, `authoring workspace smoke failed: ${reports.authoring}`);
+    check(authoring.workspaces === 5, `authoring workspaces was ${authoring.workspaces}`);
+    check(
+      Array.isArray(authoring.steps) && authoring.steps.length === 5,
+      `authoring steps were ${JSON.stringify(authoring.steps)}`,
+    );
+    check(authoring.linked_instances === 3, `authoring linked instances was ${authoring.linked_instances}`);
+    check(authoring.graph_changed === true, `authoring graph did not change: ${reports.authoring}`);
+    check(authoring.saved_round_trip === true, `authoring species did not round-trip: ${reports.authoring}`);
     console.log(
       `plant architecture in browser: graph ${graph.tree.axes} tree axes / ${graph.tree.organs} organs, ` +
         `${graph.forms.axes} form axes; organ library ${organs.definitions} defs / ${organs.kinds_covered} kinds / ` +
         `${organs.sample_triangles} tris; custom species ${species.id} (${species.json_bytes} bytes JSON); ` +
-        `${engines.engines} morphology engines / ${engines.distinct_shapes} shapes / ${engines.forms_covered} forms`,
+        `${engines.engines} morphology engines / ${engines.distinct_shapes} shapes / ${engines.forms_covered} forms; ` +
+        `authoring workflow ${authoring.steps.join(' > ')} (${authoring.linked_instances} linked instances, ` +
+        `${authoring.glb_bytes} bytes GLB)`,
     );
     check(errors.length === 0, `page errors after wasm smoke: ${errors.join(' | ')}`);
 
@@ -141,6 +157,8 @@ async function main() {
       '?species-library=bluebell&window=plant-arch&plant-arch-tab=graph&organ-demo=1&theme=light',
       '?species-library=bluebell&window=plant-arch&plant-arch-tab=organs&organ-demo=1&theme=dark',
       '?species-library=bluebell&window=plant-arch&plant-arch-tab=engines&theme=light',
+      '?species-library=lavender&window=authoring&authoring-tab=studio&theme=light',
+      '?species-library=lavender&window=authoring&authoring-tab=ecosystem&authoring-demo=1&theme=dark',
     ]) {
       await page.goto(new URL(query, base).toString(), { waitUntil: 'load', timeout: 120000 });
       await waitForBoot(page);

@@ -519,6 +519,9 @@ pub fn run() -> Result<(), JsValue> {
                                     "plant-arch" | "plant-architecture" => {
                                         app.state.open_plant_arch(0);
                                     }
+                                    "authoring" | "authoring-workspace" => {
+                                        app.state.open_authoring(0);
+                                    }
                                     other => review.notice(format!(
                                         "Ignored \"window\": unknown window \"{other}\"."
                                     )),
@@ -548,6 +551,32 @@ pub fn run() -> Result<(), JsValue> {
                                     app.state.open_plant_arch(0);
                                 }
                                 app.state.add_demo_organs();
+                            }
+                            // Authoring workspace review state: ?window=authoring,
+                            // ?authoring-tab=studio|designer|graph|organs|ecosystem,
+                            // ?authoring-demo=1.
+                            if let Some(tab) = review.text("authoring-tab") {
+                                let index = match tab.trim().to_ascii_lowercase().as_str() {
+                                    "studio" | "species-studio" | "species" | "0" => 0,
+                                    "designer" | "plant-designer" | "1" => 1,
+                                    "graph" | "procedural-graph" | "2" => 2,
+                                    "organs" | "organ-builder" | "custom-organ-builder" | "3" => 3,
+                                    "ecosystem" | "ecosystem-designer" | "4" => 4,
+                                    other => {
+                                        review.notice(format!(
+                                            "Ignored \"authoring-tab\": unknown tab \"{other}\"."
+                                        ));
+                                        0
+                                    }
+                                };
+                                app.state.open_authoring(index);
+                            }
+                            if review.switch("authoring-demo") == Some(true) {
+                                let tab = app.state.authoring_tab;
+                                app.state.open_authoring(tab);
+                                if let Err(error) = app.state.authoring_run_demo() {
+                                    review.notice(format!("Authoring demo failed: {error}"));
+                                }
                             }
                             if review.switch("custom-species-demo") == Some(true) {
                                 app.state.plant_arch_open = true;
@@ -1400,6 +1429,14 @@ pub fn species_descriptor_smoke_test() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_morphology_engines_smoke_test")]
 pub fn morphology_engines_smoke_test() -> String {
     crate::tree::morphology::morphology_smoke_report()
+}
+
+/// Browser smoke check for the unified authoring workspaces: author a plant,
+/// save the species, place it in an ecosystem, edit it there and export it,
+/// all through the same code the Authoring workspace window runs.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_authoring_smoke_test")]
+pub fn authoring_smoke_test() -> String {
+    crate::tree::authoring::authoring_smoke_report()
 }
 
 /// Browser export of the node shader check. The browser test calls

@@ -960,6 +960,16 @@ pub struct AppState {
     pub plant_arch_graph: Option<crate::tree::plant_graph::PlantGraph>,
     pub plant_arch_graph_fingerprint: u64,
     pub plant_arch_export_status: String,
+    /// Unified authoring workspace window: five connected workspaces on one
+    /// project, plant graph, species and ecosystem.
+    pub authoring_open: bool,
+    pub authoring_tab: usize,
+    pub authoring_status: String,
+    pub authoring_status_ok: bool,
+    pub authoring_project: Option<crate::tree::authoring::AuthoringProject>,
+    pub authoring_selected_instance: u32,
+    pub(crate) authoring_preview: Option<(u64, egui::TextureHandle)>,
+    pub authoring_preview_triangles: usize,
     pub(crate) leaf_texture_thumbs: std::collections::HashMap<&'static str, egui::TextureHandle>,
     pub individuals_status: String,
     /// True once the browser asked IndexedDB for stored individuals.
@@ -1435,6 +1445,14 @@ impl AppState {
             plant_arch_graph: None,
             plant_arch_graph_fingerprint: 0,
             plant_arch_export_status: String::new(),
+            authoring_open: false,
+            authoring_tab: 0,
+            authoring_status: String::new(),
+            authoring_status_ok: true,
+            authoring_project: None,
+            authoring_selected_instance: 0,
+            authoring_preview: None,
+            authoring_preview_triangles: 0,
             leaf_texture_thumbs: std::collections::HashMap::new(),
             individuals_status: String::new(),
             browser_individuals_loaded: false,
@@ -4730,6 +4748,338 @@ impl AppState {
         );
         self.plant_arch_status_ok = true;
         Ok(())
+    }
+
+    /// Open the unified authoring workspace on one of its five workspaces:
+    /// 0 Species Studio, 1 Plant Designer, 2 Procedural Graph, 3 Custom Organ
+    /// Builder, 4 Ecosystem Designer.
+    pub fn open_authoring(&mut self, tab: usize) {
+        self.authoring_open = true;
+        self.authoring_tab = tab.min(4);
+        self.authoring_status.clear();
+        self.authoring_status_ok = true;
+        self.ensure_authoring_project();
+    }
+
+    /// Make sure an authoring project exists for the live plant.
+    pub fn ensure_authoring_project(&mut self) {
+        if self.authoring_project.is_some() {
+            return;
+        }
+        let name = if self.plant_arch_species_name.trim().is_empty() {
+            "Authored plant".to_owned()
+        } else {
+            self.plant_arch_species_name.trim().to_owned()
+        };
+        let mut species = self.current_species_file(&name);
+        let _ = species.ensure_plant_graph();
+        let mut project = crate::tree::authoring::AuthoringProject::new(name, species);
+        let _ = project.rebuild_graph();
+        self.authoring_selected_instance = 0;
+        self.authoring_project = Some(project);
+    }
+
+    /// The live plant changed: rebuild the plant graph, the authoring project
+    /// species and the software preview from the same parameters.
+    pub fn authoring_live_changed(&mut self) {
+        self.params = self.params.clamped();
+        self.params_changed();
+        self.rebuild_if_changed();
+        self.refresh_plant_arch_graph();
+        self.authoring_preview = None;
+        self.authoring_sync_from_live_plant();
+    }
+
+    /// Copy the live plant into the authoring project species, keeping its id
+    /// so the ecosystem instances stay linked.
+    pub fn authoring_sync_from_live_plant(&mut self) {
+        self.ensure_authoring_project();
+        let Some(project) = self.authoring_project.as_ref() else {
+            return;
+        };
+        let name = project.species.name.clone();
+        let id = project.species.id.clone();
+        let form = project.species.form;
+        let engine = project.species.morphology.engine.clone();
+        let mut species = self.current_species_file(&name);
+        species.id = id;
+        if species.form != form || species.morphology.engine != engine {
+            species.morphology =
+                crate::tree::species_def::MorphologyDescriptor::for_form(species.form);
+        }
+        species.plant_graph = None;
+        if species.ensure_plant_graph().is_ok()
+            && let Some(project) = self.authoring_project.as_mut()
+        {
+            project.species = species;
+        }
+    }
+
+    /// Save the live plant as the project species in the custom species
+    /// library. Returns the saved species.
+    pub fn authoring_save_species(&mut self) -> Result<crate::species::SpeciesFile, String> {
+        self.ensure_authoring_project();
+        self.authoring_sync_from_live_plant();
+        let (name, old_id) = {
+            let project = self.authoring_project.as_ref().expect("project exists");
+            (project.species.name.clone(), project.species.id.clone())
+        };
+        self.plant_arch_species_name = name.clone();
+        let saved = self.create_plant_arch_custom_species()?;
+        let project = self.authoring_project.as_mut().expect("project exists");
+        project.species = saved.clone();
+        project.name = name;
+        if old_id != saved.id {
+            for instance in &mut project.instances {
+                if instance.species_id == old_id {
+                    instance.species_id = saved.id.clone();
+                }
+            }
+        }
+        project.record(format!("Saved species {} ({})", saved.name, saved.id));
+        self.authoring_status = self.plant_arch_status.clone();
+        self.authoring_status_ok = true;
+        Ok(saved)
+    }
+
+    /// Load a library species into the same project, relinking its ecosystem
+    /// instances to the new species id.
+    pub fn authoring_load_species(&mut self, id: &str) -> Result<(), String> {
+        let species = crate::tree::library::build_species(id)
+            .ok_or_else(|| format!("Species \"{id}\" is not in the library."))?;
+        self.ensure_authoring_project();
+        let old_id = self
+            .authoring_project
+            .as_ref()
+            .map(|project| project.species.id.clone())
+            .unwrap_or_default();
+        self.apply_plant_arch_species(species.clone());
+        if let Some(project) = self.authoring_project.as_mut() {
+            project.species = species.clone();
+            project.name = species.name.clone();
+            if old_id != species.id {
+                for instance in &mut project.instances {
+                    if instance.species_id == old_id {
+                        instance.species_id = species.id.clone();
+                    }
+                }
+            }
+            project.record(format!("Loaded species {} from the library", species.name));
+        }
+        self.authoring_preview = None;
+        Ok(())
+    }
+
+    /// Write the project species into the forest species list and rebuild the
+    /// forest so every placed tree follows it.
+    fn authoring_write_forest_species(&mut self, before: crate::tree::forest::ForestParams) {
+        self.ensure_authoring_project();
+        let Some(project) = self.authoring_project.as_ref() else {
+            return;
+        };
+        let species = project.species.clone();
+        if let Some(entry) = self.forest.species.iter_mut().find(|entry| {
+            entry
+                .definition
+                .as_ref()
+                .map(|definition| definition.id.as_str())
+                == Some(species.id.as_str())
+        }) {
+            entry.name = species.name.clone();
+            entry.definition = Some(species);
+        } else {
+            self.forest
+                .species
+                .push(crate::tree::forest::ForestSpecies::from_definition(
+                    species, 0.4,
+                ));
+        }
+        if self.scene_mode.is_forest() {
+            self.after_tree_edit(before);
+        } else {
+            self.forest_scene = None;
+        }
+    }
+
+    /// Save the project species and place three linked instances in the
+    /// ecosystem. The forest species list keeps a matching entry so Forest
+    /// mode shows the same plant.
+    pub fn authoring_place_in_ecosystem(&mut self) -> Result<usize, String> {
+        self.ensure_authoring_project();
+        let saved = self
+            .authoring_project
+            .as_ref()
+            .map(|project| {
+                project.species.plant_graph.is_some()
+                    && project
+                        .history
+                        .iter()
+                        .any(|step| step.starts_with("Saved species"))
+            })
+            .unwrap_or(false);
+        if !saved {
+            self.authoring_save_species()?;
+        }
+        let before = self.forest.clone();
+        self.use_custom_species_in_mixed_forest()?;
+        let project = self.authoring_project.as_mut().expect("project exists");
+        let already = project.instances.len();
+        let spots = [(0.0f32, 0.0f32, 4.0f32), (1.6, -0.4, 5.5), (-1.1, 1.0, 3.0)];
+        for (index, (x, z, age)) in spots.iter().enumerate() {
+            if index >= already {
+                project.place(*x, *z, *age);
+            }
+        }
+        let placed = project.linked_instances();
+        let name = project.species.name.clone();
+        let id = project.species.id.clone();
+        if let Some(first) = project.instances.first() {
+            self.authoring_selected_instance = first.id;
+        }
+        self.authoring_write_forest_species(before);
+        self.authoring_status = format!(
+            "Placed {placed} instances of “{name}” in the ecosystem. Each one links to species “{id}”."
+        );
+        self.authoring_status_ok = true;
+        Ok(placed)
+    }
+
+    /// Edit the placed species through one of its ecosystem instances: the
+    /// species height changes for every linked instance, the instance scale
+    /// only for that one. The live plant and the forest follow.
+    pub fn authoring_edit_instance(
+        &mut self,
+        instance_id: u32,
+        height: Option<f32>,
+        scale: Option<f32>,
+    ) -> Result<String, String> {
+        self.ensure_authoring_project();
+        let before = self.forest.clone();
+        let species = {
+            let project = self.authoring_project.as_mut().expect("project exists");
+            project.edit_instance(instance_id, height, scale)?;
+            project.species.clone()
+        };
+        let name = species.name.clone();
+        self.apply_plant_arch_species(species);
+        self.authoring_write_forest_species(before);
+        self.authoring_preview = None;
+        let new_height = self
+            .authoring_project
+            .as_ref()
+            .map(|project| project.species.generator.trunk_height)
+            .unwrap_or(0.0);
+        self.authoring_status = format!(
+            "Edited “{name}” through instance {instance_id}: species height {new_height:.2} m, all linked instances and the live plant updated."
+        );
+        self.authoring_status_ok = true;
+        Ok(self.authoring_status.clone())
+    }
+
+    /// Export the project plant and ecosystem: GLB, OBJ, ecosystem JSON and
+    /// project file. Desktop writes into the export folder; the browser build
+    /// downloads the files and keeps the ecosystem JSON in browser storage.
+    pub fn authoring_export_all(&mut self) -> Result<String, String> {
+        self.ensure_authoring_project();
+        let project = self.authoring_project.as_ref().expect("project exists");
+        project.validate()?;
+        let glb = project.export_glb()?;
+        let obj = project.export_obj()?;
+        let ecosystem = project.export_ecosystem_json()?;
+        let projection = project.to_json()?;
+        let id = project.species.id.clone();
+        let triangles = project.build_mesh().triangle_count();
+        #[cfg(not(target_arch = "wasm32"))]
+        let message = {
+            let dir = std::path::PathBuf::from(self.export_folder.trim());
+            std::fs::create_dir_all(&dir)
+                .map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
+            let glb_path = dir.join(format!("{id}.glb"));
+            let obj_path = dir.join(format!("{id}.obj"));
+            let eco_path = dir.join(format!("{id}_ecosystem.json"));
+            let project_path = dir.join(format!("{id}_authoring.json"));
+            std::fs::write(&glb_path, &glb)
+                .map_err(|error| format!("Cannot write {}: {error}", glb_path.display()))?;
+            std::fs::write(&obj_path, &obj)
+                .map_err(|error| format!("Cannot write {}: {error}", obj_path.display()))?;
+            std::fs::write(&eco_path, &ecosystem)
+                .map_err(|error| format!("Cannot write {}: {error}", eco_path.display()))?;
+            std::fs::write(&project_path, &projection)
+                .map_err(|error| format!("Cannot write {}: {error}", project_path.display()))?;
+            format!(
+                "Exported {id}.glb ({} bytes, {triangles} triangles), {id}.obj, {id}_ecosystem.json and {id}_authoring.json to {}.",
+                glb.len(),
+                dir.display()
+            )
+        };
+        #[cfg(target_arch = "wasm32")]
+        let message = {
+            let _ = crate::web::download(&format!("{id}.glb"), "model/gltf-binary", &glb);
+            let _ = crate::web::download(&format!("{id}.obj"), "text/plain", obj.as_bytes());
+            let _ = crate::web::download(
+                &format!("{id}_ecosystem.json"),
+                "application/json",
+                ecosystem.as_bytes(),
+            );
+            let _ = crate::web::download(
+                &format!("{id}_authoring.json"),
+                "application/json",
+                projection.as_bytes(),
+            );
+            crate::tree::species_def::store_browser_text("grove_authoring_ecosystem", &ecosystem)?;
+            format!(
+                "Exported {id}.glb ({} bytes, {triangles} triangles), {id}.obj, {id}_ecosystem.json and {id}_authoring.json to browser downloads and storage.",
+                glb.len()
+            )
+        };
+        if let Some(project) = self.authoring_project.as_mut() {
+            project.record("Exported GLB, OBJ and ecosystem JSON");
+        }
+        self.authoring_status = message.clone();
+        self.authoring_status_ok = true;
+        Ok(message)
+    }
+
+    /// Run the full authoring workflow for the review URL and the desktop
+    /// screenshots: load Lavender, rename it, save the species, place three
+    /// instances and edit the species through instance 2.
+    pub fn authoring_run_demo(&mut self) -> Result<(), String> {
+        self.ensure_authoring_project();
+        let fresh = self
+            .authoring_project
+            .as_ref()
+            .map(|project| project.instances.is_empty())
+            .unwrap_or(true);
+        if fresh {
+            self.authoring_load_species("lavender")?;
+            if let Some(project) = self.authoring_project.as_mut() {
+                project.species.name = "Studio lavender".to_owned();
+                project.species.id = "studio-lavender".to_owned();
+                project.name = "Studio lavender".to_owned();
+                project.history.clear();
+            }
+            self.plant_arch_species_name = "Studio lavender".to_owned();
+            let _ = self.authoring_save_species();
+            if let Some(project) = self.authoring_project.as_mut() {
+                project
+                    .record("Authored lavender with the Plant Designer and Custom Organ Builder");
+            }
+            self.authoring_place_in_ecosystem()?;
+            let second = self
+                .authoring_project
+                .as_ref()
+                .and_then(|project| project.instances.get(1).map(|instance| instance.id));
+            if let Some(id) = second {
+                self.authoring_edit_instance(id, Some(1.45), Some(1.1))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Refresh the custom species library after a save, so the Authoring
+    /// window lists newly saved species while a second window is open.
+    pub fn refresh_authoring_library(&mut self) {
+        self.refresh_plant_arch_library();
     }
 
     /// Open the leaf-mesh editor on the current plant: its saved custom leaf

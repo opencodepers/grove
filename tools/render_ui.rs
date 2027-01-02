@@ -216,6 +216,22 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             "--mixed-forest-demo" => {
                 options.mixed_forest_demo = true;
             }
+            "--authoring" => {
+                options.authoring = true;
+            }
+            "--authoring-tab" => {
+                index += 1;
+                options.authoring_tab = Some(
+                    args.get(index)
+                        .ok_or(
+                            "--authoring-tab needs studio, designer, graph, organs or ecosystem",
+                        )?
+                        .to_owned(),
+                );
+            }
+            "--authoring-demo" => {
+                options.authoring_demo = true;
+            }
             "--leaf-preset" => {
                 index += 1;
                 options.leaf_preset = Some(

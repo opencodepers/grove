@@ -130,6 +130,14 @@ pub struct RenderOptions {
     pub custom_species_demo: bool,
     /// Place the demo custom species in a mixed forest with Oak.
     pub mixed_forest_demo: bool,
+    /// Open the unified authoring workspace before the image.
+    pub authoring: bool,
+    /// Open the authoring workspace on this tab: studio, designer, graph,
+    /// organs or ecosystem.
+    pub authoring_tab: Option<String>,
+    /// Run the authoring workflow demo before the image: save the species,
+    /// place three instances and edit the species through one of them.
+    pub authoring_demo: bool,
     /// Turn on the sculpt tool, add a few dabs and show the brush ring.
     pub sculpt: bool,
     /// Sculpt brush mode for the image: push_pull, smooth, pinch or inflate.
@@ -430,6 +438,9 @@ impl Default for RenderOptions {
             organ_demo: false,
             custom_species_demo: false,
             mixed_forest_demo: false,
+            authoring: false,
+            authoring_tab: None,
+            authoring_demo: false,
             sculpt: false,
             sculpt_mode: None,
             variation_preset: None,
@@ -715,6 +726,26 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         state.create_plant_arch_custom_species()?;
         if options.mixed_forest_demo {
             state.use_custom_species_in_mixed_forest()?;
+        }
+    }
+    if options.authoring || options.authoring_tab.is_some() || options.authoring_demo {
+        let tab = match options.authoring_tab.as_deref() {
+            Some("studio") | Some("species-studio") | Some("species") | Some("0") => 0,
+            Some("designer") | Some("plant-designer") | Some("1") => 1,
+            Some("graph") | Some("procedural-graph") | Some("2") => 2,
+            Some("organs") | Some("organ-builder") | Some("custom-organ-builder") | Some("3") => 3,
+            Some("ecosystem") | Some("ecosystem-designer") | Some("4") => 4,
+            Some(other) => {
+                return Err(format!(
+                    "--authoring-tab needs studio, designer, graph, organs or ecosystem, not \"{other}\""
+                ));
+            }
+            None => 0,
+        };
+        state.open_authoring(tab);
+        if options.authoring_demo {
+            state.authoring_run_demo()?;
+            state.open_authoring(tab);
         }
     }
     if options.leaf_demo_library {

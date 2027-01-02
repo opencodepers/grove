@@ -1,6 +1,7 @@
 //! The tree: parameters, the generator, the presets, growth, LODs and the
 //! billboard. Nothing here knows about the window or the GPU.
 
+pub mod authoring;
 pub mod bake;
 pub mod billboard;
 pub mod competition;
