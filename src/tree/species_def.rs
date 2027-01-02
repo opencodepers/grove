@@ -120,8 +120,12 @@ pub struct ParameterRanges {
     pub trunk_height: Range,
     pub trunk_radius: Range,
     pub crown_spread: Range,
-    pub branch_angle: Range,
-    pub branch_count: Range,
+    /// Tree-only range; omitted from non-tree species files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_angle: Option<Range>,
+    /// Tree-only range; omitted from non-tree species files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_count: Option<Range>,
     pub foliage_size: Range,
     pub leaf_color: Range,
     pub lean: Range,
@@ -144,8 +148,8 @@ impl ParameterRanges {
             trunk_height: Range::symmetric(variation.trunk_height * amount),
             trunk_radius: Range::symmetric(variation.trunk_radius * amount),
             crown_spread: Range::symmetric(variation.crown_spread * amount),
-            branch_angle: Range::symmetric(variation.branch_angle * amount),
-            branch_count: Range::symmetric(variation.branch_count * amount),
+            branch_angle: Some(Range::symmetric(variation.branch_angle * amount)),
+            branch_count: Some(Range::symmetric(variation.branch_count * amount)),
             foliage_size: Range::symmetric(variation.foliage_size * amount),
             leaf_color: Range::symmetric(variation.leaf_color * amount),
             lean: Range::symmetric(variation.lean * amount),
@@ -154,13 +158,29 @@ impl ParameterRanges {
         }
     }
 
+    /// Keep only the parameter ranges that apply to this plant form.
+    /// Branches are tree-only; non-tree species carry the other eight ranges.
+    pub fn for_form(mut self, form: PlantForm) -> Self {
+        if form != PlantForm::Tree {
+            self.branch_angle = None;
+            self.branch_count = None;
+        }
+        self
+    }
+
     pub fn ranges(&self) -> [(&'static str, Range); 10] {
         [
             ("trunk_height", self.trunk_height),
             ("trunk_radius", self.trunk_radius),
             ("crown_spread", self.crown_spread),
-            ("branch_angle", self.branch_angle),
-            ("branch_count", self.branch_count),
+            (
+                "branch_angle",
+                self.branch_angle.unwrap_or(Range::new(0.0, 0.0)),
+            ),
+            (
+                "branch_count",
+                self.branch_count.unwrap_or(Range::new(0.0, 0.0)),
+            ),
             ("foliage_size", self.foliage_size),
             ("leaf_color", self.leaf_color),
             ("lean", self.lean),
@@ -506,7 +526,8 @@ pub fn migrate_species(species: &mut SpeciesFile, source_version: u32) {
     species.generator.organs = species.organs.clone();
     if source_version < 2 {
         species.parameter_ranges =
-            ParameterRanges::from_variation(&species.variation, &species.generator);
+            ParameterRanges::from_variation(&species.variation, &species.generator)
+                .for_form(species.form);
         species.tolerances = EnvironmentalTolerances::default();
         species.growth = GrowthBehaviour::from_legacy(species.lifespan, species.growth_rate);
         species.phenology = Phenology::for_plant(species.generator.evergreen, species.form);
@@ -518,6 +539,7 @@ pub fn migrate_species(species: &mut SpeciesFile, source_version: u32) {
             species.plant_graph = Some(migrated);
         }
     }
+    species.parameter_ranges = species.parameter_ranges.clone().for_form(species.form);
     species.version = SPECIES_VERSION;
 }
 
@@ -536,6 +558,7 @@ pub fn sync_species_descriptor(species: &mut SpeciesFile) {
     species.growth.lifespan = species.lifespan;
     species.growth.growth_rate = species.growth_rate;
     species.morphology.form = species.form;
+    species.parameter_ranges = std::mem::take(&mut species.parameter_ranges).for_form(species.form);
 }
 
 /// Validate a species descriptor and every block it composes.
@@ -631,7 +654,8 @@ pub fn create_custom_species(
     species.morphology.notes = "User-created species descriptor.".to_owned();
     species.organs = species.generator.organs.clone();
     species.parameter_ranges =
-        ParameterRanges::from_variation(&species.variation, &species.generator);
+        ParameterRanges::from_variation(&species.variation, &species.generator)
+            .for_form(species.form);
     species.growth.lifespan = species.lifespan;
     species.growth.growth_rate = species.growth_rate;
     species.phenology = Phenology::for_plant(params.evergreen, params.form);

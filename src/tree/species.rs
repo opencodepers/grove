@@ -596,7 +596,8 @@ impl SpeciesFile {
             organs: generator.organs.clone(),
             parameter_ranges: crate::tree::species_def::ParameterRanges::from_variation(
                 &variation, &generator,
-            ),
+            )
+            .for_form(params.form),
             tolerances: crate::tree::species_def::EnvironmentalTolerances::default(),
             growth: crate::tree::species_def::GrowthBehaviour::from_legacy(
                 crate::tree::growth::default_lifespan(),

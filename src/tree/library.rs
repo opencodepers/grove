@@ -390,7 +390,7 @@ fn file(
         id: crate::tree::species_def::slugify(name),
         morphology: crate::tree::species_def::MorphologyDescriptor::for_form(form),
         organs,
-        parameter_ranges: crate::tree::species_def::ParameterRanges::default(),
+        parameter_ranges: crate::tree::species_def::ParameterRanges::default().for_form(form),
         tolerances: crate::tree::species_def::EnvironmentalTolerances::default(),
         growth: crate::tree::species_def::GrowthBehaviour::from_legacy(lifespan, growth_rate),
         phenology: crate::tree::species_def::Phenology::for_plant(evergreen, form),

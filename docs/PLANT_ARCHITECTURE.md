@@ -27,7 +27,7 @@ and `src/tree/forms.rs`.
 | `organs` | Organ attachments: organ kind, library organ id, host axis/segment and position, attachment point, orientation, scale, material slot, colour and variation seed. |
 | `surfaces` | Named plant surfaces such as `surface:<owner>:bark`, `:leaf`, `:petal`, `:fruit`. |
 | `growth` | Growth state: growth amount, stage, age, vigour and season. |
-| `traits` | Typed plant traits (booleans, numbers, strings and strings lists) such as form, leaf shape, evergreen, lifespan, spread, trunk height and base radius. |
+| `traits` | Typed plant traits (booleans, numbers, strings and strings lists) such as form, leaf shape, evergreen, lifespan, spread, trunk height and base radius. Tree graphs also carry `levels` and `stems`; non-tree graphs omit those tree-only names. |
 | `segments` | Stored inside each axis; every segment has its own stable id, start/end points, radii and length. |
 
 **Stable element IDs.** IDs use the owning engine and a deterministic index, so
@@ -180,8 +180,6 @@ used by built-in and custom species. `SpeciesFile` serializes these fields:
     "trunk_height": { "min": 0.7, "max": 1.5 },
     "trunk_radius": { "min": 0.8, "max": 1.2 },
     "crown_spread": { "min": 0.7, "max": 1.3 },
-    "branch_angle": { "min": 0.8, "max": 1.2 },
-    "branch_count": { "min": 0.8, "max": 1.2 },
     "foliage_size": { "min": 0.7, "max": 1.3 },
     "leaf_color": { "min": -0.2, "max": 0.2 },
     "lean": { "min": -0.1, "max": 0.1 },
@@ -219,7 +217,10 @@ used by built-in and custom species. `SpeciesFile` serializes these fields:
 
 (The sketch omits the full legacy `variation`, `TreeParams`, `Materials`,
 `OrganModule` and `PlantGraph` fields; real files are written by
-`SpeciesFile::to_json`.)
+`SpeciesFile::to_json`. Trees carry all 10 parameter ranges; non-tree forms
+omit the two tree-only ranges `branch_angle` and `branch_count` so their files
+keep only fields for their form. `ParameterRanges::ranges()` still reports 10
+entries with neutral branch defaults for the UI and validation.)
 
 **Validation.** `validate_species(&species)` checks, with clear messages:
 
@@ -230,7 +231,8 @@ used by built-in and custom species. `SpeciesFile` serializes these fields:
 - every organ module has a known library id, a compatible host rule, a valid
   material slot (`leaf`, `bark`, `petal`, `fruit`) and finite clamped parameters;
 - `generator.organs` equals the descriptor `organs` list;
-- every parameter range is finite with `min <= max`;
+- every parameter range is finite with `min <= max` (trees carry all 10;
+  non-tree species omit the tree-only `branch_angle` and `branch_count`);
 - tolerances are ordered pairs with elevation in -1500..6000 m, slope 0..90,
   moisture and light 0..1 and finite temperatures;
 - growth lifespan and rate are finite and positive, vigour and apical dominance

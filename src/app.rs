@@ -4545,7 +4545,8 @@ impl AppState {
         species.parameter_ranges = crate::tree::species_def::ParameterRanges::from_variation(
             &species.variation,
             &species.generator,
-        );
+        )
+        .for_form(species.form);
         species.phenology =
             crate::tree::species_def::Phenology::for_plant(self.params.evergreen, self.params.form);
         let base = crate::tree::species_def::slugify(&name);

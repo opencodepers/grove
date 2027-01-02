@@ -1096,11 +1096,16 @@ pub fn plant_traits(params: &TreeParams) -> BTreeMap<String, TraitValue> {
         TraitValue::Number(params.base_radius),
     );
     traits.insert("spread".to_owned(), TraitValue::Number(params.spread));
-    traits.insert(
-        "levels".to_owned(),
-        TraitValue::Number(params.levels as f32),
-    );
-    traits.insert("stems".to_owned(), TraitValue::Number(params.stems as f32));
+    // Branching levels and stem counts belong to the branching tree engine.
+    // Other forms use their own axis/stem structure and keep the trait list
+    // free of tree-only names.
+    if params.form == PlantForm::Tree {
+        traits.insert(
+            "levels".to_owned(),
+            TraitValue::Number(params.levels as f32),
+        );
+        traits.insert("stems".to_owned(), TraitValue::Number(params.stems as f32));
+    }
     traits.insert("evergreen".to_owned(), TraitValue::Flag(params.evergreen));
     traits.insert(
         "leaf_shape".to_owned(),
