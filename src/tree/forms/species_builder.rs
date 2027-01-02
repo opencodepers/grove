@@ -117,6 +117,7 @@ pub(super) fn build_named(
         ),
         "red_ti" => build_cane(params, rng, tubes, cards, blooms, main_tubes),
         "hibiscus" => build_hibiscus(params, rng, tubes, cards, blooms, main_tubes),
+        "rhododendron" => build_rhododendron(params, rng, tubes, cards, blooms, main_tubes),
         "clover" => build_clover(params, rng, tubes, cards, main_tubes),
         _ => return false,
     }
@@ -1339,6 +1340,249 @@ fn build_clover(
                 tint: [tint[0] * 0.8, tint[1] * 0.8, tint[2] * 0.8],
                 cell: (10 + (i % 2) as u32 * 4) % 16,
             });
+        }
+    }
+}
+
+/// A rhododendron: a rounded evergreen dome of bowing woody stems, each
+/// carrying whorls of broad leathery leaves along its length and a truss of
+/// funnel-shaped pink-magenta blooms at the tip. Unlike the upright hibiscus
+/// canes, the stems recurve upward at the tip so the shrub reads as one dome.
+fn build_rhododendron(
+    params: &TreeParams,
+    rng: &mut Rng,
+    tubes: &mut Vec<FormTube>,
+    cards: &mut Vec<FormCard>,
+    blooms: &mut Vec<Bloom>,
+    main_tubes: &mut usize,
+) {
+    let height = params.trunk_height.clamp(0.4, 4.0);
+    let base_radius = params.base_radius.clamp(0.008, 0.30);
+    let fill = if params.leaf_fill.is_finite() {
+        params.leaf_fill.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let leaf_size = params.leaf_size.clamp(0.06, 0.9) * (1.0 - 0.22 * fill);
+    let stem_radius = base_radius * (1.0 - 0.22 * fill);
+    let aspect = params.leaf_aspect.clamp(0.14, 0.8);
+    let density = params.leaf_density.clamp(0.0, 1.0);
+    let seed_spread = 0.88 + 0.26 * (phase_of(params.seed, 5, Vec3::ZERO) / TAU);
+    let seed_height = 0.92 + 0.16 * (phase_of(params.seed, 11, Vec3::ZERO) / TAU);
+    let height = height * seed_height;
+    let stems = (4.0 + density * 3.0).round().clamp(3.0, 8.0) as usize;
+    let segments = 8usize;
+    let sides = params.radial_segments.clamp(5, 8);
+    let mut card_index = 0usize;
+    *main_tubes = stems;
+
+    let bloom_style = BloomStyle {
+        petal_tint: [
+            params.flower_tint[0] * 10.9,
+            params.flower_tint[1] * 1.58,
+            params.flower_tint[2] * 1.40,
+        ],
+        throat_tint: [
+            params.flower_tint[0] * 10.9,
+            2.6 + params.flower_tint[1] * 2.2,
+            1.4 + params.flower_tint[2] * 1.34,
+        ],
+        cell: 3,
+        petals: 5,
+        stamen: 0.52,
+        stamen_tint: [
+            params.flower_tint[0] * 10.9,
+            3.1 + params.flower_tint[1] * 2.56,
+            1.8 + params.flower_tint[2] * 1.74,
+        ],
+        cup: 0.68,
+        reflex: -0.22,
+        swirl: 0.18,
+    };
+
+    for s in 0..stems {
+        let az = TAU * s as f32 / stems as f32 + rng.range(-0.35, 0.35);
+        let outward = Vec3::new(az.cos(), 0.0, az.sin());
+        let side = Vec3::new(-az.sin(), 0.0, az.cos());
+        let fan = (rng.range(0.34, 0.56) + params.spread.clamp(0.0, 1.0) * 0.26) * seed_spread;
+        let length = height * rng.range(0.84, 1.08);
+        let root = outward * rng.range(0.03, 0.10) + Vec3::Y * 0.004;
+        let mut spine = Vec::with_capacity(segments + 1);
+        let mut radii = Vec::with_capacity(segments + 1);
+        let mut point = root;
+        spine.push(point);
+        radii.push(stem_radius);
+        for step in 1..=segments {
+            let t = (step as f32 - 0.5) / segments as f32;
+            // Bow out through the middle, then turn up at the tip: a dome.
+            let angle = fan * (0.25 + 0.95 * (1.0 - t).powf(1.4));
+            let wave = params.gnarl * 0.09 * (t * 3.0 + s as f32 * 1.3).sin();
+            let dir = safe_normalize(
+                outward * angle.sin() + Vec3::Y * angle.cos() + side * wave,
+                Vec3::Y,
+            );
+            point += dir * (length / segments as f32);
+            spine.push(point);
+            radii.push((stem_radius * (1.0 - 0.62 * t)).max(0.003));
+        }
+        let phase = phase_of(params.seed, s * 23 + 7, root);
+        let stem = push_tube(
+            tubes,
+            FormTube {
+                spine: spine.clone(),
+                radii,
+                sides,
+                cap_start: true,
+                cap_end: true,
+                uv_scale: 2.0,
+                sway: Sway {
+                    start: 0.0,
+                    end: 0.46,
+                    phase_start: phase,
+                    phase_end: phase,
+                },
+                parent: None,
+            },
+        );
+        // Whorls of three to four broad leaves sit at every node and turn
+        // around the stem, as a rhododendron's leaves do.
+        let nodes = (6.0 + density * 5.0 + fill * 5.0).round().clamp(6.0, 20.0) as usize;
+        let per_node = if fill > 0.15 {
+            3 + (fill * 1.6).round() as usize
+        } else {
+            2
+        };
+        for n in 0..nodes {
+            let t = 0.10 + 0.82 * ((n as f32 + 0.5) / nodes as f32);
+            let (position, tangent) = sample_spine(&spine, t);
+            for ring in 0..per_node {
+                let leaf_az = TAU * (n as f32 * 0.618_034 + ring as f32 / per_node as f32)
+                    + s as f32 * 0.7
+                    + rng.range(-0.22, 0.22);
+                let leaf_out = Vec3::new(leaf_az.cos(), 0.0, leaf_az.sin());
+                let leaf_length = leaf_size * rng.range(0.85, 1.16) * (1.02 - 0.16 * t);
+                let long_dir = safe_normalize(
+                    leaf_out * 0.92 + Vec3::Y * (0.16 - 0.28 * t) + tangent * 0.15,
+                    leaf_out,
+                );
+                let normal = blade_normal(long_dir, leaf_out, tangent.cross(leaf_out), rng, 0.46);
+                let center = position + leaf_out * (leaf_length * 0.44) + Vec3::Y * 0.01;
+                card_index += 1;
+                push_leaf(
+                    params,
+                    rng,
+                    cards,
+                    card_index,
+                    center,
+                    long_dir,
+                    normal,
+                    leaf_length,
+                    aspect,
+                    0.26,
+                    0.20,
+                    0.16 + 0.40 * t,
+                    root,
+                    stem,
+                    0.14,
+                );
+            }
+        }
+        // A rounded truss of blooms sits on the stem tip.
+        let (tip, tip_dir) = sample_spine(&spine, 0.985);
+        let truss = (3 + (density * 2.6).round() as usize).clamp(3, 6);
+        for b in 0..truss {
+            let bloom_az = TAU * b as f32 / truss as f32 + s as f32 * 0.6 + rng.range(-0.25, 0.25);
+            let b_out = Vec3::new(bloom_az.cos(), 0.0, bloom_az.sin());
+            let bdir = safe_normalize(
+                b_out * rng.range(0.32, 0.52) + Vec3::Y * 0.85 + tip_dir * 0.20,
+                Vec3::Y,
+            );
+            let size = leaf_size * rng.range(1.05, 1.32);
+            push_bloom(
+                rng,
+                tubes,
+                blooms,
+                &bloom_style,
+                stem,
+                tip + Vec3::Y * (size * 0.04),
+                bdir,
+                size,
+                0.34,
+                phase_of(params.seed, 400 + s * 9 + b, tip),
+                root,
+            );
+        }
+        // One to three short side shoots carry a few leaves and one bloom.
+        let shoots = (1 + (density * 2.0).round() as usize).clamp(1, 4);
+        for k in 0..shoots {
+            let t = 0.36 + 0.34 * (k as f32 + 0.5) / shoots as f32;
+            let (position, _tangent) = sample_spine(&spine, t);
+            let shoot_az = az + if k % 2 == 0 { 1.15 } else { -1.15 } + rng.range(-0.3, 0.3);
+            let shoot_out = Vec3::new(shoot_az.cos(), 0.0, shoot_az.sin());
+            let shoot_len = height * rng.range(0.13, 0.20);
+            let tip2 = position + shoot_out * shoot_len + Vec3::Y * (shoot_len * 0.45);
+            let mid = position + shoot_out * (shoot_len * 0.5) + Vec3::Y * (shoot_len * 0.14);
+            let shoot_tube = push_tube(
+                tubes,
+                FormTube {
+                    spine: vec![position, mid, tip2],
+                    radii: vec![stem_radius * 0.46, stem_radius * 0.34, stem_radius * 0.20],
+                    sides: 5,
+                    cap_start: false,
+                    cap_end: true,
+                    uv_scale: 2.0,
+                    sway: Sway {
+                        start: 0.3,
+                        end: 0.58,
+                        phase_start: phase,
+                        phase_end: phase,
+                    },
+                    parent: Some(stem),
+                },
+            );
+            let shoot_leaves = 2 + (fill * 2.0).round() as usize;
+            for leaf_k in 0..shoot_leaves {
+                let lx_az = shoot_az
+                    + (leaf_k as f32 - (shoot_leaves as f32 - 1.0) * 0.5) * 1.5
+                    + rng.range(-0.25, 0.25);
+                let lx_out = Vec3::new(lx_az.cos(), 0.0, lx_az.sin());
+                let lx_len = leaf_size * rng.range(0.78, 1.0);
+                let frac = 0.28 + 0.48 * (leaf_k as f32 / shoot_leaves.max(2) as f32);
+                let at = position.lerp(tip2, frac);
+                card_index += 1;
+                push_leaf(
+                    params,
+                    rng,
+                    cards,
+                    card_index,
+                    at + lx_out * (lx_len * 0.42),
+                    lx_out * 0.92 + Vec3::Y * 0.16,
+                    Vec3::Y * 0.85 + lx_out * 0.35,
+                    lx_len,
+                    aspect,
+                    0.26,
+                    0.22,
+                    0.36 + 0.18 * leaf_k as f32,
+                    position,
+                    shoot_tube,
+                    0.14,
+                );
+            }
+            let size = leaf_size * rng.range(0.92, 1.12);
+            let bdir = safe_normalize(shoot_out * 0.42 + Vec3::Y * 0.88, Vec3::Y);
+            push_bloom(
+                rng,
+                tubes,
+                blooms,
+                &bloom_style,
+                shoot_tube,
+                tip2,
+                bdir,
+                size,
+                0.42,
+                phase_of(params.seed, 600 + s * 7 + k, tip2),
+                position,
+            );
         }
     }
 }

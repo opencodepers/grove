@@ -3,7 +3,7 @@
 // It serves the built browser app (`dist-web`, make it with
 // `tools/build-web.sh dist-web`), opens it in Chromium through Playwright and
 // calls `grove_species_library_smoke_test()` on the wasm module. That export
-// runs the same Rust smoke report as the desktop test: every one of the 44
+// runs the same Rust smoke report as the desktop test: every one of the 58
 // built-in species builds a mesh, builds a real leaf mesh, renders a non-blank
 // software thumbnail, and writes a GLB and an OBJ in memory in the browser.
 //
@@ -97,13 +97,13 @@ async function main() {
       return await module.grove_species_library_smoke_test();
     });
     const report = JSON.parse(text);
-    check(report.species === 57, `expected 57 species: ${text}`);
+    check(report.species === 58, `expected 58 species: ${text}`);
     check(report.groups === 11, `expected 11 groups: ${text}`);
-    check(report.built === 57, `expected 57 built meshes: ${text}`);
-    check(report.rendered === 57, `expected 57 software thumbnails: ${text}`);
-    check(report.distinct_shapes === 57, `expected 57 distinct shapes: ${text}`);
-    check(report.glb_exports === 57, `expected 57 GLB exports in the browser: ${text}`);
-    check(report.obj_exports === 57, `expected 57 OBJ exports in the browser: ${text}`);
+    check(report.built === 58, `expected 58 built meshes: ${text}`);
+    check(report.rendered === 58, `expected 58 software thumbnails: ${text}`);
+    check(report.distinct_shapes === 58, `expected 58 distinct shapes: ${text}`);
+    check(report.glb_exports === 58, `expected 58 GLB exports in the browser: ${text}`);
+    check(report.obj_exports === 58, `expected 58 OBJ exports in the browser: ${text}`);
     check(Array.isArray(report.failed) && report.failed.length === 0, `failed: ${text}`);
     check(errors.length === 0, `page errors: ${errors.join(' | ')}`);
     console.log(
@@ -111,14 +111,21 @@ async function main() {
         `${report.glb_exports} GLB and ${report.obj_exports} OBJ exports, ${report.species} species in ${report.groups} groups`,
     );
 
-    // The review URL opens the Species browser filtered to the palms, so the
+    // The review URL opens the Species browser filtered to a group, so the
     // UI state used for the browser screenshots is checked to boot cleanly.
-    const review = new URL('?window=species-browser&species-group=palm&theme=light', base).toString();
-    await page.goto(review, { waitUntil: 'load', timeout: 120000 });
-    await waitForBoot(page);
-    await page.waitForTimeout(1500);
-    check(errors.length === 0, `page errors on the filtered Species browser: ${errors.join(' | ')}`);
-    console.log('filtered Species browser URL opened with no page errors');
+    // Palms, succulents and colonies cover an old group and the new pass-9
+    // groups with their new species.
+    for (const group of ['palm', 'succulent', 'colony']) {
+      const review = new URL(
+        `?window=species-browser&species-group=${group}&theme=light`,
+        base,
+      ).toString();
+      await page.goto(review, { waitUntil: 'load', timeout: 120000 });
+      await waitForBoot(page);
+      await page.waitForTimeout(1200);
+      check(errors.length === 0, `page errors on the filtered Species browser (${group}): ${errors.join(' | ')}`);
+    }
+    console.log('filtered Species browser URLs opened with no page errors');
   } finally {
     await browser.close();
     if (owned) {

@@ -196,9 +196,10 @@ and limits: [`PLANT_ARCHITECTURE.md`](PLANT_ARCHITECTURE.md).
 
 ## New in 0.25.0: morphology engine species
 
-The library grows from 44 to 57 built-in species across eleven groups. The
-thirteen new species sit on the specialised morphology engines and each one
-has its own structure, organ combination, panel, materials, palette,
+The library grows from 44 to 58 built-in species across eleven groups. The
+fourteen new species cover every one of the ten morphology engines: thirteen
+sit on the specialised engines and Rhododendron sits on the legacy `forms`
+engine. Each one has its own structure, organ combination, panel, materials, palette,
 variation seed, software thumbnail and export path. None reuses another
 species' mesh with a new name or colour.
 
@@ -206,7 +207,7 @@ species' mesh with a new name or colour.
 | --- | --- | --- |
 | Trees | 17 | the previous 16 plus Blackthorn |
 | Palms | 3 | Coconut Palm, Windmill Palm, Areca Palm |
-| Shrubs | 6 | Hawthorn, Hazel, Gorse, Common Juniper, Boxwood, Red Ti plant |
+| Shrubs | 7 | Hawthorn, Hazel, Gorse, Common Juniper, Boxwood, Red Ti plant, Rhododendron |
 | Climbers | 4 | Ivy, Bramble, Honeysuckle, Grape vine |
 | Grasses | 5 | Meadow grass, Reeds, Bamboo, Marram grass, Blue fescue |
 | Herbs | 3 | Lavender, Dandelion, Lily of the valley |
@@ -231,14 +232,18 @@ species' mesh with a new name or colour.
 | Cattail | Aquatic | `aquatic` | `cattail` | Stand of tall strap leaves around stalks with brown velvet seed heads and spikes. |
 | Moss cushion | Colony | `colony` | `moss_cushion` | Low mat, solid core dome, a dense pack of tiny leafy spires and star shoot cards. |
 | Lichen patch | Colony | `colony` | `lichen_patch` | Low mat with flat wavy crust lobes, scale cards, upright cup stalks and pale discs. |
+| Rhododendron | Shrub | `forms` | `rhododendron` | Rounded evergreen dome of bowing stems with whorled leathery leaf cards and pink-magenta bloom trusses. |
 
 Engine species keep the species file format: `form` and `morphology.engine`
 match the owning engine, `plant_graph.engine` equals the engine id, and the
 form's generator keys (including `species_builder`) round-trip through
 `species save` and reload. `tests/library.rs` checks every species for its
 own fingerprint, bark and leaf geometry, palette and autumn colour, software
-thumbnail, glTF/OBJ export, mixed-forest build and smoke report (57 species,
-11 groups, 57 distinct shapes). `tests/morphology_engines.rs` checks every
+thumbnail, glTF/OBJ export, mixed-forest build and smoke report (58 species,
+11 groups, 58 distinct shapes). `new_species_cover_every_morphology_engine_with_own_structure`
+checks that the new pass-9 species cover all ten engines, each with a unique
+mesh and software thumbnail, editable parameters that change the mesh,
+deterministic variation and a winter/summer difference. `tests/morphology_engines.rs` checks every
 engine's sample species for deterministic seeds, variation and round trips.
 
 Library species whose form belongs to a specialised engine load that engine

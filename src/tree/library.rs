@@ -2947,6 +2947,72 @@ fn red_ti() -> SpeciesFile {
     )
 }
 
+/// A rhododendron: a rounded evergreen dome of bowing woody stems with
+/// whorls of broad leathery leaves and trusses of pink-magenta funnel blooms,
+/// built by the legacy forms engine's named shrub builder.
+fn rhododendron() -> SpeciesFile {
+    let params = TreeParams {
+        species_builder: "rhododendron".to_owned(),
+        form: PlantForm::Shrub,
+        seed: 144_440,
+        evergreen: true,
+        trunk_height: 1.9,
+        base_radius: 0.048,
+        taper: 0.6,
+        curve: 0.2,
+        lean_degrees: 2.0,
+        spread: 0.55,
+        branch_droop: 0.26,
+        gnarl: 0.22,
+        stems: 5,
+        branch_count: 6,
+        split_angle: 42.0,
+        leaf_density: 0.95,
+        leaf_size: 0.32,
+        leaf_aspect: 0.30,
+        leaf_shape_kind: LeafShapeKind::Broad,
+        leaf_fold_degrees: 12.0,
+        leaf_roll_degrees: 24.0,
+        leaf_pitch_degrees: 22.0,
+        leaf_scale_variation: 0.2,
+        leaf_tint_amount: 0.18,
+        leaf_placement: LeafPlacement::Mesh,
+        leaf_count_per_meter: 24.0,
+        leaf_gap: 0.1,
+        leaf_fill: 0.6,
+        flower_tint: [1.9, 0.5, 2.3],
+        radial_segments: 7,
+        segments_per_branch: 7,
+        organs: vec![organ("surface.lenticel", 1)],
+        ..TreeParams::default()
+    };
+    file(
+        "Rhododendron",
+        PlantForm::Shrub,
+        params,
+        leaf_tex(
+            materials(
+                [0.24, 0.18, 0.14],
+                [0.16, 0.29, 0.14],
+                palette(
+                    Some([0.24, 0.37, 0.18]),
+                    Some([0.16, 0.29, 0.14]),
+                    [0.34, 0.29, 0.17],
+                    Some([0.14, 0.25, 0.15]),
+                ),
+                0.58,
+                0.44,
+                0.14,
+                0.22,
+            ),
+            "builtin:leaf_broadleaf",
+        ),
+        58.0,
+        1.4,
+        variation(144_440, PlantForm::Shrub, 0.09),
+    )
+}
+
 /// A hibiscus: a leafy flowering shrub with broad leaves and bright red
 /// trumpet blooms.
 fn hibiscus() -> SpeciesFile {
@@ -4115,6 +4181,15 @@ pub fn all() -> Vec<LibrarySpecies> {
             build: red_ti,
         },
         LibrarySpecies {
+            id: "rhododendron",
+            name: "Rhododendron",
+            family: "Heath family · Ericaceae",
+            group: SpeciesGroup::Shrub,
+            summary: "Rounded evergreen dome of bowing stems with whorled leathery leaves and pink-magenta bloom trusses.",
+            params: SHRUB_PANEL,
+            build: rhododendron,
+        },
+        LibrarySpecies {
             id: "hibiscus",
             name: "Hibiscus",
             family: "Mallow family · Malvaceae",
@@ -4418,12 +4493,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_library_has_fifty_seven_species_across_eleven_groups() {
+    fn the_library_has_fifty_eight_species_across_eleven_groups() {
         let species = all();
-        assert_eq!(species.len(), 57);
+        assert_eq!(species.len(), 58);
         assert_eq!(group(SpeciesGroup::Tree).len(), 17);
         assert_eq!(group(SpeciesGroup::Palm).len(), 3);
-        assert_eq!(group(SpeciesGroup::Shrub).len(), 6);
+        assert_eq!(group(SpeciesGroup::Shrub).len(), 7);
         assert_eq!(group(SpeciesGroup::Climber).len(), 4);
         assert_eq!(group(SpeciesGroup::Grass).len(), 5);
         assert_eq!(group(SpeciesGroup::Herb).len(), 3);
@@ -4467,7 +4542,8 @@ mod tests {
                 "Gorse",
                 "Common Juniper",
                 "Boxwood",
-                "Red Ti plant"
+                "Red Ti plant",
+                "Rhododendron"
             ]
         );
         assert_eq!(
@@ -4507,7 +4583,7 @@ mod tests {
             4,
             "three palms and the maple's palmate leaves"
         );
-        assert_eq!(search("").len(), 57);
+        assert_eq!(search("").len(), 58);
     }
 
     #[test]

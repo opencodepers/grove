@@ -38,10 +38,10 @@ fn fingerprint(mesh: &grove::mesh::TreeMesh) -> u64 {
 #[test]
 fn every_library_species_builds_its_own_shape_and_materials() {
     let entries = library::all();
-    assert_eq!(entries.len(), 57);
+    assert_eq!(entries.len(), 58);
     assert_eq!(library::group(SpeciesGroup::Tree).len(), 17);
     assert_eq!(library::group(SpeciesGroup::Palm).len(), 3);
-    assert_eq!(library::group(SpeciesGroup::Shrub).len(), 6);
+    assert_eq!(library::group(SpeciesGroup::Shrub).len(), 7);
     assert_eq!(library::group(SpeciesGroup::Climber).len(), 4);
     assert_eq!(library::group(SpeciesGroup::Grass).len(), 5);
     assert_eq!(library::group(SpeciesGroup::Herb).len(), 3);
@@ -112,11 +112,11 @@ fn every_library_species_builds_its_own_shape_and_materials() {
         );
         panels.insert(entry.params.as_ptr() as usize);
     }
-    assert_eq!(shapes.len(), 57, "every species has its own shape");
+    assert_eq!(shapes.len(), 58, "every species has its own shape");
     assert!(colours.len() >= 24, "species share too many leaf colours");
     assert!(autumns.len() >= 24, "species share too many autumn colours");
     assert!(panels.len() >= 8, "species share too few panels");
-    assert_eq!(variation_seeds.len(), 57);
+    assert_eq!(variation_seeds.len(), 58);
 }
 
 fn parameters_for_form_are_sane(params: &grove::model::TreeParams) -> bool {
@@ -401,6 +401,7 @@ const NEW_SPECIES: &[&str] = &[
     "cattail",
     "moss_cushion",
     "lichen_patch",
+    "rhododendron",
 ];
 
 fn leaf_mesh_fingerprint(mesh: &grove::mesh::TreeMesh) -> u64 {
@@ -418,7 +419,7 @@ fn every_new_species_has_its_own_leaf_mesh_colours_and_season_response() {
     use grove::model::{LeafPlacement, PlantForm};
     use grove::tree::season::{self, Season};
 
-    assert_eq!(NEW_SPECIES.len(), 35);
+    assert_eq!(NEW_SPECIES.len(), 36);
     let mut leaf_shapes = BTreeSet::new();
     let mut foliage_fingerprints = BTreeSet::new();
     for id in NEW_SPECIES {
@@ -538,15 +539,15 @@ fn the_library_smoke_report_proves_viewport_render_exports_and_browser_parity() 
             "smoke report misses {key}: {text}"
         );
     }
-    assert_eq!(report["species"], 57);
+    assert_eq!(report["species"], 58);
     assert_eq!(report["groups"], 11);
-    assert_eq!(report["built"], 57, "{text}");
-    assert_eq!(report["rendered"], 57, "software thumbnails: {text}");
-    assert_eq!(report["distinct_shapes"], 57, "{text}");
-    assert_eq!(report["leaf_meshes"], 57, "{text}");
-    assert_eq!(report["autumn_responses"], 57, "{text}");
-    assert_eq!(report["glb_exports"], 57, "{text}");
-    assert_eq!(report["obj_exports"], 57, "{text}");
+    assert_eq!(report["built"], 58, "{text}");
+    assert_eq!(report["rendered"], 58, "software thumbnails: {text}");
+    assert_eq!(report["distinct_shapes"], 58, "{text}");
+    assert_eq!(report["leaf_meshes"], 58, "{text}");
+    assert_eq!(report["autumn_responses"], 58, "{text}");
+    assert_eq!(report["glb_exports"], 58, "{text}");
+    assert_eq!(report["obj_exports"], 58, "{text}");
     assert_eq!(report["failed"].as_array().map(Vec::len), Some(0), "{text}");
 }
 
@@ -639,4 +640,159 @@ fn every_library_species_builds_in_a_mixed_forest_and_exports() {
             .iter()
             .any(|entry| entry.definition.is_some())
     );
+}
+
+/// Item 3 proof: new pass-9 species exist in every morphology engine that
+/// exists after item 1 (including the `forms` engine's Rhododendron). Each
+/// one has its own structure, a non-blank software thumbnail, editable
+/// parameters that change the mesh, deterministic variation and a season
+/// response; the library-wide tests cover GLB/OBJ export and viewport render
+/// for all 58 species.
+/// Fingerprint of bark and leaf geometry together, so a change to blades,
+/// cards, blooms or leaf meshes is visible as well as a bark change.
+fn full_fingerprint(mesh: &grove::mesh::TreeMesh) -> u64 {
+    let mut value = 0xcbf2_9ce4_8422_2325u64;
+    for (positions, indices) in [
+        (&mesh.bark.positions, &mesh.bark.indices),
+        (&mesh.leaves.positions, &mesh.leaves.indices),
+    ] {
+        for position in positions {
+            for channel in position {
+                value = (value ^ u64::from(channel.to_bits())).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        for index in indices {
+            value = (value ^ u64::from(*index)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    value
+}
+
+#[test]
+fn new_species_cover_every_morphology_engine_with_own_structure() {
+    use grove::tree::morphology::engines;
+    use grove::tree::plant_graph::GraphEngine;
+    use grove::tree::season::Season;
+
+    let added = [
+        "blackthorn",
+        "lavender",
+        "blue_fescue",
+        "dandelion",
+        "bracken",
+        "aloe",
+        "saguaro",
+        "grape_vine",
+        "lily_of_the_valley",
+        "water_lily",
+        "cattail",
+        "moss_cushion",
+        "lichen_patch",
+        "rhododendron",
+    ];
+    let mut covered = BTreeSet::new();
+    let mut thumbnails = BTreeSet::new();
+    let mut meshes = BTreeSet::new();
+    for id in added {
+        let entry = library::find(id).unwrap_or_else(|| panic!("{id} is not in the library"));
+        let species = entry.species();
+        let engine = species.morphology.engine.clone();
+        assert_eq!(
+            engine,
+            GraphEngine::for_form(species.form).id(),
+            "{id}: morphology engine does not match its form"
+        );
+        covered.insert(engine);
+        assert!(
+            !entry.params.is_empty(),
+            "{id}: no editable parameter panel"
+        );
+        assert!(
+            species.materials.season_colors.autumn.is_some(),
+            "{id}: no season palette"
+        );
+
+        // Own structure: every new species has a unique full-mesh shape.
+        let params = species.individual_params(0);
+        let mesh = generator::generate_level(&params, 0, 1.0);
+        assert!(
+            meshes.insert(full_fingerprint(&mesh)),
+            "{id}: repeats another new species' mesh"
+        );
+        assert!(mesh.triangle_count() > 24, "{id}: mesh is nearly empty");
+
+        // Real software thumbnail: more than one colour and unique pixels.
+        let image =
+            grove::preview::render_tree_materials(&mesh, &species.materials, 64, 48, mesh.bounds);
+        let raw = image.as_raw();
+        let first = raw.get(0..3).unwrap_or(&[0, 0, 0]);
+        assert!(
+            raw.chunks_exact(3).any(|pixel| pixel != first),
+            "{id}: blank software thumbnail"
+        );
+        let sum: u64 = raw.iter().map(|value| u64::from(*value)).sum();
+        assert!(
+            thumbnails.insert(sum),
+            "{id}: software thumbnail repeats another new species"
+        );
+
+        // Editable parameters: changing leaf density changes the mesh.
+        let mut edited = params.clone();
+        edited.leaf_density = if edited.leaf_density > 0.5 {
+            0.25
+        } else {
+            0.75
+        };
+        let edited_mesh = generator::generate_level(&edited, 0, 1.0);
+        assert_ne!(
+            full_fingerprint(&edited_mesh),
+            full_fingerprint(&mesh),
+            "{id}: editable parameter did not change the mesh"
+        );
+
+        // Deterministic variation: the same individual index gives the same
+        // mesh, and another index gives a different one.
+        let a = generator::generate_level(&species.individual_params(3), 0, 1.0);
+        let b = generator::generate_level(&species.individual_params(3), 0, 1.0);
+        assert_eq!(
+            full_fingerprint(&a),
+            full_fingerprint(&b),
+            "{id}: variation is not deterministic"
+        );
+        let c = generator::generate_level(&species.individual_params(4), 0, 1.0);
+        assert_ne!(
+            full_fingerprint(&a),
+            full_fingerprint(&c),
+            "{id}: variation does not change the individual"
+        );
+
+        // Season behaviour: a winter individual differs from the summer
+        // individual in mesh or materials, and the species carries a season
+        // palette that changes its seasonal materials.
+        let summer_mesh = generator::generate_level(&species.seasonal_params(), 0, 1.0);
+        let winter_species = species.clone().with_season(Season::Winter, 1.0);
+        let winter_mesh = generator::generate_level(&winter_species.seasonal_params(), 0, 1.0);
+        let summer_materials = species.seasonal_materials();
+        let winter_materials = winter_species.seasonal_materials();
+        assert!(
+            full_fingerprint(&summer_mesh) != full_fingerprint(&winter_mesh)
+                || summer_materials.leaf_color != winter_materials.leaf_color
+                || summer_materials.bark_color != winter_materials.bark_color,
+            "{id}: winter looks the same as summer"
+        );
+    }
+    assert_eq!(
+        covered.len(),
+        engines().len(),
+        "engines covered: {covered:?}"
+    );
+    for engine in engines() {
+        assert!(
+            covered.contains(engine.id()),
+            "engine {} has no new pass-9 species",
+            engine.id()
+        );
+    }
+    assert_eq!(meshes.len(), added.len());
+    assert_eq!(thumbnails.len(), added.len());
 }

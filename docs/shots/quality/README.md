@@ -239,3 +239,29 @@ line, three placed instances, the edit-through-instance card, the forest
 species list and the export action. Review URL:
 `?window=authoring&authoring-tab=<tab>&authoring-demo=1`; desktop:
 `render_ui <theme> <out> --size <WxH> --authoring-tab <tab> --authoring-demo`.
+
+### Species browser: pass-9 species groups (pass 9, item 3)
+
+The Species browser (Window > Species, or `?window=species-browser&species-group=<group>`) filtered to the new **Succulents** group (Aloe, Saguaro) and the new **Colonies** group (Moss cushion, Lichen patch). The header shows 58 plants across 11 groups; each card has its real software thumbnail and the detail card lists the family, summary and own parameter panel. Desktop: `render_ui <theme> <out.png> --size <WxH> --species-browser --species-group <group>`. Browser: `?window=species-browser&species-group=<group>&theme=<light|dark>`.
+
+**Succulents** (`--species-group succulent`)
+
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [species-browser-succulent-light-1440x900.png](species-browser-succulent-light-1440x900.png) | [species-browser-succulent-light-1280x800.png](species-browser-succulent-light-1280x800.png) |
+| Dark | [species-browser-succulent-dark-1440x900.png](species-browser-succulent-dark-1440x900.png) | [species-browser-succulent-dark-1280x800.png](species-browser-succulent-dark-1280x800.png) |
+| Browser theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [browser-species-browser-succulent-light-1440x900.png](browser-species-browser-succulent-light-1440x900.png) | [browser-species-browser-succulent-light-1280x800.png](browser-species-browser-succulent-light-1280x800.png) |
+| Dark | [browser-species-browser-succulent-dark-1440x900.png](browser-species-browser-succulent-dark-1440x900.png) | [browser-species-browser-succulent-dark-1280x800.png](browser-species-browser-succulent-dark-1280x800.png) |
+
+**Colonies** (`--species-group colony`)
+
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [species-browser-colony-light-1440x900.png](species-browser-colony-light-1440x900.png) | [species-browser-colony-light-1280x800.png](species-browser-colony-light-1280x800.png) |
+| Dark | [species-browser-colony-dark-1440x900.png](species-browser-colony-dark-1440x900.png) | [species-browser-colony-dark-1280x800.png](species-browser-colony-dark-1280x800.png) |
+| Browser theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [browser-species-browser-colony-light-1440x900.png](browser-species-browser-colony-light-1440x900.png) | [browser-species-browser-colony-light-1280x800.png](browser-species-browser-colony-light-1280x800.png) |
+| Dark | [browser-species-browser-colony-dark-1440x900.png](browser-species-browser-colony-dark-1440x900.png) | [browser-species-browser-colony-dark-1280x800.png](browser-species-browser-colony-dark-1280x800.png) |
