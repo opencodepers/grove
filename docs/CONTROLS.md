@@ -94,6 +94,8 @@ Totals: 262 controls work, 0 is disabled.
 | Plant architecture | Morphology engines tab | works | Shows the current plant's engine and the registry of ten engines with forms, structure, live sample stats and Load sample buttons. |
 | Window menu | Authoring workspace | works | Opens the five connected authoring workspaces on one project. |
 | Authoring workspace | Species Studio | works | Names the plant, starts from any library species, reopens saved custom species and saves the validated species descriptor. |
+| Authoring workspace | Traits preset | works | Applies a reusable trait preset compatible with the current engine; incompatible presets are rejected with an actionable message. |
+| Authoring workspace | Advanced override | works | Accepts incompatible trait, organ and engine combinations as an explicit expert choice; turning it off is rejected while a conflict remains. |
 | Authoring workspace | Plant Designer | works | High-level height, leaf size, leaf density, spread, variation, seed, season and bark/leaf colour controls with a shared preview. |
 | Authoring workspace | Procedural Graph | works | Low-level graph stats, traits, stable IDs, axis sample, organ counts, Rebuild, Validate and Export graph JSON. |
 | Authoring workspace | Custom Organ Builder | works | Attaches organ modules, edits colour, size, count, variation and enabled state, removes modules and adds demo organs. |

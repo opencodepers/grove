@@ -252,3 +252,16 @@ reeds use `tuft`, wild garlic and bluebell use `rosette`, ivy and bramble use
 `vine`, and the palm, shrub, tropical and flower species keep the legacy
 `forms` engine. Their generator settings, materials, panels and shapes are
 unchanged.
+
+## Reusable species traits (0.25.0)
+
+Every built-in species carries a `traits` block: branching habit, growth form,
+leaf strategy, root strategy, reproductive structures, environmental
+tolerances and seasonal behaviour. Ten named presets cover all ten morphology
+engines and can be applied to species in compatible engines. Incompatible
+trait, organ and engine combinations are rejected with an actionable message;
+the species `advanced_override` flag accepts them as an explicit expert
+choice. Trait tolerances drive ecosystem placement through the `ForestSpecies`
+ranges. Species files without a trait block still load, validate and keep
+their stored generator settings. Details and proof are in
+[`TRAITS.md`](TRAITS.md).

@@ -159,6 +159,18 @@ Quality shots: `docs/shots/quality/authoring-*.png` (desktop) and
 `docs/shots/quality/browser-authoring-*.png` (browser), indexed in
 `docs/shots/quality/README.md`.
 
+## Reusable traits in Species Studio
+
+The Species Studio tab shows a **Traits** row under the species name: a preset
+dropdown filtered to the current engine, an **Advanced override** checkbox,
+the one-line trait summary and the compatibility state. Applying a preset
+refreshes the live plant, graph, preview, species and status line; an
+incompatible preset is rejected with the same actionable message that
+`SpeciesFile::set_traits` returns, and is accepted only while the advanced
+override is on. Turning the override off is rejected while a conflict remains.
+The full trait model, presets, compatibility tables and ecosystem placement
+rules are in [`TRAITS.md`](TRAITS.md).
+
 ## Limits
 
 - The ecosystem instance list is the authoring placement list; Forest mode

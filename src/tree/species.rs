@@ -467,6 +467,20 @@ pub struct SpeciesFile {
     /// settings on demand and kept apart from render meshes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plant_graph: Option<crate::tree::plant_graph::PlantGraph>,
+    /// Reusable traits: branching habit, growth form, leaf and root strategy,
+    /// reproductive structures, environmental tolerances and seasonal
+    /// behaviour. Older files without this block load as None and keep their
+    /// stored generator settings unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traits: Option<crate::tree::traits::SpeciesTraits>,
+    /// Advanced override: accept incompatible trait, organ and engine
+    /// combinations without the compatibility check.
+    #[serde(default, skip_serializing_if = "is_false_bool")]
+    pub advanced_override: bool,
+}
+
+pub(crate) fn is_false_bool(value: &bool) -> bool {
+    !*value
 }
 
 impl PartialEq for SpeciesFile {
@@ -493,6 +507,8 @@ impl PartialEq for SpeciesFile {
             && self.tolerances == other.tolerances
             && self.growth == other.growth
             && self.phenology == other.phenology
+            && self.traits == other.traits
+            && self.advanced_override == other.advanced_override
     }
 }
 
@@ -521,6 +537,8 @@ impl Default for SpeciesFile {
             growth: crate::tree::species_def::GrowthBehaviour::default(),
             phenology: crate::tree::species_def::Phenology::default(),
             plant_graph: None,
+            traits: None,
+            advanced_override: false,
         }
     }
 }
@@ -576,6 +594,11 @@ impl SpeciesFile {
         generator.seed = seed.value;
         let generator = tidy_generator(generator, params.form);
         let variation = variation.clamped();
+        let traits = crate::tree::traits::SpeciesTraits::for_plant(
+            params.form,
+            params.evergreen,
+            &generator.species_builder,
+        );
         let species = Self {
             version: SPECIES_VERSION,
             name: name.clone(),
@@ -608,6 +631,8 @@ impl SpeciesFile {
                 params.form,
             ),
             plant_graph: None,
+            traits: Some(traits),
+            advanced_override: false,
         };
         species
     }
@@ -760,7 +785,53 @@ impl SpeciesFile {
         let mut params = self.generator.clamped();
         params.form = self.form;
         params.seed = self.seed.value;
-        params.clamped()
+        let mut params = params.clamped();
+        if let Some(traits) = &self.traits {
+            traits.apply_to(&mut params);
+        }
+        params
+    }
+
+    /// The stored traits, or the traits inferred for this plant when an older
+    /// species file has no trait block.
+    pub fn effective_traits(&self) -> crate::tree::traits::SpeciesTraits {
+        self.traits.clone().unwrap_or_else(|| {
+            crate::tree::traits::SpeciesTraits::for_plant(
+                self.form,
+                self.generator.evergreen,
+                &self.generator.species_builder,
+            )
+        })
+    }
+
+    /// Replace the reusable traits. Incompatible trait, organ and engine
+    /// combinations are rejected unless the advanced override is on.
+    pub fn set_traits(&mut self, traits: crate::tree::traits::SpeciesTraits) -> Result<(), String> {
+        traits.validate()?;
+        crate::tree::traits::validate_compatibility(
+            &self.morphology.engine,
+            &traits,
+            &self.organs,
+            self.advanced_override,
+        )?;
+        self.tolerances = traits.tolerances.clone();
+        self.traits = Some(traits);
+        Ok(())
+    }
+
+    /// Turn the advanced compatibility override on or off.
+    pub fn set_advanced_override(&mut self, allow: bool) -> Result<(), String> {
+        if !allow {
+            let traits = self.effective_traits();
+            crate::tree::traits::validate_compatibility(
+                &self.morphology.engine,
+                &traits,
+                &self.organs,
+                false,
+            )?;
+        }
+        self.advanced_override = allow;
+        Ok(())
     }
 
     /// The settings for one individual plant, by index. Index 0 with a fixed
@@ -886,6 +957,8 @@ impl SpeciesFile {
             growth: species.growth,
             phenology: species.phenology,
             plant_graph: species.plant_graph,
+            traits: species.traits,
+            advanced_override: species.advanced_override,
         };
         crate::tree::species_def::migrate_species(&mut out, source_version);
         crate::tree::species_def::validate_species(&out)?;

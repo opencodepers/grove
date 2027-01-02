@@ -391,6 +391,11 @@ fn file(
     }
     let evergreen = generator.evergreen;
     let organs = generator.organs.clone();
+    let traits = Some(crate::tree::traits::SpeciesTraits::for_plant(
+        form,
+        evergreen,
+        &generator.species_builder,
+    ));
     SpeciesFile {
         version: crate::species::SPECIES_VERSION,
         name: name.to_owned(),
@@ -417,6 +422,8 @@ fn file(
         growth: crate::tree::species_def::GrowthBehaviour::from_legacy(lifespan, growth_rate),
         phenology: crate::tree::species_def::Phenology::for_plant(evergreen, form),
         plant_graph: None,
+        traits,
+        advanced_override: false,
     }
 }
 

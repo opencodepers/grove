@@ -485,6 +485,10 @@ pub struct SpeciesDescriptor {
     pub age: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plant_graph: Option<PlantGraph>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traits: Option<crate::tree::traits::SpeciesTraits>,
+    #[serde(default, skip_serializing_if = "crate::tree::species::is_false_bool")]
+    pub advanced_override: bool,
 }
 
 /// Make a stable file and element id from a species name.
@@ -623,6 +627,19 @@ pub fn validate_species(species: &SpeciesFile) -> Result<(), String> {
     species.tolerances.validate()?;
     species.growth.validate()?;
     species.phenology.validate()?;
+    let effective_traits = match &species.traits {
+        Some(traits) => {
+            traits.validate()?;
+            traits.clone()
+        }
+        None => species.effective_traits(),
+    };
+    crate::tree::traits::validate_compatibility(
+        &expected,
+        &effective_traits,
+        &species.organs,
+        species.advanced_override,
+    )?;
     if species.generator.organs != species.organs {
         return Err("Generator organs and descriptor organs are out of step.".to_owned());
     }
@@ -856,6 +873,8 @@ pub fn descriptor_of(species: &SpeciesFile) -> SpeciesDescriptor {
         growth_rate: species.growth_rate,
         age: species.age,
         plant_graph: species.plant_graph.clone(),
+        traits: species.traits.clone(),
+        advanced_override: species.advanced_override,
     }
 }
 
@@ -884,6 +903,8 @@ pub fn species_from_descriptor(descriptor: SpeciesDescriptor) -> Result<SpeciesF
         growth: descriptor.growth,
         phenology: descriptor.phenology,
         plant_graph: descriptor.plant_graph,
+        traits: descriptor.traits,
+        advanced_override: descriptor.advanced_override,
     };
     validate_species(&species)?;
     Ok(species)

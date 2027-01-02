@@ -49,5 +49,6 @@ pub mod streaming;
 pub mod studio;
 pub mod terrain;
 pub mod timeline;
+pub mod traits;
 pub mod variation_preset;
 pub mod zones;

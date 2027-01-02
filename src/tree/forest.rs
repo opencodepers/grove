@@ -206,10 +206,22 @@ impl ForestSpecies {
     /// A species entry that embeds its full definition.
     pub fn from_definition(definition: crate::species::SpeciesFile, share: f32) -> Self {
         let name = definition.name.clone();
+        // The species traits carry the environmental tolerances that decide
+        // where this species can be placed in an ecosystem. Older files with
+        // no trait block fall back to the descriptor tolerance block.
+        let tolerances = definition
+            .traits
+            .as_ref()
+            .map(|traits| traits.tolerances.clone())
+            .unwrap_or_else(|| definition.tolerances.clone());
         Self {
             species: String::new(),
             share,
             name,
+            elevation_range: tolerances.elevation,
+            slope_range: tolerances.slope,
+            moisture_range: tolerances.moisture,
+            light_range: tolerances.light,
             definition: Some(definition),
             ..Self::default()
         }

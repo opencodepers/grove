@@ -4870,6 +4870,37 @@ impl AppState {
         Ok(())
     }
 
+    /// Apply one reusable trait preset to the project species and refresh the
+    /// live plant and shared preview.
+    pub fn authoring_apply_trait_preset(&mut self, id: &str) -> Result<(), String> {
+        self.ensure_authoring_project();
+        {
+            let project = self.authoring_project.as_mut().expect("project exists");
+            project.apply_trait_preset(id)?;
+        }
+        if let Some(species) = self
+            .authoring_project
+            .as_ref()
+            .map(|project| project.species.clone())
+        {
+            self.apply_plant_arch_species(species);
+        }
+        self.authoring_preview = None;
+        Ok(())
+    }
+
+    /// Turn the advanced trait and organ compatibility override on or off on
+    /// the project species.
+    pub fn authoring_set_advanced_override(&mut self, allow: bool) -> Result<(), String> {
+        self.ensure_authoring_project();
+        {
+            let project = self.authoring_project.as_mut().expect("project exists");
+            project.set_advanced_override(allow)?;
+        }
+        self.authoring_preview = None;
+        Ok(())
+    }
+
     /// Write the project species into the forest species list and rebuild the
     /// forest so every placed tree follows it.
     fn authoring_write_forest_species(&mut self, before: crate::tree::forest::ForestParams) {

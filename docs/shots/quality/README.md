@@ -227,7 +227,7 @@ Twenty desktop shots and twenty browser shots, one set for each of the five conn
 | Light | [browser-authoring-ecosystem-light-1440x900.png](browser-authoring-ecosystem-light-1440x900.png) | [browser-authoring-ecosystem-light-1280x800.png](browser-authoring-ecosystem-light-1280x800.png) |
 | Dark | [browser-authoring-ecosystem-dark-1440x900.png](browser-authoring-ecosystem-dark-1440x900.png) | [browser-authoring-ecosystem-dark-1280x800.png](browser-authoring-ecosystem-dark-1280x800.png) |
 
-The shared strip shows the real software preview of the live plant, the
+The Species Studio shots include the pass-9 item 4 Traits row: an engine-filtered preset dropdown, the Advanced override checkbox, the one-line trait summary and the compatibility state. The shared strip shows the real software preview of the live plant, the
 project and species identity, engine and builder, axes, segments, branch
 links, organs, triangles, linked instances and Undo/Redo on every tab.
 Species Studio shows the descriptor and saved species; Plant Designer shows

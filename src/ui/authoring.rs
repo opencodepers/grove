@@ -376,6 +376,114 @@ fn species_studio(ui: &mut egui::Ui, state: &mut AppState, theme: &theme::Theme)
     if go_ecosystem {
         state.authoring_tab = 4;
     }
+    // Reusable species traits: compatible presets, one-line summary,
+    // compatibility state and the explicit advanced override.
+    let mut apply_preset: Option<String> = None;
+    let mut toggle_override: Option<bool> = None;
+    {
+        let project = state.authoring_project.as_ref().expect("project exists");
+        let effective = project.species.effective_traits();
+        let override_on = project.species.advanced_override;
+        let issues = project.trait_compatibility_issues();
+        let current_preset = crate::tree::traits::presets()
+            .into_iter()
+            .find(|preset| preset.traits == effective)
+            .map(|preset| preset.label);
+        let presets = project.trait_presets();
+        let engine = project.engine_id().to_owned();
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Traits").strong());
+            egui::ComboBox::from_id_salt("authoring_trait_preset")
+                .selected_text(current_preset.unwrap_or_else(|| "Custom traits".to_owned()))
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    for preset in &presets {
+                        if ui
+                            .selectable_label(false, &preset.label)
+                            .on_hover_text(&preset.summary)
+                            .clicked()
+                        {
+                            apply_preset = Some(preset.id.clone());
+                        }
+                    }
+                });
+            let mut checked = override_on;
+            if ui
+                .checkbox(&mut checked, "Advanced override")
+                .on_hover_text(
+                    "Accept incompatible trait, organ and engine combinations as an explicit expert choice.",
+                )
+                .changed()
+            {
+                toggle_override = Some(checked);
+            }
+        });
+        ui.label(
+            egui::RichText::new(effective.summary())
+                .font(theme::caption())
+                .color(theme.palette.text_secondary),
+        );
+        let (note, color) = if issues.is_empty() {
+            (
+                format!(
+                    "Compatible with the {engine} engine · {} preset(s) available",
+                    presets.len()
+                ),
+                theme.palette.text_secondary,
+            )
+        } else if override_on {
+            (
+                format!(
+                    "Advanced override on · {} incompatible combination(s) accepted",
+                    issues.len()
+                ),
+                theme.palette.text_secondary,
+            )
+        } else {
+            (
+                format!("Incompatible: {}", issues[0].message),
+                theme.palette.status_down_text,
+            )
+        };
+        ui.label(
+            egui::RichText::new(note)
+                .font(theme::caption())
+                .color(color),
+        );
+    }
+    if let Some(id) = apply_preset {
+        match state.authoring_apply_trait_preset(&id) {
+            Ok(()) => {
+                let label = crate::tree::traits::preset(&id)
+                    .map(|preset| preset.label)
+                    .unwrap_or(id);
+                state.authoring_status = format!(
+                    "Applied trait preset “{label}”; the plant, graph, preview and species now use it."
+                );
+                state.authoring_status_ok = true;
+            }
+            Err(error) => {
+                state.authoring_status = error;
+                state.authoring_status_ok = false;
+            }
+        }
+    }
+    if let Some(allow) = toggle_override {
+        match state.authoring_set_advanced_override(allow) {
+            Ok(()) => {
+                state.authoring_status = format!(
+                    "Advanced compatibility override {}.",
+                    if allow { "on" } else { "off" }
+                );
+                state.authoring_status_ok = true;
+            }
+            Err(error) => {
+                state.authoring_status = error;
+                state.authoring_status_ok = false;
+            }
+        }
+    }
     ui.add_space(8.0);
     let project = state.authoring_project.as_ref().expect("project exists");
     let species = project.species.clone();

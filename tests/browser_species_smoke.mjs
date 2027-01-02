@@ -111,6 +111,33 @@ async function main() {
         `${report.glb_exports} GLB and ${report.obj_exports} OBJ exports, ${report.species} species in ${report.groups} groups`,
     );
 
+    // Reusable species traits in the browser: presets, engine coverage,
+    // generation change, species-file round trip, rejection message, advanced
+    // override round trip and ecosystem placement from trait tolerances.
+    const traitText = await page.evaluate(async () => {
+      const module = await import('./grove.js');
+      return await module.grove_traits_smoke_test();
+    });
+    const traitReport = JSON.parse(traitText);
+    check(traitReport.presets >= 8, `expected at least 8 trait presets: ${traitText}`);
+    check(traitReport.presets_valid === true, `presets valid: ${traitText}`);
+    check(traitReport.engines_covered === traitReport.engines, `all engines covered: ${traitText}`);
+    check(traitReport.generation_changed === true, `traits change the mesh: ${traitText}`);
+    check(traitReport.round_trip === true, `traits survive a species file round trip: ${traitText}`);
+    check(traitReport.rejection_actionable === true, `incompatible traits rejected with an actionable message: ${traitText}`);
+    check(traitReport.rejected_unchanged === true, `rejected traits leave the species unchanged: ${traitText}`);
+    check(traitReport.override_accepts === true, `advanced override accepts the combination: ${traitText}`);
+    check(traitReport.override_round_trip === true, `advanced override survives a species file round trip: ${traitText}`);
+    check(traitReport.placement_changed === true, `trait tolerances change ecosystem placement: ${traitText}`);
+    check(
+      traitReport.species_with_traits === traitReport.species_total && traitReport.species_total === 58,
+      `every species carries traits: ${traitText}`,
+    );
+    console.log(
+      `traits in browser: ${traitReport.presets} presets across ${traitReport.engines_covered} engines, ` +
+        `placement ${traitReport.dry_placed} -> ${traitReport.neutral_placed} trees`,
+    );
+
     // The review URL opens the Species browser filtered to a group, so the
     // UI state used for the browser screenshots is checked to boot cleanly.
     // Palms, succulents and colonies cover an old group and the new pass-9

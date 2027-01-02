@@ -248,7 +248,14 @@ fn every_morphology_engine_completes_the_authoring_workflow() {
         project
             .set_param(AuthoringParam::Spread, 0.6)
             .expect("spread");
-        let organ = project.add_organ("flower.radial").expect("organ");
+        // Pick an organ that fits the engine: petals do not belong on a fern
+        // or a lichen colony, so those use their own structures.
+        let organ_id = match engine {
+            "frond" => "frond.pinnate",
+            "colony" => "scale.overlapping",
+            _ => "flower.radial",
+        };
+        let organ = project.add_organ(organ_id).expect("organ");
         assert!(!organ.is_empty());
         assert_ne!(
             project.graph_fingerprint(),

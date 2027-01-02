@@ -1439,6 +1439,14 @@ pub fn authoring_smoke_test() -> String {
     crate::tree::authoring::authoring_smoke_report()
 }
 
+/// Browser export of the reusable species trait check. The browser species
+/// smoke test calls `grove_traits_smoke_test()` and reads the JSON back.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_traits_smoke_test")]
+pub fn traits_smoke_test() -> String {
+    crate::tree::traits::traits_smoke_report()
+}
+
 /// Browser export of the node shader check. The browser test calls
 /// `grove_shader_smoke_test()` on the wasm module and reads the JSON back.
 #[cfg(target_arch = "wasm32")]

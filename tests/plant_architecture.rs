@@ -63,7 +63,7 @@ fn modules_for_reuse() -> Vec<OrganModule> {
         ("flower.radial", "blossoms", "petal", 0.065, 4u32),
         ("fruit.berry", "berries", "fruit", 0.045, 4),
         ("leaf.compound", "compound-leaves", "leaf", 0.15, 3),
-        ("tendril.coil", "tendrils", "leaf", 0.22, 2),
+        ("thorn.woody", "thorns", "leaf", 0.22, 2),
         ("surface.lenticel", "lenticels", "bark", 0.03, 3),
         ("bark.plates", "bark-module", "bark", 1.0, 1),
     ];
@@ -435,7 +435,7 @@ fn organ_library_is_reused_across_species_and_engines_and_edits_save_export() {
                 attached.len(),
                 params.form
             );
-            if ["compound-leaves", "tendrils", "lenticels"].contains(&module.id.as_str()) {
+            if ["compound-leaves", "lenticels"].contains(&module.id.as_str()) {
                 assert!(compatible, "{} must attach on {:?}", module.id, params.form);
                 assert_eq!(attached.len(), module.params.count as usize);
             }

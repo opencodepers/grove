@@ -263,6 +263,60 @@ impl AuthoringProject {
         Ok(true)
     }
 
+    /// Compatibility issues for the species traits and organs on this
+    /// project's engine (empty when the combination is valid).
+    pub fn trait_compatibility_issues(&self) -> Vec<crate::tree::traits::CompatibilityIssue> {
+        crate::tree::traits::compatibility_issues(
+            self.engine_id(),
+            &self.species.effective_traits(),
+            &self.species.organs,
+        )
+    }
+
+    /// Trait presets that are compatible with the project's engine.
+    pub fn trait_presets(&self) -> Vec<crate::tree::traits::TraitPreset> {
+        crate::tree::traits::presets_for_engine(self.engine_id())
+    }
+
+    /// Apply one reusable trait preset to the project species. Incompatible
+    /// presets are rejected with the compatibility message unless the project
+    /// species has the advanced override on.
+    pub fn apply_trait_preset(&mut self, preset_id: &str) -> Result<(), String> {
+        let preset = crate::tree::traits::preset(preset_id)
+            .ok_or_else(|| format!("Unknown trait preset \"{preset_id}\"."))?;
+        self.set_traits(preset.traits)?;
+        self.record(format!("Applied trait preset {preset_id}"));
+        Ok(())
+    }
+
+    /// Replace the project species traits. Rejects incompatible combinations
+    /// unless the advanced override is on, and keeps the old traits on error.
+    pub fn set_traits(&mut self, traits: crate::tree::traits::SpeciesTraits) -> Result<(), String> {
+        let previous = self.species.traits.clone();
+        if let Err(error) = self.species.set_traits(traits) {
+            self.species.traits = previous;
+            return Err(error);
+        }
+        if let Err(error) = self.rebuild_graph() {
+            self.species.traits = previous;
+            let _ = self.rebuild_graph();
+            return Err(error);
+        }
+        self.record("Edited species traits".to_owned());
+        Ok(())
+    }
+
+    /// Turn the advanced compatibility override on or off. Turning it off is
+    /// rejected while an incompatible combination is still present.
+    pub fn set_advanced_override(&mut self, allow: bool) -> Result<(), String> {
+        self.species.set_advanced_override(allow)?;
+        self.record(format!(
+            "Advanced override {}",
+            if allow { "on" } else { "off" }
+        ));
+        Ok(())
+    }
+
     /// Save the species: validate it, write it to JSON and read it back from
     /// JSON, so the project only keeps a species that survives a file round
     /// trip. Returns the saved species.
