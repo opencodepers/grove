@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.25.0] - 2027-01-02
 
 Pass 9: specialised morphology engines, unified plant-authoring workspaces, open-ended species coverage and species traits, then the 0.25.0 release.
 
