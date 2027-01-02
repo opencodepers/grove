@@ -8,6 +8,8 @@
 // - the organ library wasm export covers every organ kind with real geometry,
 // - the species descriptor wasm export creates, saves, reopens, shares,
 //   migrates a v1 species and prepares a mixed ecosystem entry,
+// - the morphology engines wasm export builds all ten engines with valid
+//   graphs, distinct shapes, deterministic seeds, variation and graph JSON,
 // - the Plant architecture review URL opens every tab in the browser build,
 // - a custom species created in the browser is saved in localStorage with the
 //   shared descriptor format and can be reopened from the library list.
@@ -101,11 +103,13 @@ async function main() {
         graph: await module.grove_plant_graph_smoke_test(),
         organs: await module.grove_organ_library_smoke_test(),
         species: await module.grove_species_descriptor_smoke_test(),
+        engines: await module.grove_morphology_engines_smoke_test(),
       };
     });
     const graph = JSON.parse(reports.graph);
     const organs = JSON.parse(reports.organs);
     const species = JSON.parse(reports.species);
+    const engines = JSON.parse(reports.engines);
     check(graph.ok === true, `plant graph smoke failed: ${reports.graph}`);
     check(graph.distinct_engines === true, `plant graph engines not distinct: ${reports.graph}`);
     check(graph.stable_ids === true, `plant graph ids not stable: ${reports.graph}`);
@@ -117,10 +121,18 @@ async function main() {
     check(species.reopened === true, `custom species did not reopen: ${reports.species}`);
     check(species.migration_v1 === true, `species v1 migration failed: ${reports.species}`);
     check(species.shared_mixed_ecosystem === true, `shared species failed: ${reports.species}`);
+    check(engines.ok === true, `morphology engine smoke failed: ${reports.engines}`);
+    check(engines.engines === 10, `morphology engine count was ${engines.engines}`);
+    check(engines.distinct_shapes === 10, `engine shapes not distinct: ${reports.engines}`);
+    check(engines.forms_covered === 16, `engine forms covered was ${engines.forms_covered}`);
+    for (const entry of engines.entries) {
+      check(entry.ok === true, `engine ${entry.id} failed: ${JSON.stringify(entry)}`);
+    }
     console.log(
       `plant architecture in browser: graph ${graph.tree.axes} tree axes / ${graph.tree.organs} organs, ` +
         `${graph.forms.axes} form axes; organ library ${organs.definitions} defs / ${organs.kinds_covered} kinds / ` +
-        `${organs.sample_triangles} tris; custom species ${species.id} (${species.json_bytes} bytes JSON)`,
+        `${organs.sample_triangles} tris; custom species ${species.id} (${species.json_bytes} bytes JSON); ` +
+        `${engines.engines} morphology engines / ${engines.distinct_shapes} shapes / ${engines.forms_covered} forms`,
     );
     check(errors.length === 0, `page errors after wasm smoke: ${errors.join(' | ')}`);
 
@@ -128,6 +140,7 @@ async function main() {
     for (const query of [
       '?species-library=bluebell&window=plant-arch&plant-arch-tab=graph&organ-demo=1&theme=light',
       '?species-library=bluebell&window=plant-arch&plant-arch-tab=organs&organ-demo=1&theme=dark',
+      '?species-library=bluebell&window=plant-arch&plant-arch-tab=engines&theme=light',
     ]) {
       await page.goto(new URL(query, base).toString(), { waitUntil: 'load', timeout: 120000 });
       await waitForBoot(page);

@@ -20,19 +20,27 @@ pub enum SpeciesGroup {
     Shrub,
     Climber,
     Grass,
+    Herb,
     Ground,
     Flower,
+    Succulent,
+    Aquatic,
+    Colony,
 }
 
 impl SpeciesGroup {
-    pub const ALL: [SpeciesGroup; 7] = [
+    pub const ALL: [SpeciesGroup; 11] = [
         SpeciesGroup::Tree,
         SpeciesGroup::Palm,
         SpeciesGroup::Shrub,
         SpeciesGroup::Climber,
         SpeciesGroup::Grass,
+        SpeciesGroup::Herb,
         SpeciesGroup::Ground,
         SpeciesGroup::Flower,
+        SpeciesGroup::Succulent,
+        SpeciesGroup::Aquatic,
+        SpeciesGroup::Colony,
     ];
 
     pub fn label(self) -> &'static str {
@@ -42,8 +50,12 @@ impl SpeciesGroup {
             SpeciesGroup::Shrub => "Shrubs",
             SpeciesGroup::Climber => "Climbers",
             SpeciesGroup::Grass => "Grasses",
+            SpeciesGroup::Herb => "Herbs",
             SpeciesGroup::Ground => "Ground",
             SpeciesGroup::Flower => "Flowers",
+            SpeciesGroup::Succulent => "Succulents",
+            SpeciesGroup::Aquatic => "Aquatic",
+            SpeciesGroup::Colony => "Colonies",
         }
     }
 
@@ -54,8 +66,12 @@ impl SpeciesGroup {
             SpeciesGroup::Shrub => "shrub",
             SpeciesGroup::Climber => "climber",
             SpeciesGroup::Grass => "grass",
+            SpeciesGroup::Herb => "herb",
             SpeciesGroup::Ground => "ground",
             SpeciesGroup::Flower => "flower",
+            SpeciesGroup::Succulent => "succulent",
+            SpeciesGroup::Aquatic => "aquatic",
+            SpeciesGroup::Colony => "colony",
         }
     }
 }
@@ -129,11 +145,17 @@ impl SpeciesParam {
                 PlantForm::Tree => (2.0, 28.0),
                 PlantForm::Shrub => (0.5, 6.0),
                 PlantForm::Grass | PlantForm::Fern => (0.2, 2.5),
+                PlantForm::Herb => (0.15, 1.5),
+                PlantForm::Rosette => (0.1, 1.0),
                 PlantForm::Flower => (0.3, 3.0),
                 PlantForm::Ground => (0.15, 1.2),
                 PlantForm::Bush => (0.5, 4.0),
                 PlantForm::Palm => (2.0, 16.0),
-                PlantForm::Climber => (0.5, 12.0),
+                PlantForm::Climber | PlantForm::Vine => (0.5, 12.0),
+                PlantForm::Succulent => (0.3, 5.0),
+                PlantForm::Rhizome => (0.1, 0.8),
+                PlantForm::Aquatic => (0.15, 2.5),
+                PlantForm::Colony => (0.05, 0.6),
             },
             SpeciesParam::TrunkRadius => (0.01, 1.3),
             SpeciesParam::Taper => (0.03, 1.0),
@@ -536,6 +558,64 @@ const CONIFER_PANEL: &[SpeciesParam] = &[
     SpeciesParam::LeafSize,
     SpeciesParam::LeafDensity,
 ];
+
+const HERB_PANEL: &[SpeciesParam] = &[
+    SpeciesParam::Height,
+    SpeciesParam::LeafSize,
+    SpeciesParam::LeafWidth,
+    SpeciesParam::CrownSpread,
+    SpeciesParam::Droop,
+    SpeciesParam::LeafDensity,
+    SpeciesParam::Bend,
+];
+
+const SUCCULENT_PANEL: &[SpeciesParam] = &[
+    SpeciesParam::Height,
+    SpeciesParam::TrunkRadius,
+    SpeciesParam::CrownSpread,
+    SpeciesParam::Droop,
+    SpeciesParam::LeafSize,
+    SpeciesParam::LeafDensity,
+];
+
+const VINE_PANEL: &[SpeciesParam] = &[
+    SpeciesParam::Height,
+    SpeciesParam::TrunkRadius,
+    SpeciesParam::StemCount,
+    SpeciesParam::CrownSpread,
+    SpeciesParam::Droop,
+    SpeciesParam::Gnarl,
+    SpeciesParam::LeafSize,
+    SpeciesParam::LeafDensity,
+];
+
+const AQUATIC_PANEL: &[SpeciesParam] = &[
+    SpeciesParam::Height,
+    SpeciesParam::CrownSpread,
+    SpeciesParam::LeafSize,
+    SpeciesParam::LeafWidth,
+    SpeciesParam::Droop,
+    SpeciesParam::LeafDensity,
+];
+
+const COLONY_PANEL: &[SpeciesParam] = &[
+    SpeciesParam::CrownSpread,
+    SpeciesParam::LeafSize,
+    SpeciesParam::LeafDensity,
+    SpeciesParam::Droop,
+    SpeciesParam::Gnarl,
+];
+
+/// One built-in organ module from the organ library, ready to attach to a
+/// species generator.
+fn organ(organ_id: &str, index: usize) -> crate::tree::organs::OrganModule {
+    let defs = crate::tree::organs::builtin_organ_defs();
+    let def = defs
+        .iter()
+        .find(|def| def.id == organ_id)
+        .unwrap_or_else(|| panic!("organ {organ_id} is not in the library"));
+    crate::tree::organs::OrganModule::from_def(def, format!("organ-{index}"))
+}
 
 // ---- builders --------------------------------------------------------------
 
@@ -2980,8 +3060,671 @@ fn clover() -> SpeciesFile {
     )
 }
 
+// ---- morphology engine species ---------------------------------------------
+
+/// Blackthorn: a thorny multi-stem woody shrub-tree with dark bark, white
+/// spring blossom and sloe fruit, built by the branching tree engine.
+fn blackthorn() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Tree,
+        seed: 131_310,
+        evergreen: false,
+        trunk_height: 4.2,
+        base_radius: 0.105,
+        taper: 0.55,
+        root_flare: 1.5,
+        curve: 0.4,
+        lean_degrees: 5.0,
+        stems: 3,
+        branch_count: 9,
+        branch_start: 0.22,
+        split_angle: 46.0,
+        spread: 0.58,
+        branch_droop: 0.3,
+        gnarl: 0.72,
+        leaf_density: 0.84,
+        leaf_size: 0.08,
+        leaf_aspect: 0.4,
+        leaf_shape_kind: LeafShapeKind::Lance,
+        leaf_count_per_meter: 44.0,
+        leaf_placement: LeafPlacement::Mesh,
+        flower_tint: [2.5, 2.45, 2.3],
+        radial_segments: 6,
+        segments_per_branch: 6,
+        organs: vec![organ("thorn.woody", 1), organ("fruit.berry", 2)],
+        ..TreeParams::default()
+    };
+    file(
+        "Blackthorn",
+        PlantForm::Tree,
+        params,
+        leaf_tex(
+            materials(
+                [0.16, 0.14, 0.12],
+                [0.22, 0.35, 0.15],
+                palette(
+                    Some([0.36, 0.48, 0.22]),
+                    Some([0.22, 0.35, 0.15]),
+                    [0.7, 0.32, 0.12],
+                    Some([0.46, 0.36, 0.22]),
+                ),
+                0.34,
+                0.42,
+                0.24,
+                0.26,
+            ),
+            "builtin:leaf_veined",
+        ),
+        45.0,
+        1.0,
+        variation(131_310, PlantForm::Tree, 0.11),
+    )
+}
+
+/// Lavender: a low tuft of slender grey-green herb stems topped with violet
+/// flower spikes, built by the tuft engine.
+fn lavender() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Herb,
+        seed: 142_420,
+        evergreen: true,
+        species_builder: "lavender".to_owned(),
+        trunk_height: 0.62,
+        base_radius: 0.022,
+        taper: 0.5,
+        curve: 0.1,
+        lean_degrees: 2.0,
+        spread: 0.34,
+        branch_droop: 0.26,
+        gnarl: 0.22,
+        leaf_density: 0.82,
+        leaf_size: 0.075,
+        leaf_aspect: 0.16,
+        leaf_placement: LeafPlacement::Card,
+        flower_tint: [1.55, 0.72, 2.3],
+        radial_segments: 5,
+        segments_per_branch: 6,
+        organs: vec![organ("leaf.simple", 1), organ("inflorescence.spike", 2)],
+        ..TreeParams::default()
+    };
+    file(
+        "Lavender",
+        PlantForm::Herb,
+        params,
+        materials(
+            [0.3, 0.28, 0.22],
+            [0.38, 0.46, 0.4],
+            palette(
+                Some([0.4, 0.48, 0.42]),
+                Some([0.38, 0.46, 0.4]),
+                [0.52, 0.48, 0.38],
+                Some([0.4, 0.46, 0.42]),
+            ),
+            0.36,
+            0.46,
+            0.12,
+            0.22,
+        ),
+        8.0,
+        1.2,
+        variation(142_420, PlantForm::Herb, 0.09),
+    )
+}
+
+/// Blue fescue: a dense low dome of very fine blue-green blades, built by the
+/// tuft engine's fescue path.
+fn blue_fescue() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Grass,
+        seed: 153_530,
+        evergreen: true,
+        species_builder: "blue_fescue".to_owned(),
+        trunk_height: 0.44,
+        base_radius: 0.03,
+        taper: 0.9,
+        curve: 0.1,
+        lean_degrees: 1.0,
+        spread: 0.82,
+        branch_droop: 0.86,
+        gnarl: 0.08,
+        leaf_density: 0.92,
+        leaf_size: 0.16,
+        leaf_aspect: 0.08,
+        leaf_placement: LeafPlacement::Card,
+        radial_segments: 4,
+        segments_per_branch: 6,
+        organs: vec![organ("blade.grass", 1)],
+        ..TreeParams::default()
+    };
+    file(
+        "Blue fescue",
+        PlantForm::Grass,
+        params,
+        materials(
+            [0.3, 0.3, 0.24],
+            [0.34, 0.5, 0.56],
+            palette(
+                Some([0.38, 0.54, 0.58]),
+                Some([0.34, 0.5, 0.56]),
+                [0.42, 0.54, 0.58],
+                Some([0.36, 0.5, 0.56]),
+            ),
+            0.34,
+            0.44,
+            0.08,
+            0.2,
+        ),
+        5.0,
+        1.0,
+        variation(153_530, PlantForm::Grass, 0.08),
+    )
+}
+
+/// Dandelion: a flat rosette of long toothed leaves with hollow stalks and
+/// yellow composite blooms, built by the rosette engine.
+fn dandelion() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Rosette,
+        seed: 164_640,
+        species_builder: "dandelion".to_owned(),
+        trunk_height: 0.32,
+        base_radius: 0.022,
+        taper: 0.6,
+        curve: 0.15,
+        lean_degrees: 1.0,
+        spread: 0.42,
+        branch_droop: 0.38,
+        gnarl: 0.08,
+        leaf_density: 0.78,
+        leaf_size: 0.085,
+        leaf_aspect: 0.42,
+        leaf_placement: LeafPlacement::Card,
+        flower_tint: [2.35, 1.92, 0.32],
+        radial_segments: 5,
+        segments_per_branch: 6,
+        organs: vec![organ("leaf.simple", 1), organ("flower.radial", 2)],
+        ..TreeParams::default()
+    };
+    file(
+        "Dandelion",
+        PlantForm::Rosette,
+        params,
+        materials(
+            [0.32, 0.34, 0.2],
+            [0.27, 0.49, 0.16],
+            palette(
+                Some([0.32, 0.54, 0.18]),
+                Some([0.27, 0.49, 0.16]),
+                [0.64, 0.52, 0.2],
+                Some([0.38, 0.38, 0.26]),
+            ),
+            0.42,
+            0.5,
+            0.1,
+            0.22,
+        ),
+        2.0,
+        2.0,
+        variation(164_640, PlantForm::Rosette, 0.1),
+    )
+}
+
+/// Bracken: broad triangular fronds of wide airy pinnae on creeping roots,
+/// built by the frond engine's bracken path.
+fn bracken() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Fern,
+        seed: 175_750,
+        species_builder: "bracken".to_owned(),
+        trunk_height: 0.86,
+        base_radius: 0.035,
+        taper: 0.6,
+        curve: 0.2,
+        lean_degrees: 2.0,
+        spread: 0.56,
+        branch_droop: 0.64,
+        gnarl: 0.34,
+        leaf_density: 0.85,
+        leaf_size: 0.25,
+        leaf_aspect: 0.34,
+        leaf_placement: LeafPlacement::Card,
+        radial_segments: 5,
+        segments_per_branch: 8,
+        organs: vec![organ("frond.pinnate", 1)],
+        ..TreeParams::default()
+    };
+    file(
+        "Bracken",
+        PlantForm::Fern,
+        params,
+        leaf_tex(
+            materials(
+                [0.24, 0.2, 0.14],
+                [0.32, 0.46, 0.16],
+                palette(
+                    Some([0.4, 0.54, 0.2]),
+                    Some([0.32, 0.46, 0.16]),
+                    [0.74, 0.42, 0.1],
+                    Some([0.46, 0.38, 0.22]),
+                ),
+                0.4,
+                0.5,
+                0.18,
+                0.24,
+            ),
+            "builtin:leaf_fern",
+        ),
+        9.0,
+        1.6,
+        variation(175_750, PlantForm::Fern, 0.11),
+    )
+}
+
+/// Aloe: a spiral rosette of thick toothed leaves on a short crown with tall
+/// orange flower spikes, built by the succulent engine's aloe path.
+fn aloe() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Succulent,
+        seed: 186_860,
+        evergreen: true,
+        species_builder: "aloe".to_owned(),
+        trunk_height: 0.76,
+        base_radius: 0.075,
+        taper: 0.6,
+        curve: 0.1,
+        lean_degrees: 1.5,
+        spread: 0.42,
+        branch_droop: 0.52,
+        gnarl: 0.08,
+        leaf_density: 0.82,
+        leaf_size: 0.28,
+        leaf_aspect: 0.45,
+        leaf_placement: LeafPlacement::Card,
+        flower_tint: [2.45, 0.92, 0.32],
+        radial_segments: 6,
+        segments_per_branch: 6,
+        organs: vec![organ("leaf.simple", 1), organ("inflorescence.spike", 2)],
+        ..TreeParams::default()
+    };
+    file(
+        "Aloe",
+        PlantForm::Succulent,
+        params,
+        materials(
+            [0.3, 0.3, 0.2],
+            [0.28, 0.47, 0.27],
+            palette(
+                Some([0.32, 0.5, 0.28]),
+                Some([0.28, 0.47, 0.27]),
+                [0.34, 0.48, 0.28],
+                Some([0.3, 0.46, 0.28]),
+            ),
+            0.36,
+            0.5,
+            0.08,
+            0.2,
+        ),
+        12.0,
+        1.0,
+        variation(186_860, PlantForm::Succulent, 0.08),
+    )
+}
+
+/// Saguaro: a tall segmented column with upturned arms, areole spines and
+/// cream crown blooms, built by the succulent engine's cactus path.
+fn saguaro() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Succulent,
+        seed: 197_970,
+        evergreen: true,
+        species_builder: "saguaro".to_owned(),
+        trunk_height: 3.2,
+        base_radius: 0.19,
+        taper: 0.85,
+        curve: 0.1,
+        lean_degrees: 1.0,
+        spread: 0.48,
+        branch_droop: 0.15,
+        gnarl: 0.05,
+        leaf_density: 0.6,
+        leaf_size: 0.09,
+        leaf_aspect: 0.6,
+        leaf_placement: LeafPlacement::Card,
+        flower_tint: [2.05, 1.9, 1.45],
+        radial_segments: 8,
+        segments_per_branch: 6,
+        organs: vec![organ("spine.stiff", 1), organ("flower.radial", 2)],
+        ..TreeParams::default()
+    };
+    file(
+        "Saguaro",
+        PlantForm::Succulent,
+        params,
+        materials(
+            [0.4, 0.34, 0.24],
+            [0.22, 0.4, 0.2],
+            palette(
+                Some([0.24, 0.42, 0.22]),
+                Some([0.22, 0.4, 0.2]),
+                [0.26, 0.42, 0.22],
+                Some([0.24, 0.4, 0.22]),
+            ),
+            0.32,
+            0.46,
+            0.16,
+            0.2,
+        ),
+        150.0,
+        1.0,
+        variation(197_970, PlantForm::Succulent, 0.07),
+    )
+}
+
+/// Grape vine: a gnarled woody trunk with horizontal cordons, upright shoots,
+/// curling tendrils, broad leaves and hanging purple bunches, built by the
+/// vine engine.
+fn grape_vine() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Vine,
+        seed: 208_080,
+        species_builder: "grape_vine".to_owned(),
+        trunk_height: 1.75,
+        base_radius: 0.055,
+        taper: 0.5,
+        root_flare: 1.2,
+        curve: 0.35,
+        lean_degrees: 3.0,
+        stems: 1,
+        branch_count: 6,
+        split_angle: 50.0,
+        spread: 0.55,
+        branch_droop: 0.35,
+        gnarl: 0.72,
+        leaf_density: 0.88,
+        leaf_size: 0.13,
+        leaf_aspect: 0.92,
+        leaf_shape_kind: LeafShapeKind::Maple,
+        leaf_count_per_meter: 22.0,
+        leaf_placement: LeafPlacement::Mesh,
+        radial_segments: 6,
+        segments_per_branch: 6,
+        organs: vec![organ("tendril.coil", 1), organ("fruit.berry", 2)],
+        ..TreeParams::default()
+    };
+    file(
+        "Grape vine",
+        PlantForm::Vine,
+        params,
+        leaf_tex(
+            materials(
+                [0.27, 0.2, 0.13],
+                [0.23, 0.43, 0.16],
+                palette(
+                    Some([0.34, 0.52, 0.2]),
+                    Some([0.23, 0.43, 0.16]),
+                    [0.74, 0.24, 0.12],
+                    Some([0.44, 0.34, 0.2]),
+                ),
+                0.42,
+                0.52,
+                0.22,
+                0.26,
+            ),
+            "builtin:leaf_broadleaf",
+        ),
+        40.0,
+        1.5,
+        variation(208_080, PlantForm::Vine, 0.1),
+    )
+}
+
+/// Lily of the valley: creeping runners that send up broad basal leaves and
+/// arching stalks of nodding white bells, built by the rhizome engine.
+fn lily_of_the_valley() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Rhizome,
+        seed: 219_190,
+        species_builder: "lily_of_the_valley".to_owned(),
+        trunk_height: 0.26,
+        base_radius: 0.013,
+        taper: 0.6,
+        curve: 0.12,
+        lean_degrees: 2.0,
+        spread: 0.42,
+        branch_droop: 0.32,
+        gnarl: 0.2,
+        leaf_density: 0.74,
+        leaf_size: 0.11,
+        leaf_aspect: 0.55,
+        leaf_placement: LeafPlacement::Card,
+        flower_tint: [2.1, 2.1, 2.0],
+        radial_segments: 5,
+        segments_per_branch: 6,
+        organs: vec![organ("rhizome.creeping", 1), organ("flower.radial", 2)],
+        ..TreeParams::default()
+    };
+    file(
+        "Lily of the valley",
+        PlantForm::Rhizome,
+        params,
+        materials(
+            [0.28, 0.32, 0.16],
+            [0.24, 0.5, 0.2],
+            palette(
+                Some([0.32, 0.56, 0.22]),
+                Some([0.24, 0.5, 0.2]),
+                [0.64, 0.58, 0.24],
+                Some([0.4, 0.4, 0.26]),
+            ),
+            0.44,
+            0.52,
+            0.1,
+            0.22,
+        ),
+        10.0,
+        1.4,
+        variation(219_190, PlantForm::Rhizome, 0.09),
+    )
+}
+
+/// Water lily: round floating pads on flexible petioles from a bottom crown,
+/// with white star blooms on the surface, built by the aquatic engine.
+fn water_lily() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Aquatic,
+        seed: 220_200,
+        species_builder: "water_lily".to_owned(),
+        trunk_height: 0.3,
+        base_radius: 0.07,
+        taper: 0.6,
+        curve: 0.1,
+        lean_degrees: 0.0,
+        spread: 0.55,
+        branch_droop: 0.2,
+        gnarl: 0.05,
+        leaf_density: 0.72,
+        leaf_size: 0.24,
+        leaf_aspect: 0.9,
+        leaf_placement: LeafPlacement::Card,
+        flower_tint: [2.2, 1.66, 1.96],
+        radial_segments: 6,
+        segments_per_branch: 6,
+        organs: vec![organ("leaf.simple", 1), organ("flower.radial", 2)],
+        ..TreeParams::default()
+    };
+    file(
+        "Water lily",
+        PlantForm::Aquatic,
+        params,
+        materials(
+            [0.26, 0.26, 0.16],
+            [0.2, 0.44, 0.2],
+            palette(
+                Some([0.26, 0.5, 0.22]),
+                Some([0.2, 0.44, 0.2]),
+                [0.5, 0.44, 0.2],
+                Some([0.32, 0.36, 0.24]),
+            ),
+            0.46,
+            0.5,
+            0.06,
+            0.22,
+        ),
+        4.0,
+        1.4,
+        variation(220_200, PlantForm::Aquatic, 0.1),
+    )
+}
+
+/// Cattail: a stand of tall upright strap leaves around slender stalks that
+/// carry cylindrical brown seed heads, built by the aquatic engine.
+fn cattail() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Aquatic,
+        seed: 231_310,
+        species_builder: "cattail".to_owned(),
+        trunk_height: 1.65,
+        base_radius: 0.06,
+        taper: 0.7,
+        curve: 0.1,
+        lean_degrees: 1.5,
+        spread: 0.28,
+        branch_droop: 0.25,
+        gnarl: 0.08,
+        leaf_density: 0.82,
+        leaf_size: 0.85,
+        leaf_aspect: 0.075,
+        leaf_placement: LeafPlacement::Card,
+        radial_segments: 5,
+        segments_per_branch: 7,
+        organs: vec![organ("blade.grass", 1), organ("seedhead.plume", 2)],
+        ..TreeParams::default()
+    };
+    file(
+        "Cattail",
+        PlantForm::Aquatic,
+        params,
+        materials(
+            [0.32, 0.3, 0.18],
+            [0.3, 0.46, 0.24],
+            palette(
+                Some([0.36, 0.52, 0.26]),
+                Some([0.3, 0.46, 0.24]),
+                [0.64, 0.5, 0.24],
+                Some([0.42, 0.38, 0.24]),
+            ),
+            0.38,
+            0.46,
+            0.12,
+            0.22,
+        ),
+        6.0,
+        1.5,
+        variation(231_310, PlantForm::Aquatic, 0.09),
+    )
+}
+
+/// Moss cushion: a rounded green dome packed with tiny leafy shoots and star
+/// cards over a low basal mat, built by the colony engine.
+fn moss_cushion() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Colony,
+        seed: 242_420,
+        evergreen: true,
+        species_builder: "moss_cushion".to_owned(),
+        trunk_height: 0.14,
+        base_radius: 0.11,
+        taper: 0.9,
+        curve: 0.55,
+        lean_degrees: 0.0,
+        spread: 0.55,
+        branch_droop: 0.2,
+        gnarl: 0.1,
+        leaf_density: 0.82,
+        leaf_size: 0.08,
+        leaf_aspect: 0.9,
+        leaf_placement: LeafPlacement::Card,
+        radial_segments: 6,
+        segments_per_branch: 4,
+        organs: vec![organ("scale.overlapping", 1)],
+        ..TreeParams::default()
+    };
+    file(
+        "Moss cushion",
+        PlantForm::Colony,
+        params,
+        materials(
+            [0.2, 0.18, 0.12],
+            [0.24, 0.44, 0.14],
+            palette(
+                Some([0.3, 0.52, 0.16]),
+                Some([0.24, 0.44, 0.14]),
+                [0.3, 0.46, 0.16],
+                Some([0.24, 0.42, 0.14]),
+            ),
+            0.3,
+            0.42,
+            0.06,
+            0.2,
+        ),
+        20.0,
+        1.0,
+        variation(242_420, PlantForm::Colony, 0.08),
+    )
+}
+
+/// Lichen patch: flat wavy crust lobes with raising pale discs and upright
+/// cup stalks across a stone mat, built by the colony engine.
+fn lichen_patch() -> SpeciesFile {
+    let params = TreeParams {
+        form: PlantForm::Colony,
+        seed: 253_530,
+        evergreen: true,
+        species_builder: "lichen_patch".to_owned(),
+        trunk_height: 0.16,
+        base_radius: 0.12,
+        taper: 0.9,
+        curve: 0.3,
+        lean_degrees: 0.0,
+        spread: 0.72,
+        branch_droop: 0.1,
+        gnarl: 0.15,
+        leaf_density: 0.78,
+        leaf_size: 0.1,
+        leaf_aspect: 0.8,
+        leaf_placement: LeafPlacement::Card,
+        radial_segments: 6,
+        segments_per_branch: 4,
+        organs: vec![organ("scale.overlapping", 1), organ("surface.lenticel", 2)],
+        ..TreeParams::default()
+    };
+    file(
+        "Lichen patch",
+        PlantForm::Colony,
+        params,
+        materials(
+            [0.34, 0.33, 0.28],
+            [0.42, 0.5, 0.36],
+            palette(
+                Some([0.48, 0.54, 0.38]),
+                Some([0.42, 0.5, 0.36]),
+                [0.52, 0.52, 0.36],
+                Some([0.44, 0.5, 0.38]),
+            ),
+            0.36,
+            0.44,
+            0.08,
+            0.22,
+        ),
+        30.0,
+        1.0,
+        variation(253_530, PlantForm::Colony, 0.08),
+    )
+}
+
 /// Every library species, in family order: trees, palms, shrubs, climbers,
-/// grasses, ground plants, tropical understory, then flowers.
+/// grasses, ground plants, tropical understory, then flowers, then the
+/// morphology engine species.
 pub fn all() -> Vec<LibrarySpecies> {
     vec![
         LibrarySpecies {
@@ -3380,6 +4123,123 @@ pub fn all() -> Vec<LibrarySpecies> {
             params: FLOWER_PANEL,
             build: hibiscus,
         },
+        LibrarySpecies {
+            id: "blackthorn",
+            name: "Blackthorn",
+            family: "Rose family · Rosaceae",
+            group: SpeciesGroup::Tree,
+            summary: "Thorny multi-stem shrub-tree with dark bark, white blossom and sloe fruit.",
+            params: SHRUB_PANEL,
+            build: blackthorn,
+        },
+        LibrarySpecies {
+            id: "lavender",
+            name: "Lavender",
+            family: "Mint family · Lamiaceae",
+            group: SpeciesGroup::Herb,
+            summary: "Low tuft of slender grey-green herb stems topped with violet flower spikes.",
+            params: HERB_PANEL,
+            build: lavender,
+        },
+        LibrarySpecies {
+            id: "blue_fescue",
+            name: "Blue fescue",
+            family: "Grass family · Poaceae",
+            group: SpeciesGroup::Grass,
+            summary: "Dense low dome of very fine blue-green blades with no seed stalks.",
+            params: GRASS_PANEL,
+            build: blue_fescue,
+        },
+        LibrarySpecies {
+            id: "dandelion",
+            name: "Dandelion",
+            family: "Daisy family · Asteraceae",
+            group: SpeciesGroup::Herb,
+            summary: "Flat rosette of long toothed leaves with hollow stalks and yellow composite blooms.",
+            params: HERB_PANEL,
+            build: dandelion,
+        },
+        LibrarySpecies {
+            id: "bracken",
+            name: "Bracken",
+            family: "Dennstaedtiaceae · Bracken ferns",
+            group: SpeciesGroup::Ground,
+            summary: "Broad triangular fronds of wide airy pinnae on creeping roots that turn bronze.",
+            params: FERN_PANEL,
+            build: bracken,
+        },
+        LibrarySpecies {
+            id: "aloe",
+            name: "Aloe",
+            family: "Asphodel family · Asphodelaceae",
+            group: SpeciesGroup::Succulent,
+            summary: "Spiral rosette of thick toothed leaves on a short crown with tall orange spikes.",
+            params: SUCCULENT_PANEL,
+            build: aloe,
+        },
+        LibrarySpecies {
+            id: "saguaro",
+            name: "Saguaro",
+            family: "Cactus family · Cactaceae",
+            group: SpeciesGroup::Succulent,
+            summary: "Tall segmented ribbed column with upturned arms, areole spines and cream crown blooms.",
+            params: SUCCULENT_PANEL,
+            build: saguaro,
+        },
+        LibrarySpecies {
+            id: "grape_vine",
+            name: "Grape vine",
+            family: "Grape family · Vitaceae",
+            group: SpeciesGroup::Climber,
+            summary: "Gnarled woody trunk with horizontal cordons, upright shoots, curling tendrils and purple bunches.",
+            params: VINE_PANEL,
+            build: grape_vine,
+        },
+        LibrarySpecies {
+            id: "lily_of_the_valley",
+            name: "Lily of the valley",
+            family: "Asparagus family · Asparagaceae",
+            group: SpeciesGroup::Herb,
+            summary: "Creeping runners that send up broad basal leaves and arching stalks of nodding white bells.",
+            params: HERB_PANEL,
+            build: lily_of_the_valley,
+        },
+        LibrarySpecies {
+            id: "water_lily",
+            name: "Water lily",
+            family: "Water lily family · Nymphaeaceae",
+            group: SpeciesGroup::Aquatic,
+            summary: "Round floating pads on flexible petioles from a bottom crown, with white star blooms.",
+            params: AQUATIC_PANEL,
+            build: water_lily,
+        },
+        LibrarySpecies {
+            id: "cattail",
+            name: "Cattail",
+            family: "Cattail family · Typhaceae",
+            group: SpeciesGroup::Aquatic,
+            summary: "Stand of tall upright strap leaves around slender stalks with brown velvet seed heads.",
+            params: AQUATIC_PANEL,
+            build: cattail,
+        },
+        LibrarySpecies {
+            id: "moss_cushion",
+            name: "Moss cushion",
+            family: "Mosses · Bryophyta",
+            group: SpeciesGroup::Colony,
+            summary: "Rounded green dome packed with tiny leafy shoots and star cards over a low basal mat.",
+            params: COLONY_PANEL,
+            build: moss_cushion,
+        },
+        LibrarySpecies {
+            id: "lichen_patch",
+            name: "Lichen patch",
+            family: "Lichens · Lecanoromycetes",
+            group: SpeciesGroup::Colony,
+            summary: "Flat wavy crust lobes with pale discs and upright cup stalks across a stone mat.",
+            params: COLONY_PANEL,
+            build: lichen_patch,
+        },
     ]
 }
 
@@ -3558,16 +4418,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_library_has_forty_four_species_across_seven_groups() {
+    fn the_library_has_fifty_seven_species_across_eleven_groups() {
         let species = all();
-        assert_eq!(species.len(), 44);
-        assert_eq!(group(SpeciesGroup::Tree).len(), 16);
+        assert_eq!(species.len(), 57);
+        assert_eq!(group(SpeciesGroup::Tree).len(), 17);
         assert_eq!(group(SpeciesGroup::Palm).len(), 3);
         assert_eq!(group(SpeciesGroup::Shrub).len(), 6);
-        assert_eq!(group(SpeciesGroup::Climber).len(), 3);
-        assert_eq!(group(SpeciesGroup::Grass).len(), 4);
-        assert_eq!(group(SpeciesGroup::Ground).len(), 9);
+        assert_eq!(group(SpeciesGroup::Climber).len(), 4);
+        assert_eq!(group(SpeciesGroup::Grass).len(), 5);
+        assert_eq!(group(SpeciesGroup::Herb).len(), 3);
+        assert_eq!(group(SpeciesGroup::Ground).len(), 10);
         assert_eq!(group(SpeciesGroup::Flower).len(), 3);
+        assert_eq!(group(SpeciesGroup::Succulent).len(), 2);
+        assert_eq!(group(SpeciesGroup::Aquatic).len(), 2);
+        assert_eq!(group(SpeciesGroup::Colony).len(), 2);
+        assert_eq!(SpeciesGroup::ALL.len(), 11);
         let trees = group(SpeciesGroup::Tree);
         assert_eq!(
             trees.iter().map(|s| s.name).collect::<Vec<_>>(),
@@ -3587,7 +4452,8 @@ mod tests {
                 "Atlas Cedar",
                 "Lawson Cypress",
                 "Olive",
-                "Magnolia"
+                "Magnolia",
+                "Blackthorn"
             ]
         );
         assert_eq!(
@@ -3618,7 +4484,8 @@ mod tests {
                 "Calathea",
                 "Clover",
                 "Tree fern",
-                "Banana"
+                "Banana",
+                "Bracken"
             ]
         );
         assert_eq!(
@@ -3640,7 +4507,7 @@ mod tests {
             4,
             "three palms and the maple's palmate leaves"
         );
-        assert_eq!(search("").len(), 44);
+        assert_eq!(search("").len(), 57);
     }
 
     #[test]

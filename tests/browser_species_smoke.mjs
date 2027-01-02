@@ -97,13 +97,13 @@ async function main() {
       return await module.grove_species_library_smoke_test();
     });
     const report = JSON.parse(text);
-    check(report.species === 44, `expected 44 species: ${text}`);
-    check(report.groups === 7, `expected 7 groups: ${text}`);
-    check(report.built === 44, `expected 44 built meshes: ${text}`);
-    check(report.rendered === 44, `expected 44 software thumbnails: ${text}`);
-    check(report.distinct_shapes === 44, `expected 44 distinct shapes: ${text}`);
-    check(report.glb_exports === 44, `expected 44 GLB exports in the browser: ${text}`);
-    check(report.obj_exports === 44, `expected 44 OBJ exports in the browser: ${text}`);
+    check(report.species === 57, `expected 57 species: ${text}`);
+    check(report.groups === 11, `expected 11 groups: ${text}`);
+    check(report.built === 57, `expected 57 built meshes: ${text}`);
+    check(report.rendered === 57, `expected 57 software thumbnails: ${text}`);
+    check(report.distinct_shapes === 57, `expected 57 distinct shapes: ${text}`);
+    check(report.glb_exports === 57, `expected 57 GLB exports in the browser: ${text}`);
+    check(report.obj_exports === 57, `expected 57 OBJ exports in the browser: ${text}`);
     check(Array.isArray(report.failed) && report.failed.length === 0, `failed: ${text}`);
     check(errors.length === 0, `page errors: ${errors.join(' | ')}`);
     console.log(

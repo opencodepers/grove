@@ -129,9 +129,14 @@ fn two_engines_use_the_graph_with_stable_ids_and_separate_meshes() {
     let fern_graph = build_plant_graph(&fern());
     assert_eq!(
         grass_graph.engine,
-        grove::tree::plant_graph::GraphEngine::PlantForms
+        grove::tree::plant_graph::GraphEngine::Tuft
+    );
+    assert_eq!(
+        fern_graph.engine,
+        grove::tree::plant_graph::GraphEngine::Frond
     );
     assert_ne!(tree_a.engine, grass_graph.engine);
+    assert_ne!(grass_graph.engine, fern_graph.engine);
     grass_graph.validate().expect("grass graph valid");
     fern_graph.validate().expect("fern graph valid");
     assert!(!grass_graph.is_structurally_empty());
@@ -522,11 +527,7 @@ fn every_builtin_and_custom_species_uses_the_validated_descriptor_format() {
         assert_eq!(species.version, 2, "{} version", entry.id);
         assert_eq!(
             species.morphology.engine,
-            if species.form == PlantForm::Tree {
-                "tree"
-            } else {
-                "forms"
-            }
+            grove::tree::species_def::MorphologyDescriptor::expected_engine(species.form)
         );
         assert!(!species.id.is_empty());
         assert_eq!(species.parameter_ranges.ranges().len(), 10);
@@ -736,8 +737,16 @@ fn custom_species_is_created_saved_reopened_shared_and_used_in_mixed_ecosystem()
 #[test]
 fn descriptor_defaults_cover_morphology_ranges_tolerances_growth_phenology() {
     let morphology = MorphologyDescriptor::for_form(PlantForm::Fern);
-    assert_eq!(morphology.engine, "forms");
-    assert!(morphology.builder.contains("fern"));
+    assert_eq!(morphology.engine, "frond");
+    assert!(morphology.builder.contains("frond"));
+    for form in PlantForm::ALL {
+        let descriptor = MorphologyDescriptor::for_form(form);
+        assert_eq!(
+            descriptor.engine,
+            MorphologyDescriptor::expected_engine(form)
+        );
+        assert!(!descriptor.builder.is_empty());
+    }
     let ranges = ParameterRanges::from_variation(&Variation::small(), &TreeParams::default());
     assert_eq!(ranges.ranges().len(), 10);
     ranges.validate().expect("ranges valid");

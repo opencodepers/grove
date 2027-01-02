@@ -10,6 +10,7 @@ use crate::tree::overrides::Cumulative;
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 
+mod engines;
 mod forms_extra;
 mod species_builder;
 
@@ -87,9 +88,24 @@ struct FormCard {
     cell: u32,
 }
 
+/// A solid, non-bark body drawn in the leaf material: a succulent or cactus
+/// column, a thick aloe leaf, a cattail head or a moss cushion. Flesh tubes
+/// become graph axes like bark tubes, so organ modules and traits attach to
+/// them, and they keep the leaf material and season response.
+struct FormFlesh {
+    spine: Vec<Vec3>,
+    radii: Vec<f32>,
+    sides: u32,
+    sway: Sway,
+    parent: Option<usize>,
+    tint: [f32; 3],
+}
+
 struct FormStructure {
     form: PlantForm,
     tubes: Vec<FormTube>,
+    /// Fleshy bodies drawn in the leaf material (succulents, cattails, moss).
+    flesh: Vec<FormFlesh>,
     ribbons: Vec<FormRibbon>,
     cards: Vec<FormCard>,
     /// Solid blooms (hibiscus, red ti): cupped petals and a stamen column
@@ -196,6 +212,7 @@ fn build_struct_with_relief(
     let mut tubes = Vec::new();
     let mut ribbons = Vec::new();
     let mut cards = Vec::new();
+    let mut flesh = Vec::new();
     let mut blooms = Vec::new();
     let mut main_tubes = 0usize;
     if !species_builder::build_named(
@@ -209,10 +226,40 @@ fn build_struct_with_relief(
         match params.form {
             PlantForm::Tree => {}
             PlantForm::Grass => {
-                build_grass(params, rng, &mut tubes, &mut ribbons, &mut main_tubes);
+                engines::tuft::build_grass(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut flesh,
+                    &mut blooms,
+                    &mut main_tubes,
+                );
+            }
+            PlantForm::Herb => {
+                engines::tuft::build_herb(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut flesh,
+                    &mut blooms,
+                    &mut main_tubes,
+                );
             }
             PlantForm::Fern => {
-                build_fern(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+                engines::frond::build(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut flesh,
+                    &mut blooms,
+                    &mut main_tubes,
+                );
             }
             PlantForm::Bush => {
                 build_bush(params, rng, &mut tubes, &mut cards, &mut main_tubes);
@@ -244,13 +291,95 @@ fn build_struct_with_relief(
                 );
             }
             PlantForm::Climber => {
-                forms_extra::build_climber(params, rng, &mut tubes, &mut cards, &mut main_tubes);
+                engines::vine::build_climber(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut flesh,
+                    &mut blooms,
+                    &mut main_tubes,
+                );
+            }
+            PlantForm::Rosette => {
+                engines::rosette::build(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut flesh,
+                    &mut blooms,
+                    &mut main_tubes,
+                );
+            }
+            PlantForm::Succulent => {
+                engines::succulent::build(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut flesh,
+                    &mut blooms,
+                    &mut main_tubes,
+                );
+            }
+            PlantForm::Vine => {
+                engines::vine::build(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut flesh,
+                    &mut blooms,
+                    &mut main_tubes,
+                );
+            }
+            PlantForm::Rhizome => {
+                engines::rhizome::build(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut flesh,
+                    &mut blooms,
+                    &mut main_tubes,
+                );
+            }
+            PlantForm::Aquatic => {
+                engines::aquatic::build(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut flesh,
+                    &mut blooms,
+                    &mut main_tubes,
+                );
+            }
+            PlantForm::Colony => {
+                engines::colony::build(
+                    params,
+                    rng,
+                    &mut tubes,
+                    &mut ribbons,
+                    &mut cards,
+                    &mut flesh,
+                    &mut blooms,
+                    &mut main_tubes,
+                );
             }
         }
     }
     let mut structure = FormStructure {
         form: params.form,
         tubes,
+        flesh,
         ribbons,
         cards,
         blooms,
@@ -1186,6 +1315,33 @@ impl FormStructure {
                 .unwrap_or(0) as u32;
             skeleton.leaves_joints.resize(leaves.positions.len(), bone);
         }
+        // Fleshy bodies (cactus columns, thick succulent leaves, cattail
+        // heads, a moss cushion) are swept tubes in the leaf mesh with their
+        // tint in the vertex colours, so they take the leaf material, the
+        // season response and the same LOD scaling as the leaves.
+        for body in &self.flesh {
+            let start = leaves.positions.len();
+            let sides = ((body.sides as f32 * side_scale).round() as u32).max(3);
+            leaves.push_tube(&body.spine, &body.radii, sides, false, true, 2.0, body.sway);
+            if leaves.positions.len() == start {
+                continue;
+            }
+            if leaves.colors.len() < leaves.positions.len() {
+                leaves
+                    .colors
+                    .resize(leaves.positions.len(), [1.0, 1.0, 1.0]);
+            }
+            for color in &mut leaves.colors[start..] {
+                *color = body.tint;
+            }
+            leaf_tube.resize(leaves.positions.len(), u32::MAX);
+            let bone = body
+                .parent
+                .and_then(|parent| tube_bones.get(parent).copied())
+                .filter(|bone| *bone != usize::MAX)
+                .unwrap_or(0) as u32;
+            skeleton.leaves_joints.resize(leaves.positions.len(), bone);
+        }
         // Solid blooms ride in the leaf mesh at every LOD: they are small, and
         // a flower that vanished on a LOD change would pop.
         for bloom in &self.blooms {
@@ -1338,9 +1494,7 @@ fn graph_from_structure(
     growth: f32,
 ) -> crate::tree::plant_graph::PlantGraph {
     use crate::tree::organs::OrganKind;
-    use crate::tree::plant_graph::{
-        AxisKind, AxisSeed, GraphEngine, OrganSeed, PlantGraph, growth_state_for,
-    };
+    use crate::tree::plant_graph::{AxisKind, AxisSeed, OrganSeed, PlantGraph, growth_state_for};
     let mut tube_map: Vec<Option<usize>> = vec![None; structure.tubes.len()];
     let mut axes = Vec::new();
     for (index, tube) in structure.tubes.iter().enumerate() {
@@ -1367,14 +1521,30 @@ fn graph_from_structure(
                     AxisKind::Branch
                 }
             }
-            PlantForm::Bush | PlantForm::Shrub | PlantForm::Climber => {
+            PlantForm::Rhizome => {
+                if index < structure.main_tubes {
+                    AxisKind::Runner
+                } else {
+                    AxisKind::Stem
+                }
+            }
+            PlantForm::Bush
+            | PlantForm::Shrub
+            | PlantForm::Climber
+            | PlantForm::Herb
+            | PlantForm::Vine
+            | PlantForm::Rosette
+            | PlantForm::Succulent
+            | PlantForm::Aquatic => {
                 if index < structure.main_tubes {
                     AxisKind::Stem
                 } else {
                     AxisKind::Branch
                 }
             }
-            _ => AxisKind::Stem,
+            PlantForm::Grass | PlantForm::Ground | PlantForm::Flower | PlantForm::Colony => {
+                AxisKind::Stem
+            }
         };
         axes.push(AxisSeed {
             kind,
@@ -1382,6 +1552,28 @@ fn graph_from_structure(
             parent,
             spine: tube.spine.clone(),
             radii: tube.radii.clone(),
+        });
+    }
+    // Fleshy bodies are axes too: a cactus column, a thick leaf or a cattail
+    // head carries limbs, organs and traits just like a bark tube.
+    for body in &structure.flesh {
+        if body.spine.len() < 2 {
+            continue;
+        }
+        let parent = body
+            .parent
+            .and_then(|parent| tube_map.get(parent).copied().flatten());
+        let kind = match structure.form {
+            PlantForm::Aquatic if body.parent.is_some() => AxisKind::Blade,
+            _ if parent.is_some() => AxisKind::Branch,
+            _ => AxisKind::Stem,
+        };
+        axes.push(AxisSeed {
+            kind,
+            level: if parent.is_some() { 1 } else { 0 },
+            parent,
+            spine: body.spine.clone(),
+            radii: body.radii.clone(),
         });
     }
     for root in &structure.roots {
@@ -1425,6 +1617,14 @@ fn graph_from_structure(
         let (kind, module) = match structure.form {
             PlantForm::Grass => (OrganKind::GrassBlade, "blade.grass"),
             PlantForm::Fern | PlantForm::Palm => (OrganKind::Frond, "frond.pinnate"),
+            PlantForm::Colony => (OrganKind::Scale, "scale.overlapping"),
+            PlantForm::Herb
+            | PlantForm::Rosette
+            | PlantForm::Succulent
+            | PlantForm::Vine
+            | PlantForm::Rhizome
+            | PlantForm::Aquatic
+            | PlantForm::Climber => (OrganKind::SimpleLeaf, "leaf.simple"),
             _ => {
                 if params.leaf_shape_kind == LeafShapeKind::Needle {
                     (OrganKind::Needle, "needle.fascicle")
@@ -1451,7 +1651,11 @@ fn graph_from_structure(
             continue;
         };
         let t = project_t(&axes[axis].spine, card.center);
-        let (kind, module) = if params.leaf_shape_kind == LeafShapeKind::Needle {
+        let (kind, module) = if structure.form == PlantForm::Colony {
+            (OrganKind::Scale, "scale.overlapping")
+        } else if structure.form == PlantForm::Succulent {
+            (OrganKind::SimpleLeaf, "leaf.simple")
+        } else if params.leaf_shape_kind == LeafShapeKind::Needle {
             (OrganKind::Needle, "needle.fascicle")
         } else if params.leaf_shape_kind == LeafShapeKind::Frond {
             (OrganKind::Frond, "frond.pinnate")
@@ -1506,8 +1710,9 @@ fn graph_from_structure(
             color: Some(bloom.petal_tint),
         });
     }
+    let engine = crate::tree::plant_graph::GraphEngine::for_form(params.form);
     PlantGraph::from_seeds(
-        GraphEngine::PlantForms,
+        engine,
         params.form,
         params,
         growth_state_for(params, growth),
@@ -1813,6 +2018,38 @@ pub fn node_graph(params: &TreeParams, growth: f32) -> NodeGraph {
                 row: 0,
             });
             links.extend_from_slice(&[(0, 1), (1, 2)]);
+        }
+        PlantForm::Herb
+        | PlantForm::Rosette
+        | PlantForm::Succulent
+        | PlantForm::Vine
+        | PlantForm::Rhizome
+        | PlantForm::Aquatic
+        | PlantForm::Colony => {
+            nodes.push(GraphNode {
+                kind: GraphKind::Trunk,
+                title: "Base".to_owned(),
+                detail: format!(
+                    "{} leading axes, {} fleshy bodies",
+                    structure.main_tubes.max(1),
+                    structure.flesh.len()
+                ),
+                column: 0,
+                row: 0,
+            });
+            nodes.push(GraphNode {
+                kind: GraphKind::Fronds,
+                title: "Organs".to_owned(),
+                detail: format!(
+                    "{} tubes, {} leaves, {} blooms",
+                    structure.tubes.len(),
+                    leaf_count,
+                    structure.blooms.len()
+                ),
+                column: 1,
+                row: 0,
+            });
+            links.push((0, 1));
         }
     }
     let _ = growth;

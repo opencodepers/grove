@@ -4362,10 +4362,11 @@ impl AppState {
     }
 
     /// Open the universal plant architecture window on one of its tabs:
-    /// 0 plant graph, 1 organ library, 2 species descriptor.
+    /// 0 plant graph, 1 organ library, 2 species descriptor, 3 morphology
+    /// engines.
     pub fn open_plant_arch(&mut self, tab: usize) {
         self.plant_arch_open = true;
-        self.plant_arch_tab = tab.min(2);
+        self.plant_arch_tab = tab.min(3);
         self.plant_arch_status.clear();
         self.plant_arch_status_ok = true;
         self.refresh_plant_arch_library();

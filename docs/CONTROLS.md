@@ -87,10 +87,12 @@ Totals: 262 controls work, 0 is disabled.
 | Generation | Paint scale | works | Scale of every tree the brush places, 0.4 to 2. |
 | Generation | Paint rotation | works | Heading of every tree the brush places, 0 to 360 degrees. |
 | Generation | Paint species | works | Picks the species entry the Add brush places, or the current tree when the species list is empty. |
-| Window menu | Plant architecture | works | Opens the Plant architecture window with the plant graph, organ library and species descriptor tabs. |
+| Window menu | Plant architecture | works | Opens the Plant architecture window with the plant graph, organ library, species descriptor and morphology engines tabs. |
 | Plant architecture | Plant graph tab | works | Shows axes, segments, branch links, organs, surfaces, growth state, stable IDs, traits and organ counts. |
 | Plant architecture | Organ library tab | works | Shows attached organ modules and the 23-organ library with Attach buttons. |
 | Plant architecture | Species descriptor tab | works | Creates, saves, reopens, edits, shares and applies custom species descriptors. |
+| Plant architecture | Morphology engines tab | works | Shows the current plant's engine and the registry of ten engines with forms, structure, live sample stats and Load sample buttons. |
+| Plant architecture | Load sample | works | Applies the engine's sample species to the live plant and switches to that engine. |
 | Plant architecture | Rebuild graph | works | Rebuilds the plant graph from the current plant parameters and organ modules. |
 | Plant architecture | Validate graph | works | Validates graph version, axes, segments, branch links and organs, and reports the result. |
 | Plant architecture | Export graph JSON | works | Writes the graph JSON to the export folder and reports the path. |

@@ -286,13 +286,25 @@ pub fn build(params: &TreeParams) -> Vec<RootTube> {
     }
     let roots = params.roots.clamped();
     match params.form {
-        PlantForm::Grass | PlantForm::Fern | PlantForm::Ground | PlantForm::Flower => {
-            build_fibrous_mat(params, &roots)
-        }
+        // Tufts, rosettes, fronds, runners, aquatic crowns, colonies and
+        // succulents all grow a fibrous mat; succulent roots are a little
+        // thicker and shallower but share the mat builder.
+        PlantForm::Grass
+        | PlantForm::Herb
+        | PlantForm::Rosette
+        | PlantForm::Fern
+        | PlantForm::Succulent
+        | PlantForm::Rhizome
+        | PlantForm::Aquatic
+        | PlantForm::Colony
+        | PlantForm::Ground
+        | PlantForm::Flower => build_fibrous_mat(params, &roots),
         PlantForm::Palm => build_full(params, &roots, true),
-        PlantForm::Tree | PlantForm::Bush | PlantForm::Shrub | PlantForm::Climber => {
-            build_full(params, &roots, false)
-        }
+        PlantForm::Tree
+        | PlantForm::Bush
+        | PlantForm::Shrub
+        | PlantForm::Climber
+        | PlantForm::Vine => build_full(params, &roots, false),
     }
 }
 

@@ -154,3 +154,22 @@ JSON), saved custom species with Reopen, phenology and tolerance blocks and
 save/apply/share buttons. Review URL:
 `?window=plant-arch&plant-arch-tab=species&organ-demo=1&custom-species-demo=1&custom-species-name=Garden+bluebell`.
 Desktop: `render_ui <theme> <out> --species-library bluebell --size <WxH> --plant-arch-tab species --organ-demo --custom-species-demo`.
+
+### Morphology engines (pass 9, item 1)
+
+| Theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [morphology-engines-light-1440x900.png](morphology-engines-light-1440x900.png) | [morphology-engines-light-1280x800.png](morphology-engines-light-1280x800.png) |
+| Dark | [morphology-engines-dark-1440x900.png](morphology-engines-dark-1440x900.png) | [morphology-engines-dark-1280x800.png](morphology-engines-dark-1280x800.png) |
+
+| Browser theme | 1440 x 900 | 1280 x 800 |
+| --- | --- | --- |
+| Light | [browser-morphology-engines-light-1440x900.png](browser-morphology-engines-light-1440x900.png) | [browser-morphology-engines-light-1280x800.png](browser-morphology-engines-light-1280x800.png) |
+| Dark | [browser-morphology-engines-dark-1440x900.png](browser-morphology-engines-dark-1440x900.png) | [browser-morphology-engines-dark-1280x800.png](browser-morphology-engines-dark-1280x800.png) |
+
+Shows the Morphology engines tab in the Plant architecture window: the
+current plant's engine, id, graph version, axis count and sample triangle
+count, then the registry of ten engines with their forms, structure sentence,
+axes, segments, organ kinds, triangles, height, validity and a Load sample
+button. Review URL: `?window=plant-arch&plant-arch-tab=engines`.
+Desktop: `render_ui <theme> <out> --size <WxH> --plant-arch-tab engines`.

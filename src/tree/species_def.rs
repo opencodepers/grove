@@ -7,7 +7,7 @@ use crate::model::{Materials, PlantForm, TreeParams};
 use crate::species::{SPECIES_VERSION, SpeciesFile, Variation};
 use crate::tree::organs::{OrganModule, validate_module};
 use crate::tree::plant_graph::{
-    GrowthStage, GrowthState, PlantGraph, build_plant_graph_with_growth,
+    GraphEngine, GrowthStage, GrowthState, PlantGraph, build_plant_graph_with_growth,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -60,19 +60,26 @@ impl Default for MorphologyDescriptor {
 
 impl MorphologyDescriptor {
     pub fn for_form(form: PlantForm) -> Self {
-        let (engine, builder) = match form {
-            PlantForm::Tree => ("tree", "branching_tree"),
-            PlantForm::Grass => ("forms", "grass_tuft"),
-            PlantForm::Fern => ("forms", "fern_fronds"),
-            PlantForm::Bush => ("forms", "bush_canes"),
-            PlantForm::Palm => ("forms", "palm_crown"),
-            PlantForm::Shrub => ("forms", "shrub_branches"),
-            PlantForm::Ground => ("forms", "ground_mat"),
-            PlantForm::Flower => ("forms", "flower_stems"),
-            PlantForm::Climber => ("forms", "climber_vines"),
+        let builder = match form {
+            PlantForm::Tree => "branching_tree",
+            PlantForm::Grass => "grass_tuft",
+            PlantForm::Herb => "herb_tuft",
+            PlantForm::Rosette => "rosette_leaves",
+            PlantForm::Fern => "frond_plant",
+            PlantForm::Succulent => "segmented_succulent",
+            PlantForm::Vine => "climbing_vine",
+            PlantForm::Rhizome => "runner_shoots",
+            PlantForm::Aquatic => "aquatic_pads",
+            PlantForm::Colony => "colony_mat",
+            PlantForm::Bush => "bush_canes",
+            PlantForm::Palm => "palm_crown",
+            PlantForm::Shrub => "shrub_branches",
+            PlantForm::Ground => "ground_mat",
+            PlantForm::Flower => "flower_stems",
+            PlantForm::Climber => "climber_vines",
         };
         Self {
-            engine: engine.to_owned(),
+            engine: GraphEngine::for_form(form).id().to_owned(),
             builder: builder.to_owned(),
             form,
             notes: String::new(),
@@ -80,11 +87,7 @@ impl MorphologyDescriptor {
     }
 
     pub fn expected_engine(form: PlantForm) -> &'static str {
-        if matches!(form, PlantForm::Tree) {
-            "tree"
-        } else {
-            "forms"
-        }
+        GraphEngine::for_form(form).id()
     }
 }
 
@@ -384,15 +387,34 @@ impl Default for Phenology {
 
 impl Phenology {
     pub fn for_plant(evergreen: bool, form: PlantForm) -> Self {
-        let evergreen = evergreen || matches!(form, PlantForm::Palm | PlantForm::Fern);
+        let evergreen = evergreen
+            || matches!(
+                form,
+                PlantForm::Palm | PlantForm::Fern | PlantForm::Succulent | PlantForm::Colony
+            );
         let mut phenology = Self::default();
         phenology.deciduous = !evergreen;
         if matches!(
             form,
-            PlantForm::Grass | PlantForm::Ground | PlantForm::Flower
+            PlantForm::Grass
+                | PlantForm::Ground
+                | PlantForm::Flower
+                | PlantForm::Herb
+                | PlantForm::Rosette
+                | PlantForm::Aquatic
         ) {
             phenology.leaf_out_month = 3;
             phenology.leaf_drop_month = 11;
+        }
+        if matches!(form, PlantForm::Vine | PlantForm::Rhizome) {
+            phenology.leaf_out_month = 4;
+            phenology.leaf_drop_month = 10;
+            phenology.flowering_month = 5;
+            phenology.fruiting_month = 9;
+        }
+        if matches!(form, PlantForm::Herb | PlantForm::Rosette) {
+            phenology.flowering_month = 6;
+            phenology.fruiting_month = 8;
         }
         if matches!(form, PlantForm::Palm | PlantForm::Fern) {
             phenology.flowering_month = 6;
@@ -535,8 +557,14 @@ pub fn migrate_species(species: &mut SpeciesFile, source_version: u32) {
     species.growth.lifespan = species.lifespan;
     species.growth.growth_rate = species.growth_rate;
     if let Some(graph) = species.plant_graph.clone() {
-        if let Ok(migrated) = graph.migrate() {
-            species.plant_graph = Some(migrated);
+        if graph.engine == GraphEngine::for_form(species.form) {
+            if let Ok(migrated) = graph.migrate() {
+                species.plant_graph = Some(migrated);
+            }
+        } else {
+            // The graph was built by a different engine than this form now
+            // uses: drop it so the next ensure rebuilds it with the right one.
+            species.plant_graph = None;
         }
     }
     species.parameter_ranges = species.parameter_ranges.clone().for_form(species.form);

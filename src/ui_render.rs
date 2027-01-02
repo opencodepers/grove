@@ -686,10 +686,11 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
         let tab = match options.plant_arch_tab.as_deref() {
             Some("organs") | Some("organ") | Some("organ-library") | Some("1") => 1,
             Some("species") | Some("descriptor") | Some("species-descriptor") | Some("2") => 2,
+            Some("engines") | Some("morphology") | Some("morphology-engines") | Some("3") => 3,
             Some("graph") | Some("plant-graph") | Some("0") => 0,
             Some(other) => {
                 return Err(format!(
-                    "--plant-arch-tab needs graph, organs or species, not \"{other}\""
+                    "--plant-arch-tab needs graph, organs, species or engines, not \"{other}\""
                 ));
             }
             None => {

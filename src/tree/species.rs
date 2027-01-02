@@ -1096,12 +1096,97 @@ const CLIMBER_KEYS: &[&str] = &[
     "roots",
 ];
 
+const HERB_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "spread",
+    "branch_droop",
+    "gnarl",
+    "curve",
+    "lean_degrees",
+    "flower_tint",
+];
+
+const ROSETTE_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "spread",
+    "branch_droop",
+    "curve",
+    "lean_degrees",
+    "flower_tint",
+];
+
+const SUCCULENT_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "spread",
+    "branch_droop",
+    "gnarl",
+    "curve",
+    "lean_degrees",
+    "stems",
+    "flower_tint",
+    "evergreen",
+];
+
+const VINE_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "taper",
+    "curve",
+    "lean_degrees",
+    "spread",
+    "branch_droop",
+    "gnarl",
+    "stems",
+    "evergreen",
+];
+
+const RHIZOME_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "spread",
+    "branch_droop",
+    "gnarl",
+    "curve",
+    "lean_degrees",
+    "flower_tint",
+];
+
+const AQUATIC_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "spread",
+    "branch_droop",
+    "curve",
+    "lean_degrees",
+    "flower_tint",
+];
+
+const COLONY_KEYS: &[&str] = &[
+    "trunk_height",
+    "base_radius",
+    "spread",
+    "curve",
+    "gnarl",
+    "branch_droop",
+    "evergreen",
+];
+
 /// The generator keys that apply to one plant form.
 pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
     let form_keys: &[&str] = match form {
         PlantForm::Tree => TREE_KEYS,
         PlantForm::Grass => GRASS_KEYS,
+        PlantForm::Herb => HERB_KEYS,
+        PlantForm::Rosette => ROSETTE_KEYS,
         PlantForm::Fern => FERN_KEYS,
+        PlantForm::Succulent => SUCCULENT_KEYS,
+        PlantForm::Vine => VINE_KEYS,
+        PlantForm::Rhizome => RHIZOME_KEYS,
+        PlantForm::Aquatic => AQUATIC_KEYS,
+        PlantForm::Colony => COLONY_KEYS,
         PlantForm::Bush => BUSH_KEYS,
         PlantForm::Palm => PALM_KEYS,
         PlantForm::Shrub => SHRUB_KEYS,
@@ -1123,6 +1208,9 @@ pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
     keys.push("custom_leaf");
     // Organ library modules attach to every plant form too.
     keys.push("organs");
+    // A named species builder travels with every form so a reloaded species
+    // file builds the same variant it was saved from.
+    keys.push("species_builder");
     keys
 }
 

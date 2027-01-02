@@ -525,7 +525,7 @@ pub fn run() -> Result<(), JsValue> {
                                 }
                             }
                             // Plant architecture review state: ?window=plant-arch,
-                            // ?plant-arch-tab=graph|organs|species, ?organ-demo=1,
+                            // ?plant-arch-tab=graph|organs|species|engines, ?organ-demo=1,
                             // ?custom-species-demo=1, ?custom-species-name=...,
                             // ?mixed-forest=1.
                             if let Some(tab) = review.text("plant-arch-tab") {
@@ -533,6 +533,7 @@ pub fn run() -> Result<(), JsValue> {
                                     "graph" | "0" | "plant-graph" => 0,
                                     "organs" | "organ" | "organ-library" | "1" => 1,
                                     "species" | "descriptor" | "species-descriptor" | "2" => 2,
+                                    "engines" | "morphology" | "morphology-engines" | "3" => 3,
                                     other => {
                                         review.notice(format!(
                                             "Ignored \"plant-arch-tab\": unknown tab \"{other}\"."
@@ -1391,6 +1392,14 @@ pub fn organ_library_smoke_test() -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_species_descriptor_smoke_test")]
 pub fn species_descriptor_smoke_test() -> String {
     crate::tree::species_def::species_descriptor_smoke_report()
+}
+
+/// Browser smoke check for the specialised morphology engines: every engine
+/// builds a valid graph and distinct mesh, is stable for its seed, changes
+/// with the seed and variation, and round-trips its graph through JSON.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_morphology_engines_smoke_test")]
+pub fn morphology_engines_smoke_test() -> String {
+    crate::tree::morphology::morphology_smoke_report()
 }
 
 /// Browser export of the node shader check. The browser test calls

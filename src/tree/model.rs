@@ -286,10 +286,31 @@ pub enum PlantForm {
     /// A twining climber: leafy stems that wind up a support and trail out
     /// at the top.
     Climber,
+    /// An herbaceous tuft: several slender stems with leaves and flower
+    /// spikes, built by the tuft engine.
+    Herb,
+    /// A rosette: rings of leaves radiating from one crown, built by the
+    /// rosette engine.
+    Rosette,
+    /// A segmented succulent or cactus with a fleshy ribbed body, built by
+    /// the succulent engine.
+    Succulent,
+    /// A tendril vine with a twisting stem and hanging clusters, built by
+    /// the vine engine.
+    Vine,
+    /// A rhizome or stolon spreader with a horizontal runner and spaced
+    /// shoots, built by the rhizome engine.
+    Rhizome,
+    /// An aquatic or wetland plant with floating pads or emergent stalks,
+    /// built by the aquatic engine.
+    Aquatic,
+    /// A colony of mosses or lichens: many small shoots or lobes across a
+    /// low mound, built by the colony engine.
+    Colony,
 }
 
 impl PlantForm {
-    pub const ALL: [PlantForm; 9] = [
+    pub const ALL: [PlantForm; 16] = [
         PlantForm::Tree,
         PlantForm::Grass,
         PlantForm::Fern,
@@ -299,6 +320,13 @@ impl PlantForm {
         PlantForm::Ground,
         PlantForm::Flower,
         PlantForm::Climber,
+        PlantForm::Herb,
+        PlantForm::Rosette,
+        PlantForm::Succulent,
+        PlantForm::Vine,
+        PlantForm::Rhizome,
+        PlantForm::Aquatic,
+        PlantForm::Colony,
     ];
 
     pub fn label(self) -> &'static str {
@@ -312,6 +340,13 @@ impl PlantForm {
             PlantForm::Ground => "Ground plant",
             PlantForm::Flower => "Flower",
             PlantForm::Climber => "Climber",
+            PlantForm::Herb => "Herb tuft",
+            PlantForm::Rosette => "Rosette",
+            PlantForm::Succulent => "Succulent or cactus",
+            PlantForm::Vine => "Vine",
+            PlantForm::Rhizome => "Rhizome spreader",
+            PlantForm::Aquatic => "Aquatic plant",
+            PlantForm::Colony => "Moss or lichen colony",
         }
     }
 
@@ -326,7 +361,23 @@ impl PlantForm {
             PlantForm::Ground => "ground",
             PlantForm::Flower => "flower",
             PlantForm::Climber => "climber",
+            PlantForm::Herb => "herb",
+            PlantForm::Rosette => "rosette",
+            PlantForm::Succulent => "succulent",
+            PlantForm::Vine => "vine",
+            PlantForm::Rhizome => "rhizome",
+            PlantForm::Aquatic => "aquatic",
+            PlantForm::Colony => "colony",
         }
+    }
+
+    /// Parse a form id or label, for review URLs, CLI flags and tests.
+    pub fn parse(value: &str) -> Option<Self> {
+        let wanted = value.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+        Self::ALL.into_iter().find(|form| {
+            form.id() == wanted
+                || form.label().to_ascii_lowercase().replace([' ', '-'], "_") == wanted
+        })
     }
 
     pub fn hint(self) -> &'static str {
@@ -355,6 +406,27 @@ impl PlantForm {
             }
             PlantForm::Climber => {
                 "Leafy twining stems that wind up a support and trail out at the top, with side shoots and real leaf meshes."
+            }
+            PlantForm::Herb => {
+                "Slender herbaceous stems with narrow leaves and flower spikes, built by the tuft engine."
+            }
+            PlantForm::Rosette => {
+                "Rings of leaves radiating from one low crown with central flower stalks, built by the rosette engine."
+            }
+            PlantForm::Succulent => {
+                "A fleshy ribbed body with arms or thick leaves and spines, built by the succulent engine."
+            }
+            PlantForm::Vine => {
+                "A twisting vine stem with tendrils and hanging clusters, built by the vine engine."
+            }
+            PlantForm::Rhizome => {
+                "A horizontal rhizome runner with spaced upright shoots and leaves, built by the rhizome engine."
+            }
+            PlantForm::Aquatic => {
+                "Floating pads or upright wetland stalks with emergent leaves and flowers, built by the aquatic engine."
+            }
+            PlantForm::Colony => {
+                "A low mound covered in many small shoots or crust lobes, built by the colony engine."
             }
         }
     }

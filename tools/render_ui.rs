@@ -203,7 +203,7 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
                 index += 1;
                 options.plant_arch_tab = Some(
                     args.get(index)
-                        .ok_or("--plant-arch-tab needs graph, organs or species")?
+                        .ok_or("--plant-arch-tab needs graph, organs, species or engines")?
                         .to_owned(),
                 );
             }

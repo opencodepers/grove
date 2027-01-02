@@ -9,7 +9,12 @@ use crate::theme;
 use crate::tree::organs::{OrganKind, builtin_organ_defs, organ_library_summary};
 use crate::ui::kit::{ButtonKind, selectable_label};
 
-const TABS: [&str; 3] = ["Plant graph", "Organ library", "Species descriptor"];
+const TABS: [&str; 4] = [
+    "Plant graph",
+    "Organ library",
+    "Species descriptor",
+    "Morphology engines",
+];
 
 pub(crate) fn plant_arch_window(ui: &mut egui::Ui, state: &mut AppState) {
     let theme = state.theme;
@@ -36,7 +41,8 @@ pub(crate) fn plant_arch_window(ui: &mut egui::Ui, state: &mut AppState) {
     match state.plant_arch_tab {
         0 => graph_tab(ui, state, &theme),
         1 => organs_tab(ui, state, &theme),
-        _ => species_tab(ui, state, &theme),
+        2 => species_tab(ui, state, &theme),
+        _ => engines_tab(ui, state, &theme),
     }
     if !state.plant_arch_status.is_empty() {
         ui.add_space(8.0);
@@ -451,6 +457,161 @@ fn organs_tab(ui: &mut egui::Ui, state: &mut AppState, theme: &theme::Theme) {
     if let Some(id) = attach {
         if let Err(error) = state.add_organ_to_plant(&id) {
             state.plant_arch_status = error;
+            state.plant_arch_status_ok = false;
+        }
+    }
+}
+
+fn engines_tab(ui: &mut egui::Ui, state: &mut AppState, theme: &theme::Theme) {
+    use crate::tree::morphology::{engine_by_id, engines};
+
+    let graph = state.ensure_plant_arch_graph().clone();
+    let current_entry = engine_by_id(graph.engine.id()).map(|engine| engine.report_json());
+    section_title(ui, "Current plant", theme);
+    ui.horizontal_wrapped(|ui| {
+        stat_card(ui, "Engine", graph.engine.label(), theme);
+        ui.add_space(16.0);
+        stat_card(ui, "Engine id", graph.engine.id(), theme);
+        ui.add_space(16.0);
+        stat_card(ui, "Graph version", &format!("v{}", graph.version), theme);
+        ui.add_space(16.0);
+        stat_card(ui, "Axes", &graph.axes.len().to_string(), theme);
+        ui.add_space(16.0);
+        stat_card(
+            ui,
+            "Sample triangles",
+            &current_entry
+                .as_ref()
+                .and_then(|entry| entry["triangles"].as_u64())
+                .unwrap_or(0)
+                .to_string(),
+            theme,
+        );
+    });
+    ui.add_space(6.0);
+    if let Some(engine) = engine_by_id(graph.engine.id()) {
+        ui.label(
+            egui::RichText::new(format!(
+                "Form {} is built by {} · builder {} · {}",
+                graph.form,
+                engine.label(),
+                engine.builder,
+                engine.structure
+            ))
+            .font(theme::caption())
+            .color(theme.palette.text_secondary),
+        );
+    }
+    ui.add_space(10.0);
+    section_title(ui, "Engine registry", theme);
+    ui.label(
+        egui::RichText::new(
+            "Every engine grows its own structure from the seed and variation, then feeds the same plant graph, persistence, preview and export pipeline. Load a sample species to switch the live plant to that engine.",
+        )
+        .font(theme::caption())
+        .color(theme.palette.text_secondary),
+    );
+    let mut load_species: Option<String> = None;
+    for engine in engines() {
+        let entry = engine.report_json();
+        let is_current = graph.engine == engine.engine;
+        ui.add_space(8.0);
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new(engine.label())
+                        .font(theme::heading())
+                        .color(theme.palette.text_primary),
+                );
+                ui.label(
+                    egui::RichText::new(format!("· {} · {}", engine.id(), engine.builder))
+                        .font(theme::caption())
+                        .color(theme.palette.text_secondary),
+                );
+                if is_current {
+                    ui.label(
+                        egui::RichText::new("Current engine")
+                            .font(theme::caption())
+                            .color(theme.palette.accent_text),
+                    );
+                }
+            });
+            let forms: Vec<&str> = engine.forms.iter().map(|form| form.label()).collect();
+            ui.label(
+                egui::RichText::new(format!("Forms: {}", forms.join(", ")))
+                    .font(theme::caption())
+                    .color(theme.palette.text_secondary),
+            );
+            ui.label(
+                egui::RichText::new(engine.structure)
+                    .font(theme::caption())
+                    .color(theme.palette.text_primary),
+            );
+            ui.horizontal_wrapped(|ui| {
+                stat_card(ui, "Axes", &entry["axes"].to_string(), theme);
+                ui.add_space(14.0);
+                stat_card(ui, "Segments", &entry["segments"].to_string(), theme);
+                ui.add_space(14.0);
+                stat_card(
+                    ui,
+                    "Organ kinds",
+                    &entry["organ_kinds"]
+                        .as_array()
+                        .map(|kinds| kinds.len())
+                        .unwrap_or(0)
+                        .to_string(),
+                    theme,
+                );
+                ui.add_space(14.0);
+                stat_card(
+                    ui,
+                    "Triangles",
+                    &entry["triangles"].as_u64().unwrap_or(0).to_string(),
+                    theme,
+                );
+                ui.add_space(14.0);
+                stat_card(
+                    ui,
+                    "Height m",
+                    &format!("{:.2}", entry["height_m"].as_f64().unwrap_or(0.0)),
+                    theme,
+                );
+                ui.add_space(14.0);
+                stat_card(
+                    ui,
+                    "Sample graph",
+                    if entry["valid"].as_bool().unwrap_or(false) {
+                        "Valid"
+                    } else {
+                        "Check"
+                    },
+                    theme,
+                );
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if crate::ui::kit::button(
+                    ui,
+                    &format!("Load sample: {}", engine.sample_species.replace('_', " ")),
+                    ButtonKind::Subtle,
+                )
+                .clicked()
+                {
+                    load_species = Some(engine.sample_species.to_owned());
+                }
+            });
+        });
+    }
+    if let Some(id) = load_species {
+        if let Some(species) = crate::tree::library::build_species(&id) {
+            let engine_label = species.morphology.engine.clone();
+            state.apply_plant_arch_species(species);
+            state.plant_arch_status =
+                format!("Loaded {id} · engine {engine_label} is now live on the plant.");
+            state.plant_arch_status_ok = true;
+        } else {
+            state.plant_arch_status = format!("Sample species \"{id}\" is not in the library.");
             state.plant_arch_status_ok = false;
         }
     }

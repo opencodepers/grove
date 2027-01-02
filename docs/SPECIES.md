@@ -193,3 +193,57 @@ and apply a custom species, or place it in a mixed forest with oak. Desktop
 custom species save to `grove_species/<id>.species.json`; the browser uses
 `localStorage` (`grove_custom_species_v2`). Full format, validation rules, CLI
 and limits: [`PLANT_ARCHITECTURE.md`](PLANT_ARCHITECTURE.md).
+
+## New in 0.25.0: morphology engine species
+
+The library grows from 44 to 57 built-in species across eleven groups. The
+thirteen new species sit on the specialised morphology engines and each one
+has its own structure, organ combination, panel, materials, palette,
+variation seed, software thumbnail and export path. None reuses another
+species' mesh with a new name or colour.
+
+| Group | Count | Species |
+| --- | --- | --- |
+| Trees | 17 | the previous 16 plus Blackthorn |
+| Palms | 3 | Coconut Palm, Windmill Palm, Areca Palm |
+| Shrubs | 6 | Hawthorn, Hazel, Gorse, Common Juniper, Boxwood, Red Ti plant |
+| Climbers | 4 | Ivy, Bramble, Honeysuckle, Grape vine |
+| Grasses | 5 | Meadow grass, Reeds, Bamboo, Marram grass, Blue fescue |
+| Herbs | 3 | Lavender, Dandelion, Lily of the valley |
+| Ground | 10 | Fern, Wild garlic, Bluebell, Wood sorrel, Monstera, Calathea, Clover, Tree fern, Banana, Bracken |
+| Flowers | 3 | Foxglove, Thistle, Hibiscus |
+| Succulents | 2 | Aloe, Saguaro |
+| Aquatic | 2 | Water lily, Cattail |
+| Colonies | 2 | Moss cushion, Lichen patch |
+
+| Species | Form | Engine | Builder path | Structure |
+| --- | --- | --- | --- | --- |
+| Blackthorn | Tree | `tree` | `branching_tree` | Three-stem woody shrub-tree with dark bark, white blossom and sloe fruit. |
+| Lavender | Herb | `tuft` | `lavender` | Loose tuft of slender grey-green herb stems with opposite leaf cards and violet flower spikes. |
+| Blue fescue | Grass | `tuft` | `blue_fescue` | Dense low dome of very fine blue-green needle blades with short sheaths and no seed stalks. |
+| Dandelion | Rosette | `rosette` | `dandelion` | Two whorls of long toothed leaf ribbons and hollow stalks with yellow composite blooms. |
+| Bracken | Fern | `frond` | `bracken` | Creeping root-crown tubes and broad triangular fronds of wide airy bronze pinnae. |
+| Aloe | Succulent | `succulent` | `aloe` | Spiral rosette of thick toothed leaves on a short crown with tall orange flower spikes. |
+| Saguaro | Succulent | `succulent` | `saguaro` | Ribbed segmented column with upturned arms, areole spines and cream crown blooms. |
+| Grape vine | Vine | `vine` | `grape_vine` | Gnarled trunk, horizontal cordons, upright shoots, helix tendrils, broad leaves and purple grape bunches. |
+| Lily of the valley | Rhizome | `rhizome` | `lily_of_the_valley` | Creeping runners with paired basal leaves and arching stalks of nodding white bells. |
+| Water lily | Aquatic | `aquatic` | `water_lily` | Bottom crown, flexible petioles, round floating pads with a notch, and floating star blooms. |
+| Cattail | Aquatic | `aquatic` | `cattail` | Stand of tall strap leaves around stalks with brown velvet seed heads and spikes. |
+| Moss cushion | Colony | `colony` | `moss_cushion` | Low mat, solid core dome, a dense pack of tiny leafy spires and star shoot cards. |
+| Lichen patch | Colony | `colony` | `lichen_patch` | Low mat with flat wavy crust lobes, scale cards, upright cup stalks and pale discs. |
+
+Engine species keep the species file format: `form` and `morphology.engine`
+match the owning engine, `plant_graph.engine` equals the engine id, and the
+form's generator keys (including `species_builder`) round-trip through
+`species save` and reload. `tests/library.rs` checks every species for its
+own fingerprint, bark and leaf geometry, palette and autumn colour, software
+thumbnail, glTF/OBJ export, mixed-forest build and smoke report (57 species,
+11 groups, 57 distinct shapes). `tests/morphology_engines.rs` checks every
+engine's sample species for deterministic seeds, variation and round trips.
+
+Library species whose form belongs to a specialised engine load that engine
+on the plant graph: the Fern library species uses `frond`, meadow grass and
+reeds use `tuft`, wild garlic and bluebell use `rosette`, ivy and bramble use
+`vine`, and the palm, shrub, tropical and flower species keep the legacy
+`forms` engine. Their generator settings, materials, panels and shapes are
+unchanged.

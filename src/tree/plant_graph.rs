@@ -17,32 +17,110 @@ use std::f32::consts::TAU;
 /// Version of the serialized plant graph. Older files are migrated on load.
 pub const PLANT_GRAPH_VERSION: u32 = 1;
 
-/// Which morphology engine produced a graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Which morphology engine produced a graph. Each specialised engine owns one
+/// or more plant forms; `PlantForms` stays for the legacy forms whose builders
+/// built the earlier library species.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GraphEngine {
-    /// The branching recursive tree generator.
+    /// The branching recursive tree generator: woody trees and multi-stem
+    /// woody shrubs.
     #[serde(alias = "tree")]
     BranchingTree,
-    /// The non-tree form engine (grass, fern, bush, palm, shrub, ground,
-    /// flower, climber).
+    /// The legacy form engine (bush, palm, shrub, ground, flower) kept for
+    /// existing species and old files.
     #[serde(alias = "forms")]
     PlantForms,
+    /// Grasses and herbaceous tufts.
+    #[serde(alias = "grass", alias = "herb")]
+    Tuft,
+    /// Rosettes: rings of leaves from one low crown.
+    Rosette,
+    /// Ferns and other frond plants.
+    #[serde(alias = "fern")]
+    Frond,
+    /// Segmented succulents and cacti.
+    Succulent,
+    /// Vines and climbers.
+    #[serde(alias = "climber")]
+    Vine,
+    /// Rhizomes and stolon spreaders.
+    Rhizome,
+    /// Aquatic and wetland plants.
+    Aquatic,
+    /// Colony-like ground cover: mosses and lichens.
+    Colony,
 }
 
 impl GraphEngine {
+    pub const ALL: [GraphEngine; 10] = [
+        GraphEngine::BranchingTree,
+        GraphEngine::Tuft,
+        GraphEngine::Rosette,
+        GraphEngine::Frond,
+        GraphEngine::Succulent,
+        GraphEngine::Vine,
+        GraphEngine::Rhizome,
+        GraphEngine::Aquatic,
+        GraphEngine::Colony,
+        GraphEngine::PlantForms,
+    ];
+
     pub fn id(self) -> &'static str {
         match self {
             GraphEngine::BranchingTree => "tree",
             GraphEngine::PlantForms => "forms",
+            GraphEngine::Tuft => "tuft",
+            GraphEngine::Rosette => "rosette",
+            GraphEngine::Frond => "frond",
+            GraphEngine::Succulent => "succulent",
+            GraphEngine::Vine => "vine",
+            GraphEngine::Rhizome => "rhizome",
+            GraphEngine::Aquatic => "aquatic",
+            GraphEngine::Colony => "colony",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
             GraphEngine::BranchingTree => "Branching tree engine",
-            GraphEngine::PlantForms => "Plant forms engine",
+            GraphEngine::PlantForms => "Plant forms engine (legacy forms)",
+            GraphEngine::Tuft => "Tuft engine",
+            GraphEngine::Rosette => "Rosette engine",
+            GraphEngine::Frond => "Frond engine",
+            GraphEngine::Succulent => "Succulent engine",
+            GraphEngine::Vine => "Vine engine",
+            GraphEngine::Rhizome => "Rhizome engine",
+            GraphEngine::Aquatic => "Aquatic engine",
+            GraphEngine::Colony => "Colony engine",
         }
+    }
+
+    /// The engine that owns a plant form.
+    pub fn for_form(form: PlantForm) -> Self {
+        match form {
+            PlantForm::Tree => GraphEngine::BranchingTree,
+            PlantForm::Grass | PlantForm::Herb => GraphEngine::Tuft,
+            PlantForm::Rosette => GraphEngine::Rosette,
+            PlantForm::Fern => GraphEngine::Frond,
+            PlantForm::Succulent => GraphEngine::Succulent,
+            PlantForm::Climber | PlantForm::Vine => GraphEngine::Vine,
+            PlantForm::Rhizome => GraphEngine::Rhizome,
+            PlantForm::Aquatic => GraphEngine::Aquatic,
+            PlantForm::Colony => GraphEngine::Colony,
+            PlantForm::Bush
+            | PlantForm::Palm
+            | PlantForm::Shrub
+            | PlantForm::Ground
+            | PlantForm::Flower => GraphEngine::PlantForms,
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        let wanted = value.trim().to_ascii_lowercase();
+        Self::ALL
+            .into_iter()
+            .find(|engine| engine.id() == wanted || engine.label().to_ascii_lowercase() == wanted)
     }
 }
 
@@ -55,9 +133,23 @@ pub enum AxisKind {
     Branch,
     Root,
     Frond,
+    /// A horizontal runner: rhizome or stolon.
+    Runner,
+    /// A leaf blade axis: grass blade, strap leaf or floating pad.
+    Blade,
 }
 
 impl AxisKind {
+    pub const ALL: [AxisKind; 7] = [
+        AxisKind::Trunk,
+        AxisKind::Stem,
+        AxisKind::Branch,
+        AxisKind::Root,
+        AxisKind::Frond,
+        AxisKind::Runner,
+        AxisKind::Blade,
+    ];
+
     pub fn id(self) -> &'static str {
         match self {
             AxisKind::Trunk => "trunk",
@@ -65,6 +157,8 @@ impl AxisKind {
             AxisKind::Branch => "branch",
             AxisKind::Root => "root",
             AxisKind::Frond => "frond",
+            AxisKind::Runner => "runner",
+            AxisKind::Blade => "blade",
         }
     }
 
@@ -75,6 +169,8 @@ impl AxisKind {
             AxisKind::Branch => "Branch",
             AxisKind::Root => "Root",
             AxisKind::Frond => "Frond",
+            AxisKind::Runner => "Runner",
+            AxisKind::Blade => "Blade",
         }
     }
 
@@ -85,6 +181,7 @@ impl AxisKind {
             AxisKind::Branch => HostKind::Branch,
             AxisKind::Root => HostKind::Root,
             AxisKind::Frond => HostKind::Frond,
+            AxisKind::Runner | AxisKind::Blade => HostKind::Stem,
         }
     }
 }
@@ -526,6 +623,7 @@ impl PlantGraph {
                         | AxisKind::Stem
                         | AxisKind::Root
                         | AxisKind::Frond
+                        | AxisKind::Runner
                 )
             })
             .map(|axis| axis.id.clone())
@@ -1079,6 +1177,13 @@ pub fn form_name(form: PlantForm) -> String {
         PlantForm::Ground => "ground",
         PlantForm::Flower => "flower",
         PlantForm::Climber => "climber",
+        PlantForm::Herb => "herb",
+        PlantForm::Rosette => "rosette",
+        PlantForm::Succulent => "succulent",
+        PlantForm::Vine => "vine",
+        PlantForm::Rhizome => "rhizome",
+        PlantForm::Aquatic => "aquatic",
+        PlantForm::Colony => "colony",
     }
     .to_owned()
 }
@@ -1152,11 +1257,8 @@ pub fn build_plant_graph(params: &TreeParams) -> PlantGraph {
 /// and the proof tests).
 pub fn build_plant_graph_with_growth(params: &TreeParams, growth: GrowthState) -> PlantGraph {
     let params = params.clamped();
-    let mut graph = if matches!(params.form, PlantForm::Tree) {
-        crate::tree::generator::plant_graph_for(&params, growth.growth)
-    } else {
-        crate::tree::forms::plant_graph_for(&params, growth.growth)
-    };
+    let engine = crate::tree::morphology::engine_for_form(params.form);
+    let mut graph = (engine.build_graph)(&params, growth.growth);
     graph.growth = growth;
     graph
 }

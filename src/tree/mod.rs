@@ -26,6 +26,7 @@ pub mod lod_materials;
 pub mod look;
 pub mod mesh;
 pub mod model;
+pub mod morphology;
 pub mod organs;
 pub mod overrides;
 pub mod paint;
