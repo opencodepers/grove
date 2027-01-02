@@ -948,6 +948,18 @@ pub struct AppState {
     pub leaf_library: Vec<crate::tree::leaf_shape::CustomLeafShape>,
     pub leaf_editor_status: String,
     pub leaf_editor_status_ok: bool,
+    /// Universal plant architecture window: plant graph, organ library and
+    /// species descriptor tabs.
+    pub plant_arch_open: bool,
+    pub plant_arch_tab: usize,
+    pub plant_arch_status: String,
+    pub plant_arch_status_ok: bool,
+    pub plant_arch_species_name: String,
+    pub plant_arch_custom_species: Option<crate::species::SpeciesFile>,
+    pub plant_arch_custom_library: Vec<crate::species::SpeciesFile>,
+    pub plant_arch_graph: Option<crate::tree::plant_graph::PlantGraph>,
+    pub plant_arch_graph_fingerprint: u64,
+    pub plant_arch_export_status: String,
     pub(crate) leaf_texture_thumbs: std::collections::HashMap<&'static str, egui::TextureHandle>,
     pub individuals_status: String,
     /// True once the browser asked IndexedDB for stored individuals.
@@ -1413,6 +1425,16 @@ impl AppState {
             leaf_library: Vec::new(),
             leaf_editor_status: String::new(),
             leaf_editor_status_ok: true,
+            plant_arch_open: false,
+            plant_arch_tab: 0,
+            plant_arch_status: String::new(),
+            plant_arch_status_ok: true,
+            plant_arch_species_name: "Garden birch".to_owned(),
+            plant_arch_custom_species: None,
+            plant_arch_custom_library: Vec::new(),
+            plant_arch_graph: None,
+            plant_arch_graph_fingerprint: 0,
+            plant_arch_export_status: String::new(),
             leaf_texture_thumbs: std::collections::HashMap::new(),
             individuals_status: String::new(),
             browser_individuals_loaded: false,
@@ -4337,6 +4359,375 @@ impl AppState {
     /// leaf.
     pub fn swap_selected_leaf_shape(&mut self, shape: Option<crate::model::LeafShapeKind>) -> bool {
         self.edit_selected_branch(|entry| entry.leaf_shape = shape)
+    }
+
+    /// Open the universal plant architecture window on one of its tabs:
+    /// 0 plant graph, 1 organ library, 2 species descriptor.
+    pub fn open_plant_arch(&mut self, tab: usize) {
+        self.plant_arch_open = true;
+        self.plant_arch_tab = tab.min(2);
+        self.plant_arch_status.clear();
+        self.plant_arch_status_ok = true;
+        self.refresh_plant_arch_library();
+        self.refresh_plant_arch_graph();
+    }
+
+    fn plant_arch_params_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        match serde_json::to_vec(&self.params) {
+            Ok(bytes) => bytes.hash(&mut hasher),
+            Err(_) => 0u8.hash(&mut hasher),
+        }
+        self.tree_edit_seq.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Rebuild the plant graph for the live plant and cache it for the window.
+    pub fn refresh_plant_arch_graph(&mut self) {
+        let params = self.params.clamped();
+        let growth = crate::tree::plant_graph::growth_state_for(&params, 1.0);
+        let graph = crate::tree::plant_graph::build_plant_graph_with_growth(&params, growth);
+        self.plant_arch_graph = Some(graph);
+        self.plant_arch_graph_fingerprint = self.plant_arch_params_fingerprint();
+    }
+
+    /// The current plant graph, rebuilt when the plant parameters changed.
+    pub fn ensure_plant_arch_graph(&mut self) -> &crate::tree::plant_graph::PlantGraph {
+        let fingerprint = self.plant_arch_params_fingerprint();
+        if self.plant_arch_graph.is_none() || self.plant_arch_graph_fingerprint != fingerprint {
+            self.refresh_plant_arch_graph();
+        }
+        self.plant_arch_graph
+            .as_ref()
+            .expect("plant graph was just refreshed")
+    }
+
+    /// Validate the current graph and return its summary line.
+    pub fn validate_plant_arch_graph(&mut self) -> Result<String, String> {
+        self.refresh_plant_arch_graph();
+        let graph = self
+            .plant_arch_graph
+            .as_ref()
+            .ok_or_else(|| "No plant graph yet.".to_owned())?;
+        graph.validate()?;
+        Ok(format!("Valid plant graph · {}", graph.summary()))
+    }
+
+    /// Export the graph JSON. Desktop writes `grove_plant_graph.json`; the
+    /// browser build stores it in localStorage under `grove_last_plant_graph`.
+    pub fn export_plant_arch_graph(&mut self) -> Result<String, String> {
+        self.refresh_plant_arch_graph();
+        let graph = self
+            .plant_arch_graph
+            .as_ref()
+            .ok_or_else(|| "No plant graph yet.".to_owned())?;
+        graph.validate()?;
+        let json = graph.to_json()?;
+        let bytes = json.len();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = std::path::Path::new("grove_plant_graph.json");
+            std::fs::write(path, &json)
+                .map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
+            Ok(format!("Exported grove_plant_graph.json ({bytes} bytes)."))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::tree::species_def::store_browser_text("grove_last_plant_graph", &json)?;
+            Ok(format!(
+                "Exported plant graph JSON to browser storage ({bytes} bytes)."
+            ))
+        }
+    }
+
+    /// Attach one library organ definition to the live plant. The module gets
+    /// a stable id, its own parameters, seed and material slot, and the plant
+    /// rebuilds with the organ's real geometry.
+    pub fn add_organ_to_plant(&mut self, organ_id: &str) -> Result<(), String> {
+        let def = crate::tree::organs::find_organ(organ_id)
+            .ok_or_else(|| format!("Unknown organ definition \"{organ_id}\"."))?;
+        let mut index = 1usize;
+        let id = loop {
+            let candidate = format!("organ-{index}");
+            if !self
+                .params
+                .organs
+                .iter()
+                .any(|module| module.id == candidate)
+            {
+                break candidate;
+            }
+            index += 1;
+        };
+        let mut module = crate::tree::organs::OrganModule::from_def(&def, id);
+        module.params.seed = self.params.seed ^ (self.params.organs.len() as u64 + 1) ^ 0x0A11;
+        self.snapshot();
+        self.params.organs.push(module);
+        self.params = self.params.clamped();
+        self.params_changed();
+        self.rebuild_if_changed();
+        self.refresh_plant_arch_graph();
+        self.plant_arch_status = format!("Attached {} to the plant.", def.name);
+        self.plant_arch_status_ok = true;
+        Ok(())
+    }
+
+    /// Attach a small demonstration set of organs: a flower, a fruit and a
+    /// surface detail. Used by the review URL and desktop render flags.
+    pub fn add_demo_organs(&mut self) {
+        for id in ["flower.radial", "fruit.berry", "surface.lenticel"] {
+            if !self.params.organs.iter().any(|module| module.organ == id) {
+                let _ = self.add_organ_to_plant(id);
+            }
+        }
+    }
+
+    /// Remove one attached organ module by its stable id.
+    pub fn remove_organ_from_plant(&mut self, module_id: &str) -> bool {
+        let before = self.params.organs.len();
+        self.params.organs.retain(|module| module.id != module_id);
+        if self.params.organs.len() == before {
+            return false;
+        }
+        self.snapshot();
+        self.params_changed();
+        self.rebuild_if_changed();
+        self.refresh_plant_arch_graph();
+        self.plant_arch_status = format!("Removed organ module {module_id}.");
+        self.plant_arch_status_ok = true;
+        true
+    }
+
+    /// Apply organ-module edits already made on `self.params.organs`.
+    pub fn plant_arch_organs_changed(&mut self) {
+        self.params = self.params.clamped();
+        self.params_changed();
+        self.rebuild_if_changed();
+        self.refresh_plant_arch_graph();
+    }
+
+    /// Reload the custom species library (desktop folder or browser storage).
+    pub fn refresh_plant_arch_library(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.plant_arch_custom_library = crate::tree::species_def::list_custom_species(
+                std::path::Path::new(crate::tree::species_def::CUSTOM_SPECIES_DIR),
+            )
+            .into_iter()
+            .filter_map(Result::ok)
+            .collect();
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.plant_arch_custom_library =
+                crate::tree::species_def::list_browser_custom_species();
+        }
+    }
+
+    /// Create a custom species descriptor from the live plant and save it in
+    /// the user library. It uses the same validated format as the built-ins.
+    pub fn create_plant_arch_custom_species(
+        &mut self,
+    ) -> Result<crate::species::SpeciesFile, String> {
+        let name = self.plant_arch_species_name.trim().to_owned();
+        if name.is_empty() {
+            return Err("Type a custom species name first.".to_owned());
+        }
+        let mut species = self.current_species_file(&name);
+        let base_builder = crate::tree::species_def::MorphologyDescriptor::for_form(species.form);
+        species.morphology = base_builder;
+        species.morphology.builder = format!("{}_custom", species.morphology.builder);
+        species.morphology.notes =
+            "Custom species created in the Plant architecture window.".to_owned();
+        species.organs = self.params.organs.clone();
+        species.generator.organs = species.organs.clone();
+        species.parameter_ranges = crate::tree::species_def::ParameterRanges::from_variation(
+            &species.variation,
+            &species.generator,
+        );
+        species.phenology =
+            crate::tree::species_def::Phenology::for_plant(self.params.evergreen, self.params.form);
+        let base = crate::tree::species_def::slugify(&name);
+        let mut id = base.clone();
+        let mut suffix = 2u32;
+        let clash = |candidate: &str, list: &[crate::species::SpeciesFile]| {
+            list.iter()
+                .any(|entry| entry.id == candidate && entry.name != name)
+        };
+        while clash(&id, &self.plant_arch_custom_library) {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        // Saving the same name again replaces that entry with the same id.
+        if let Some(existing) = self
+            .plant_arch_custom_library
+            .iter()
+            .find(|entry| entry.name == name)
+        {
+            id = existing.id.clone();
+        }
+        species.id = id.clone();
+        species.ensure_plant_graph()?;
+        species.validate()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let location = {
+            let dir = std::path::Path::new(crate::tree::species_def::CUSTOM_SPECIES_DIR);
+            std::fs::create_dir_all(dir)
+                .map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
+            let path = dir.join(format!("{id}.species.json"));
+            crate::species::save_species_file(&path, &species)?;
+            path.display().to_string()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let location = {
+            let count = crate::tree::species_def::save_browser_custom_species(&species)?;
+            format!("browser species library ({count} saved)")
+        };
+        self.plant_arch_custom_species = Some(species.clone());
+        self.refresh_plant_arch_library();
+        self.plant_arch_status = format!(
+            "Saved custom species “{}” to {location}. It uses the shared descriptor format (v{}, {} bytes of plant graph JSON).",
+            species.name,
+            crate::species::SPECIES_VERSION,
+            species
+                .plant_graph
+                .as_ref()
+                .and_then(|g| g.to_json().ok())
+                .map(|j| j.len())
+                .unwrap_or(0)
+        );
+        self.plant_arch_status_ok = true;
+        Ok(species)
+    }
+
+    /// Save edits to a custom species descriptor, refreshing its plant graph
+    /// and the user library. The same validation runs for built-in and custom
+    /// species.
+    pub fn save_plant_arch_species_descriptor(
+        &mut self,
+        mut species: crate::species::SpeciesFile,
+    ) -> Result<String, String> {
+        species.sync_descriptor();
+        if species.id.trim().is_empty() {
+            species.id = crate::tree::species_def::slugify(&species.name);
+        }
+        species.plant_graph = None;
+        species.ensure_plant_graph()?;
+        species.validate()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let location = {
+            let dir = std::path::Path::new(crate::tree::species_def::CUSTOM_SPECIES_DIR);
+            std::fs::create_dir_all(dir)
+                .map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
+            let path = dir.join(format!("{}.species.json", species.id));
+            crate::species::save_species_file(&path, &species)?;
+            path.display().to_string()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let location = {
+            let count = crate::tree::species_def::save_browser_custom_species(&species)?;
+            format!("browser species library ({count} saved)")
+        };
+        self.plant_arch_species_name = species.name.clone();
+        self.plant_arch_custom_species = Some(species.clone());
+        self.refresh_plant_arch_library();
+        let message = format!(
+            "Saved descriptor changes for “{}” to {location}.",
+            species.name
+        );
+        self.plant_arch_status = message.clone();
+        self.plant_arch_status_ok = true;
+        Ok(message)
+    }
+
+    /// Apply a custom species descriptor to the live plant, materials, season
+    /// and growth fields, then rebuild.
+    pub fn apply_plant_arch_species(&mut self, species: crate::species::SpeciesFile) {
+        self.snapshot();
+        self.params = species.params();
+        self.materials = species.materials.clone();
+        self.season = species.season;
+        self.season_amount = species.season_amount;
+        self.stage = species.stage;
+        self.stage_blend = species.stage_blend;
+        self.age = species.age;
+        self.lifespan = species.lifespan;
+        self.growth_rate = species.growth_rate;
+        self.variation = species.variation.clamped();
+        self.seed_mode = species.seed.mode;
+        self.variation_index = 0;
+        self.branch_pick = None;
+        self.branch_ui_dragging = false;
+        self.season_density = self.params.leaf_density;
+        self.age = species.age;
+        self.plant_arch_species_name = species.name.clone();
+        self.plant_arch_custom_species = Some(species.clone());
+        self.params_changed();
+        self.rebuild_if_changed();
+        self.refresh_plant_arch_graph();
+        self.plant_arch_status = format!(
+            "Reopened “{}” (descriptor v{}, {} organ modules).",
+            species.name,
+            species.version,
+            species.organs.len()
+        );
+        self.plant_arch_status_ok = true;
+    }
+
+    /// Add the current custom species beside Oak in the forest species list
+    /// and switch to Forest mode, so the custom species grows in a mixed stand.
+    pub fn use_custom_species_in_mixed_forest(&mut self) -> Result<(), String> {
+        let species = match &self.plant_arch_custom_species {
+            Some(species) => species.clone(),
+            None => self.create_plant_arch_custom_species()?,
+        };
+        crate::tree::species_def::validate_species(&species)?;
+        if self.forest.species.is_empty()
+            && let Some(oak) = crate::tree::library::build_species("oak")
+        {
+            self.forest
+                .species
+                .push(crate::tree::forest::ForestSpecies::from_definition(
+                    oak, 0.6,
+                ));
+        }
+        self.forest.species.retain(|entry| {
+            entry.name != species.name
+                || entry.definition.as_ref().map(|d| d.id.as_str()) != Some(species.id.as_str())
+        });
+        self.forest
+            .species
+            .push(crate::tree::forest::ForestSpecies::from_definition(
+                species.clone(),
+                0.4,
+            ));
+        let names: Vec<String> = self
+            .forest
+            .species
+            .iter()
+            .map(|entry| {
+                if entry.name.is_empty() {
+                    "current tree".to_owned()
+                } else {
+                    entry.name.clone()
+                }
+            })
+            .collect();
+        if !self.scene_mode.is_forest() {
+            self.set_scene_mode(SceneMode::Forest);
+        } else {
+            self.built_params = None;
+            self.forest_scene = None;
+            self.rebuild_if_changed();
+        }
+        self.plant_arch_status = format!(
+            "“{}” is in the mixed forest with {}.",
+            species.name,
+            names.join(", ")
+        );
+        self.plant_arch_status_ok = true;
+        Ok(())
     }
 
     /// Open the leaf-mesh editor on the current plant: its saved custom leaf

@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Version written into every `.species.json` file.
-pub const SPECIES_VERSION: u32 = 1;
+pub const SPECIES_VERSION: u32 = 2;
 
 /// Folder the app saves species in.
 pub const SPECIES_DIR: &str = "grove_species";
@@ -401,7 +401,7 @@ fn default_version() -> u32 {
 }
 
 /// One plant species. Everything a tree, grass tuft, fern, bush or palm needs.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpeciesFile {
     /// Format version. Older or newer files are checked on load.
@@ -442,6 +442,58 @@ pub struct SpeciesFile {
     /// age curve; when missing the stored stage and blend are used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub age: Option<f32>,
+    /// Stable descriptor id used for files, sharing and the species list.
+    #[serde(default)]
+    pub id: String,
+    /// Which morphology engine and builder creates this species.
+    #[serde(default)]
+    pub morphology: crate::tree::species_def::MorphologyDescriptor,
+    /// Composable organ modules attached to this species.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub organs: Vec<crate::tree::organs::OrganModule>,
+    /// Parameter ranges a population may vary through.
+    #[serde(default)]
+    pub parameter_ranges: crate::tree::species_def::ParameterRanges,
+    /// Elevation, slope, moisture, light and temperature tolerances.
+    #[serde(default)]
+    pub tolerances: crate::tree::species_def::EnvironmentalTolerances,
+    /// Growth behaviour through the species life.
+    #[serde(default)]
+    pub growth: crate::tree::species_def::GrowthBehaviour,
+    /// Leaf and flowering timing through the year.
+    #[serde(default)]
+    pub phenology: crate::tree::species_def::Phenology,
+    /// Optional persisted plant graph. It is generated from the generator
+    /// settings on demand and kept apart from render meshes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plant_graph: Option<crate::tree::plant_graph::PlantGraph>,
+}
+
+impl PartialEq for SpeciesFile {
+    fn eq(&self, other: &Self) -> bool {
+        // The plant graph is a generated cache; compare it explicitly.
+        self.version == other.version
+            && self.name == other.name
+            && self.form == other.form
+            && self.seed == other.seed
+            && self.variation == other.variation
+            && self.generator == other.generator
+            && self.materials == other.materials
+            && self.season == other.season
+            && self.season_amount == other.season_amount
+            && self.stage == other.stage
+            && self.stage_blend == other.stage_blend
+            && self.lifespan == other.lifespan
+            && self.growth_rate == other.growth_rate
+            && self.age == other.age
+            && self.id == other.id
+            && self.morphology == other.morphology
+            && self.organs == other.organs
+            && self.parameter_ranges == other.parameter_ranges
+            && self.tolerances == other.tolerances
+            && self.growth == other.growth
+            && self.phenology == other.phenology
+    }
 }
 
 impl Default for SpeciesFile {
@@ -461,6 +513,14 @@ impl Default for SpeciesFile {
             lifespan: crate::tree::growth::default_lifespan(),
             growth_rate: crate::tree::growth::default_growth_rate(),
             age: None,
+            id: String::new(),
+            morphology: crate::tree::species_def::MorphologyDescriptor::default(),
+            organs: Vec::new(),
+            parameter_ranges: crate::tree::species_def::ParameterRanges::default(),
+            tolerances: crate::tree::species_def::EnvironmentalTolerances::default(),
+            growth: crate::tree::species_def::GrowthBehaviour::default(),
+            phenology: crate::tree::species_def::Phenology::default(),
+            plant_graph: None,
         }
     }
 }
@@ -515,13 +575,14 @@ impl SpeciesFile {
         generator.form = params.form;
         generator.seed = seed.value;
         let generator = tidy_generator(generator, params.form);
-        Self {
+        let variation = variation.clamped();
+        let species = Self {
             version: SPECIES_VERSION,
-            name,
+            name: name.clone(),
             form: params.form,
             seed,
-            variation: variation.clamped(),
-            generator,
+            variation: variation.clone(),
+            generator: generator.clone(),
             materials: materials.clone(),
             season: crate::tree::season::Season::Summer,
             season_amount: crate::tree::season::default_amount(),
@@ -530,7 +591,24 @@ impl SpeciesFile {
             lifespan: crate::tree::growth::default_lifespan(),
             growth_rate: crate::tree::growth::default_growth_rate(),
             age: None,
-        }
+            id: crate::tree::species_def::slugify(&name),
+            morphology: crate::tree::species_def::MorphologyDescriptor::for_form(params.form),
+            organs: generator.organs.clone(),
+            parameter_ranges: crate::tree::species_def::ParameterRanges::from_variation(
+                &variation, &generator,
+            ),
+            tolerances: crate::tree::species_def::EnvironmentalTolerances::default(),
+            growth: crate::tree::species_def::GrowthBehaviour::from_legacy(
+                crate::tree::growth::default_lifespan(),
+                crate::tree::growth::default_growth_rate(),
+            ),
+            phenology: crate::tree::species_def::Phenology::for_plant(
+                params.evergreen,
+                params.form,
+            ),
+            plant_graph: None,
+        };
+        species
     }
 
     /// Set the species growth stage and blend amount, clamped to range. This
@@ -550,6 +628,7 @@ impl SpeciesFile {
     /// saved age stays inside the new lifespan.
     pub fn with_lifespan(mut self, years: f32) -> Self {
         self.lifespan = crate::tree::growth::clamp_lifespan(years);
+        self.growth.lifespan = self.lifespan;
         self.age = self
             .age
             .map(|age| crate::tree::growth::clamp_age(age, self.lifespan));
@@ -559,6 +638,7 @@ impl SpeciesFile {
     /// Set the species growth rate, clamped to the accepted range.
     pub fn with_growth_rate(mut self, rate: f32) -> Self {
         self.growth_rate = crate::tree::growth::clamp_growth_rate(rate);
+        self.growth.growth_rate = self.growth_rate;
         self
     }
 
@@ -724,8 +804,11 @@ impl SpeciesFile {
     /// Pretty JSON with a closing newline, so the file diffs cleanly. Only the
     /// fields that apply to this plant form are kept.
     pub fn to_json(&self) -> Result<String, String> {
+        let mut synced = self.clone();
+        crate::tree::species_def::sync_species_descriptor(&mut synced);
+        synced.ensure_plant_graph()?;
         let mut value =
-            serde_json::to_value(self).map_err(|e| format!("Cannot write JSON: {e}"))?;
+            serde_json::to_value(&synced).map_err(|e| format!("Cannot write JSON: {e}"))?;
         if let Some(generator) = value
             .get_mut("generator")
             .and_then(serde_json::Value::as_object_mut)
@@ -753,6 +836,7 @@ impl SpeciesFile {
     pub fn from_json(text: &str) -> Result<Self, String> {
         let species: Self =
             serde_json::from_str(text).map_err(|e| format!("Cannot read species JSON: {e}"))?;
+        let source_version = species.version;
         if species.version > SPECIES_VERSION {
             return Err(format!(
                 "Species version {} is not supported (this build reads version {}).",
@@ -767,7 +851,8 @@ impl SpeciesFile {
         generator.form = species.form;
         generator.seed = species.seed.value;
         let generator = tidy_generator(generator, species.form);
-        Ok(Self {
+        let lifespan = crate::tree::growth::clamp_lifespan(species.lifespan);
+        let mut out = Self {
             version: SPECIES_VERSION,
             name,
             form: species.form,
@@ -787,15 +872,58 @@ impl SpeciesFile {
             } else {
                 0.0
             },
-            lifespan: crate::tree::growth::clamp_lifespan(species.lifespan),
+            lifespan,
             growth_rate: crate::tree::growth::clamp_growth_rate(species.growth_rate),
-            age: species.age.map(|age| {
-                crate::tree::growth::clamp_age(
-                    age,
-                    crate::tree::growth::clamp_lifespan(species.lifespan),
-                )
-            }),
-        })
+            age: species
+                .age
+                .map(|age| crate::tree::growth::clamp_age(age, lifespan)),
+            id: species.id,
+            morphology: species.morphology,
+            organs: species.organs,
+            parameter_ranges: species.parameter_ranges,
+            tolerances: species.tolerances,
+            growth: species.growth,
+            phenology: species.phenology,
+            plant_graph: species.plant_graph,
+        };
+        crate::tree::species_def::migrate_species(&mut out, source_version);
+        crate::tree::species_def::validate_species(&out)?;
+        out.ensure_plant_graph()?;
+        Ok(out)
+    }
+
+    /// The full composed descriptor view of this species.
+    pub fn descriptor(&self) -> crate::tree::species_def::SpeciesDescriptor {
+        crate::tree::species_def::descriptor_of(self)
+    }
+
+    /// Rebuild a species from a composed descriptor view.
+    pub fn from_descriptor(
+        descriptor: crate::tree::species_def::SpeciesDescriptor,
+    ) -> Result<Self, String> {
+        crate::tree::species_def::species_from_descriptor(descriptor)
+    }
+
+    /// Validate this descriptor and every block it composes.
+    pub fn validate(&self) -> Result<(), String> {
+        crate::tree::species_def::validate_species(self)
+    }
+
+    /// Keep the descriptor mirror fields in step with the generator and
+    /// top-level legacy fields.
+    pub fn sync_descriptor(&mut self) {
+        crate::tree::species_def::sync_species_descriptor(self);
+    }
+
+    /// Make sure the species owns its generated plant graph.
+    pub fn ensure_plant_graph(&mut self) -> Result<(), String> {
+        crate::tree::species_def::ensure_species_graph(self)
+    }
+
+    /// Return a copy carrying its current plant graph.
+    pub fn with_plant_graph(mut self) -> Result<Self, String> {
+        self.ensure_plant_graph()?;
+        Ok(self)
     }
 }
 
@@ -992,6 +1120,8 @@ pub fn generator_keys(form: PlantForm) -> Vec<&'static str> {
     keys.push("crown_variance");
     // A drawn leaf outline from the leaf-mesh editor travels with every form.
     keys.push("custom_leaf");
+    // Organ library modules attach to every plant form too.
+    keys.push("organs");
     keys
 }
 

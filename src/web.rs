@@ -516,9 +516,53 @@ pub fn run() -> Result<(), JsValue> {
                                         app.state.leaf_editor_open = false;
                                         app.state.open_leaf_editor();
                                     }
+                                    "plant-arch" | "plant-architecture" => {
+                                        app.state.open_plant_arch(0);
+                                    }
                                     other => review.notice(format!(
                                         "Ignored \"window\": unknown window \"{other}\"."
                                     )),
+                                }
+                            }
+                            // Plant architecture review state: ?window=plant-arch,
+                            // ?plant-arch-tab=graph|organs|species, ?organ-demo=1,
+                            // ?custom-species-demo=1, ?custom-species-name=...,
+                            // ?mixed-forest=1.
+                            if let Some(tab) = review.text("plant-arch-tab") {
+                                let index = match tab.trim().to_ascii_lowercase().as_str() {
+                                    "graph" | "0" | "plant-graph" => 0,
+                                    "organs" | "organ" | "organ-library" | "1" => 1,
+                                    "species" | "descriptor" | "species-descriptor" | "2" => 2,
+                                    other => {
+                                        review.notice(format!(
+                                            "Ignored \"plant-arch-tab\": unknown tab \"{other}\"."
+                                        ));
+                                        0
+                                    }
+                                };
+                                app.state.open_plant_arch(index);
+                            }
+                            if review.switch("organ-demo") == Some(true) {
+                                if !app.state.plant_arch_open {
+                                    app.state.open_plant_arch(0);
+                                }
+                                app.state.add_demo_organs();
+                            }
+                            if review.switch("custom-species-demo") == Some(true) {
+                                app.state.plant_arch_open = true;
+                                app.state.plant_arch_tab = 2;
+                                app.state.plant_arch_species_name = review
+                                    .text("custom-species-name")
+                                    .filter(|value| !value.trim().is_empty())
+                                    .unwrap_or_else(|| "Garden birch".to_owned());
+                                app.state.refresh_plant_arch_library();
+                                if let Err(error) = app.state.create_plant_arch_custom_species() {
+                                    review.notice(format!("Custom species demo failed: {error}"));
+                                }
+                                if review.switch("mixed-forest") == Some(true) {
+                                    if let Err(error) = app.state.use_custom_species_in_mixed_forest() {
+                                        review.notice(format!("Mixed forest demo failed: {error}"));
+                                    }
                                 }
                             }
                             if let Some(group) = review.text("species-group") {
@@ -1325,6 +1369,28 @@ pub fn shader_smoke_check() -> String {
         Ok(text) => text,
         Err(error) => serde_json::json!({ "ok": false, "error": error }).to_string(),
     }
+}
+
+/// Browser smoke check for the versioned plant graph: two engines, stable
+/// element ids, organ attachments, mesh output and legacy graph migration.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_plant_graph_smoke_test")]
+pub fn plant_graph_smoke_test() -> String {
+    crate::tree::plant_graph::plant_graph_smoke_report()
+}
+
+/// Browser smoke check for the composable organ library: all organ kinds have
+/// definitions, parameters, material slots and real geometry.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_organ_library_smoke_test")]
+pub fn organ_library_smoke_test() -> String {
+    crate::tree::organs::organ_library_smoke_report()
+}
+
+/// Browser smoke check for data-driven species descriptors: create a custom
+/// species, save it to JSON, reopen, share, migrate v1 and prepare a mixed
+/// ecosystem entry.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = "grove_species_descriptor_smoke_test")]
+pub fn species_descriptor_smoke_test() -> String {
+    crate::tree::species_def::species_descriptor_smoke_report()
 }
 
 /// Browser export of the node shader check. The browser test calls

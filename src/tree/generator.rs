@@ -1307,6 +1307,145 @@ pub fn bake_tree(tree: &mut TreeMesh, materials: &crate::model::Materials) -> us
     crate::tree::bake::apply_to_tree(tree, &materials.bakes)
 }
 
+/// Position along a polyline nearest to a point, plus that nearest point.
+fn nearest_on_spine(spine: &[Vec3], point: Vec3) -> (f32, Vec3) {
+    if spine.is_empty() {
+        return (0.0, point);
+    }
+    if spine.len() == 1 {
+        return (0.0, spine[0]);
+    }
+    let mut best = (0.0f32, spine[0], f32::INFINITY);
+    let mut total = 0.0f32;
+    let mut lengths = Vec::with_capacity(spine.len() - 1);
+    for pair in spine.windows(2) {
+        let length = pair[0].distance(pair[1]);
+        lengths.push(length);
+        total += length;
+    }
+    let total = total.max(1e-6);
+    let mut walked = 0.0f32;
+    for (index, pair) in spine.windows(2).enumerate() {
+        let segment = pair[1] - pair[0];
+        let len_sq = segment.length_squared().max(1e-10);
+        let local = ((point - pair[0]).dot(segment) / len_sq).clamp(0.0, 1.0);
+        let nearest = pair[0] + segment * local;
+        let distance = nearest.distance_squared(point);
+        if distance < best.2 {
+            let t = (walked + lengths[index] * local) / total;
+            best = (t, nearest, distance);
+        }
+        walked += lengths[index];
+    }
+    (best.0.clamp(0.0, 1.0), best.1)
+}
+
+/// Build the morphology-neutral plant graph for a branching tree. The graph
+/// comes from the structure (tubes and leaf cards), never from the render mesh.
+pub fn plant_graph_for(params: &TreeParams, growth: f32) -> crate::tree::plant_graph::PlantGraph {
+    let params = params.clamped();
+    let structure = build_structure(&params, growth);
+    graph_from_structure(&params, &structure, growth)
+}
+
+fn graph_from_structure(
+    params: &TreeParams,
+    structure: &TreeStructure,
+    growth: f32,
+) -> crate::tree::plant_graph::PlantGraph {
+    use crate::tree::organs::{OrganKind, OrganParams};
+    use crate::tree::plant_graph::{
+        AxisKind, AxisSeed, GraphEngine, GrowthState, OrganSeed, PlantGraph, TraitValue,
+    };
+    let mut tube_map: Vec<Option<usize>> = vec![None; structure.tubes.len()];
+    let mut axes = Vec::new();
+    for (index, tube) in structure.tubes.iter().enumerate() {
+        if structure.hidden_tubes.get(index).copied().unwrap_or(false) || tube.spine.is_empty() {
+            continue;
+        }
+        let parent = tube
+            .parent
+            .and_then(|parent| tube_map.get(parent).copied().flatten());
+        tube_map[index] = Some(axes.len());
+        axes.push(AxisSeed {
+            kind: if tube.level == 0 {
+                AxisKind::Trunk
+            } else {
+                AxisKind::Branch
+            },
+            level: tube.level,
+            parent,
+            spine: tube.spine.clone(),
+            radii: tube.radii.clone(),
+        });
+    }
+    // Root axes hang from the ground, not from the trunk.
+    for root in &structure.root_tubes {
+        if root.spine.is_empty() {
+            continue;
+        }
+        axes.push(AxisSeed {
+            kind: AxisKind::Root,
+            level: 0,
+            parent: None,
+            spine: root.spine.clone(),
+            radii: root.radii.clone(),
+        });
+    }
+    let mut organ_seeds = Vec::new();
+    for card in &structure.leaves {
+        let Some(axis) = tube_map.get(card.parent).copied().flatten() else {
+            continue;
+        };
+        let (t, _) = nearest_on_spine(&axes[axis].spine, card.center);
+        let shape = card.shape.unwrap_or(params.leaf_shape_kind);
+        let kind = if shape == crate::model::LeafShapeKind::Frond {
+            OrganKind::Frond
+        } else if shape == crate::model::LeafShapeKind::Needle {
+            OrganKind::Needle
+        } else {
+            OrganKind::SimpleLeaf
+        };
+        let module = match kind {
+            OrganKind::Frond => "frond.pinnate",
+            OrganKind::Needle => "needle.fascicle",
+            _ => "leaf.simple",
+        };
+        let direction = card.long_hint.try_normalize().unwrap_or(card.normal);
+        organ_seeds.push(OrganSeed {
+            kind,
+            module: module.to_owned(),
+            axis,
+            t,
+            position: card.center,
+            direction,
+            size: card.length,
+            width: card.length * card.width_ratio,
+            material_slot: "leaf".to_owned(),
+            color: Some(card.tint),
+        });
+    }
+    let growth_state = if (growth - 1.0).abs() < 1e-6 {
+        crate::tree::plant_graph::growth_state_for(params, growth)
+    } else {
+        crate::tree::plant_graph::growth_state_for(params, growth)
+    };
+    let graph = PlantGraph::from_seeds(
+        GraphEngine::BranchingTree,
+        params.form,
+        params,
+        growth_state,
+        &axes,
+        &organ_seeds,
+    );
+    let _ = (
+        GrowthState::default(),
+        TraitValue::Flag(false),
+        OrganParams::for_kind(OrganKind::SimpleLeaf),
+    );
+    graph
+}
+
 pub fn generate(params: &TreeParams) -> TreeMesh {
     generate_grown(params, 1.0)
 }
@@ -1321,6 +1460,10 @@ pub fn generate_grown(params: &TreeParams, growth: f32) -> TreeMesh {
     }
     let structure = build_structure(&params, growth);
     let mut mesh = structure.mesh(&LodSettings::full(&params), 0);
+    if !params.organs.is_empty() {
+        let graph = graph_from_structure(&params, &structure, growth);
+        graph.append_organ_meshes_grown(&mut mesh.leaves, 0, growth);
+    }
     crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
     crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
     mesh
@@ -1344,6 +1487,10 @@ pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMes
     let structure = build_structure(&params, growth);
     let level = level.min(LOD_COUNT as usize - 1);
     let mut mesh = structure.mesh(&LodSettings::for_level(level, &params), level as u32);
+    if !params.organs.is_empty() {
+        let graph = graph_from_structure(&params, &structure, growth);
+        graph.append_organ_meshes_grown(&mut mesh.leaves, level, growth);
+    }
     crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
     crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
     mesh
@@ -1400,6 +1547,10 @@ pub fn generate_level_with_materials(
         lod.card_scale *= (1.0 / ratio).clamp(0.6, 1.4).powf(0.3);
     }
     let mut mesh = structure.mesh(&lod, level as u32);
+    if !params.organs.is_empty() {
+        let graph = graph_from_structure(&params, &structure, growth);
+        graph.append_organ_meshes_grown(&mut mesh.leaves, level, growth);
+    }
     crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
     crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
     mesh
@@ -1418,9 +1569,17 @@ pub fn generate_lods_grown(params: &TreeParams, count: u32, growth: f32) -> Vec<
     }
     let structure = build_structure(&params, growth);
     let count = count.clamp(1, LOD_COUNT);
+    let organ_graph = if params.organs.is_empty() {
+        None
+    } else {
+        Some(graph_from_structure(&params, &structure, growth))
+    };
     (0..count)
         .map(|level| {
             let mut mesh = structure.mesh(&LodSettings::for_level(level as usize, &params), level);
+            if let Some(graph) = &organ_graph {
+                graph.append_organ_meshes_grown(&mut mesh.leaves, level as usize, growth);
+            }
             crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
             crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
             mesh
@@ -1443,12 +1602,20 @@ pub fn generate_game_lods(params: &TreeParams, growth: f32, drop: f32) -> Vec<Tr
             .collect();
     }
     let structure = build_structure(&params, growth);
+    let organ_graph = if params.organs.is_empty() {
+        None
+    } else {
+        Some(graph_from_structure(&params, &structure, growth))
+    };
     (0..3)
         .map(|level| {
             let mut mesh = structure.mesh(
                 &LodSettings::for_game_level(level, &params, drop),
                 level as u32,
             );
+            if let Some(graph) = &organ_graph {
+                graph.append_organ_meshes_grown(&mut mesh.leaves, level as usize, growth);
+            }
             crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
             crate::tree::snow::apply_snow_load(&mut mesh, params.snow_weight);
             mesh

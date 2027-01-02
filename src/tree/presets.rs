@@ -428,7 +428,7 @@ fn dead_tree() -> Preset {
 
 /// A tree shape saved by the user. It holds the parameters and the two colors;
 /// texture paths are not saved, so a preset never points at a missing image.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PresetFile {
     pub version: u32,
     pub name: String,
@@ -451,6 +451,24 @@ pub struct PresetFile {
         skip_serializing_if = "crate::tree::shader::ShaderSet::is_empty"
     )]
     pub shaders: crate::tree::shader::ShaderSet,
+    /// Plant graph for the preset. Older presets migrate it from `params`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plant_graph: Option<crate::tree::plant_graph::PlantGraph>,
+}
+
+impl PartialEq for PresetFile {
+    fn eq(&self, other: &Self) -> bool {
+        // The plant graph is a generated cache; compare it explicitly.
+        self.version == other.version
+            && self.name == other.name
+            && self.params == other.params
+            && self.bark_color == other.bark_color
+            && self.leaf_color == other.leaf_color
+            && self.lifespan == other.lifespan
+            && self.growth_rate == other.growth_rate
+            && self.age == other.age
+            && self.shaders == other.shaders
+    }
 }
 
 impl PresetFile {
@@ -465,6 +483,7 @@ impl PresetFile {
             growth_rate: crate::tree::growth::default_growth_rate(),
             age: None,
             shaders: materials.shaders.clone(),
+            plant_graph: None,
         }
     }
 
@@ -477,7 +496,24 @@ impl PresetFile {
     }
 
     pub fn to_json(&self) -> Result<String, String> {
-        serde_json::to_string_pretty(self).map_err(|e| format!("Cannot write JSON: {e}"))
+        let mut synced = self.clone();
+        synced.ensure_plant_graph()?;
+        serde_json::to_string_pretty(&synced).map_err(|e| format!("Cannot write JSON: {e}"))
+    }
+
+    /// Build or validate the preset's plant graph. Old presets migrate one
+    /// from their generator settings.
+    pub fn ensure_plant_graph(&mut self) -> Result<(), String> {
+        if let Some(graph) = self.plant_graph.take() {
+            self.plant_graph = Some(graph.migrate()?);
+            return Ok(());
+        }
+        let params = self.params.clamped();
+        let growth = crate::tree::plant_graph::growth_state_for(&params, 1.0);
+        let graph = crate::tree::plant_graph::build_plant_graph_with_growth(&params, growth);
+        graph.validate()?;
+        self.plant_graph = Some(graph);
+        Ok(())
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
@@ -490,7 +526,7 @@ impl PresetFile {
             ));
         }
         let lifespan = crate::tree::growth::clamp_lifespan(preset.lifespan);
-        Ok(Self {
+        let mut out = Self {
             params: preset.params.clamped(),
             lifespan,
             growth_rate: crate::tree::growth::clamp_growth_rate(preset.growth_rate),
@@ -498,7 +534,9 @@ impl PresetFile {
                 .age
                 .map(|age| crate::tree::growth::clamp_age(age, lifespan)),
             ..preset
-        })
+        };
+        out.ensure_plant_graph()?;
+        Ok(out)
     }
 
     /// Apply the shape and colors. Texture paths stay as they are.

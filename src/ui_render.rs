@@ -120,6 +120,16 @@ pub struct RenderOptions {
     pub leaf_apply: bool,
     /// Show two saved shapes in the editor library list before the image.
     pub leaf_demo_library: bool,
+    /// Open the Plant architecture window before the image.
+    pub plant_arch: bool,
+    /// Open the Plant architecture window on this tab: graph, organs or species.
+    pub plant_arch_tab: Option<String>,
+    /// Attach the flower, fruit and surface detail demo modules in the image.
+    pub organ_demo: bool,
+    /// Create and save a custom species descriptor before the image.
+    pub custom_species_demo: bool,
+    /// Place the demo custom species in a mixed forest with Oak.
+    pub mixed_forest_demo: bool,
     /// Turn on the sculpt tool, add a few dabs and show the brush ring.
     pub sculpt: bool,
     /// Sculpt brush mode for the image: push_pull, smooth, pinch or inflate.
@@ -415,6 +425,11 @@ impl Default for RenderOptions {
             leaf_texture: None,
             leaf_apply: false,
             leaf_demo_library: false,
+            plant_arch: false,
+            plant_arch_tab: None,
+            organ_demo: false,
+            custom_species_demo: false,
+            mixed_forest_demo: false,
             sculpt: false,
             sculpt_mode: None,
             variation_preset: None,
@@ -662,6 +677,44 @@ pub fn render(options: &RenderOptions) -> Result<RenderedUi, String> {
     }
     if let Some(texture) = &options.leaf_texture {
         state.set_leaf_texture(texture, true);
+    }
+    if options.plant_arch
+        || options.plant_arch_tab.is_some()
+        || options.organ_demo
+        || options.custom_species_demo
+    {
+        let tab = match options.plant_arch_tab.as_deref() {
+            Some("organs") | Some("organ") | Some("organ-library") | Some("1") => 1,
+            Some("species") | Some("descriptor") | Some("species-descriptor") | Some("2") => 2,
+            Some("graph") | Some("plant-graph") | Some("0") => 0,
+            Some(other) => {
+                return Err(format!(
+                    "--plant-arch-tab needs graph, organs or species, not \"{other}\""
+                ));
+            }
+            None => {
+                if options.organ_demo {
+                    1
+                } else if options.custom_species_demo {
+                    2
+                } else {
+                    0
+                }
+            }
+        };
+        state.open_plant_arch(tab);
+    }
+    if options.organ_demo {
+        state.add_demo_organs();
+    }
+    if options.custom_species_demo {
+        state.plant_arch_tab = 2;
+        state.plant_arch_species_name = "Garden bluebell".to_owned();
+        state.refresh_plant_arch_library();
+        state.create_plant_arch_custom_species()?;
+        if options.mixed_forest_demo {
+            state.use_custom_species_in_mixed_forest()?;
+        }
     }
     if options.leaf_demo_library {
         let mut star = crate::tree::leaf_shape::review_drawn_shape();

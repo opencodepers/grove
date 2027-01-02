@@ -179,3 +179,17 @@ Eight new species join the library (44 total, seven groups):
   variation, so the viewport, previews and exports cut the leaf shape from the
   texture. The areca and tree fern pictures are single pinnae; their builders
   place the pinnae in pairs along each frond.
+
+
+## New in 0.24.0: descriptor v2
+
+Species files are now version 2, shared by the 44 built-in library species and custom species.
+A species descriptor composes morphology, organ modules, generator settings,
+parameter ranges, environmental tolerances, growth behaviour, phenology,
+variation, materials and the plant graph. Version 1, unversioned and partial
+species migrate on load without losing their shape or materials. Open **Window >
+Plant architecture > Species descriptor** to create, save, reopen, edit, share
+and apply a custom species, or place it in a mixed forest with oak. Desktop
+custom species save to `grove_species/<id>.species.json`; the browser uses
+`localStorage` (`grove_custom_species_v2`). Full format, validation rules, CLI
+and limits: [`PLANT_ARCHITECTURE.md`](PLANT_ARCHITECTURE.md).

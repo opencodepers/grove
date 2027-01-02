@@ -4,7 +4,7 @@ Every control in the Grove window, one row each. The table is the source of
 truth for the audit test in `tests/shell.rs`: it counts the `works` rows and
 checks the totals line below.
 
-Totals: 241 controls work, 0 is disabled.
+Totals: 262 controls work, 0 is disabled.
 
 | Area | Control | State | What it does |
 | --- | --- | --- | --- |
@@ -87,6 +87,27 @@ Totals: 241 controls work, 0 is disabled.
 | Generation | Paint scale | works | Scale of every tree the brush places, 0.4 to 2. |
 | Generation | Paint rotation | works | Heading of every tree the brush places, 0 to 360 degrees. |
 | Generation | Paint species | works | Picks the species entry the Add brush places, or the current tree when the species list is empty. |
+| Window menu | Plant architecture | works | Opens the Plant architecture window with the plant graph, organ library and species descriptor tabs. |
+| Plant architecture | Plant graph tab | works | Shows axes, segments, branch links, organs, surfaces, growth state, stable IDs, traits and organ counts. |
+| Plant architecture | Organ library tab | works | Shows attached organ modules and the 23-organ library with Attach buttons. |
+| Plant architecture | Species descriptor tab | works | Creates, saves, reopens, edits, shares and applies custom species descriptors. |
+| Plant architecture | Rebuild graph | works | Rebuilds the plant graph from the current plant parameters and organ modules. |
+| Plant architecture | Validate graph | works | Validates graph version, axes, segments, branch links and organs, and reports the result. |
+| Plant architecture | Export graph JSON | works | Writes the graph JSON to the export folder and reports the path. |
+| Plant architecture | Organ attached toggle | works | Includes or skips an attached organ module in the graph and generated organ geometry. |
+| Plant architecture | Organ Remove | works | Removes an attached organ module from the plant and refreshes the graph. |
+| Plant architecture | Organ Attach | works | Attaches the chosen library organ to a compatible host with its default parameters and material slot. |
+| Plant architecture | Custom species name | works | Names the custom species that Create + save writes. |
+| Plant architecture | Create + save | works | Creates a custom species from the current plant and saves it as a v2 descriptor with its organ modules and graph. |
+| Plant architecture | Use in mixed forest | works | Places the custom species in a mixed forest with oak. |
+| Plant architecture | Reopen saved custom species | works | Reloads a saved custom species descriptor from the desktop folder or browser storage and applies it. |
+| Plant architecture | Leaf out month | works | Sets the custom species leaf-out month in the phenology block. |
+| Plant architecture | Leaf drop month | works | Sets the custom species leaf-drop month in the phenology block. |
+| Plant architecture | Flowering month | works | Sets the custom species flowering month in the phenology block. |
+| Plant architecture | Fruiting month | works | Sets the custom species fruiting month in the phenology block. |
+| Plant architecture | Save descriptor changes | works | Validates and saves edited descriptor blocks back to the saved custom species. |
+| Plant architecture | Apply to plant | works | Applies the custom species descriptor and organs to the current plant. |
+| Plant architecture | Copy share JSON | works | Copies the shared v2 species descriptor JSON for sharing. |
 | Generation | Paint Undo | works | Undoes the last paint stroke and restores only the tiles it replaced; one drag is one step. |
 | Generation | Paint Redo | works | Runs the last undone paint stroke again on the same tiles. |
 | Generation | + Add | works | Menu: branch level, fronds and leaf mesh. |
@@ -272,3 +293,15 @@ scene. See `docs/LIGHTING.md`.
 The Generation panel's ground props group (single-tree mode) has **Grass
 density**, **Rock scatter** and **Ground colour** beside the existing grass,
 rock and placement controls. See `docs/GROUND.md`.
+
+
+## Plant architecture (0.24.0)
+
+The **Plant architecture** window opens from the top bar's Window menu. It has
+three tabs: **Plant graph** (axes, segments, branch links, organs, surfaces,
+growth state, stable IDs, traits, Rebuild graph, Validate graph, Export graph
+JSON), **Organ library** (attached organ modules with toggle and Remove, and 23
+organ definitions with Attach) and **Species descriptor** (custom species name,
+Create + save, Use in mixed forest, saved custom species with Reopen, phenology
+fields, Save descriptor changes, Apply to plant, Copy share JSON). See
+`docs/PLANT_ARCHITECTURE.md`.

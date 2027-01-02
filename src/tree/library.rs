@@ -367,6 +367,8 @@ fn file(
         }
         _ => {}
     }
+    let evergreen = generator.evergreen;
+    let organs = generator.organs.clone();
     SpeciesFile {
         version: crate::species::SPECIES_VERSION,
         name: name.to_owned(),
@@ -385,6 +387,14 @@ fn file(
         lifespan,
         growth_rate,
         age: None,
+        id: crate::tree::species_def::slugify(name),
+        morphology: crate::tree::species_def::MorphologyDescriptor::for_form(form),
+        organs,
+        parameter_ranges: crate::tree::species_def::ParameterRanges::default(),
+        tolerances: crate::tree::species_def::EnvironmentalTolerances::default(),
+        growth: crate::tree::species_def::GrowthBehaviour::from_legacy(lifespan, growth_rate),
+        phenology: crate::tree::species_def::Phenology::for_plant(evergreen, form),
+        plant_graph: None,
     }
 }
 

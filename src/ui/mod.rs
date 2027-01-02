@@ -13,6 +13,7 @@ pub mod export_panel;
 pub mod kit;
 pub mod leaf_editor;
 pub mod panels;
+pub mod plant_arch;
 
 /// Height of the node settings area under the graph. Six rows of 20 px, the
 /// title and the scrollbar.

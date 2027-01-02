@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.24.0] - 2027-01-02
+
+Pass 8 adds the universal vegetation foundation: a shared plant graph, a composable organ library and data-driven species descriptors. The next two architecture items (specialised morphology engines and unified plant-authoring workspaces) remain for the next batch.
+
+### Added
+
+- **Morphology-neutral plant graph.** `src/tree/plant_graph.rs` adds version 1 of `PlantGraph`: axes, segments, branch links, organ attachments, surfaces, growth state, traits and stable element IDs (`axis:<owner>:<n>`, `seg:<owner>:<axis>:<n>`, `branch:<owner>:<n>`, `organ:<owner>:<kind>:<n>`, `surface:<owner>:<part>`). Topology and growth data stay separate from render meshes. Both structurally different morphology engines fill and consume it: the branching tree engine (`branching_tree`) and the plant forms engine (`plant_forms`: grass, fern, flower, rosette, climber, palm and friends). `TreeParams.organs` carries organ modules; extra organ geometry appends to the leaf mesh at LOD 0 and 1. Scenes, species and presets auto-embed and round-trip `plant_graph`; old files without a graph (and graph v0 drafts) migrate by rebuilding from their saved parameters without losing shape, materials or scene data. Proof: `tests/plant_architecture.rs`, wasm `grove_plant_graph_smoke_test`, `?window=plant-arch&plant-arch-tab=graph`.
+- **Composable organ library.** `src/tree/organs.rs` adds 23 built-in definitions covering all 23 `OrganKind`s: stems, trunks, branches, roots, simple and compound leaves, needles, scales, grass blades, fronds, flowers, petals, inflorescences, fruits, cones, seed heads, thorns, spines, tendrils, rhizomes, stolons, bark and surface details. Each organ has its own parameters (size, width, count, variation, curvature, material slot/colour), attachment rule (host kinds, distribution, position, pitch, roll, scale) and geometry generator; `OrganModule` instances attach to compatible axes/surfaces, clamp to valid ranges, validate, edit and remove, and generate real triangles reused across tree, grass, fern and custom species. Save/load through scenes, species and presets, and GLB/OBJ export include the organ modules and their geometry. Proof: `tests/plant_architecture.rs`, wasm `grove_organ_library_smoke_test`, `?window=plant-arch&plant-arch-tab=organs&organ-demo=1`.
+- **Data-driven species definitions.** `src/tree/species_def.rs` adds the validated species descriptor format version 2. `SpeciesFile` now composes `id`, `morphology` (engine, builder, form, notes), `organs`, `parameter_ranges` (10 ranged parameters), `tolerances` (elevation, slope, moisture, light, frost hardiness, drought tolerance, temperature), `growth` (lifespan, rate, vigour, apical dominance), `phenology` (deciduous flag, leaf-out/drop, flowering/fruiting months, autumn colour), seed variation, materials, generator settings and an embedded plant graph. Version 1, unversioned and partial species migrate from their legacy fields in place; the 44 built-in library species and custom species share the same format and validation. The **Plant architecture** window (Window menu) creates a custom species from the current plant, saves it, lists and reopens saved custom species, edits phenology, tolerance and growth blocks, applies it to the plant, copies share JSON and places it in a mixed ecosystem with oak. Desktop saves to `grove_species/<id>.species.json`; the browser saves to `localStorage` under `grove_custom_species_v2`. CLI: `grove species list` lists saved custom species, `grove species save <file> --species-library <id>` and `--scene` write the same v2 format, and `grove new --forest-species grove_species/<id>.species.json:40 --forest-species oak.species.json:60 --out mixed.json` mixes it with built-ins. Proof: `tests/plant_architecture.rs`, wasm `grove_species_descriptor_smoke_test`, `?window=plant-arch&plant-arch-tab=species&custom-species-demo=1&mixed-forest=1`.
+
+### Changed
+
+- `SpeciesFile` version is 2; v1 files load, validate and rewrite as v2 when saved. Built-in species carry descriptor blocks and a generated graph.
+- `SceneFile`, `SpeciesFile` and `PresetFile` equality compares their authored fields and treats `plant_graph` as a generated cache; compare the graph explicitly in tests. `to_json`/`from_json` ensure and migrate the graph.
+- `TreeParams` gains `organs` (serde skipped when empty; default empty, so existing plants and default renders are unchanged).
+- The desktop review renderer gains `--plant-arch`, `--plant-arch-tab graph|organs|species`, `--organ-demo`, `--custom-species-demo` and `--mixed-forest-demo`; the browser gains `window=plant-arch|plant-architecture`, `plant-arch-tab`, `organ-demo`, `custom-species-demo`, `custom-species-name` and `mixed-forest`.
+
+### Fixed
+
+- Old species, scene and preset JSON without graph or descriptor data migrate on load and keep their materials, parameters, seasons and scenes.
+- Season round-trip tests keep passing with generated graphs present by comparing authored scene and species fields separately from the graph cache.
+
+### Docs and shots
+
+- New [`docs/PLANT_ARCHITECTURE.md`](docs/PLANT_ARCHITECTURE.md) documents the graph, organ library, descriptor format, migrations, CLI, review URLs, limits and evidence.
+- README "What is in 0.24.0", ROADMAP ticks for the three shipped items, and `docs/shots/quality/` sets:
+  - desktop and browser `plant-graph-*`, `organ-library-*`, `species-descriptor-*` at 1440x900 and 1280x800 in light and dark.
+- `tests/browser_plant_arch_smoke.mjs` proves the three wasm exports, the review URLs and browser localStorage persistence.
+
+### Limits in 0.24.0
+
+- Specialised morphology engines and unified plant-authoring workspaces are not in this release; the branching tree and existing plant forms engines are the two engines on the graph.
+- The graph records engine output topology and organ attachments; it does not yet run a separate apical-growth simulation, and some editors (branch editor, leaf mesh editor, sculpt) still work on engine meshes rather than graph elements.
+- Extra organ modules render at LOD 0 and 1; lower-detail levels use the base engine mesh.
+- The embedded graph is generated cache data and can make species or scene files large for dense trees; it is rebuilt from parameters when missing.
+- Custom species persistence is local to the desktop `grove_species/` folder or browser origin storage; there is no cloud sync, and no dedicated CLI editor for individual descriptor blocks yet (edit them in the Plant architecture window or in the JSON).
+
 ## [0.23.0] - 2027-01-01
 
 ### Added

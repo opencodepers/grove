@@ -847,6 +847,11 @@ pub struct TreeParams {
     /// load is off. Runtime only, filled by the season step.
     #[serde(skip)]
     pub snow_weight: f32,
+    /// Extra organ modules from the composable organ library. Each module
+    /// attaches to compatible graph axes and adds its own real geometry.
+    /// Empty keeps every plant unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub organs: Vec<crate::tree::organs::OrganModule>,
 }
 
 fn default_lod_switch() -> [f32; 3] {
@@ -1068,6 +1073,7 @@ impl Default for TreeParams {
             place: [0.0, 0.0],
             snow: crate::tree::snow::SnowLoad::default(),
             snow_weight: 0.0,
+            organs: Vec::new(),
         }
     }
 }
@@ -1230,6 +1236,10 @@ impl TreeParams {
         p.roots = p.roots.clamped();
         p.sculpt = p.sculpt.clamped();
         p.environment = p.environment.clamped();
+        p.organs.truncate(64);
+        for (index, module) in p.organs.iter_mut().enumerate() {
+            let _ = module.clamped(index);
+        }
         p
     }
 

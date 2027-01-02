@@ -1295,6 +1295,242 @@ impl FormStructure {
     }
 }
 
+/// Build the morphology-neutral plant graph for a non-tree form from its
+/// structure (tubes, ribbons, cards, blooms and roots), never from its mesh.
+pub fn plant_graph_for(params: &TreeParams, growth: f32) -> crate::tree::plant_graph::PlantGraph {
+    let params = params.clamped();
+    let mut rng = Rng::new(params.seed);
+    let structure = build_struct(&params, &mut rng);
+    graph_from_structure(&params, &structure, growth)
+}
+
+fn project_t(spine: &[Vec3], point: Vec3) -> f32 {
+    if spine.len() < 2 {
+        return 0.5;
+    }
+    let mut best = (0.5f32, f32::INFINITY);
+    let mut total = 0.0f32;
+    let mut lengths = Vec::with_capacity(spine.len() - 1);
+    for pair in spine.windows(2) {
+        let length = pair[0].distance(pair[1]);
+        lengths.push(length);
+        total += length;
+    }
+    let total = total.max(1e-6);
+    let mut walked = 0.0f32;
+    for (index, pair) in spine.windows(2).enumerate() {
+        let segment = pair[1] - pair[0];
+        let len_sq = segment.length_squared().max(1e-10);
+        let local = ((point - pair[0]).dot(segment) / len_sq).clamp(0.0, 1.0);
+        let nearest = pair[0] + segment * local;
+        let distance = nearest.distance_squared(point);
+        if distance < best.1 {
+            best = ((walked + lengths[index] * local) / total, distance);
+        }
+        walked += lengths[index];
+    }
+    best.0.clamp(0.0, 1.0)
+}
+
+fn graph_from_structure(
+    params: &TreeParams,
+    structure: &FormStructure,
+    growth: f32,
+) -> crate::tree::plant_graph::PlantGraph {
+    use crate::tree::organs::OrganKind;
+    use crate::tree::plant_graph::{
+        AxisKind, AxisSeed, GraphEngine, OrganSeed, PlantGraph, growth_state_for,
+    };
+    let mut tube_map: Vec<Option<usize>> = vec![None; structure.tubes.len()];
+    let mut axes = Vec::new();
+    for (index, tube) in structure.tubes.iter().enumerate() {
+        if structure.hidden_tubes.get(index).copied().unwrap_or(false) || tube.spine.is_empty() {
+            continue;
+        }
+        let parent = tube
+            .parent
+            .and_then(|parent| tube_map.get(parent).copied().flatten());
+        tube_map[index] = Some(axes.len());
+        let kind = match structure.form {
+            PlantForm::Palm => {
+                if index < structure.main_tubes {
+                    AxisKind::Trunk
+                } else {
+                    AxisKind::Frond
+                }
+            }
+            PlantForm::Fern => AxisKind::Frond,
+            PlantForm::Tree => {
+                if tube.parent.is_none() {
+                    AxisKind::Trunk
+                } else {
+                    AxisKind::Branch
+                }
+            }
+            PlantForm::Bush | PlantForm::Shrub | PlantForm::Climber => {
+                if index < structure.main_tubes {
+                    AxisKind::Stem
+                } else {
+                    AxisKind::Branch
+                }
+            }
+            _ => AxisKind::Stem,
+        };
+        axes.push(AxisSeed {
+            kind,
+            level: if parent.is_some() { 1 } else { 0 },
+            parent,
+            spine: tube.spine.clone(),
+            radii: tube.radii.clone(),
+        });
+    }
+    for root in &structure.roots {
+        if root.spine.is_empty() {
+            continue;
+        }
+        axes.push(AxisSeed {
+            kind: AxisKind::Root,
+            level: 0,
+            parent: None,
+            spine: root.spine.clone(),
+            radii: root.radii.clone(),
+        });
+    }
+    let mut organ_seeds = Vec::new();
+    for ribbon in &structure.ribbons {
+        let Some(axis) = tube_map.get(ribbon.parent).copied().flatten() else {
+            continue;
+        };
+        let center = ribbon
+            .spine
+            .get(ribbon.spine.len() / 2)
+            .copied()
+            .unwrap_or(Vec3::ZERO);
+        let (t, _) = {
+            let parent_spine = &axes[axis].spine;
+            (project_t(parent_spine, center), center)
+        };
+        let length: f32 = ribbon
+            .spine
+            .windows(2)
+            .map(|pair| pair[0].distance(pair[1]))
+            .sum();
+        let width = ribbon.widths.iter().copied().fold(0.0f32, f32::max);
+        let direction = ribbon
+            .spine
+            .windows(2)
+            .next()
+            .map(|pair| pair[1] - pair[0])
+            .unwrap_or(Vec3::Y);
+        let (kind, module) = match structure.form {
+            PlantForm::Grass => (OrganKind::GrassBlade, "blade.grass"),
+            PlantForm::Fern | PlantForm::Palm => (OrganKind::Frond, "frond.pinnate"),
+            _ => {
+                if params.leaf_shape_kind == LeafShapeKind::Needle {
+                    (OrganKind::Needle, "needle.fascicle")
+                } else {
+                    (OrganKind::SimpleLeaf, "leaf.simple")
+                }
+            }
+        };
+        organ_seeds.push(OrganSeed {
+            kind,
+            module: module.to_owned(),
+            axis,
+            t,
+            position: center,
+            direction,
+            size: length.max(0.01),
+            width: width.max(0.002),
+            material_slot: "leaf".to_owned(),
+            color: Some(ribbon.tint),
+        });
+    }
+    for card in &structure.cards {
+        let Some(axis) = tube_map.get(card.parent).copied().flatten() else {
+            continue;
+        };
+        let t = project_t(&axes[axis].spine, card.center);
+        let (kind, module) = if params.leaf_shape_kind == LeafShapeKind::Needle {
+            (OrganKind::Needle, "needle.fascicle")
+        } else if params.leaf_shape_kind == LeafShapeKind::Frond {
+            (OrganKind::Frond, "frond.pinnate")
+        } else {
+            (OrganKind::SimpleLeaf, "leaf.simple")
+        };
+        let direction = card.long_hint.try_normalize().unwrap_or(card.normal);
+        organ_seeds.push(OrganSeed {
+            kind,
+            module: module.to_owned(),
+            axis,
+            t,
+            position: card.center,
+            direction,
+            size: card.length.max(0.01),
+            width: (card.length * card.width_ratio).max(0.002),
+            material_slot: "leaf".to_owned(),
+            color: Some(card.tint),
+        });
+    }
+    for bloom in &structure.blooms {
+        let mut best = (0usize, 0.5f32, f32::INFINITY);
+        for (axis_index, axis) in axes.iter().enumerate() {
+            if axis.spine.is_empty() {
+                continue;
+            }
+            for step in 0..=8 {
+                let t = step as f32 / 8.0;
+                let scaled = t * (axis.spine.len() - 1) as f32;
+                let low = scaled.floor() as usize;
+                let high = (low + 1).min(axis.spine.len() - 1);
+                let position = axis.spine[low].lerp(axis.spine[high], scaled - low as f32);
+                let distance = position.distance_squared(bloom.center);
+                if distance < best.2 {
+                    best = (axis_index, t, distance);
+                }
+            }
+        }
+        if axes.is_empty() {
+            continue;
+        }
+        organ_seeds.push(OrganSeed {
+            kind: OrganKind::Flower,
+            module: "flower.radial".to_owned(),
+            axis: best.0,
+            t: best.1,
+            position: bloom.center,
+            direction: bloom.normal,
+            size: (bloom.size * 2.0).max(0.01),
+            width: bloom.size.max(0.005),
+            material_slot: "petal".to_owned(),
+            color: Some(bloom.petal_tint),
+        });
+    }
+    PlantGraph::from_seeds(
+        GraphEngine::PlantForms,
+        params.form,
+        params,
+        growth_state_for(params, growth),
+        &axes,
+        &organ_seeds,
+    )
+}
+
+/// Append the graph's extra organ-module geometry to a form mesh.
+fn append_extra_organs(
+    mesh: &mut crate::mesh::TreeMesh,
+    params: &TreeParams,
+    structure: &FormStructure,
+    growth: f32,
+    level: usize,
+) {
+    if params.organs.is_empty() {
+        return;
+    }
+    let graph = graph_from_structure(params, structure, growth);
+    graph.append_organ_meshes_grown(&mut mesh.leaves, level, growth);
+}
+
 /// One level of a plant form. Level 0 is the full plant.
 pub fn generate_level(params: &TreeParams, level: usize, growth: f32) -> TreeMesh {
     let relief = crate::tree::relief::SurfaceRelief::from_params(params);
@@ -1313,6 +1549,7 @@ pub fn generate_level_with_relief(
     let mut rng = Rng::new(params.seed);
     let structure = build_struct_with_relief(&params, &mut rng, relief);
     let mut mesh = structure.mesh_with_stats(level, growth).0;
+    append_extra_organs(&mut mesh, &params, &structure, growth, level);
     crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
     mesh
 }
@@ -1326,6 +1563,7 @@ pub fn generate_lods(params: &TreeParams, count: u32, growth: f32) -> Vec<TreeMe
     (0..count)
         .map(|level| {
             let mut mesh = structure.mesh_with_stats(level as usize, growth).0;
+            append_extra_organs(&mut mesh, &params, &structure, growth, level as usize);
             crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
             mesh
         })
@@ -1352,6 +1590,7 @@ pub fn generate_game_lods(params: &TreeParams, growth: f32, drop: f32) -> Vec<Tr
                 3
             };
             let mut mesh = structure.mesh_with_stats(level, growth).0;
+            append_extra_organs(&mut mesh, &params, &structure, growth, level);
             crate::tree::sculpt::apply(&mut mesh, &params.sculpt);
             mesh
         })

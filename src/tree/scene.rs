@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SceneFile {
     pub version: u32,
     pub params: TreeParams,
@@ -107,6 +107,47 @@ pub struct SceneFile {
     /// scenes load the default look.
     #[serde(default, skip_serializing_if = "crate::tree::look::Look::is_default")]
     pub look: crate::tree::look::Look,
+    /// The morphology-neutral plant graph for the saved plant. Older scenes
+    /// migrate it from their parameters on load; it is kept apart from render
+    /// meshes and round-trips through this file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plant_graph: Option<crate::tree::plant_graph::PlantGraph>,
+}
+
+impl PartialEq for SceneFile {
+    fn eq(&self, other: &Self) -> bool {
+        // The plant graph is generated cache data kept apart from the scene
+        // settings; compare it explicitly when needed.
+        self.version == other.version
+            && self.params == other.params
+            && self.materials == other.materials
+            && self.wind == other.wind
+            && self.lod_count == other.lod_count
+            && self.growth == other.growth
+            && self.graph == other.graph
+            && self.season == other.season
+            && self.season_amount == other.season_amount
+            && self.season_blend == other.season_blend
+            && self.season_blend_seconds == other.season_blend_seconds
+            && self.stage == other.stage
+            && self.stage_blend == other.stage_blend
+            && self.stage_spread == other.stage_spread
+            && self.age == other.age
+            && self.lifespan == other.lifespan
+            && self.growth_rate == other.growth_rate
+            && self.ao == other.ao
+            && self.studio == other.studio
+            && self.mode == other.mode
+            && self.forest == other.forest
+            && self.variation == other.variation
+            && self.seed_mode == other.seed_mode
+            && self.variation_index == other.variation_index
+            && self.ground_props == other.ground_props
+            && self.variation_preset == other.variation_preset
+            && self.species_id == other.species_id
+            && self.species_name == other.species_name
+            && self.look == other.look
+    }
 }
 
 fn default_lod_count() -> u32 {
@@ -155,6 +196,7 @@ impl SceneFile {
             species_id: None,
             species_name: String::new(),
             look: crate::tree::look::Look::default(),
+            plant_graph: None,
         }
     }
 
@@ -342,7 +384,46 @@ impl SceneFile {
     }
 
     pub fn to_json(&self) -> Result<String, String> {
-        serde_json::to_string_pretty(self).map_err(|e| format!("Cannot write JSON: {e}"))
+        let mut synced = self.clone();
+        synced.ensure_plant_graph()?;
+        serde_json::to_string_pretty(&synced).map_err(|e| format!("Cannot write JSON: {e}"))
+    }
+
+    /// Build or validate the plant graph of this scene. Scenes saved before
+    /// the graph existed get one generated from their parameters, so old
+    /// files migrate without losing shape, materials or scene settings.
+    pub fn ensure_plant_graph(&mut self) -> Result<(), String> {
+        if let Some(graph) = self.plant_graph.take() {
+            let migrated = graph.migrate()?;
+            self.plant_graph = Some(migrated);
+            return Ok(());
+        }
+        let params = self.stage_applied().params;
+        let (stage, blend) = self.effective_stage();
+        let growth_stage = match stage {
+            crate::tree::growth::GrowthStage::Seedling
+            | crate::tree::growth::GrowthStage::Sapling => {
+                crate::tree::plant_graph::GrowthStage::Seedling
+            }
+            crate::tree::growth::GrowthStage::Young => crate::tree::plant_graph::GrowthStage::Young,
+            crate::tree::growth::GrowthStage::Old => crate::tree::plant_graph::GrowthStage::Ancient,
+            crate::tree::growth::GrowthStage::Mature => {
+                crate::tree::plant_graph::GrowthStage::Mature
+            }
+        };
+        let growth_state = crate::tree::plant_graph::GrowthState {
+            growth: (self.growth.clamp(0.0, 1.0) + blend * 0.05).clamp(0.0, 1.0),
+            stage: growth_stage,
+            age: self.age.unwrap_or_else(|| {
+                self.lifespan.max(1.0) * (0.15 + 0.7 * self.growth.clamp(0.0, 1.0))
+            }),
+            vigour: self.growth.clamp(0.0, 1.0).sqrt(),
+            season: format!("{:?}", self.season).to_lowercase(),
+        };
+        let graph = crate::tree::plant_graph::build_plant_graph_with_growth(&params, growth_state);
+        graph.validate()?;
+        self.plant_graph = Some(graph);
+        Ok(())
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
@@ -375,6 +456,7 @@ impl SceneFile {
             scene.lifespan = forest.lifespan;
             scene.growth_rate = forest.growth_rate;
             scene.forest = forest;
+            scene.ensure_plant_graph()?;
             return Ok(scene);
         }
         let scene: Self =
@@ -387,7 +469,7 @@ impl SceneFile {
                 scene.version, SCENE_VERSION
             ));
         }
-        Ok(Self {
+        let mut out = Self {
             version: SCENE_VERSION,
             params: scene.params.clamped(),
             materials: scene.materials,
@@ -442,7 +524,10 @@ impl SceneFile {
             variation_preset: scene.variation_preset,
             species_id: scene.species_id,
             species_name: scene.species_name,
-        })
+            plant_graph: scene.plant_graph,
+        };
+        out.ensure_plant_graph()?;
+        Ok(out)
     }
 }
 

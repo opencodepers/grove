@@ -196,6 +196,26 @@ fn parse(args: &[String]) -> Result<(RenderOptions, String), String> {
             "--leaf-editor" => {
                 options.leaf_editor = true;
             }
+            "--plant-arch" => {
+                options.plant_arch = true;
+            }
+            "--plant-arch-tab" => {
+                index += 1;
+                options.plant_arch_tab = Some(
+                    args.get(index)
+                        .ok_or("--plant-arch-tab needs graph, organs or species")?
+                        .to_owned(),
+                );
+            }
+            "--organ-demo" => {
+                options.organ_demo = true;
+            }
+            "--custom-species-demo" => {
+                options.custom_species_demo = true;
+            }
+            "--mixed-forest-demo" => {
+                options.mixed_forest_demo = true;
+            }
             "--leaf-preset" => {
                 index += 1;
                 options.leaf_preset = Some(
